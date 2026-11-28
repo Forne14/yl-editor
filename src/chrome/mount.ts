@@ -519,6 +519,10 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         if (opened.theirs && !destroyed) showTheirs(opened.theirs);
       },
       announce: (message) => toast.announce(message),
+      continueInBackground() {
+        throw new Error("not implemented");
+      },
+      background: undefined,
     };
     // An error toast stays until dismissed or resolved (a failed save's Retry, a conflict's choice): an info toast
     // replacing it would take the unsaved change out of view when it hides itself.

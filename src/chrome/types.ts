@@ -41,6 +41,29 @@ export interface FieldInfo {
   label?: string;
 }
 
+/**
+ * What a background task shows while it runs: `running` (uploading or processing; `percent` 0..100 when known) or
+ * `failed` (failed or given up), with the message the field's toast shows and the action that recovers it (Retry,
+ * Keep waiting).
+ */
+export type BackgroundTaskState =
+  | { phase: "running"; percent: number | null }
+  | { phase: "failed"; message: string; action?: { label: string; run(): void } };
+
+/**
+ * Work a widget hands to the chrome when the editor leaves it before it is done, such as an upload (see
+ * `WidgetContext.continueInBackground`). `done` resolves with the value to commit, or rejects once `abort()` stopped it.
+ */
+export interface BackgroundTask<Value = unknown> {
+  readonly done: Promise<Value>;
+  /** Stops the work and writes nothing. Idempotent. */
+  abort(): void;
+  /** What the field shows. Without it the task counts as running until `done` settles. */
+  readonly state?: BackgroundTaskState;
+  /** Called once by the chrome; `listener` runs after every change of `state`. Returns a function that stops it. */
+  subscribe?(listener: () => void): () => void;
+}
+
 export interface WidgetContext {
   /** The host element carrying `data-edit-field`. */
   element: HTMLElement;
@@ -58,6 +81,14 @@ export interface WidgetContext {
   cancel(): void;
   /** Say something through the polite live region. */
   announce(message: string): void;
+  /**
+   * Leave, letting `task` finish without the widget: the chrome closes it as `commit` or `cancel` would, keeps the
+   * task for this field (one per field: a different one aborts the old) and, when `done` resolves, commits its value
+   * through the same path as `commit`, unless the field has been opened again by then.
+   */
+  continueInBackground(task: BackgroundTask): void;
+  /** The field's task, still in the background when the widget opens again: show its state and take it over. */
+  readonly background: BackgroundTask | undefined;
 }
 
 export interface WidgetHandle {
@@ -120,7 +151,12 @@ export interface EditorOptions {
   scheduling?: boolean;
   /** Per keyed list, by its `data-edit-list` address (`"<docKey>:<path>"`). */
   lists?: Record<string, ListOptions>;
-  /** Called when the user presses Done. */
+  /**
+   * Media fields. `jobTimeoutMs`: how long after a `202` an upload's job is polled before giving up (default 600 000,
+   * ten minutes); anything but a positive finite number is the default, with a warning.
+   */
+  media?: { jobTimeoutMs?: number };
+  /** Called when Done has finished: after the Finish editing sheet when uploads were still going. */
   onExit?: () => void;
 }
 

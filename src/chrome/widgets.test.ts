@@ -23,6 +23,8 @@ function context(type: EditFieldType, value: unknown, options?: string[], unsave
     commit,
     cancel,
     announce,
+    continueInBackground: vi.fn(),
+    background: undefined,
     unsaved,
   };
   return { ctx, commit, cancel, announce };
