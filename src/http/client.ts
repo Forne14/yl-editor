@@ -2,6 +2,7 @@ import {
   DEFAULT_BASE,
   isErrorEnvelope,
   MAX_MEDIA_IDS,
+  mediaFilename,
   parseRetryAfter,
   REQUESTED_WITH_HEADER,
   REQUESTED_WITH_VALUE,
@@ -114,7 +115,7 @@ export interface ContentClient {
   /** One poll of an upload's job. `progress` is clamped to 0..1; a `Retry-After` header wins over `retryAfterMs`. */
   mediaJob(field: WireMediaField, job: string, options?: { signal?: AbortSignal }): Promise<MediaJobResponse>;
   cancelMediaJob(field: WireMediaField, job: string, options?: { signal?: AbortSignal }): Promise<void>;
-  /** The render of each id the store knows, gated by `canEdit` on `key`. At most 100 ids per request; more are split. */
+  /** The render of each id the store knows, gated by `canEdit` on `key`. At most 100 ids and about 6 kB of query per request; more are split. */
   media(key: string, ids: readonly string[], options?: { signal?: AbortSignal }): Promise<Map<string, WireMediaRender>>;
 }
 
@@ -161,7 +162,8 @@ function readRender(value: unknown): WireMediaRender | undefined {
   if (!isRecord(value)) return undefined;
   const { kind, src, srcset, sources, width, height, poster, filename } = value;
   if (kind !== "image" && kind !== "video") return undefined;
-  if (typeof src !== "string" || !isPositiveInteger(width) || !isPositiveInteger(height)) return undefined;
+  if (typeof src !== "string" || src.trim() === "" || !isPositiveInteger(width) || !isPositiveInteger(height))
+    return undefined;
   if (!optionalString(srcset) || !optionalString(poster) || !optionalString(filename)) return undefined;
   const render: WireMediaRender = { kind, src, width, height };
   if (typeof srcset === "string") render.srcset = srcset;
@@ -170,6 +172,8 @@ function readRender(value: unknown): WireMediaRender | undefined {
     const read: { type: string; srcset: string }[] = [];
     for (const source of sources) {
       if (!isRecord(source) || typeof source.type !== "string" || typeof source.srcset !== "string") return undefined;
+      // An entry with an empty type or srcset can't be a <source>: it is dropped, the others kept.
+      if (source.type.trim() === "" || source.srcset.trim() === "") continue;
       read.push({ type: source.type, srcset: source.srcset });
     }
     render.sources = read;
@@ -232,6 +236,30 @@ function readJob(body: unknown, retryAfter: string | null): MediaJobResponse | u
   return answer;
 }
 
+/** Most bytes of encoded query one `GET media` carries, well under the 8 kB request line most servers take. */
+export const MAX_MEDIA_QUERY_LENGTH = 6000;
+
+/** `ids` split so each request names at most 100 ids and its query stays under MAX_MEDIA_QUERY_LENGTH. */
+function mediaChunks(key: string, ids: readonly string[]): string[][] {
+  const base = new URLSearchParams({ key }).toString().length;
+  const chunks: string[][] = [];
+  let chunk: string[] = [];
+  let length = base;
+  for (const id of ids) {
+    const added = new URLSearchParams({ id }).toString().length + 1;
+    // A single id longer than the cap still goes, alone: the server answers what it can.
+    if (chunk.length > 0 && (chunk.length >= MAX_MEDIA_IDS || length + added > MAX_MEDIA_QUERY_LENGTH)) {
+      chunks.push(chunk);
+      chunk = [];
+      length = base;
+    }
+    chunk.push(id);
+    length += added;
+  }
+  if (chunk.length > 0) chunks.push(chunk);
+  return chunks;
+}
+
 const abortReason = (signal: AbortSignal): unknown =>
   signal.reason ?? new DOMException("The upload was aborted", "AbortError");
 
@@ -239,6 +267,19 @@ export function createContentClient(options: ContentClientOptions = {}): Content
   const base = (options.base ?? DEFAULT_BASE).replace(/\/+$/, "");
   const fetcher = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
   const makeXhr = options.xhr ?? ((): UploadXhr => new XMLHttpRequest());
+
+  // One warning per client: a route the server doesn't have is the host developer's setup, not the editor's doing.
+  let warnedRoute = false;
+  const noticed = (error: ContentRequestError, route: string): ContentRequestError => {
+    if (error.code === "route_not_found" && !warnedRoute) {
+      warnedRoute = true;
+      console.warn(
+        `[@yl/editor/http] ${route.split("?")[0]} answered route_not_found: the server has no such route under ${base}. ` +
+          "For media, pass createContentHandlers({ media: { store, maxBytes } }).",
+      );
+    }
+    return error;
+  };
 
   const request = async (
     method: "GET" | "POST" | "DELETE",
@@ -258,7 +299,7 @@ export function createContentClient(options: ContentClientOptions = {}): Content
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       ...(signal ? { signal } : {}),
     });
-    if (!response.ok) throw await decodeError(response);
+    if (!response.ok) throw noticed(await decodeError(response), route);
     return response;
   };
 
@@ -324,7 +365,7 @@ export function createContentClient(options: ContentClientOptions = {}): Content
             body = undefined;
           }
           const retryAfter = xhr.getResponseHeader("Retry-After");
-          if (status < 200 || status >= 300) return reject(errorFrom(status, body, retryAfter));
+          if (status < 200 || status >= 300) return reject(noticed(errorFrom(status, body, retryAfter), "media"));
           const result = readUpload(status, body, retryAfter);
           if (result) resolve(result);
           else reject(unreadable(status, "upload"));
@@ -334,7 +375,8 @@ export function createContentClient(options: ContentClientOptions = {}): Content
       xhr.setRequestHeader(REQUESTED_WITH_HEADER, REQUESTED_WITH_VALUE);
       xhr.setRequestHeader("Accept", "application/json");
       if (file.type !== "") xhr.setRequestHeader("Content-Type", file.type);
-      xhr.setRequestHeader(UPLOAD_FILENAME_HEADER, encodeURIComponent(file.name));
+      // Well-formed, so encoding can't throw; never empty (a pasted image); cut to 200 characters.
+      xhr.setRequestHeader(UPLOAD_FILENAME_HEADER, encodeURIComponent(mediaFilename(file.name, file.type)));
       xhr.send(file);
     });
 
@@ -390,12 +432,9 @@ export function createContentClient(options: ContentClientOptions = {}): Content
       await request("DELETE", `media-job?${fieldQuery(field, { job })}`, undefined, signal);
     },
     media: async (key, ids, { signal } = {}) => {
-      const unique = [...new Set(ids)];
       const renders = new Map<string, WireMediaRender>();
-      for (let start = 0; start < unique.length; start += MAX_MEDIA_IDS) {
-        const chunk = await mediaChunk(key, unique.slice(start, start + MAX_MEDIA_IDS), signal);
-        for (const [id, render] of chunk) renders.set(id, render);
-      }
+      for (const chunk of mediaChunks(key, [...new Set(ids)]))
+        for (const [id, render] of await mediaChunk(key, chunk, signal)) renders.set(id, render);
       return renders;
     },
   };

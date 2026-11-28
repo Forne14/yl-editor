@@ -196,6 +196,12 @@ describe("the send", () => {
     ],
     ["415", requestError(415, "unsupported"), { kind: "refused", code: "unsupported", message: "unsupported message" }],
     ["400", requestError(400, "bad_request"), { kind: "refused", code: "invalid", message: "bad_request message" }],
+    [
+      "400 with issues (a request the client built wrong)",
+      new ContentRequestError(400, "bad_request", "Invalid query", [{ path: ["key"] }]),
+      { kind: "server" },
+    ],
+    ["404 route_not_found (the media routes are off)", requestError(404, "route_not_found"), { kind: "server" }],
     ["403", requestError(403, "forbidden"), { kind: "forbidden", message: "forbidden message" }],
     ["404", requestError(404, "not_found"), { kind: "document-gone" }],
     ["500", requestError(500, "internal"), { kind: "server" }],
@@ -419,6 +425,13 @@ describe("the poll", () => {
         throw requestError(404, "not_found");
       },
       { kind: "document-gone" },
+    ],
+    [
+      "route_not_found",
+      () => {
+        throw requestError(404, "route_not_found");
+      },
+      { kind: "server" },
     ],
   ])("%s is terminal at once", async (_label, answer, expected) => {
     scripted.respond(answer);
