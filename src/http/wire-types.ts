@@ -146,6 +146,7 @@ export interface MediaResolveResponse {
 export type ErrorCode =
   | "forbidden"
   | "not_found"
+  | "route_not_found"
   | "job_not_found"
   | "conflict"
   | "validation"
@@ -161,6 +162,7 @@ export type ErrorCode =
 export const ERROR_STATUS: Readonly<Record<ErrorCode, number>> = {
   forbidden: 403,
   not_found: 404,
+  route_not_found: 404,
   job_not_found: 404,
   conflict: 409,
   validation: 422,
@@ -197,6 +199,11 @@ export function parseRetryAfter(value: string | null | undefined, now: number): 
   if (!/^[A-Za-z]{3}/.test(text)) return undefined;
   const date = Date.parse(text);
   return Number.isNaN(date) ? undefined : Math.max(0, date - now);
+}
+
+/** The name `POST media` sends and stores for a file. */
+export function mediaFilename(_name: string, _type: string): string {
+  throw new Error("not implemented");
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;

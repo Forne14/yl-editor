@@ -356,7 +356,7 @@ describe("errors", () => {
   });
 
   test("an unknown route, or a path outside base, is 404", async () => {
-    expect((await call(post("explode", {}))).body.error.code).toBe("not_found");
+    expect((await call(post("explode", {}))).body.error.code).toBe("route_not_found");
     expect((await call(get("toString"))).status).toBe(404);
     expect((await handlers.handle(new Request("http://host/other/field", { method: "POST" }))).status).toBe(404);
   });

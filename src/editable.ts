@@ -11,6 +11,10 @@ export interface EditableAttrs {
   options?: readonly string[];
   label?: string;
   headings?: readonly (2 | 3)[];
+  /** `media` only: the types the field takes (`image/*`, `image/png`, `.heic`), for an early refusal. */
+  accept?: readonly string[];
+  /** `media` only: the largest file in bytes, for an early refusal. The server decides. */
+  maxBytes?: number;
 }
 
 /**

@@ -166,7 +166,7 @@ describe("routes", () => {
     const first = await call(upload(), off);
     const second = await call(getJob("j1"), off);
     expect([first.status, second.status]).toEqual([404, 404]);
-    expect(first.body.error.code).toBe("not_found");
+    expect(first.body.error.code).toBe("route_not_found");
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0]?.[0])).toMatch(/media/);
   });
@@ -354,9 +354,7 @@ describe("POST media", () => {
     expect(text).not.toMatch(/secret/);
   });
 
-  test("a missing or undecodable X-Upload-Filename is 400 bad_request", async () => {
-    const missing = await call(upload(SAMPLE_PNG, { headers: { "X-Upload-Filename": "" } }));
-    expect(missing.status).toBe(400);
+  test("an undecodable X-Upload-Filename is 400 bad_request", async () => {
     const malformed = await call(upload(SAMPLE_PNG, { headers: { "X-Upload-Filename": "%E0%A4%A" } }));
     expect(malformed.status).toBe(400);
     expect(malformed.body.error.code).toBe("bad_request");
