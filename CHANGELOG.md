@@ -18,8 +18,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   store gets the field as `{ key, path }`), and `alt` is no longer upload metadata: it lives in the field's value.
   Refusals are `MediaRefusal` (`too_large`, `unsupported`, `invalid`, `busy`). See `docs/store.md` → Media.
 - **Breaking:** `MediaVariantSchema` and `MediaVariant` are removed; `MediaRender` and `ResolvedMedia<V>` replace them.
-- **Breaking:** `ErrorCode` gains `job_not_found` (404), `too_large` (413), `unsupported` (415) and `busy` (503), so an
-  exhaustive switch over it needs the new cases. `ErrorEnvelope.error` may carry `limit` on `too_large`.
+- **Breaking:** `ErrorCode` gains `job_not_found` (404), `route_not_found` (404), `too_large` (413), `unsupported`
+  (415) and `busy` (503), so an exhaustive switch over it needs the new cases. `ErrorEnvelope.error` may carry `limit`
+  on `too_large`.
+- **Breaking:** an unknown route answers `404 route_not_found` instead of `not_found`, so it is never mistaken for a
+  missing document. The client logs one `console.warn` per client when it gets one.
+- `POST media` no longer refuses a missing or empty `X-Upload-Filename`: the name becomes `image.<ext from type>`. A
+  name past 200 characters is cut, keeping its extension. The client sends a well-formed name (a lone surrogate made
+  `encodeURIComponent` throw), named and cut the same way; `mediaFilename(name, type)` is exported from
+  `@yl/editor/http`.
+- A render with a blank `src` is unusable in the handlers and the client, and `sources` entries with an empty `type` or
+  `srcset` are dropped. The client's `media(key, ids)` also splits a request at about 6 kB of encoded query.
+- Chrome: a `strings` override that isn't a string is ignored with one `console.warn` per key (it used to show as
+  "undefined").
 - `ContentRequestError` has `retryAfterMs` (from a `Retry-After` header) and `limit`, and takes them as a sixth
   constructor argument. A `413`, `415` or `503` without the error envelope now maps to `too_large`, `unsupported` or
   `busy` by its status instead of `internal`.
@@ -50,6 +61,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   6 failed polls in a row, never while the tab is hidden, and at most one poll a minute while hidden past the
   deadline; offline sends nothing and re-checks every 15 s; a 60 s stall timer; at most 3 automatic resends on `503`).
   Not exported yet.
+- `editable(docKey)(path, "media", { label, accept?, maxBytes? })` (#3): `accept` becomes `data-edit-accept`
+  (comma-joined) and `maxBytes` `data-edit-max-bytes`, hints for an early refusal; a `maxBytes` that isn't a whole
+  number above 0 is a `RangeError`.
+- Chrome strings for media fields (#3): every `media*` key of the approved prototype (`mediaAdd`, `mediaUploading`,
+  `mediaWrongType`, `mediaRefused`, `mediaFileStatus`, …) plus `mediaThisFile`. See `docs/chrome.md` → Media fields.
+- Chrome (internal, for the default media widget to come, #3): `src/chrome/media-value.ts` (reading and writing a
+  media value by hand, the hints, accept matching, size and type formatting, the publish diff) and
+  `src/chrome/media-render.ts` (the content render's target, what it writes and gives back, `data-cms-empty`, the
+  markup warnings, a cancelable `cms:change` before the write, and a session render cache with batched `GET media`).
+  Not wired into the editor yet; `docs/chrome.md` → Media fields states the contract it will follow.
 
 - Chrome: plain fields can be grouped in one outline (#44, group close plain fields in one outline). Wrap them in an
   element with `editable(docKey).group()` (`data-edit-group`, set only in edit mode). The group gets one dashed outline

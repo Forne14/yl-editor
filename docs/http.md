@@ -180,8 +180,8 @@ store at hand can call `store.publishDue()` directly instead and skip HTTP.
 ## Media
 
 With `media: { store, maxBytes }` (a [`MediaStore`](store.md#media) and a byte limit), four routes join the others,
-behind the same base, guard, `locals`, access and error envelope. Without the option they are `404`, and the first
-request to one logs a `console.warn` naming the option.
+behind the same base, guard, `locals`, access and error envelope. Without the option they are
+`404 route_not_found`, and the first request to one logs a `console.warn` naming the option.
 
 ```ts
 createContentHandlers({ store, registry, access, locals, media: { store: mediaStore, maxBytes: 40_000_000 } });
@@ -200,8 +200,9 @@ checked against the schema; the field write that follows is. A media id is not a
 for a key so the same verdict applies. `media` and `media-job` each take two methods; any other method is `405` with
 both in `Allow`.
 
-- `POST media` checks, in order: the query, the verdict, `X-Upload-Filename` (missing, or URI-decoding that fails, is
-  `400 bad_request`), a declared `Content-Length` past `maxBytes` (`413 too_large`), then `store.accept`. All of that
+- `POST media` checks, in order: the query, the verdict, `X-Upload-Filename` (URI-decoding that fails is
+  `400 bad_request`; a missing or blank name becomes `image.<ext from type>`, `image` when the type is unknown, and a
+  name past 200 characters is cut, keeping its extension; it is still untrusted), a declared `Content-Length` past `maxBytes` (`413 too_large`), then `store.accept`. All of that
   answers before a byte of the body is read. The body then reaches `store.upload` through a byte counter that errors
   the stream past `maxBytes`, past the declared length, or short of it, and aborts the store's `signal`; the
   counter's verdict is the answer even when the store swallows the stream error. With no `Content-Length`, `size` is
@@ -216,8 +217,9 @@ both in `Allow`.
   nobody asked for. An id such as `__proto__` is an ordinary key.
 - Only `id` and the render's own keys (`kind`, `src`, `srcset`, `sources`, `width`, `height`, `poster`, `filename`)
   leave the server. `variants`, and anything else a store puts in `render`, never do.
-- A render that breaks its shape (a `kind` other than `"image"` or `"video"`, a `src` that is not a string, a `width`
-  or `height` that is not a positive integer, or a wrong `srcset`, `sources`, `poster` or `filename`) is never sent.
+- A `sources` entry with an empty `type` or `srcset` is dropped; the other entries are kept.
+- A render that breaks its shape (a `kind` other than `"image"` or `"video"`, a `src` that is not a string or is blank,
+  a `width` or `height` that is not a positive integer, or a wrong `srcset`, `sources`, `poster` or `filename`) is never sent.
   `GET media` leaves that id out, like an unknown one; `POST media` and `GET media-job` answer `500 internal` instead
   of a ready answer. The first one logs a `console.warn` per handlers instance.
 - `onChange` is not fired: an upload changes no content. The field write that follows fires `field` as usual.
@@ -261,21 +263,22 @@ Every failure has the same shape:
 { "error": { "code": "conflict", "message": "…", "issues": [], "current": {} } }
 ```
 
-| Code            | Status | When                                                                         |
-| --------------- | ------ | ---------------------------------------------------------------------------- |
-| `forbidden`     | 403    | Missing header, cross-site request, or a denying verdict (reason in message) |
-| `not_found`     | 404    | Unknown key, or unknown route                                                |
-| `job_not_found` | 404    | `media-job` for a job the store doesn't know, or another field's             |
-| `too_large`     | 413    | An upload past `maxBytes` or the store's limit; `limit` when known           |
-| `unsupported`   | 415    | A file type the store doesn't take                                           |
-| `busy`          | 503    | The media store is busy; `Retry-After` header                                |
-| `conflict`      | 409    | Stale `expectedVersion`; `current` holds the document as it is now           |
-| `validation`    | 422    | The payload fails its schema, or `create` names an unknown type; `issues`    |
-| `path`          | 400    | A path the store cannot follow                                               |
-| `state`         | 409    | A lifecycle step that does not apply, such as retiring a retired document    |
-| `slug`          | 400    | A slug that is not lower-case words joined by hyphens                        |
-| `bad_request`   | 400    | Body that is not JSON, or fails the request schema (`issues`); 405 on method |
-| `internal`      | 500    | Anything else. The message is always "Internal error"                        |
+| Code              | Status | When                                                                         |
+| ----------------- | ------ | ---------------------------------------------------------------------------- |
+| `forbidden`       | 403    | Missing header, cross-site request, or a denying verdict (reason in message) |
+| `not_found`       | 404    | Unknown key                                                                  |
+| `route_not_found` | 404    | Unknown route (the media routes when the `media` option is off)              |
+| `job_not_found`   | 404    | `media-job` for a job the store doesn't know, or another field's             |
+| `too_large`       | 413    | An upload past `maxBytes` or the store's limit; `limit` when known           |
+| `unsupported`     | 415    | A file type the store doesn't take                                           |
+| `busy`            | 503    | The media store is busy; `Retry-After` header                                |
+| `conflict`        | 409    | Stale `expectedVersion`; `current` holds the document as it is now           |
+| `validation`      | 422    | The payload fails its schema, or `create` names an unknown type; `issues`    |
+| `path`            | 400    | A path the store cannot follow                                               |
+| `state`           | 409    | A lifecycle step that does not apply, such as retiring a retired document    |
+| `slug`            | 400    | A slug that is not lower-case words joined by hyphens                        |
+| `bad_request`     | 400    | Body that is not JSON, or fails the request schema (`issues`); 405 on method |
+| `internal`        | 500    | Anything else. The message is always "Internal error"                        |
 
 A wrong method answers `405` with an `Allow` header and code `bad_request`. An unexpected error is logged with
 `console.error` and never reaches the response, so a database message cannot leak a path or a query.
@@ -385,7 +388,9 @@ The media methods take `field` as `{ key, path }`.
 - `uploadMedia` sends the `File` itself as the body of an `XMLHttpRequest`, which streams it from disk and is the only
   API with upload progress in every engine (fetch upload streaming is Chromium-only and reports none). It sets
   `Content-Type` to the file's type (none when the type is empty: the server decides) and `X-Upload-Filename` to its
-  URI-encoded name. `onProgress({ loaded, total })` reports bytes sent (`total` is `null` when the browser can't tell),
+  URI-encoded name, made well-formed first (a lone surrogate becomes U+FFFD, so encoding can't throw), named
+  `image.<ext from type>` when empty (a pasted image), and cut to 200 characters keeping the extension
+  (`mediaFilename(name, type)`, exported). `onProgress({ loaded, total })` reports bytes sent (`total` is `null` when the browser can't tell),
   `onSent()` fires once every byte is sent and the answer is still to come. It resolves `{ status: "ready", media }` on
   `201` and `{ status: "processing", job, retryAfterMs? }` on `202`. It rejects with a `ContentRequestError` for a
   non-2xx or unreadable answer, a `TypeError` when the network fails (as `fetch` does, including an abort the client
@@ -393,10 +398,11 @@ The media methods take `field` as `{ key, path }`.
   There is no overall timeout and no automatic retry here: the chrome's upload task (`src/chrome/media-task.ts`, whose
   header states the poll and retry policy) owns that.
 - `mediaJob` is one poll. `progress` is clamped to 0..1 (a non-number is dropped).
-- `media` dedupes `ids`, sends them as repeated `id` params, at most 100 per request (more are split over several),
-  and answers a `Map`. `media(key, [])` makes no request.
-- Bodies are hand-checked, not parsed with zod: a render needs `kind` `"image"` or `"video"`, a string `src` and a
-  positive integer `width` and `height`, and is rebuilt with only its own keys. In `media`, an unreadable render is
+- `media` dedupes `ids`, sends them as repeated `id` params, at most 100 and about 6 kB of encoded query per request
+  (more are split over several), and answers a `Map`. `media(key, [])` makes no request.
+- Bodies are hand-checked, not parsed with zod: a render needs `kind` `"image"` or `"video"`, a non-blank string `src`
+  and a positive integer `width` and `height`, and is rebuilt with only its own keys; a `sources` entry with an empty
+  `type` or `srcset` is dropped. In `media`, an unreadable render is
   left out of the map and the rest of the batch is kept; in `uploadMedia` and `mediaJob`, a ready answer with one, or
   any other unreadable body, is a `ContentRequestError` with code `internal`.
 - A `Retry-After` header (delay-seconds or an HTTP date) is read into `retryAfterMs`, on the error for a `503` and on a
@@ -404,6 +410,8 @@ The media methods take `field` as `{ key, path }`.
 - A `413`, `415` or `503` without our envelope (a proxy's or the platform's own page) maps to `too_large`,
   `unsupported` or `busy` by its status; any other envelope-less failure is `internal` as before. A `too_large`
   envelope's `limit` is on the error as `limit`.
+- `route_not_found` (a route the server doesn't have, such as the media routes with the option off) logs one
+  `console.warn` per client for the developer. The chrome's upload task treats it as a server failure.
 
 Options are `base` (an absolute URL works, for use outside a browser), `xhr` (a factory for the request
 `uploadMedia` sends, for tests: anything with `XMLHttpRequest`'s `open`, `setRequestHeader`, `send`, `abort`,
