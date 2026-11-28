@@ -30,4 +30,22 @@ describe("media strings", () => {
     expect(defaultStrings.mediaWrongType).toBe("{ext} isn’t supported. Use {types}.");
     expect(defaultStrings.mediaWrongTypeNoTypes).toBe("{ext} isn’t supported.");
   });
+
+  test("the media keys match the prototype's STRINGS table", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const html = await readFile(
+      new URL("../../docs/specs/artefacts/2026-11-media-widget.html", import.meta.url),
+      "utf8",
+    );
+    const table = html.slice(
+      html.indexOf("const STRINGS = {"),
+      html.indexOf("\n      };", html.indexOf("const STRINGS = {")),
+    );
+    const proposed = Object.fromEntries(
+      [...table.matchAll(/^\s+(media\w+):\s*\n?\s*"((?:[^"\\]|\\.)*)"/gm)].map((match) => [match[1], match[2]]),
+    );
+    expect(Object.keys(proposed).length).toBeGreaterThan(60);
+    for (const [key, text] of Object.entries(proposed))
+      expect([key, (defaultStrings as Record<string, string>)[key]]).toEqual([key, text]);
+  });
 });

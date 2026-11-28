@@ -21,8 +21,36 @@ import {
   readMediaHints,
   readMediaValue,
   sameMedia,
+  shortName,
   writeMediaValue,
 } from "./media-value.ts";
+
+describe("shortName", () => {
+  test("a name up to 32 characters is kept", () => {
+    expect(shortName("cardamom-buns.jpg")).toBe("cardamom-buns.jpg");
+    expect(shortName("x".repeat(28) + ".jpg")).toBe("x".repeat(28) + ".jpg");
+  });
+
+  test("a long name is cut in the middle so the extension stays", () => {
+    const name = shortName("harbour-at-dusk-from-the-north-pier-final-v3.jpg");
+    expect(name).toBe("harbour-at-dusk-fro…final-v3.jpg");
+    expect([...name]).toHaveLength(32);
+  });
+
+  test("a long name without an extension keeps its last 12 characters", () => {
+    const name = shortName("a".repeat(20) + "b".repeat(20));
+    expect([...name]).toHaveLength(32);
+    expect(name.endsWith("b".repeat(12))).toBe(true);
+    expect(name).toContain("…");
+  });
+
+  test("never splits a surrogate pair, and a smaller max is honoured", () => {
+    const name = shortName("😀".repeat(40) + ".png");
+    expect([...name]).toHaveLength(32);
+    expect(name).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+    expect([...shortName("abcdefghijklmnopqrstuvwxyz.jpeg", 20)]).toHaveLength(20);
+  });
+});
 import { defaultStrings } from "./strings.ts";
 
 afterEach(() => {

@@ -79,6 +79,10 @@ export function fileExtLabel(_file: { name: string; type: string }, _strings: St
   throw new Error("not implemented");
 }
 
+export function shortName(_name: string, _max?: number): string {
+  throw new Error("not implemented");
+}
+
 export function cleanText(_text: string, _max?: number): string {
   throw new Error("not implemented");
 }
