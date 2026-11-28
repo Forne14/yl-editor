@@ -201,9 +201,29 @@ export function parseRetryAfter(value: string | null | undefined, now: number): 
   return Number.isNaN(date) ? undefined : Math.max(0, date - now);
 }
 
-/** The name `POST media` sends and stores for a file. */
-export function mediaFilename(_name: string, _type: string): string {
-  throw new Error("not implemented");
+/** Most characters (code points) a media filename keeps. */
+export const MAX_FILENAME_LENGTH = 200;
+
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+const TYPE_EXTENSIONS: Readonly<Record<string, string>> = { jpeg: "jpg", "svg+xml": "svg", "x-icon": "ico" };
+
+/**
+ * The name `POST media` sends and stores for a file: well-formed (a lone surrogate, which `encodeURIComponent` throws
+ * on, becomes U+FFFD); an empty or blank name becomes `image.<ext from type>` (`image` when the type is unknown); cut
+ * to 200 characters, keeping the extension. Still untrusted: it may hold path separators or anything else.
+ */
+export function mediaFilename(name: string, type: string): string {
+  const wellFormed = name.replace(LONE_SURROGATE, "�");
+  if (wellFormed.trim() === "") {
+    const subtype = type.split(";")[0]?.split("/")[1]?.trim().toLowerCase() ?? "";
+    const extension = TYPE_EXTENSIONS[subtype] ?? (/^[a-z0-9]{1,10}$/.test(subtype) ? subtype : "");
+    return extension === "" ? "image" : `image.${extension}`;
+  }
+  const characters = [...wellFormed];
+  if (characters.length <= MAX_FILENAME_LENGTH) return wellFormed;
+  const dot = characters.lastIndexOf(".");
+  const extension = dot > 0 && characters.length - dot <= 20 ? characters.slice(dot) : [];
+  return [...characters.slice(0, MAX_FILENAME_LENGTH - extension.length), ...extension].join("");
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;

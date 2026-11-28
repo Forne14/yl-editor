@@ -19,7 +19,7 @@ import {
 } from "./lists.ts";
 import { attachGroup, createOutlineWatch, createWarnings, scanGroups, type GroupRecord } from "./groups.ts";
 import { ChangesUnavailableError, Session, type Review, type SaveSlot } from "./session.ts";
-import { defaultStrings, format, type Strings } from "./strings.ts";
+import { format, mergeStrings, type Strings } from "./strings.ts";
 import type {
   DocumentState,
   EditorApi,
@@ -127,7 +127,7 @@ function changeCount(state: DocumentState): number {
 }
 
 export function mountEditor(options: EditorOptions = {}): EditorHandle {
-  const strings: Strings = { ...defaultStrings, ...options.strings };
+  const strings: Strings = mergeStrings(options.strings);
   const base = options.base ?? "/api/content";
   const scanRoot = options.root ?? document.body;
   const widgets: Partial<Record<string, Widget>> = { ...createDefaultWidgets(strings), ...options.widgets };

@@ -32,6 +32,7 @@ import {
   MAX_MEDIA_IDS,
   MediaFieldQuerySchema,
   MediaJobQuerySchema,
+  mediaFilename,
   MediaQuerySchema,
   PublishDueRequestSchema,
   PublishRequestSchema,
@@ -274,13 +275,14 @@ const isOptionalString = (value: unknown) => value === undefined || typeof value
 /**
  * Only the render's own keys, so nothing else a store puts there (variants, storage keys) reaches the wire. Undefined
  * when the store's render breaks its shape (a store in plain JS, or a cast): a kind other than image or video, a
- * `src` that is not a string, a width or height that is not a positive integer, or a wrong optional key. The client
+ * `src` that is not a string or is blank, a width or height that is not a positive integer, or a wrong optional key. The client
  * checks the same rules, so such a render is never sent.
  */
 function wireRender(render: MediaRender): WireMediaRender | undefined {
   const { kind, src, width, height, srcset, sources, poster, filename } = render as unknown as Record<string, unknown>;
   if (kind !== "image" && kind !== "video") return undefined;
-  if (typeof src !== "string" || !isPositiveInteger(width) || !isPositiveInteger(height)) return undefined;
+  if (typeof src !== "string" || src.trim() === "" || !isPositiveInteger(width) || !isPositiveInteger(height))
+    return undefined;
   if (!isOptionalString(srcset) || !isOptionalString(poster) || !isOptionalString(filename)) return undefined;
   const wire: WireMediaRender = { kind, src, width: width as number, height: height as number };
   if (typeof srcset === "string") wire.srcset = srcset;
@@ -290,6 +292,8 @@ function wireRender(render: MediaRender): WireMediaRender | undefined {
     for (const source of sources as unknown[]) {
       const entry = (typeof source === "object" && source !== null ? source : {}) as Record<string, unknown>;
       if (typeof entry.type !== "string" || typeof entry.srcset !== "string") return undefined;
+      // An entry with an empty type or srcset can't be a <source>: it is dropped, the others kept.
+      if (entry.type.trim() === "" || entry.srcset.trim() === "") continue;
       wireSources.push({ type: entry.type, srcset: entry.srcset });
     }
     wire.sources = wireSources;
@@ -369,16 +373,18 @@ function mediaRoutes(
         const { request } = context;
         await gate(context, field.key, "canEdit");
         const header = request.headers.get(UPLOAD_FILENAME_HEADER) ?? "";
-        let filename: string;
+        let decoded: string;
         try {
-          filename = decodeURIComponent(header);
+          decoded = decodeURIComponent(header);
         } catch {
           throw new HttpError("bad_request", `${UPLOAD_FILENAME_HEADER} is not URI-encoded`);
         }
-        if (filename.length === 0) throw new HttpError("bad_request", `Missing ${UPLOAD_FILENAME_HEADER} header`);
+        const type = bareType(request.headers.get("Content-Type"));
+        // An empty name (a pasted image has none) is named from the type, a long one is cut. Still untrusted.
+        const filename = mediaFilename(decoded, type);
         const size = declaredLength(request.headers.get("Content-Length"));
         if (size !== null && size > maxBytes) throw tooLarge(maxBytes);
-        const file: MediaFileInfo = { filename, type: bareType(request.headers.get("Content-Type")), size };
+        const file: MediaFileInfo = { filename, type, size };
         const write = context.writeContext();
         await store.accept?.(field, file, write);
 
@@ -710,7 +716,7 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
               "Pass createContentHandlers({ media: { store, maxBytes } }) to turn them on.",
           );
         }
-        return errorResponse("not_found", "Unknown route");
+        return errorResponse("route_not_found", "Unknown route");
       }
       const run = Object.hasOwn(route, request.method) ? route[request.method as Method] : undefined;
       if (!run) return methodNotAllowed(request.method, Object.keys(route).join(", "));

@@ -221,9 +221,20 @@ export const defaultStrings = {
 
 export type Strings = typeof defaultStrings;
 
-/** The defaults with a host's overrides on top. */
-export function mergeStrings(_overrides: Partial<Strings> | undefined): Strings {
-  throw new Error("not implemented");
+/**
+ * The defaults with a host's overrides on top. An override that isn't a string (`undefined` from a missing
+ * translation, a number) is ignored with one console.warn per key, so the chrome never shows "undefined".
+ */
+export function mergeStrings(overrides: Partial<Strings> | undefined): Strings {
+  const strings: Record<string, string> = { ...defaultStrings };
+  for (const [key, value] of Object.entries(overrides ?? {})) {
+    if (typeof value === "string") strings[key] = value;
+    else
+      console.warn(
+        `[yl-editor] strings.${key} is ${value === null ? "null" : typeof value}, not a string, so the default is used.`,
+      );
+  }
+  return strings as Strings;
 }
 
 export function format(template: string, values: Record<string, string | number>): string {

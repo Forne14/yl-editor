@@ -5,7 +5,7 @@ import { createTestMediaStore, SAMPLE_PNG, type TestMediaStore } from "../media-
 import { createSqliteContentStore } from "../sqlite-store.ts";
 import { makeTestDb } from "../test-support.ts";
 import { MediaRefusal, type MediaFileInfo, type MediaRender, type MediaStore } from "../types.ts";
-import { createContentClient, type UploadXhr } from "./client.ts";
+import { createContentClient, type UploadXhr, type UploadXhrProgress } from "./client.ts";
 import { createContentHandlers, type ContentHandlers } from "./handlers.ts";
 import { mediaFilename } from "./wire-types.ts";
 
@@ -204,14 +204,20 @@ describe("client", () => {
     const xhr = (): UploadXhr => {
       const sent: Record<string, string> = {};
       headers.push(sent);
-      const listeners: Record<string, (() => void)[]> = {};
+      const listeners: Record<string, ((event: UploadXhrProgress) => void)[]> = {};
       return {
-        addEventListener: (type: string, listener: () => void) => (listeners[type] ??= []).push(listener),
+        addEventListener: (type: string, listener: (event: UploadXhrProgress) => void) => {
+          (listeners[type] ??= []).push(listener);
+        },
         upload: { addEventListener: () => {} },
         open: () => {},
-        setRequestHeader: (name: string, value: string) => (sent[name] = value),
+        setRequestHeader: (name: string, value: string) => {
+          sent[name] = value;
+        },
         send: () => {
-          queueMicrotask(() => listeners["load"]?.forEach((listener) => listener()));
+          queueMicrotask(() =>
+            listeners["load"]?.forEach((listener) => listener({ loaded: 0, total: 0, lengthComputable: false })),
+          );
         },
         abort: () => {},
         status: 201,

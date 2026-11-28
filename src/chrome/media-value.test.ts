@@ -258,7 +258,8 @@ describe("formatting", () => {
   });
 
   test("sizes follow the locale", () => {
-    expect(formatBytes(12_400_000, "fr")).toBe("12,4 Mo");
+    // French separates number and unit with a narrow no-break space.
+    expect(formatBytes(12_400_000, "fr")).toBe("12,4 Mo");
   });
 
   test("the locale comes from documentElement.lang", () => {
