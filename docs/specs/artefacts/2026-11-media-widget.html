@@ -2862,6 +2862,184 @@ export interface MediaFileInfo { filename: string; type: string; size: number | 
         large body; the stall timer; hidden-tab polling; focus when the popover changes state; file-dialog focus return
         on WebKit and Firefox; the veil following scroll; axe on every popover state.
       </p>
+
+      <h3 id="inputs">8.13 · Inputs the package doesn't control (second plan review, ruled 2026-11-28)</h3>
+      <div class="grid">
+        <div class="cell">
+          <h3>A file that can't be read</h3>
+          <div class="cms-root cms-popover cms-media still" role="dialog" aria-label="Hero image">
+            <p class="cms-popover__title">Hero image</p>
+            <div class="cms-media__drop">
+              <button type="button" class="cms-btn cms-btn--primary sim-focus">Choose file</button>
+              <p class="cms-media__drop-hint cms-muted">or drop an image here, or paste one</p>
+            </div>
+            <div class="cms-diff" role="alert">
+              <p class="cms-error">Holiday photos can’t be read. Choose it again.</p>
+            </div>
+            <div class="cms-popover__actions"><button type="button" class="cms-btn cms-btn--ghost">Cancel</button></div>
+          </div>
+          <p class="caption">
+            <code>mediaUnreadable</code>: a dropped folder, a cloud placeholder, a file locked or moved after it was
+            picked. Checked before sending, so it never shows as a network error.
+          </p>
+        </div>
+        <div class="cell">
+          <h3>Too large, limit unknown</h3>
+          <div class="cms-root cms-popover cms-media still" role="dialog" aria-label="Hero image">
+            <p class="cms-popover__title">Hero image</p>
+            <div class="cms-media__drop">
+              <button type="button" class="cms-btn cms-btn--primary sim-focus">Choose file</button>
+              <p class="cms-media__drop-hint cms-muted">or drop an image here, or paste one</p>
+              <p class="cms-muted">Any image</p>
+            </div>
+            <div class="cms-diff" role="alert">
+              <p class="cms-error">harbour-raw.tiff is 112 MB, too large for this site.</p>
+            </div>
+            <div class="cms-popover__actions"><button type="button" class="cms-btn cms-btn--ghost">Cancel</button></div>
+          </div>
+          <p class="caption">
+            <code>mediaTooLargeNoLimit</code>, when a proxy's 413 carries no limit. <code>mediaAcceptsTypes</code> with
+            <code>mediaAnyImage</code> for a field that gives only <code>image/*</code> and no size.
+          </p>
+        </div>
+        <div class="cell">
+          <h3>Wrong type, no list of types</h3>
+          <div class="cms-root cms-popover cms-media still" role="dialog" aria-label="Hero image">
+            <p class="cms-popover__title">Hero image</p>
+            <div class="cms-media__drop">
+              <button type="button" class="cms-btn cms-btn--primary sim-focus">Choose file</button>
+              <p class="cms-media__drop-hint cms-muted">or drop an image here, or paste one</p>
+              <p class="cms-muted">Up to 40 MB</p>
+            </div>
+            <div class="cms-diff" role="alert">
+              <p class="cms-error">menu.pdf isn’t a file this field takes.</p>
+            </div>
+            <div class="cms-popover__actions"><button type="button" class="cms-btn cms-btn--ghost">Cancel</button></div>
+          </div>
+          <p class="caption">
+            <code>mediaWrongTypeNoTypes</code>, for a server 415 on a field with no <code>accept</code>.
+            <code>mediaAcceptsSize</code> when only <code>maxBytes</code> is known.
+          </p>
+        </div>
+      </div>
+      <p><strong>Rulings</strong> (all as recommended):</p>
+      <ol>
+        <li>Host text in an empty wrapper stays beside the inserted image (documented).</li>
+        <li>
+          Keep the host's <code>width</code>; set <code>height</code> from the render's aspect ratio; write only the
+          attributes the host had.
+        </li>
+        <li>
+          Extra keys on a stored value are kept: the write spreads the stored object, then sets <code>id</code>,
+          <code>alt</code>, <code>decorative</code> (removed when false).
+        </li>
+        <li>
+          A legacy string value is always written back as the object; a schema refusal shows
+          <code>invalidValueKept</code>, never a Retry. The docs say the schema must be <code>mediaValue()</code> first.
+        </li>
+        <li>
+          The package's media render, <code>GET media</code> and the drop guard run only when the default
+          <code>media</code> widget is registered. A host widget gets <code>cms:change</code> with the value.
+        </li>
+        <li>
+          A clipboard image is ignored when the clipboard also holds RTF, or HTML beyond a single
+          <code>&lt;img&gt;</code>. A paste into a text input never uploads.
+        </li>
+        <li>
+          A URL-only drag over a media field is swallowed with a toast (<code>mediaUrlDrop</code>), never navigates.
+        </li>
+        <li>
+          The hidden file input gets MIME types, plus <code>image/*</code> when the field gives only extensions. A
+          manual iOS check is in the PR notes.
+        </li>
+      </ol>
+      <p><strong>Build rules</strong>:</p>
+      <ul>
+        <li>
+          <strong>Target:</strong> worked out again from the markup at each render and veil bind, never cached. A
+          wrapper is empty when it has no element children outside <code>.cms-root</code>. svg, canvas, object, embed or
+          iframe means "other": no content render, a warning, <code>cms:change</code> only. Candidates inside another
+          <code>[data-edit-field]</code> are skipped; a media field inside a media field warns, and the outer gets no
+          render. A <code>&lt;picture&gt;</code> without an <code>&lt;img&gt;</code> gets no render. On an
+          <code>&lt;img&gt;</code> target, <code>sources</code> is ignored. In a <code>&lt;picture&gt;</code>, existing
+          <code>&lt;source&gt;</code> elements are updated in place, and only the surplus is added or removed. A
+          source's own width and height are dropped. A target with <code>data-src</code>/<code>data-srcset</code> (a
+          lazy loader) warns once. Framework hosts are told to use the cancelable <code>cms:change</code>. A
+          <code>&lt;video&gt;</code> target, or a <code>kind: "video"</code> render, gets no content render in v1, and
+          the preview is the tile.
+        </li>
+        <li>
+          <strong>Box:</strong> the popover and badge anchor on the target's box when the field element has no client
+          rects. An inline or <code>display: contents</code> media field warns, as groups do.
+        </li>
+        <li>
+          <strong>Preview:</strong> <code>currentSrc</code>, else the <code>src</code> attribute, else the tile.
+          "Broken" is decided from the preview's <code>error</code> or a <code>decode()</code> rejection, never from
+          <code>naturalWidth</code>. A broken preview is the tile, not <code>mediaMissing</code>. Dimensions come from
+          the render and are left out when unknown. No local blob preview above 20 MB, or for a type the browser can't
+          show. The first blob <code>error</code> or <code>securitypolicyviolation</code> stops blob previews for the
+          session.
+        </li>
+        <li>
+          <strong>Hints:</strong> <code>data-edit-max-bytes</code> must be <code>/^\d+$/</code>, a safe integer and
+          greater than 0, else it is ignored with one warning; <code>editable()</code> throws a <code>RangeError</code>.
+          <code>data-edit-accept</code> is split on commas, trimmed and lower-cased; garbage tokens are dropped, and an
+          empty result means no accept.
+        </li>
+        <li>
+          <strong>Values:</strong> the widget keeps a "touched" flag (a pick, an alt edit, Decorative, Remove). Leaving
+          untouched calls <code>cancel()</code>, never <code>commit()</code>, and comparisons are canonical to
+          canonical. A non-string alt reads as not written. Only <code>decorative === true</code> counts. Decorative
+          with an alt opens checked, with the alt held. A non-string or empty id is unreadable: it is never sent to
+          <code>GET media</code> and never coerced.
+        </li>
+        <li>
+          <strong>Renders:</strong> a blank <code>src</code> is unreadable in both the handler and the client.
+          <code>sources</code> entries with an empty type or srcset are dropped. Render URLs are only ever set as
+          <code>src</code>/<code>srcset</code> on <code>img</code>/<code>source</code>, never as <code>href</code> or in
+          CSS (a test asserts it). The preview is capped by CSS.
+        </li>
+        <li>
+          <strong>Wire (pre-existing PR 1 fixes):</strong> an unknown route gets its own code
+          (<code>route_not_found</code>), which the client maps to <code>server</code> plus a one-time developer
+          warning. <code>GET media</code> also splits by encoded query length (about 6 kB). The filename is made
+          well-formed; an empty name becomes <code>image.&lt;ext from type&gt;</code>; names are cut to 200 characters,
+          keeping the extension. The diff falls back to ids when both names are equal. A <code>bad_request</code> with
+          <code>issues</code> shows <code>mediaServerError</code>; store refusals show <code>mediaRefused</code>.
+          <code>{reason}</code> and <code>{name}</code> have whitespace collapsed and are cut to 200 characters, and
+          popover and toast text gets <code>overflow-wrap: anywhere</code>.
+        </li>
+        <li>
+          <strong>Files:</strong> before sending, a 1-byte read probe (skipped for size 0). A drop entry that is a
+          directory is unreadable. Retry probes again. The file input's <code>value</code> is reset after every read,
+          and it is recreated per popover. Progress shows a percentage only when <code>total</code> is finite and
+          greater than 0; it is clamped 0..100, floored, never shows 100 before sent, and never goes backwards in one
+          send.
+        </li>
+        <li>
+          <strong>Drags:</strong> any <code>dragstart</code> in this document is marked, and a drag that started here is
+          not a file drop. A <code>Files</code> drop with no File does nothing.
+        </li>
+        <li>
+          <strong>Unload:</strong> <code>beforeunload</code> calls <code>preventDefault()</code> and sets
+          <code>returnValue = ""</code>. Known limit: iOS, or a page the editor never interacted with, leaves without a
+          prompt.
+        </li>
+        <li>
+          <strong>Strings:</strong> one locale source, <code>document.documentElement.lang</code>, falling back to the
+          browser. A fixed MIME-to-name table, and an unknown type shows its subtype in upper case.
+          <code>{minutes}</code> is rounded, at least 1. The strings merge ignores a non-string override and warns once
+          per key (pre-existing, every key).
+        </li>
+        <li>
+          <strong>Options:</strong> <code>jobTimeoutMs</code> must be a positive finite number, else the default is used
+          with one warning.
+        </li>
+        <li>
+          <strong>e2e additions:</strong> the Excel/Word clipboard, a Finder file paste on Chromium, a page image
+          dragged onto a field on Firefox, progress totals on WebKit, a folder drop.
+        </li>
+      </ul>
     </main>
 
     <script>
@@ -2950,6 +3128,13 @@ export interface MediaFileInfo { filename: string; type: string; size: number | 
         mediaMissing: "The image saved here can’t be found. Choose a new one.",
         mediaRefused: "The server refused {name}: {reason}",
         mediaServerError: "The upload failed on the server. Try again.",
+        mediaUnreadable: "{name} can’t be read. Choose it again.",
+        mediaTooLargeNoLimit: "{name} is {size}, too large for this site.",
+        mediaWrongTypeNoTypes: "{name} isn’t a file this field takes.",
+        mediaAcceptsTypes: "{types}",
+        mediaAcceptsSize: "Up to {limit}",
+        mediaAnyImage: "Any image",
+        mediaUrlDrop: "Drop a file from your computer. Links to images can’t be uploaded.",
       };
       const tbody = document.getElementById("strings-table");
       for (const [key, text] of Object.entries(STRINGS)) {
