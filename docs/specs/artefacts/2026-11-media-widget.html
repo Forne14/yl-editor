@@ -1203,7 +1203,7 @@
               <img class="hero" alt="" data-ph="loaf" />
               <span class="cms-root cms-media-veil still">
                 <progress class="cms-progress" max="100" value="62"></progress>
-                <span class="cms-media__status">Uploading… 62%</span>
+                <span class="cms-media__status">cardamom-buns.jpg · 62%</span>
               </span>
             </figure>
           </div>
@@ -1282,11 +1282,10 @@
               <img class="cms-media__thumb" alt="" data-ph="buns" />
               <div>
                 <p class="cms-media__name">cardamom-buns.jpg</p>
-                <p class="cms-media__meta">12.4 MB</p>
+                <p class="cms-media__meta">12.4 MB · 42%</p>
               </div>
             </div>
-            <progress class="cms-progress" max="100" value="42" aria-label="Upload progress"></progress>
-            <p class="cms-media__status">Uploading… 42%</p>
+            <progress class="cms-progress" max="100" value="42" aria-label="Uploading cardamom-buns.jpg"></progress>
             <div class="cms-popover__actions">
               <button type="button" class="cms-btn cms-btn--danger">Cancel upload</button>
             </div>
@@ -1304,11 +1303,10 @@
               <span class="cms-media__thumb" aria-hidden="true"></span>
               <div>
                 <p class="cms-media__name">IMG_2041.HEIC</p>
-                <p class="cms-media__meta">4.1 MB · no preview in this browser</p>
+                <p class="cms-media__meta">4.1 MB · Finishing…</p>
               </div>
             </div>
-            <progress class="cms-progress" aria-label="Upload progress"></progress>
-            <p class="cms-media__status">Finishing upload…</p>
+            <progress class="cms-progress" aria-label="Uploading IMG_2041.HEIC"></progress>
             <div class="cms-popover__actions">
               <button type="button" class="cms-btn cms-btn--danger">Cancel upload</button>
             </div>
@@ -1327,11 +1325,10 @@
               <img class="cms-media__thumb" alt="" data-ph="buns" />
               <div>
                 <p class="cms-media__name">cardamom-buns.jpg</p>
-                <p class="cms-media__meta">12.4 MB</p>
+                <p class="cms-media__meta">12.4 MB · Processing…</p>
               </div>
             </div>
-            <progress class="cms-progress" aria-label="Processing"></progress>
-            <p class="cms-media__status">Processing on the server. You can keep editing.</p>
+            <progress class="cms-progress" aria-label="Processing cardamom-buns.jpg"></progress>
             <label class="cms-field-label">Alt text <input class="cms-input" placeholder="" /></label>
             <label class="cms-toggle"
               ><input type="checkbox" class="cms-switch" /> Decorative: screen readers skip it</label
@@ -1354,12 +1351,14 @@
             <div class="cms-media__file">
               <img class="cms-media__thumb" alt="" data-ph="buns" />
               <div>
-                <p class="cms-media__name">loop-final.mp4</p>
+                <p class="cms-media__name">harbour-at-dusk-fr…final-v3.jpg</p>
                 <p class="cms-media__meta">58.0 MB</p>
               </div>
             </div>
             <div class="cms-diff">
-              <p class="cms-error">loop-final.mp4 is still processing after 10 minutes. It may still finish.</p>
+              <p class="cms-error">
+                harbour-at-dusk-final-v3.jpg is still processing after 10 minutes. It may still finish.
+              </p>
             </div>
             <div class="cms-popover__actions">
               <button type="button" class="cms-btn cms-btn--primary">Keep waiting</button>
@@ -1706,11 +1705,10 @@
                 <img class="cms-media__thumb" alt="" data-ph="buns" />
                 <div>
                   <p class="cms-media__name">IMG_2041.jpg</p>
-                  <p class="cms-media__meta">6.2 MB</p>
+                  <p class="cms-media__meta">6.2 MB · 18%</p>
                 </div>
               </div>
-              <progress class="cms-progress" max="100" value="18" aria-label="Upload progress"></progress>
-              <p class="cms-media__status">Uploading… 18%</p>
+              <progress class="cms-progress" max="100" value="18" aria-label="Uploading IMG_2041.jpg"></progress>
               <label class="cms-field-label">Alt text <input class="cms-input" /></label>
               <div class="cms-popover__actions">
                 <button type="button" class="cms-btn cms-btn--danger">Cancel upload</button>
@@ -1749,11 +1747,10 @@
               <img class="cms-media__thumb" alt="" data-ph="buns" />
               <div>
                 <p class="cms-media__name">cardamom-buns.jpg</p>
-                <p class="cms-media__meta">12.4 MB</p>
+                <p class="cms-media__meta">12.4 MB · 71%</p>
               </div>
             </div>
-            <progress class="cms-progress" max="100" value="71" aria-label="Upload progress"></progress>
-            <p class="cms-media__status">Uploading… 71%</p>
+            <progress class="cms-progress" max="100" value="71" aria-label="Uploading cardamom-buns.jpg"></progress>
             <div class="cms-diff"><p class="cms-error">The upload stopped: couldn’t reach the server.</p></div>
             <div class="cms-popover__actions">
               <button type="button" class="cms-btn cms-btn--primary">Retry</button>
@@ -3082,10 +3079,13 @@ export interface MediaFileInfo { filename: string; type: string; size: number | 
         mediaAccepts: "{types} · up to {limit}",
         mediaReplace: "Replace",
         mediaRemove: "Remove image",
-        mediaUploading: "Uploading… {percent}%",
+        mediaUploading: "{percent}%",
         mediaUploadingUnknown: "Uploading…",
-        mediaFinishing: "Finishing upload…",
-        mediaProcessing: "Processing on the server. You can keep editing.",
+        mediaFinishing: "Finishing…",
+        mediaProcessing: "Processing…",
+        mediaFileStatus: "{size} · {status}",
+        mediaVeilStatus: "{name} · {status}",
+        mediaProgressLabel: "Uploading {name}",
         mediaBadgeUploading: "{label} · uploading",
         mediaBadgeFailed: "{label} · upload failed",
         mediaCancelUpload: "Cancel upload",
@@ -3282,7 +3282,10 @@ export interface MediaFileInfo { filename: string; type: string; size: number | 
         const p = $("demo-veil-progress");
         if (task.phase === "uploading" && task.percent != null) p.value = task.percent;
         else p.removeAttribute("value");
-        $("demo-veil-text").textContent = statusText();
+        $("demo-veil-text").textContent = fmt("mediaVeilStatus", {
+          name: shortName(task.file.name),
+          status: statusText(),
+        });
       }
 
       function statusText() {
@@ -3293,8 +3296,22 @@ export interface MediaFileInfo { filename: string; type: string; size: number | 
             : fmt("mediaUploading", { percent: task.percent });
         if (task.phase === "finishing") return STRINGS.mediaFinishing;
         if (task.phase === "processing") return STRINGS.mediaProcessing;
-        if (task.phase === "busy") return fmt("mediaBusy", { seconds: task.wait });
+        if (task.phase === "busy") return STRINGS.mediaUploadingUnknown;
         return "";
+      }
+
+      // The row's second line: size, then where the upload is. The file name is the first line.
+      const rowMeta = (withStatus) =>
+        withStatus && task
+          ? fmt("mediaFileStatus", { size: human(task.file.size), status: statusText() })
+          : human(task.file.size);
+
+      // Long names are cut in the middle so the extension stays: "harbour-at-dusk-fr…final-v3.jpg".
+      function shortName(name, max = 32) {
+        if (name.length <= max) return name;
+        const dot = name.lastIndexOf(".");
+        const tail = Math.max(12, dot > 0 ? name.length - dot + 8 : 12);
+        return `${name.slice(0, max - tail - 1)}…${name.slice(-tail)}`;
       }
 
       // ----- popover -----
@@ -3392,17 +3409,14 @@ export interface MediaFileInfo { filename: string; type: string; size: number | 
           parts.push(el("label", { class: "cms-toggle" }, [check, " ", STRINGS.mediaDecorative]));
           return parts;
         };
-        const fileRow = () =>
+        const fileRow = (withStatus = false) =>
           el("div", { class: "cms-media__file" }, [
             task.url
               ? el("img", { class: "cms-media__thumb", alt: "", src: task.url })
               : el("span", { class: "cms-media__thumb", "aria-hidden": "true" }),
             el("div", {}, [
-              el("p", { class: "cms-media__name", text: task.file.name }),
-              el("p", {
-                class: "cms-media__meta",
-                text: human(task.file.size) + (task.url ? "" : ` · ${STRINGS.mediaNoPreview}`),
-              }),
+              el("p", { class: "cms-media__name", text: shortName(task.file.name) }),
+              el("p", { class: "cms-media__meta", id: withStatus ? "demo-status" : null, text: rowMeta(withStatus) }),
             ]),
           ]);
         const errorLine = (text) =>
@@ -3417,16 +3431,21 @@ export interface MediaFileInfo { filename: string; type: string; size: number | 
           else actions.push(btn("Retry", retry, "primary"));
           actions.push(btn(STRINGS.mediaChooseAnother, pick), btn("Cancel", cancel, "ghost"));
         } else if (task && !draft.ready) {
-          const progress = el("progress", { class: "cms-progress", max: "100", "aria-label": "Upload progress" });
+          const progress = el("progress", {
+            class: "cms-progress",
+            max: "100",
+            "aria-label": fmt("mediaProgressLabel", { name: task.file.name }),
+          });
           if (task.phase === "uploading" && task.percent != null) progress.value = task.percent;
           else progress.removeAttribute("value");
           kids.push(
-            fileRow(),
+            fileRow(true),
             progress,
             el("p", {
-              class: `cms-media__status${task.phase === "busy" ? " cms-media__status--warn" : ""}`,
-              id: "demo-status",
-              text: statusText(),
+              class: "cms-media__status cms-media__status--warn",
+              id: "demo-busy",
+              hidden: task.phase !== "busy",
+              text: task.phase === "busy" ? fmt("mediaBusy", { seconds: task.wait }) : "",
             }),
             ...altInput(),
           );
@@ -3782,10 +3801,12 @@ export interface MediaFileInfo { filename: string; type: string; size: number | 
       function update() {
         if (popover) {
           const status = popover.querySelector("#demo-status");
+          const busy = popover.querySelector("#demo-busy");
           const progress = popover.querySelector(".cms-progress");
-          if (status && progress) {
-            status.textContent = statusText();
-            status.className = `cms-media__status${task.phase === "busy" ? " cms-media__status--warn" : ""}`;
+          if (status && progress && busy) {
+            status.textContent = rowMeta(true);
+            busy.hidden = task.phase !== "busy";
+            busy.textContent = task.phase === "busy" ? fmt("mediaBusy", { seconds: task.wait }) : "";
             if (task.phase === "uploading" && task.percent != null) progress.value = task.percent;
             else progress.removeAttribute("value");
           } else renderPopover();
