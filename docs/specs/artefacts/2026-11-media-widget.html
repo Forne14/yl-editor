@@ -1479,7 +1479,7 @@
               <p class="cms-muted">JPEG, PNG, WebP, AVIF or HEIC · up to 40 MB</p>
             </div>
             <div class="cms-diff" role="alert">
-              <p class="cms-error">menu.pdf isn’t a file this field takes. Use JPEG, PNG, WebP, AVIF or HEIC.</p>
+              <p class="cms-error">PDF isn’t supported. Use JPEG, PNG, WebP, AVIF or HEIC.</p>
             </div>
             <div class="cms-popover__actions"><button type="button" class="cms-btn cms-btn--ghost">Cancel</button></div>
           </div>
@@ -2912,12 +2912,13 @@ export interface MediaFileInfo { filename: string; type: string; size: number | 
               <p class="cms-muted">Up to 40 MB</p>
             </div>
             <div class="cms-diff" role="alert">
-              <p class="cms-error">menu.pdf isn’t a file this field takes.</p>
+              <p class="cms-error">PDF isn’t supported.</p>
             </div>
             <div class="cms-popover__actions"><button type="button" class="cms-btn cms-btn--ghost">Cancel</button></div>
           </div>
           <p class="caption">
             <code>mediaWrongTypeNoTypes</code>, for a server 415 on a field with no <code>accept</code>.
+            <code>{ext}</code> is the file extension in upper case, else the type's subtype, else "This file".
             <code>mediaAcceptsSize</code> when only <code>maxBytes</code> is known.
           </p>
         </div>
@@ -3097,7 +3098,7 @@ export interface MediaFileInfo { filename: string; type: string; size: number | 
         mediaFileMeta: "{name} · {width} × {height}",
         mediaNoPreview: "no preview in this browser",
         mediaTooLarge: "{name} is {size}. The limit here is {limit}.",
-        mediaWrongType: "{name} isn’t a file this field takes. Use {types}.",
+        mediaWrongType: "{ext} isn’t supported. Use {types}.",
         mediaNetwork: "The upload stopped: couldn’t reach the server.",
         mediaBusy: "The server is busy. Trying again in {seconds} s…",
         mediaJobFailed: "The server couldn’t process {name}: {reason}",
@@ -3130,7 +3131,7 @@ export interface MediaFileInfo { filename: string; type: string; size: number | 
         mediaServerError: "The upload failed on the server. Try again.",
         mediaUnreadable: "{name} can’t be read. Choose it again.",
         mediaTooLargeNoLimit: "{name} is {size}, too large for this site.",
-        mediaWrongTypeNoTypes: "{name} isn’t a file this field takes.",
+        mediaWrongTypeNoTypes: "{ext} isn’t supported.",
         mediaAcceptsTypes: "{types}",
         mediaAcceptsSize: "Up to {limit}",
         mediaAnyImage: "Any image",
@@ -3576,7 +3577,13 @@ export interface MediaFileInfo { filename: string; type: string; size: number | 
         if (file.type.startsWith("image/") && !/heic|heif/i.test(file.type)) url = URL.createObjectURL(file);
         task = { file, url, phase: "uploading", percent: 0, timers: [], outcome, background: false };
         if (outcome === "type" || !(file.type.startsWith("image/") || file.type === "")) {
-          refuse(fmt("mediaWrongType", { name: file.name, types: TYPES }), "415");
+          refuse(
+            fmt("mediaWrongType", {
+              ext: (file.name.match(/\.([^.]+)$/)?.[1] ?? file.type.split("/")[1] ?? "This file").toUpperCase(),
+              types: TYPES,
+            }),
+            "415",
+          );
           return;
         }
         if (outcome === "large" || file.size > LIMIT) {
