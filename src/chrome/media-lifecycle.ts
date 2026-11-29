@@ -49,6 +49,10 @@
 // - Only the editor writes a ready value: nothing in this module or in a page event commits one. The commit paths are
 //   the toast's Save, the popover (`ctx.commit`, the ready task handed back, or one that finishes as it is handed
 //   back: `leaving`), and the Finish sheet's Save and finish, each through the mount's one commit rule (`settleValue`).
+// - Settled before a sheet builds. A media task ready at hand-over (`readyValue`) settles synchronously there
+//   (`settleReady`, so `done`'s continuation then does nothing). Any entry still `leaving` is settled by `openSheet`
+//   and `requestDone` before they read the pending set, and a `leaving` ready that comes once a sheet is open is a
+//   ready entry, never a save behind it.
 // - One exit. An entry leaves the pending set only through `sync`, which calls `hooks.left(entry, outcome)` once per
 //   leave: committed (the editor's word), gone (the address at Save), dropped (a ready value thrown away: Discard upload,
 //   a page event, Done, `destroy()`), failed (failed or broken), aborted (a running task stopped, by us or not).
@@ -57,16 +61,18 @@
 //   stays registered (Retry and Keep waiting run on it) but leaves the set; Retry puts it back.
 // - Told once. `told` is the phase an entry's toast was told for; a popover on the slot, an opening or a Publish sheet
 //   keeps it untold, and the mount's `offerPending` tells it once they have gone (failures each, one ready toast for
-//   the newest by `readySeq`, the others marked told). Running again resets it.
+//   the newest by `readySeq`, the others marked told). Running again resets it. A ready value a list write on its way
+//   kept from saving is untold until that write settles; every save outcome and list write queues `offerPending`.
 // - Continuation tokens. Each entry has an epoch, bumped by every abort and leave; `done`'s continuation captured it
 //   and does nothing once it moved or the entry is no longer the slot's. The mount's continuations (Save and finish)
 //   check their own token: not destroyed, still editing, the same Done.
 // - Back to the host's value gives the recorded writes back (`renderer.restore`): no lookup, no render.
 // - Counters and resets: `readySeq` only goes up (an order, never compared to a bound). The mount's
 //   `listWritesOnWay` counts list writes per path, incremented when queued and decremented in their `finally`, deleted
-//   at 0. `leaving` is cleared at the first ready or by one microtask.
+//   at 0. `leaving` is cleared at the first ready, by one microtask, or by a sheet opening. `badgeShown` is the
+//   field the badge was last shown for, re-drawn on a task change while the badge shows.
 // - Bounds: one entry per slot, one subscription per entry, one failure toast token per entry, one ready toast, one
-//   listener, one deferred `offerPending` microtask per close. Writes are recorded only on a field whose host value is
+//   listener, one deferred `offerPending` microtask per close or save outcome. Writes are recorded only on a field whose host value is
 //   known, and emptied by every restore. Nothing here sets a timer or retries, and nothing waits on a page event: a
 //   ready value waits only for the editor.
 import type { ContentClient } from "../http/client.ts";
@@ -94,7 +100,9 @@ export type TaskPhase = "running" | "ready" | "failed";
 /** A task's state, read defensively: a task without one is running until it settles. */
 export function taskState(task: BackgroundTask): BackgroundTaskState {
   const state = task.state;
-  return state && (state.phase === "running" || state.phase === "failed") ? state : { phase: "running", percent: null };
+  return state && (state.phase === "running" || state.phase === "failed" || state.phase === "ready")
+    ? state
+    : { phase: "running", percent: null };
 }
 
 /**
@@ -174,9 +182,15 @@ export function discardBackground(ctx: WidgetContext): void {
 // ---------- An upload as a background task ----------
 
 const MEDIA = Symbol("cms-media");
+const READY = Symbol("cms-media-ready");
 
 /** A background task the default media widget made from an upload: the chrome caches its render on ready. */
-export type MediaBackgroundTask = BackgroundTask & { readonly media: MediaTask; readonly [MEDIA]: true };
+export type MediaBackgroundTask = BackgroundTask & {
+  readonly media: MediaTask;
+  readonly [MEDIA]: true;
+  /** The value to store, once the media is ready and it could be made. */
+  readonly [READY]: { value: unknown } | undefined;
+};
 
 export interface BackgroundMediaOptions extends Omit<MediaTaskOptions, "client"> {
   client: Pick<ContentClient, "uploadMedia" | "mediaJob" | "cancelMediaJob">;
@@ -208,16 +222,25 @@ export function startBackgroundMedia(options: BackgroundMediaOptions): MediaBack
     }
     return { phase: "running", percent: percentOf(next) };
   };
+  /** The value, made once when the media is ready, so the chrome can settle a hand-over at once (`readyValue`). */
+  let value: { value: unknown } | undefined;
   const task: MediaTask = startMediaTask({
     ...options,
     onState: (next) => {
       options.onState?.(next);
-      if (next.phase === "aborted" || next.phase === "ready") return;
-      state = read(next);
+      if (next.phase === "aborted") return;
+      if (next.phase === "ready") {
+        try {
+          value = { value: options.toValue(next.media) };
+        } catch {
+          // `done` makes it again and rejects with the error: the chrome fails the task (rule 8).
+        }
+        state = { phase: "ready" };
+      } else state = read(next);
       for (const listener of [...listeners]) listener();
     },
   });
-  const done = task.done.then((ready) => options.toValue(ready));
+  const done = task.done.then((ready) => (value ? value.value : options.toValue(ready)));
   // An abort nobody awaits is not an unhandled rejection; a caller awaiting `done` still sees it.
   done.catch(() => {});
   return {
@@ -228,11 +251,22 @@ export function startBackgroundMedia(options: BackgroundMediaOptions): MediaBack
     get state() {
       return state;
     },
+    get [READY]() {
+      return value;
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
   };
+}
+
+/**
+ * The value a task made from an upload will resolve `done` with, known synchronously once it is ready; undefined
+ * before, and for any other task. Lets a hand-over of a ready task settle at once (rule 1).
+ */
+export function readyValue(task: BackgroundTask): { value: unknown } | undefined {
+  return MEDIA in task ? (task as MediaBackgroundTask)[READY] : undefined;
 }
 
 /** The media a task made from an upload stored, once it is ready; undefined for any other task. */
@@ -291,7 +325,9 @@ export function entryState(entry: TaskEntry): BackgroundTaskState {
 
 /** Where an entry is: holding a ready value, else what its task shows. */
 export function entryPhase(entry: TaskEntry): TaskPhase {
-  return entry.ready ? "ready" : entryState(entry).phase;
+  // A task whose state says ready is still running here until its value is known (`done`, or `readyValue`).
+  if (entry.ready) return "ready";
+  return entryState(entry).phase === "failed" ? "failed" : "running";
 }
 
 export interface TaskRegistryHooks {
@@ -316,10 +352,10 @@ export class TaskRegistry {
     (event as BeforeUnloadEvent).returnValue = "";
   };
 
-  /** `brokenMessage` is what a broken task shows (`mediaServerError`). */
+  /** `broken` says what a broken task shows (`mediaServerError`) and the action that recovers it (Open). */
   constructor(
     private readonly hooks: TaskRegistryHooks,
-    private readonly brokenMessage: string,
+    private readonly broken: (entry: TaskEntry) => Extract<BackgroundTaskState, { phase: "failed" }>,
     private readonly view: Pick<Window, "addEventListener" | "removeEventListener"> | undefined = typeof window ===
     "undefined"
       ? undefined
@@ -371,7 +407,8 @@ export class TaskRegistry {
     const current = () => entry.epoch === epoch && this.entries.get(entry.slotId) === entry;
     void Promise.resolve(entry.task.done).then(
       (value) => {
-        if (!current()) return;
+        // Settled already, at its hand-over (`settleReady`).
+        if (!current() || entry.ready) return;
         entry.ready = { value };
         this.sync(entry, "failed");
         this.hooks.ready(entry);
@@ -388,7 +425,7 @@ export class TaskRegistry {
           return;
         }
         // Anything else broke the task (rule 8).
-        entry.broken = { phase: "failed", message: this.brokenMessage };
+        entry.broken = this.broken(entry);
         this.unsubscribe.get(entry)?.();
         this.unsubscribe.delete(entry);
         this.sync(entry, "failed");
@@ -396,6 +433,16 @@ export class TaskRegistry {
     );
     this.notify(entry);
     return entry;
+  }
+
+  /**
+   * The entry's value is known before `done`'s continuation has run (`readyValue`, at a hand-over): it is ready now,
+   * synchronously, and that continuation does nothing. No hook: the caller decides what the hand-over does with it.
+   */
+  settleReady(entry: TaskEntry, value: unknown): void {
+    if (this.entries.get(entry.slotId) !== entry || entry.ready) return;
+    entry.ready = { value };
+    this.sync(entry, "failed");
   }
 
   /** The entry goes without aborting its task: its ready value was committed, found gone, or thrown away. */
@@ -573,8 +620,10 @@ export function positionalLists(path: string): string[] {
 export function addressExists(payload: unknown, path: string, read: (root: unknown, path: string) => unknown): boolean {
   const parts = path.split(".");
   if (parts.length < 2 && !/\[_key=/.test(path)) return true;
-  // A keyed last segment (`items[_key=a]`) needs its item; any other last segment needs only its parent.
+  // A keyed last segment (`items[_key=a]`) needs its item, and so does a positional one (`gallery.2`): an index past
+  // the end names nothing. Any other last segment needs only its parent.
   const last = parts.at(-1) ?? "";
+  if (/^\d+$/.test(last) && read(payload, path) === undefined) return false;
   const parent = /\[_key=/.test(last) ? path : parts.slice(0, -1).join(".");
   const node = read(payload, parent);
   return typeof node === "object" && node !== null;

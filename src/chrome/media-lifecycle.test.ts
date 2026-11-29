@@ -1820,3 +1820,177 @@ describe("round 3, finding 8: the Discard sheet's upload lines follow the phase"
     expect(sheet().textContent).not.toContain("The upload for Hero image will stop.");
   });
 });
+
+// ---------- Review round 4 on PR #58 ----------
+
+/** An upload that is ready by the time the test hands it over: the server answers at once. */
+function readyUpload(id = "m2") {
+  return startBackgroundMedia({
+    client: {
+      uploadMedia: async () => ({ status: "ready", media: { id, ...render(id) } }) as never,
+      mediaJob: () => new Promise(() => {}),
+      cancelMediaJob: async () => {},
+    },
+    field: { key: KEY, path: "hero" },
+    file: Object.assign(new Blob(["x"]), { name: `${id}.jpg` }),
+    toValue: (media) => ({ id: media.id, alt: "Old" }),
+    failure: () => ({ message: "Hero image: the upload stopped.", action: "Retry" }),
+  });
+}
+
+describe("round 4, finding 1: a task ready at hand-over settles at once", () => {
+  test("startBackgroundMedia's state says ready once it is", async () => {
+    const task = readyUpload();
+    await settle();
+    expect(task.state?.phase).toBe("ready");
+  });
+
+  test("handed over ready, it is saved synchronously, before anything else can open", async () => {
+    await mount();
+    field("hero").click();
+    await settle();
+    const task = readyUpload();
+    await settle();
+    lastContext().continueInBackground(task);
+    expect(field("hero").dataset.cmsState).toBe("saving");
+    await settle();
+    expect(fieldPosts().map((call) => call.body?.value)).toEqual([{ id: "m2", alt: "Old" }]);
+    expect(toastText()).not.toContain("is ready");
+  });
+
+  test("Done right after handing over a ready task finishes, with the value saved and no sheet", async () => {
+    const onExit = vi.fn();
+    await mount({ onExit });
+    field("hero").click();
+    await settle();
+    const task = readyUpload();
+    await settle();
+    lastContext().continueInBackground(task);
+    buttonNamed("Done").click();
+    await settle();
+    expect(onExit).toHaveBeenCalledTimes(1);
+    expect(fieldPosts()).toHaveLength(1);
+  });
+
+  test("a settled task handed over just before Publish opens is not saved behind the sheet", async () => {
+    await mount();
+    field("hero").click();
+    await settle();
+    const task = fakeTask();
+    task.resolve({ id: "m2", alt: "Old" });
+    await settle();
+    lastContext().continueInBackground(task.task);
+    buttonNamed("Publish").click();
+    await settle();
+    expect(fieldPosts()).toHaveLength(0);
+    expect(sheet().textContent).toContain("Hero image is ready but not saved");
+  });
+});
+
+describe("round 4, findings 2 and 7: a ready value and a list write on its way", () => {
+  beforeEach(() => {
+    stored = { ...stored, artists: [{ name: "A" }, { name: "B" }, { name: "C" }] };
+    document.querySelector("main")?.insertAdjacentHTML(
+      "beforeend",
+      `<span data-edit-field="${KEY}:artists" data-edit-type="select">artists</span>
+       <div data-edit-field="${KEY}:artists.1.photo" data-edit-type="media" data-edit-label="Photo"></div>`,
+    );
+  });
+
+  /** Holds every save of `artists` until released. */
+  function gateArtists() {
+    const gate = deferredAnswer();
+    const plain = handlers["POST /api/content/field"] as Handler;
+    handlers["POST /api/content/field"] = async (body, url) => {
+      if (body?.path !== "artists") return plain(body, url);
+      const answer = await gate.handler(body, url);
+      return answer.status ? answer : plain(body, url);
+    };
+    return gate;
+  }
+
+  async function startArtistsSave(): Promise<void> {
+    field("artists").click();
+    await settle();
+    void lastContext().commit([{ name: "A" }, { name: "C" }]);
+    await settle();
+  }
+
+  const mountWithListWidget = () =>
+    mount({ widgets: { media: markDefaultMediaWidget(fakeMediaWidget()), select: fakeMediaWidget() } });
+
+  test("handed back ready while its list is being written, it is offered, not lost", async () => {
+    await mountWithListWidget();
+    const gate = gateArtists();
+    await startArtistsSave();
+    field("artists.1.photo").click();
+    await settle();
+    const photo = lastContext();
+    const task = fakeTask();
+    task.resolve({ id: "m2", alt: "" });
+    await settle();
+    photo.continueInBackground(task.task);
+    await settle();
+    expect(fieldPosts().map((call) => call.body?.path)).toEqual(["artists"]);
+    expect(field("artists.1.photo").dataset.cmsState).toBe("ready");
+    gate.release({ status: 500, json: { error: { code: "internal", message: "down" } } });
+    await settle();
+    expect(field("artists.1.photo").dataset.cmsState).toBe("ready");
+    expect(liveText() + toastText()).toContain("Photo is ready.");
+  });
+
+  test("Save from the ready toast while its list is being written says the list is updating", async () => {
+    await mountWithListWidget();
+    const task = await uploadInBackground("artists.1.photo");
+    task.resolve({ id: "m2", alt: "" });
+    await settle();
+    const save = buttonNamed("Save", toastNode());
+    gateArtists();
+    await startArtistsSave();
+    save.click();
+    expect(liveText()).toContain(defaultStrings.listBusy);
+  });
+});
+
+describe("round 4, finding 3: an address whose index is past the end of its list", () => {
+  test("doesn't exist", () => {
+    const payload = { gallery: [{ id: "a" }, { id: "b" }] };
+    expect(addressExists(payload, "gallery.1", valueAtPath)).toBe(true);
+    expect(addressExists(payload, "gallery.2", valueAtPath)).toBe(false);
+  });
+});
+
+describe("round 4, finding 5: the badge follows the task while it shows", () => {
+  test("a task becoming ready under the badge turns it into ready to save", async () => {
+    await mount();
+    const task = await uploadInBackground();
+    field("hero").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    expect(badgeNode().classList.contains("cms-badge--ready")).toBe(false);
+    task.resolve({ id: "m2", alt: "" });
+    await settle();
+    expect(badgeNode().textContent).toBe("Hero image · ready to save");
+    expect(badgeNode().classList.contains("cms-badge--ready")).toBe(true);
+  });
+});
+
+describe("round 4, finding 6: a broken task offers Open", () => {
+  test("its toast's Open reopens the field, which starts afresh", async () => {
+    await mount();
+    let reject!: (error: unknown) => void;
+    const done = new Promise<unknown>((_, no) => {
+      reject = no;
+    });
+    done.catch(() => {});
+    field("hero").click();
+    await settle();
+    lastContext().continueInBackground({ done, abort: vi.fn() });
+    reject(new Error("broke"));
+    await settle();
+    expect(toastText()).toContain(defaultStrings.mediaServerError);
+    const before = contexts.length;
+    buttonNamed("Open", toastNode()).click();
+    await settle();
+    expect(contexts.length).toBe(before + 1);
+    expect(lastContext().background).toBeUndefined();
+  });
+});
