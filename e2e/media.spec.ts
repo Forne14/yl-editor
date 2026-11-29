@@ -294,22 +294,24 @@ test.describe("the media widget", () => {
     await page.keyboard.press("Escape");
     await expect(popoverOf(page)).toHaveCount(0);
     // Focus again, without the scroll a focus can make. A scroll hides the badge, and the one Escape's refocus may have
-    // caused can land late, so focus again until the badge stays.
+    // caused can land late (WebKit), even after the chip showed: focus and measure again until both stay.
     const chip = page.locator(".cms-badge--warning");
+    const main = page.locator(".cms-badge:not(.cms-badge--warning)");
     await expect(async () => {
       await hero(page).evaluate((node) => {
         node.blur();
         node.focus({ preventScroll: true });
       });
       await expect(chip).toBeVisible({ timeout: 500 });
+      await expect(chip).toHaveText("No alt text");
+      await expect(main).toHaveText("Hero image · media");
+      const badge = await main.boundingBox();
+      const chipBox = await chip.boundingBox();
+      expect(badge).not.toBeNull();
+      expect(chipBox).not.toBeNull();
+      expect(chipBox?.x ?? 0).toBeGreaterThanOrEqual((badge?.x ?? 0) + (badge?.width ?? 0));
+      expect(Math.round(chipBox?.y ?? 0)).toBe(Math.round(badge?.y ?? -1));
     }).toPass();
-    await expect(chip).toHaveText("No alt text");
-    const main = page.locator(".cms-badge:not(.cms-badge--warning)");
-    await expect(main).toHaveText("Hero image · media");
-    const badge = await main.boundingBox();
-    const chipBox = await chip.boundingBox();
-    expect(chipBox?.x ?? 0).toBeGreaterThanOrEqual((badge?.x ?? 0) + (badge?.width ?? 0));
-    expect(Math.round(chipBox?.y ?? 0)).toBe(Math.round(badge?.y ?? -1));
   });
 
   test("keyboard only: Tab, Space and Enter, with a visible focus ring on every stop", async ({
@@ -486,21 +488,41 @@ test.describe("drop and paste on media fields", () => {
     expect(uploads()).toBe(0);
   });
 
-  test("a host draggable with no drag data doesn't start a drag while editing, as at rest (Firefox)", async ({
+  test("a host draggable with no drag data drags as at rest: the guard writes nothing into its empty store", async ({
     page,
-    browserName,
   }) => {
-    // Firefox starts a drag only when its dragstart leaves data in the store: the guard must not write any there.
-    test.skip(browserName !== "firefox", "Chromium and WebKit drag a draggable with no data at rest too");
+    // What a drag of #host-draggable (draggable, no setData) carries and whether it moves, read in the page.
+    const dragOf = async () => {
+      await page.evaluate(() => {
+        const seen = { started: [] as string[], over: 0, overTypes: [] as string[] };
+        (window as unknown as { dragSeen: typeof seen }).dragSeen = seen;
+        document.addEventListener("dragstart", (event) => {
+          seen.started = [...(event.dataTransfer?.types ?? [])];
+        });
+        window.addEventListener(
+          "dragover",
+          (event) => {
+            seen.over += 1;
+            seen.overTypes = [...(event.dataTransfer?.types ?? [])];
+          },
+          true,
+        );
+      });
+      await page.locator("#host-draggable").dragTo(page.locator("#about-body"));
+      await page.waitForTimeout(200);
+      const seen = await page.evaluate(
+        () => (window as unknown as { dragSeen: { started: string[]; over: number; overTypes: string[] } }).dragSeen,
+      );
+      return { started: seen.started, moved: seen.over > 0, overTypes: seen.overTypes };
+    };
+    await page.goto("/?media=1");
+    const atRest = await dragOf();
     await openMedia(page);
-    await page.evaluate(() => {
-      const seen = { over: 0 };
-      (window as unknown as { dragSeen: typeof seen }).dragSeen = seen;
-      window.addEventListener("dragover", () => (seen.over += 1), true);
-    });
-    await page.locator("#host-draggable").dragTo(page.locator("#gallery-title"));
-    await page.waitForTimeout(200);
-    expect(await page.evaluate(() => (window as unknown as { dragSeen: { over: number } }).dragSeen.over)).toBe(0);
+    const editing = await dragOf();
+    expect(editing.started).toEqual([]);
+    expect(editing.overTypes).not.toContain("application/x-yl-editor-drag");
+    // Editing must not start a drag that rest would not (Playwright's Firefox drags this one at rest too).
+    expect(editing.moved).toBe(atRest.moved);
   });
 
   test("a page image dragged onto a field does nothing, nor does a field's own image (Firefox gives it as Files)", async ({
