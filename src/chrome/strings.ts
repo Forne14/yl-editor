@@ -212,6 +212,8 @@ export const defaultStrings = {
   mediaSaveAndFinish: "Save and finish",
   mediaDiscardUpload: "Discard upload",
   mediaDiscardStops: "The upload for {label} will stop.",
+  mediaDiscardDropsReady: "The ready upload for {label} will be dropped.",
+  mediaDiscardDropsFailed: "The failed upload for {label} will be dropped.",
   mediaStoppedBy: "{action} dropped the upload for {label}.",
   mediaPublishPending: "{label} is still uploading and won’t be in this publish.",
   mediaReadyNotPublished: "{label} is ready but not saved, so it won’t be in this publish.",

@@ -78,14 +78,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   ready (`data-cms-state="ready"`, a `--cms-success` outline, the badge `mediaReadyBadge`), and a toast
   (`mediaReadyToast`) offers Save (`mediaSave`), which commits it through the same path as `commit`, and Open
   (`mediaOpen`), whose widget's Done saves it and Esc keeps it ready. One finished while its widget is open is the
-  widget's, as before. A task whose `done` rejects on its own fails with `mediaServerError`. `ctx.background` is the
+  widget's, as before, and one handed back as it finishes is saved as leaving. A ready or failed task kept back by an
+  open popover, or a ready one by an open Publish sheet (which offers no ready toast), is told once that has gone. A
+  task whose `done` rejects on its own fails with `mediaServerError`; an abort the chrome didn't issue is an abort. `ctx.background` is the
   field's running or ready task when the widget opens again; `continueInBackground` called after the widget has
   closed aborts the task it is given. Done with an upload going or ready shows the Finish editing sheet (Keep
-  uploading / Stop and finish while one runs; Save and finish (`mediaSaveAndFinish`) / Discard upload
-  (`mediaDiscardUpload`) when only ready ones are left; a failure keeps it open with Retry), which never finishes by
+  uploading / Stop and finish while one runs, which stops the running and failed ones and leaves ready ones to the
+  ready actions; Save and finish (`mediaSaveAndFinish`) / Discard upload
+  (`mediaDiscardUpload`) when only ready ones are left; a failure keeps it open with one Retry for every failure), which never finishes by
   itself, and `onExit` runs after it. A successful Discard or Restore drops the document's running and ready uploads
-  (their toast says so), Remove on a list item drops its upload and counts it as a dropped change, a write to the list
-  of a positional address (`artists.2.photo`) drops its upload with a note (`mediaListChanged`), and a refresh that
+  (their toast says so, and the Discard sheet names each by phase: `mediaDiscardStops`,
+  `mediaDiscardDropsReady`, `mediaDiscardDropsFailed`), Remove on a list item drops its upload and counts it as a dropped change, a write to the list
+  of a positional address (`artists.2.photo`) drops its upload with a note once it lands (`mediaListChanged`; a
+  write that doesn't land drops nothing, and Save writes nothing over one on its way), and a refresh that
   finds the document gone or locked drops its uploads with a note (`mediaCantSave`). Saving a ready value for an item
   removed meanwhile says `mediaItemGone`. A ready value that writes the same as where the field started (a legacy id
   against `{ id, alt: "" }`) sends nothing. New strings `mediaUploadPendingOneUnknown`, `mediaReadyPendingOne` and
