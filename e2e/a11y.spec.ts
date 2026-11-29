@@ -80,15 +80,15 @@ interface ChromeState {
   setup(context: StateContext): Promise<void>;
   /** How axe runs on it, per engine. Default: the full rule set. */
   axe?: (browserName: string) => AxeRun;
-  /** The desktop axe check is `test.fixme` on Firefox (see FIREFOX_AXE_SEGFAULT). */
-  fixmeOnFirefoxDesktop?: true;
+  /** The axe check is `test.fixme` on Firefox, at every width (see FIREFOX_AXE_SEGFAULT). */
+  fixmeOnFirefox?: true;
 }
 
 /**
- * Firefox's content process segfaults during the axe walk of these media states at desktop width: EXC_BAD_ACCESS, a
- * null read in XUL called from JIT code, in the macOS crash report, whichever rule set runs. The DOM matches states that
- * pass, so it is the browser, not our markup (#3 PR 3 diagnosis). Chromium and WebKit run the full check, and so does
- * Firefox at 375px.
+ * Firefox's content process segfaults during the axe walk of these media states, at desktop width and at 375px:
+ * EXC_BAD_ACCESS, a null read in XUL called from JIT code, in the macOS crash report, whichever rule set runs. The DOM
+ * matches states that pass, so it is the browser, not our markup (#3 PR 3 diagnosis). Chromium and WebKit run the full
+ * check on them.
  */
 const FIREFOX_AXE_SEGFAULT = "Firefox content process segfaults (EXC_BAD_ACCESS in XUL from JIT code) during axe here";
 
@@ -194,7 +194,7 @@ const MEDIA_STATES: ChromeState[] = [
       const popover = await openHero(page, MEDIA_PNG());
       await expect(popover.getByRole("button", { name: "Retry" })).toBeFocused({ timeout: 15_000 });
     }),
-    fixmeOnFirefoxDesktop: true,
+    fixmeOnFirefox: true,
   },
   {
     ...mediaState("gave up waiting, with Keep waiting", async ({ page }) => {
@@ -203,7 +203,7 @@ const MEDIA_STATES: ChromeState[] = [
       const popover = await openHero(page, MEDIA_PNG());
       await expect(popover.getByRole("button", { name: "Keep waiting" })).toBeFocused({ timeout: 15_000 });
     }),
-    fixmeOnFirefoxDesktop: true,
+    fixmeOnFirefox: true,
   },
   mediaState("saved image no longer found", async ({ page, demo }) => {
     await demo.seed({ key: "pages/gallery", draft: { title: "Gallery", hero: { id: "m99", alt: "Gone" } } });
@@ -483,7 +483,7 @@ const STATES: ChromeState[] = [
 test.describe("axe, desktop", () => {
   for (const state of STATES) {
     test(`no WCAG 2.2 AA violations: ${state.name}`, async ({ page, demo, guard, browserName }) => {
-      test.fixme(browserName === "firefox" && state.fixmeOnFirefoxDesktop === true, FIREFOX_AXE_SEGFAULT);
+      test.fixme(browserName === "firefox" && state.fixmeOnFirefox === true, FIREFOX_AXE_SEGFAULT);
       await state.setup({ page, demo, guard });
       await expectNoAxeViolations(page, state.axe?.(browserName));
     });
@@ -494,6 +494,7 @@ test.describe("axe, 375px wide", () => {
   test.use({ viewport: { width: 375, height: 740 } });
   for (const state of STATES) {
     test(`no WCAG 2.2 AA violations at 375px: ${state.name}`, async ({ page, demo, guard, browserName }) => {
+      test.fixme(browserName === "firefox" && state.fixmeOnFirefox === true, FIREFOX_AXE_SEGFAULT);
       await state.setup({ page, demo, guard });
       await expectNoAxeViolations(page, state.axe?.(browserName));
     });
