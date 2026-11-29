@@ -237,38 +237,6 @@ function describeError(error: unknown): DescribedError {
 
 const tooLarge = (limit: number) => new MediaRefusal("too_large", `The file is over ${limit} bytes`, { limit });
 
-/**
- * Passes `body` through, counting bytes. Past `limit`, or past a declared length, the stream errors with a refusal; a
- * body that ends short of its declared length errors too. `onRefuse` hears the refusal first, so the handler can abort
- * the store's signal and answer with it whatever the store does with the stream error.
- */
-function countBytes(
-  body: ReadableStream<Uint8Array> | null,
-  limit: number,
-  declared: number | null,
-  onRefuse: (refusal: MediaRefusal) => void,
-): ReadableStream<Uint8Array> {
-  let count = 0;
-  const refuse = (controller: TransformStreamDefaultController<Uint8Array>, refusal: MediaRefusal) => {
-    onRefuse(refusal);
-    controller.error(refusal);
-  };
-  const counter = new TransformStream<Uint8Array, Uint8Array>({
-    transform(chunk, controller) {
-      count += chunk.byteLength;
-      if (count > limit) return refuse(controller, tooLarge(limit));
-      if (declared !== null && count > declared)
-        return refuse(controller, new MediaRefusal("invalid", "The body is longer than its Content-Length"));
-      controller.enqueue(chunk);
-    },
-    flush(controller) {
-      if (declared !== null && count < declared)
-        refuse(controller, new MediaRefusal("invalid", "The body is shorter than its Content-Length"));
-    },
-  });
-  return (body ?? new ReadableStream<Uint8Array>({ start: (controller) => controller.close() })).pipeThrough(counter);
-}
-
 const isPositiveInteger = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value > 0;
 const isOptionalString = (value: unknown) => value === undefined || typeof value === "string";
 
@@ -313,49 +281,131 @@ function declaredLength(header: string | null): number | null {
   return Number.isSafeInteger(length) ? length : null;
 }
 
+// The upload body (§8.8). Invariants:
+// - One reader. `UploadBody` takes the request body's reader once, at the first read, and every byte goes through it:
+//   the counted stream the store reads, and the drain. So a body the store left half read, or never read, or the
+//   counter refused, can still be drained: nothing else ever locks it.
+// - Counted. The counted stream errors past `limit` (`too_large`), past a declared length, or short of one
+//   (`invalid`); `onRefuse` hears it first. Cancelling the counted stream (a store that stops reading) leaves the
+//   source to the drain. It pulls one chunk per read of the store (high water mark 0), so nothing is read ahead.
+// - Drained only for a caller allowed to edit. The POST route drains once, after the gate passed, in its `finally`
+//   (an error or not); a failed gate or a bad query answers at once and reads nothing.
+// - Bounds: the drain reads at most UPLOAD_DRAIN_CAP_BYTES in all (counted bytes included) and runs at most
+//   UPLOAD_DRAIN_DEADLINE_MS, with one timer, cleared when it ends; past either, or for a body declared past the cap,
+//   the source is cancelled. A client that goes away ends it (its read rejects).
+
 /**
  * An early answer reaches a browser only once it has sent its body: Chromium, Firefox and WebKit all stall, and never
- * see the status, when the server answers and stops reading (§8.8, checked against the demo server). So before any
- * POST media error is answered, up to this many bytes left unread are read and thrown away. A longer body (declared
- * past it, or found past it) is cancelled instead, and that browser sees a network error.
+ * see the status, when the server answers and stops reading (§8.8, checked against the demo server). So before a POST
+ * media answer, up to this many bytes left unread are read and thrown away. A longer body (declared past it, or found
+ * past it) is cancelled instead, and that browser sees a network error.
  */
 const UPLOAD_DRAIN_CAP_BYTES = 64 * 1024 * 1024;
+/** The drain's own time bound: a body that trickles or stalls is cancelled after this, and the answer goes. */
+const UPLOAD_DRAIN_DEADLINE_MS = 10_000;
 
-/** Reads and discards what is left of `request`'s body, up to the cap. A body already read or locked is left alone. */
-async function drainUnread(request: Request): Promise<void> {
-  const body = request.body;
-  if (body === null || request.bodyUsed || body.locked) return;
-  const declared = declaredLength(request.headers.get("Content-Length"));
-  if (declared !== null && declared > UPLOAD_DRAIN_CAP_BYTES) {
-    await body.cancel().catch(() => {});
-    return;
+class UploadBody {
+  private reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  private read = 0;
+  private finished = false;
+  private readonly declared: number | null;
+
+  constructor(
+    private readonly body: ReadableStream<Uint8Array> | null,
+    declared: string | null,
+  ) {
+    this.declared = declaredLength(declared);
+    if (body === null) this.finished = true;
   }
-  const reader = body.getReader();
-  let read = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) return;
-      read += value.byteLength;
-      if (read > UPLOAD_DRAIN_CAP_BYTES) {
-        await reader.cancel().catch(() => {});
-        return;
+
+  private source(): ReadableStreamDefaultReader<Uint8Array> | undefined {
+    if (this.finished) return undefined;
+    if (!this.reader) {
+      if (!this.body || this.body.locked) {
+        this.finished = true;
+        return undefined;
       }
+      this.reader = this.body.getReader();
     }
-  } catch {
-    // The client went away: nobody is left to answer.
-  } finally {
-    reader.releaseLock();
+    return this.reader;
   }
-}
 
-/** Runs `route`; an error it throws before the body was read (the gate, the declared length, accept) drains it first. */
-async function drainOnError<T>(request: Request, route: () => Promise<T>): Promise<T> {
-  try {
-    return await route();
-  } catch (error) {
-    await drainUnread(request);
-    throw error;
+  /** The next chunk, or undefined at the end. */
+  private async next(): Promise<Uint8Array | undefined> {
+    const reader = this.source();
+    if (!reader) return undefined;
+    const { done, value } = await reader.read();
+    if (done) {
+      this.finished = true;
+      return undefined;
+    }
+    this.read += value.byteLength;
+    return value;
+  }
+
+  private async cancel(): Promise<void> {
+    this.finished = true;
+    const reader = this.reader ?? (this.body && !this.body.locked ? this.body.getReader() : undefined);
+    await reader?.cancel().catch(() => {});
+  }
+
+  /** The body for the store, counted against `limit` and the declared length. */
+  counted(limit: number, onRefuse: (refusal: MediaRefusal) => void): ReadableStream<Uint8Array> {
+    let count = 0;
+    const declared = this.declared;
+    const refuse = (controller: ReadableStreamDefaultController<Uint8Array>, refusal: MediaRefusal) => {
+      onRefuse(refusal);
+      controller.error(refusal);
+    };
+    return new ReadableStream<Uint8Array>(
+      {
+        pull: async (controller) => {
+          let chunk: Uint8Array | undefined;
+          try {
+            chunk = await this.next();
+          } catch (error) {
+            controller.error(error);
+            return;
+          }
+          if (!chunk) {
+            if (declared !== null && count < declared)
+              return refuse(controller, new MediaRefusal("invalid", "The body is shorter than its Content-Length"));
+            controller.close();
+            return;
+          }
+          count += chunk.byteLength;
+          if (count > limit) return refuse(controller, tooLarge(limit));
+          if (declared !== null && count > declared)
+            return refuse(controller, new MediaRefusal("invalid", "The body is longer than its Content-Length"));
+          controller.enqueue(chunk);
+        },
+        // A store that stops reading: what is left is the drain's.
+        cancel: () => {},
+      },
+      { highWaterMark: 0 },
+    );
+  }
+
+  /** Reads and discards what is left, within the cap and the deadline; past either, cancels. */
+  async drain(): Promise<void> {
+    if (this.finished) return;
+    if (this.declared !== null && this.declared > UPLOAD_DRAIN_CAP_BYTES) return this.cancel();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<"late">((resolve) => {
+      timer = setTimeout(() => resolve("late"), UPLOAD_DRAIN_DEADLINE_MS);
+    });
+    try {
+      for (;;) {
+        const chunk = await Promise.race([this.next(), late]);
+        if (chunk === undefined) return;
+        if (chunk === "late" || this.read > UPLOAD_DRAIN_CAP_BYTES) return await this.cancel();
+      }
+    } catch {
+      // The client went away: nobody is left to answer.
+      this.finished = true;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }
 
@@ -414,11 +464,14 @@ function mediaRoutes(
         );
         return { body: { media } satisfies MediaResolveResponse };
       },
-      POST: (context) =>
-        drainOnError(context.request, async () => {
+      POST: async (context) => {
+        const { request } = context;
+        const upload = new UploadBody(request.body, request.headers.get("Content-Length"));
+        let allowed = false;
+        try {
           const field = parseQuery(context.url, MediaFieldQuerySchema);
-          const { request } = context;
           await gate(context, field.key, "canEdit");
+          allowed = true;
           const header = request.headers.get(UPLOAD_FILENAME_HEADER) ?? "";
           let decoded: string;
           try {
@@ -441,7 +494,7 @@ function mediaRoutes(
           // A listener added after the abort never fires: pass an abort that already happened on now.
           if (request.signal.aborted) abort.abort(request.signal.reason);
           let refusal: MediaRefusal | undefined;
-          const body = countBytes(request.body, maxBytes, size, (refused) => {
+          const body = upload.counted(maxBytes, (refused) => {
             refusal = refused;
             abort.abort(refused);
           });
@@ -459,7 +512,11 @@ function mediaRoutes(
           } finally {
             request.signal.removeEventListener("abort", onRequestAbort);
           }
-        }),
+        } finally {
+          // For a caller allowed to edit: what the store, the counter or an early refusal left unread (bounded above).
+          if (allowed) await upload.drain();
+        }
+      },
     },
     "media-job": {
       GET: async (context) => {

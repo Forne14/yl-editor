@@ -712,6 +712,35 @@ describe("paste and drop", () => {
     expect(uploads).toHaveLength(1);
   });
 
+  test("a paste Firefox fires on the body with Choose file focused uploads; one with Alt text focused never", async () => {
+    open(null);
+    buttonNamed(defaultStrings.mediaChoose).focus();
+    const image = clipboard([{ type: "image/png", file: makeFile("image.png", "image/png") }]);
+    expect(paste(document.body, image).defaultPrevented).toBe(true);
+    await settle();
+    expect(uploads).toHaveLength(1);
+    handle?.destroy();
+    uploads = [];
+    open({ id: "m1", alt: "A loaf" });
+    altInput().focus();
+    expect(paste(document.body, image).defaultPrevented).toBe(false);
+    // An Excel copy on the body with a button focused: filtered as in the popover.
+    buttonNamed(defaultStrings.mediaReplace).focus();
+    paste(
+      document.body,
+      clipboard([
+        { type: "text/rtf", data: "{\\rtf1}" },
+        { type: "image/png", file: makeFile("a.png", "image/png") },
+      ]),
+    );
+    await settle();
+    expect(uploads).toHaveLength(0);
+    // Once the popover is gone, its listener is too.
+    handle?.destroy();
+    handle = undefined;
+    expect(paste(document.body, image).defaultPrevented).toBe(false);
+  });
+
   test("a paste into Alt text never uploads", async () => {
     open({ id: "m1", alt: "A loaf" });
     const event = paste(altInput(), clipboard([{ type: "image/png", file: makeFile("a.png", "image/png") }]));
@@ -962,6 +991,34 @@ describe("a media field at rest", () => {
     expect(description(hero)).toContain(defaultStrings.mediaAltMissing);
     hero.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
     expect(chip()?.hidden).toBe(true);
+    editor.destroy();
+  });
+
+  test("the No alt text chip is placed from the badge's rendered box, and kept inside the viewport", async () => {
+    const editor = await mountPage(
+      `<div id="hero" data-edit-field="pages/home:hero" data-edit-type="media" data-edit-label="Hero image"><img src="/media/m1" alt=""></div>`,
+      { hero: { id: "m1", alt: "" } },
+    );
+    const hero = document.getElementById("hero") as HTMLElement;
+    await load(hero);
+    const viewport = document.documentElement.clientWidth || window.innerWidth;
+    const rect = (left: number, top: number, width: number, height: number) =>
+      ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top }) as DOMRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("cms-badge--warning")) {
+        const left = Number.parseFloat(this.style.getPropertyValue("--cms-badge-left")) || 0;
+        return rect(left, 0, 120, 20);
+      }
+      // The badge, drawn above its field by its transform: 30px from the top, ending 40px before the viewport's end.
+      if (this.classList.contains("cms-badge")) return rect(viewport - 140, 30, 100, 20);
+      return rect(0, 0, 0, 0);
+    });
+    hero.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    const chip = document.querySelector<HTMLElement>(".cms-badge--warning") as HTMLElement;
+    expect(chip.hidden).toBe(false);
+    expect(chip.style.getPropertyValue("--cms-badge-top")).toBe("30px");
+    // After the badge would put its end 80px past the viewport: pulled back to end at it.
+    expect(chip.style.getPropertyValue("--cms-badge-left")).toBe(`${viewport - 120}px`);
     editor.destroy();
   });
 
