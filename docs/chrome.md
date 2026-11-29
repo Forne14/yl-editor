@@ -521,8 +521,44 @@ a running one and keeps a ready one ready.
 
 Inside the popover a dropped file or a pasted image uploads (a drop of several takes the first, `mediaManyFiles`; a
 folder is unreadable). A clipboard image is ignored when the clipboard also holds RTF, or HTML beyond a single
-`<img>`, and a paste into Alt text is always text. Drop and paste on the field itself and the page are not handled
-yet.
+`<img>`, and a paste into Alt text is always text.
+
+#### Drop and paste on the field, and the drop guard
+
+- **Drop on the field.** While a file is dragged over an editable media field, the field gets `cms-field--drop` (a
+  solid accent outline) and the badge reads `mediaDropHere` ("Drop to upload to Hero image"). Moving over the field's
+  children doesn't flicker it: drag enters and leaves are counted on the window. Dropping opens the popover and
+  uploads the file, as Choose file would: several files take the first (`mediaManyFiles`), a folder is unreadable
+  (`mediaUnreadable`), and a drop on a field whose upload is still running replaces it. A locked field gets the usual
+  locked badge and no class, and a drop on it says `notEditable` (its reason), inside a list waiting for the page
+  `listBusy`, as a click would. A "Files" drop with no file does nothing.
+- **Paste on the field.** Ctrl/⌘ V with the field focused and an image on the clipboard opens the popover and uploads
+  it, with the same clipboard rule as in the popover (RTF, or HTML beyond one `<img>`, means a copy from Excel or Word:
+  nothing uploads). Text on the clipboard is ignored, and a paste while a text input is focused is always text. Checked
+  with a real keyboard paste on Chromium, Firefox and WebKit: WebKit fires it on the focused field, and Firefox fires
+  it on the body, so the chrome takes the focused field as the target.
+- **The drop guard.** While editing, and only when at least one media field of the default widget is dressed, the
+  chrome listens for drags on the window. It acts only on drags carrying files from outside the page, in the bubble
+  phase, and only when nothing called `preventDefault()` before it: a host's own drop zone handles its drop first and
+  keeps it, and a file input keeps its native drop. Anywhere else a file drag gets `dropEffect = "none"` and its drop
+  is cancelled, so a missed drop never navigates away to the file. A drag that started in this page (any `dragstart`
+  here, such as a page image, which Firefox and WebKit hand over as a file) is never a file drop; `dragstart` inside a
+  dressed media field is cancelled, so dragging image A onto field B can't upload a copy. A link dragged over a media
+  field (a URL with no file, from another page) is swallowed with `mediaUrlDrop`; elsewhere links are left alone. The
+  guard and its listeners go at Done and `destroy()`.
+- **The veil.** While a field's upload runs with its popover closed, every connected copy of the field shows a veil
+  over its image (or over the field, for an empty wrapper): a `.cms-media-veil` in the chrome's root in `body`, with
+  the progress bar and `{name} · {status}` (`mediaVeilStatus`, "big.png · 42%", then "Processing…"). It is
+  `aria-hidden` and `pointer-events: none` (the field's description already says it is uploading), `position: fixed`
+  from the image's rendered box, and follows it through a `ResizeObserver` and capture-phase `scroll` and `resize`,
+  measured once per animation frame. It goes while the field's popover is open, when the upload is ready (the field
+  then shows "ready to save" and its outline, never a veil), fails, or stops, and at Done and `destroy()`.
+
+Drop, paste and the veil belong to the default media widget (ruling 5): with a host's own `media` widget, none of them
+runs. Chrome tests run in happy-dom; `e2e/media.spec.ts` drives them on three engines with DataTransfers built in the
+page (a synthetic drop has no default action, so "doesn't navigate" is proven by the drop being cancelled), real
+mouse drags of page images, and real Ctrl/⌘ V pastes. A folder drop can't be built in a page, so only a unit test
+covers it.
 
 Focus: when a state change hides the focused control (Choose file or Replace once an upload starts, Cancel upload at
 ready, Alt text when it fails), focus moves first to the new state's control: Alt text (Decorative while it is
@@ -572,7 +608,8 @@ of `document.documentElement.lang` (else the browser's); types show as names fro
 #### What the chrome writes and gives back
 
 While editing, the field element gets what every field gets (classes, `tabindex`, `aria-describedby`,
-`data-cms-state`), plus `data-cms-empty` while it is an empty wrapper; Done and `destroy()` take all of it back,
+`data-cms-state`), plus `data-cms-empty` while it is an empty wrapper and `cms-field--drop` while a file is dragged
+over it; the veil and the badge live in the chrome's root in `body`. Done and `destroy()` take all of it back,
 including a `class` attribute the host never had. The content render is the only write that stays, as for text, and it
 writes only this:
 
@@ -779,6 +816,16 @@ The upload task (`src/chrome/media-task.ts`) owns every retry and wait. Its head
 - A send's failure: 413/415 and a bad_request without issues are refusals; a bad_request with issues (a request the
   client built wrong), route_not_found and any other code are `server`.
 - Keep waiting (from gave-up only): new deadline, failure count 0, backoff from the start (next wait 1 s).
+
+**An early refusal (§8.8)**
+
+Checked on Chromium, Firefox and WebKit against the demo server: when the server answers a large upload before reading
+its body (a declared length past `maxBytes`, a refusal from `accept`, a lost edit access), none of them sees the
+status: the upload stalls at about 1%, and only the stall timer could end it, as a network error. So `POST media` reads and
+throws away what is left of an unread body, up to 64 MiB, before it answers any error; with that, all three get the
+413 and show `mediaTooLarge`. A body declared past 64 MiB is cancelled unread, and a body found past it is cancelled
+there: such a browser sees a network error, with Retry. A host behind its own proxy should check its proxy does the
+same, or refuses by status before the body (a proxy's 413 maps to `too_large`).
 
 ### Strings
 

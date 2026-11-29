@@ -52,6 +52,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `.cms-media__*`, `.cms-progress`, `.cms-field[data-cms-empty]`, `.cms-badge--warning`). The local preview needs
   `img-src blob:` in the host's CSP, else it shows a tile. See `docs/chrome.md` → Media fields → The default media
   widget.
+- Chrome: drop and paste on media fields, the drop guard and the veil (#3, Media: reshape MediaStore and ship a
+  default media widget), with the default media widget only. A file dragged over an editable media field gives it
+  `cms-field--drop` and the badge "Drop to upload to {label}" (`mediaDropHere`); dropping it, or pasting an image with
+  the field focused, opens the popover and uploads it (several files take the first, `mediaManyFiles`; a folder is
+  unreadable; a running upload is replaced). A locked field says `notEditable`, a busy list `listBusy`. While editing,
+  a page-wide guard refuses file drops outside media fields (`dropEffect = "none"`), so a missed drop never navigates
+  away; it acts only in the bubble phase on events nobody handled, so a host's drop zones and file inputs keep
+  working. A drag started in the page is never a file drop, `dragstart` inside a media field is cancelled, and a
+  link dragged over a media field says `mediaUrlDrop`. An upload left running shows a veil (`.cms-media-veil`, with
+  progress and `{name} · {status}`) over every copy of the field, `aria-hidden`, following scroll and resize. New
+  `chrome.css` rules: `.cms-field--drop`, `.cms-media-veil`, `.cms-media-veil__text`. See `docs/chrome.md` → Media
+  fields → Drop and paste on the field, and the drop guard.
+- HTTP: before `POST media` answers an error, it reads and discards what is left of an unread body, up to 64 MiB
+  (#3). Chromium, Firefox and WebKit all lost an early `413` while still sending; now they show it. A body declared
+  or found past 64 MiB is cancelled, and that browser sees a network error.
 - `mediaValue()` from `@yl/editor` (#3): the zod schema of a `media` field's value, `{ id, alt }` or
   `{ id, alt: "", decorative: true }` (`mediaValue().nullable()` for an optional image). It refuses `decorative` with
   alt text and any other key, so URLs and variants never get into content.
@@ -60,8 +75,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   resolve, jobs scoped to their field).
 - HTTP: `createContentHandlers({ media: { store, maxBytes } })` adds `POST media`, `GET media`, `GET media-job` and
   `DELETE media-job` (#3), gated by `canEdit` on the field's document, with the usual guard and envelope. Uploads
-  stream through a byte counter; a declared length past `maxBytes` and a refusal from `accept` answer before the body
-  is read. `201 { media: { id, render } }` or `202 { job, retryAfterMs? }`; `busy` carries `Retry-After`; variants
+  stream through a byte counter; a declared length past `maxBytes` and a refusal from `accept` answer before the store
+  reads the body (which is then drained, below). `201 { media: { id, render } }` or `202 { job, retryAfterMs? }`; `busy` carries `Retry-After`; variants
   never leave the server, and neither does a render that breaks its shape (positive integer `width` and `height`, a
   string `src`): `GET media` leaves it out, a ready answer becomes `500`, with one `console.warn`. Without the option
   the routes are `404` with one `console.warn`. See `docs/http.md` → Media.

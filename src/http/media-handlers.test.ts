@@ -243,7 +243,7 @@ describe("POST media", () => {
     expect((await call(upload(new Uint8Array(MAX_BYTES)), handlersWith(store))).status).toBe(201);
   });
 
-  test("a declared length past maxBytes is 413 before accept, upload or the body", async () => {
+  test("a declared length past maxBytes is 413 before accept or upload sees the body", async () => {
     const { store, seen } = spyStore();
     const watched = watchedStream(SAMPLE_PNG);
     const { status, body } = await call(upload(watched.stream, { length: MAX_BYTES + 1 }), handlersWith(store));
@@ -251,10 +251,9 @@ describe("POST media", () => {
     expect(body.error).toMatchObject({ code: "too_large", limit: MAX_BYTES });
     expect(seen.accepted).toBeUndefined();
     expect(seen.file).toBeUndefined();
-    expect(watched.seen.pulled).toBe(false);
   });
 
-  test("a refusal from accept answers before the body is read: unsupported is 415", async () => {
+  test("a refusal from accept answers before upload sees the body: unsupported is 415", async () => {
     const { store, seen } = spyStore({
       accept: () => {
         throw new MediaRefusal("unsupported", "Use a JPEG or PNG");
@@ -265,7 +264,6 @@ describe("POST media", () => {
     expect(status).toBe(415);
     expect(body.error).toEqual({ code: "unsupported", message: "Use a JPEG or PNG" });
     expect(seen.file).toBeUndefined();
-    expect(watched.seen.pulled).toBe(false);
   });
 
   test("a body longer than its Content-Length is refused and nothing is stored", async () => {
@@ -689,5 +687,81 @@ describe("a request already aborted", () => {
     const request = upload();
     await handlersWith(store).handle(new Request(request, { signal: controller.signal }));
     expect(seen.signal?.aborted).toBe(true);
+  });
+});
+
+/** `size` bytes in `chunk`-byte reads, counting what was read and whether it was cancelled. */
+function meteredStream(size: number, chunk = 1 << 20) {
+  const seen = { read: 0, cancelled: false };
+  let left = size;
+  const stream = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        if (left <= 0) return controller.close();
+        const next = Math.min(left, chunk);
+        left -= next;
+        seen.read += next;
+        controller.enqueue(new Uint8Array(next));
+      },
+      cancel() {
+        seen.cancelled = true;
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return { stream, seen };
+}
+
+// A browser still sending when the answer comes loses its status (§8.8, checked on three engines against the demo
+// server): the handler reads and throws away what is left of an unread body, up to 64 MiB, before answering.
+describe("an early answer drains the body first", () => {
+  const DRAIN_CAP = 64 * 1024 * 1024;
+
+  test("a declared length past maxBytes: the whole body is read and thrown away, then 413", async () => {
+    const { store, seen } = spyStore();
+    const metered = meteredStream(MAX_BYTES * 5, 100);
+    const { status } = await call(upload(metered.stream, { length: MAX_BYTES * 5 }), handlersWith(store));
+    expect(status).toBe(413);
+    expect(metered.seen.read).toBe(MAX_BYTES * 5);
+    expect(seen.file).toBeUndefined();
+  });
+
+  test("a refusal from accept, a 403 and a bad filename drain too", async () => {
+    const refusing = spyStore({
+      accept: () => {
+        throw new MediaRefusal("unsupported", "No");
+      },
+    });
+    const first = meteredStream(500, 100);
+    expect((await call(upload(first.stream, { length: 500 }), handlersWith(refusing.store))).status).toBe(415);
+    expect(first.seen.read).toBe(500);
+
+    editVerdict = () => ({ allowed: false, reason: "no" });
+    const second = meteredStream(500, 100);
+    expect((await call(upload(second.stream, { length: 500 }))).status).toBe(403);
+    expect(second.seen.read).toBe(500);
+
+    editVerdict = () => ({ allowed: true });
+    const third = meteredStream(500, 100);
+    const bad = upload(third.stream, { length: 500, headers: { "X-Upload-Filename": "%E0%A4%A" } });
+    expect((await call(bad)).status).toBe(400);
+    expect(third.seen.read).toBe(500);
+  });
+
+  test("a body with no length is drained up to the cap, then cancelled", async () => {
+    editVerdict = () => ({ allowed: false, reason: "no" });
+    const metered = meteredStream(DRAIN_CAP * 2);
+    expect((await call(upload(metered.stream, { length: null }))).status).toBe(403);
+    expect(metered.seen.read).toBeGreaterThan(DRAIN_CAP - (1 << 20));
+    expect(metered.seen.read).toBeLessThanOrEqual(DRAIN_CAP + (1 << 20));
+    expect(metered.seen.cancelled).toBe(true);
+  });
+
+  test("a declared length past the cap is not read at all: the body is cancelled", async () => {
+    const metered = meteredStream(DRAIN_CAP + 1);
+    const { status } = await call(upload(metered.stream, { length: DRAIN_CAP + 1 }), handlersWith(spyStore().store));
+    expect(status).toBe(413);
+    expect(metered.seen.read).toBe(0);
+    expect(metered.seen.cancelled).toBe(true);
   });
 });

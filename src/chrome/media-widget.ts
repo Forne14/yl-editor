@@ -70,6 +70,7 @@ import {
   writeMediaValue,
   type MediaHints,
 } from "./media-value.ts";
+import { clipboardImage, droppedFile, hasFiles, isTextEntry, type DroppedFile } from "./media-drop.ts";
 import { button, element, uniqueId } from "./dom.ts";
 import { format, type Strings } from "./strings.ts";
 import type { BackgroundTask, Widget, WidgetContext, WidgetHandle } from "./types.ts";
@@ -156,30 +157,67 @@ async function readable(file: MediaUploadFile): Promise<boolean> {
   }
 }
 
-/** HTML on the clipboard that is nothing but one image (a browser's "Copy image"). */
-function isOneImage(html: string): boolean {
-  const doc = new DOMParser().parseFromString(html, "text/html");
-  const nodes = [...doc.body.querySelectorAll("*")].filter(
-    (node) => !["meta", "style", "link"].includes(node.localName),
-  );
-  return nodes.length === 1 && nodes[0]?.localName === "img" && (doc.body.textContent ?? "").trim() === "";
+/** The row's percent: floored, 0..99 until every byte is sent, never lower than shown before in the same send. */
+function uploadPercent(upload: Upload, state: MediaTaskState): number | null {
+  if (state.phase !== "uploading") return null;
+  const { loaded, total } = state;
+  if (total === null || !Number.isFinite(total) || total <= 0) return null;
+  const raw = Math.min(99, Math.max(0, Math.floor((loaded / total) * 100)));
+  const epoch = upload.task.media.epoch;
+  if (upload.floor.epoch !== epoch) upload.floor = { epoch, percent: 0 };
+  upload.floor.percent = Math.max(upload.floor.percent, raw);
+  return upload.floor.percent;
 }
 
-/** The clipboard's image, unless it also holds RTF or HTML beyond one img (an Excel or Word copy): ruling 6. */
-function clipboardImage(data: DataTransfer | null): File | undefined {
-  if (!data) return undefined;
-  const types = [...data.types];
-  if (types.includes("text/rtf")) return undefined;
-  if (types.includes("text/html") && !isOneImage(data.getData("text/html"))) return undefined;
-  return [...data.files].find((file) => file.type.startsWith("image/"));
+/** The row's status: `42%`, `Uploading…`, `Finishing…` or `Processing…`; undefined once it has settled. */
+function uploadStatusText(upload: Upload, state: MediaTaskState, strings: Strings): string | undefined {
+  switch (state.phase) {
+    case "uploading": {
+      const percent = uploadPercent(upload, state);
+      return percent === null ? strings.mediaUploadingUnknown : format(strings.mediaUploading, { percent });
+    }
+    case "finishing":
+      return strings.mediaFinishing;
+    case "processing":
+      return strings.mediaProcessing;
+    case "busy":
+      return strings.mediaUploadingUnknown;
+    default:
+      return undefined;
+  }
 }
 
-const isTextEntry = (target: EventTarget | null): boolean =>
-  target instanceof HTMLTextAreaElement ||
-  (target instanceof HTMLInputElement && target.type !== "checkbox" && target.type !== "file") ||
-  (target instanceof HTMLElement && target.isContentEditable);
+/**
+ * What the veil over a field says for a background upload this widget started: `{name} · {status}` and the bar's
+ * percent (null: indeterminate, as while it processes). Undefined for a task that isn't one of its uploads, or settled.
+ */
+export function backgroundUploadStatus(
+  task: BackgroundTask,
+  strings: Strings,
+): { text: string; percent: number | null } | undefined {
+  const upload = uploads.get(task);
+  if (!upload) return undefined;
+  const state = upload.task.media.state;
+  const status = uploadStatusText(upload, state, strings);
+  if (status === undefined) return undefined;
+  const name = shortName(cleanText(upload.file.name) || strings.mediaThisFile);
+  // The bar the popover would show: the bytes sent, else the job's own progress while it processes.
+  const job = state.phase === "processing" && state.progress !== null ? Math.floor(state.progress * 100) : null;
+  const percent = uploadPercent(upload, state) ?? job;
+  return {
+    text: format(strings.mediaVeilStatus, { name, status }),
+    percent: percent === null ? null : Math.min(100, Math.max(0, percent)),
+  };
+}
 
-const hasFiles = (event: DragEvent): boolean => [...(event.dataTransfer?.types ?? [])].includes("Files");
+/** An enumerable symbol key, as for the services, so `{ ...ctx }` passes it on. */
+const DROPPED = Symbol("cms-media-dropped");
+type DroppedContext = WidgetContext & { [DROPPED]?: DroppedFile };
+
+/** Hands the popover a file dropped or pasted on its field: it starts uploading it at mount. `mountEditor` only. */
+export function provideDroppedFile(ctx: WidgetContext, dropped: DroppedFile): void {
+  (ctx as DroppedContext)[DROPPED] = dropped;
+}
 
 type View = "picker" | "current" | "running" | "failed" | "ready";
 
@@ -311,34 +349,9 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
 
   const nameOf = (file: MediaUploadFile) => cleanText(file.name) || strings.mediaThisFile;
 
-  /** The row's percent: floored, 0..99 until every byte is sent, never lower than shown before in the same send. */
-  function percentNow(state: MediaTaskState): number | null {
-    if (state.phase !== "uploading" || !upload) return null;
-    const { loaded, total } = state;
-    if (total === null || !Number.isFinite(total) || total <= 0) return null;
-    const raw = Math.min(99, Math.max(0, Math.floor((loaded / total) * 100)));
-    const epoch = upload.task.media.epoch;
-    if (upload.floor.epoch !== epoch) upload.floor = { epoch, percent: 0 };
-    upload.floor.percent = Math.max(upload.floor.percent, raw);
-    return upload.floor.percent;
-  }
-
-  function statusText(state: MediaTaskState): string | undefined {
-    switch (state.phase) {
-      case "uploading": {
-        const percent = percentNow(state);
-        return percent === null ? strings.mediaUploadingUnknown : format(strings.mediaUploading, { percent });
-      }
-      case "finishing":
-        return strings.mediaFinishing;
-      case "processing":
-        return strings.mediaProcessing;
-      case "busy":
-        return strings.mediaUploadingUnknown;
-      default:
-        return undefined;
-    }
-  }
+  const percentNow = (state: MediaTaskState): number | null => (upload ? uploadPercent(upload, state) : null);
+  const statusText = (state: MediaTaskState): string | undefined =>
+    upload ? uploadStatusText(upload, state, strings) : undefined;
 
   const wrongType = (file: MediaUploadFile) =>
     hints.accept
@@ -874,37 +887,38 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
     dropHint.textContent = over ? strings.mediaDropTarget : strings.mediaDropHint;
   };
   root.addEventListener("dragenter", (event) => {
-    if (!hasFiles(event)) return;
+    if (!hasFiles(event.dataTransfer)) return;
     event.preventDefault();
     dragDepth += 1;
     setOver(true);
   });
   root.addEventListener("dragover", (event) => {
-    if (!hasFiles(event)) return;
+    if (!hasFiles(event.dataTransfer)) return;
     event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
     setOver(true);
   });
   root.addEventListener("dragleave", (event) => {
-    if (!hasFiles(event)) return;
+    if (!hasFiles(event.dataTransfer)) return;
     dragDepth = Math.max(0, dragDepth - 1);
     if (dragDepth === 0) setOver(false);
   });
   root.addEventListener("drop", (event) => {
-    if (!hasFiles(event)) return;
+    if (!hasFiles(event.dataTransfer)) return;
     event.preventDefault();
     dragDepth = 0;
     setOver(false);
-    const transfer = event.dataTransfer;
-    const files = [...(transfer?.files ?? [])];
-    const first = files[0];
     // A Files drop with no File does nothing.
-    if (!first) return;
-    const entry = transfer?.items?.[0]?.webkitGetAsEntry?.();
-    if (entry?.isDirectory) return refuse(format(strings.mediaUnreadable, { name: nameOf(first) }));
-    if (files.length > 1) showStatus(ctx, strings.mediaManyFiles);
-    void beginUpload(first);
+    const dropped = droppedFile(event.dataTransfer);
+    if (dropped) takeDropped(dropped);
   });
+
+  /** A file dropped or pasted: a folder can't be read; of several, the first is used, and the popover says so. */
+  function takeDropped(dropped: DroppedFile): void {
+    if (dropped.unreadable) return refuse(format(strings.mediaUnreadable, { name: nameOf(dropped.file) }));
+    if (dropped.many) showStatus(ctx, strings.mediaManyFiles);
+    void beginUpload(dropped.file);
+  }
 
   // ---------- Start ----------
 
@@ -918,6 +932,9 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
     touched = true;
     adopt(adopted, true);
   } else render();
+  // Dropped or pasted on the field: it uploads now, replacing a background task it adopted (§8.7).
+  const dropped = (ctx as DroppedContext)[DROPPED];
+  if (dropped) takeDropped(dropped);
 
   // The preview is the page's own image; a saved id the store no longer resolves shows the picker (§8.1).
   if (current && !adopted && services.resolve)

@@ -252,6 +252,35 @@ const MEDIA_STATES: ChromeState[] = [
       await expect(page.locator(".cms-toast")).toContainText("Hero image is ready.");
     },
   },
+  {
+    name: "media field with a file dragged over it",
+    async setup({ page }) {
+      await openMedia(page);
+      const hero = page.locator("#gallery-hero");
+      const dataTransfer = await page.evaluateHandle(() => {
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([new Uint8Array([1, 2, 3])], "buns.png", { type: "image/png" }));
+        return transfer;
+      });
+      await hero.dispatchEvent("dragenter", { dataTransfer });
+      await hero.dispatchEvent("dragover", { dataTransfer });
+      await expect(hero).toHaveClass(/\bcms-field--drop\b/);
+      await expect(page.locator(".cms-badge")).toHaveText("Drop to upload to Hero image");
+    },
+  },
+  {
+    name: "media field uploading in the background, with its veil",
+    async setup({ page }) {
+      await setMedia(page, { process: "async", readyAfterPolls: 500 });
+      await openMedia(page);
+      const popover = await openHero(page, MEDIA_PNG());
+      await expect(popover.locator(".cms-media__file .cms-media__meta")).toHaveText(/Processing…$/);
+      await page.mouse.click(4, 4);
+      await expect(popover).toBeHidden();
+      await expect(page.locator(".cms-media-veil")).toBeVisible();
+      await expect(page.locator(".cms-media-veil")).toHaveText("buns.png · Processing…");
+    },
+  },
 ];
 
 const STATES: ChromeState[] = [

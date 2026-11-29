@@ -36,7 +36,8 @@ import {
   type TaskOutcome,
 } from "./media-lifecycle.ts";
 import { checkMediaField, createMediaRenderer, createMediaWarnings, findTarget, markEmpty } from "./media-render.ts";
-import { provideMediaServices } from "./media-widget.ts";
+import { DropGuard, Veils, type DroppedFile, type VeilSpec } from "./media-drop.ts";
+import { backgroundUploadStatus, provideDroppedFile, provideMediaServices } from "./media-widget.ts";
 import type { WireMedia } from "../http/wire-types.ts";
 import {
   describeMediaChange,
@@ -417,6 +418,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const entry = tasks.get(record.id);
     showState(record, shownFieldState(base, entry ? entryPhase(entry) : undefined));
     describeMedia(record);
+    if (isMedia(record)) queueVeils();
   }
 
   /**
@@ -460,6 +462,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const entry = tasks.get(record.id);
     badge.node.classList.toggle("cms-badge--ready", entry?.ready !== undefined);
     if (entry?.ready) badge.node.textContent = format(strings.mediaReadyBadge, { label: entry.label });
+    // A file dragged over a field that takes it: the badge says where it will go (§2.1).
+    if (dragOver === record && takesDrop(record))
+      badge.node.textContent = format(strings.mediaDropHere, { label: record.info.label ?? record.info.path });
     describeMedia(record);
     const missing = !entry && mediaNote(record).altMissing;
     altChip.hidden = !missing;
@@ -474,6 +479,81 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   function hideBadge(): void {
     badge.hide();
     altChip.hidden = true;
+  }
+
+  // ---------- Drop, paste and the veil (§8.7): the default media widget's only (ruling 5) ----------
+
+  /** The media field a file drag is over now, as the drop guard last said: the badge follows it. */
+  let dragOver: FieldRecord | undefined;
+  /** A file dropped on `record` would upload now: editable, and not inside a list waiting for the page. */
+  const takesDrop = (record: FieldRecord) => record.editable && !isBusy(record.element);
+  const dropGuard = renderer
+    ? new DropGuard({
+        fieldAt(node) {
+          if (!editing || destroyed || node.closest(".cms-root")) return undefined;
+          const target = node.closest<HTMLElement>("[data-edit-field]");
+          const record = target ? byElement.get(target) : undefined;
+          return record && isMedia(record) && record.detach !== undefined ? record : undefined;
+        },
+        takes: takesDrop,
+        over(record) {
+          dragOver = record;
+          if (record) showBadge(record);
+          else hideBadge();
+        },
+        // A locked field says why and a busy list says listBusy, as a click does; a running task is replaced.
+        open: (record, dropped) => void openField(record, dropped),
+        urlDrop: () => toast.show(strings.mediaUrlDrop, "info"),
+      })
+    : undefined;
+  const veils = renderer ? new Veils(chrome) : undefined;
+  let veilsQueued = false;
+
+  /** The guard is on only while editing with a dressed media field; the veils follow the tasks. */
+  function syncMediaChrome(): void {
+    dropGuard?.set(editing && !destroyed && fields.some((record) => isMedia(record) && record.detach !== undefined));
+    queueVeils();
+  }
+
+  /** One veil sync per microtask, however many fields and tasks changed in it. */
+  function queueVeils(): void {
+    if (!veils || veilsQueued) return;
+    veilsQueued = true;
+    queueMicrotask(() => {
+      veilsQueued = false;
+      syncVeils();
+    });
+  }
+
+  /**
+   * A veil over every connected copy of a media field whose slot's task runs with its popover closed (option B: a
+   * ready entry shows its badge and outline, a failed one its outline). Worked out from the slot and the markup now.
+   */
+  function syncVeils(): void {
+    if (!veils) return;
+    if (destroyed || !editing) return veils.sync([]);
+    const specs: VeilSpec[] = [];
+    for (const record of fields) {
+      if (!isMedia(record) || record.detach === undefined || !record.element.isConnected) continue;
+      const entry = tasks.get(record.id);
+      if (!entry || entryPhase(entry) !== "running" || popoverOn(record.id)) continue;
+      const said = backgroundUploadStatus(entry.task, strings);
+      const state = entryState(entry);
+      const target = findTarget(record.element);
+      const box =
+        target.kind === "img" || target.kind === "picture"
+          ? target.img
+          : target.kind === "video"
+            ? target.video
+            : record.element;
+      specs.push({
+        element: record.element,
+        box,
+        text: said?.text ?? format(strings.mediaBadgeUploading, { label: entry.label }),
+        percent: said ? said.percent : state.phase === "running" ? state.percent : null,
+      });
+    }
+    veils.sync(specs);
   }
 
   /** Whether a popover is open, or opening, on the slot: a task ready then is the popover's (rule 1). */
@@ -842,12 +922,15 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     current.handle?.destroy();
     current.record.element.classList.remove("cms-field--editing");
     if (returnFocus && !destroyed) current.record.element.focus();
+    // A task the popover left running shows its veil now.
+    queueVeils();
     queueRecheck();
     // What the popover kept back is told once its own settling (commit, cancel, hand-over) has run.
     queueMicrotask(offerPending);
   }
 
-  async function openField(record: FieldRecord): Promise<void> {
+  /** Opens the field's widget. `dropped`: a file dropped or pasted on a media field, which its popover uploads. */
+  async function openField(record: FieldRecord, dropped?: DroppedFile): Promise<void> {
     // Its markup is about to be replaced by the page's.
     if (refuseBusy(record.element)) return;
     if (!record.editable) {
@@ -1030,6 +1113,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           }
         : {}),
     });
+    if (dropped && isMedia(record)) provideDroppedFile(context, dropped);
     // Discard upload (rule 3): the slot's task goes, a ready value unsaved. The widget stays open.
     provideDiscardBackground(context, () => {
       const entry = tasks.get(slot.id);
@@ -1045,6 +1129,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       else toast.show(message, "info");
     });
     active = opened;
+    // The popover shows the slot's task: its veil goes while it is open.
+    queueVeils();
     // The popover takes a ready entry over: the toast offering it goes.
     if (readyToast?.entry.slotId === slot.id) toast.hideIf(readyToast.token);
     editedIn.set(slot, record.element);
@@ -1067,6 +1153,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       for (const list of lists) attachListRecord(list);
       attachGroups();
       enterButton.blur();
+      syncMediaChrome();
     } else {
       openTicket += 1;
       editEpoch += 1;
@@ -1077,6 +1164,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       // chose not to save), and their toasts.
       tasks.dropWhere(() => true);
       hideBadge();
+      // Not editing: no guard, no veil (§8.7).
+      syncMediaChrome();
       for (const record of fields) record.detach?.();
       for (const list of lists) list.detach?.();
       for (const group of groups) group.detach?.();
@@ -1538,6 +1627,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     if (editing) attachGroups();
     else outlines.schedule();
     updateBar();
+    syncMediaChrome();
   }
 
   /** Whether `node` is inside a list whose document's markup is about to be swapped. */
@@ -3397,6 +3487,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       attachGroups();
     }
     updateBar();
+    syncMediaChrome();
   }
 
   function dressRecord(record: FieldRecord): void {
@@ -3477,6 +3568,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       closeActive(false, true);
       tasks.destroy();
       renderer?.destroy();
+      dropGuard?.set(false);
+      veils?.destroy();
       sheet.close(false);
       toast.clearTimer();
       toast.cancelAnnounce();

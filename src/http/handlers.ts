@@ -313,6 +313,52 @@ function declaredLength(header: string | null): number | null {
   return Number.isSafeInteger(length) ? length : null;
 }
 
+/**
+ * An early answer reaches a browser only once it has sent its body: Chromium, Firefox and WebKit all stall, and never
+ * see the status, when the server answers and stops reading (§8.8, checked against the demo server). So before any
+ * POST media error is answered, up to this many bytes left unread are read and thrown away. A longer body (declared
+ * past it, or found past it) is cancelled instead, and that browser sees a network error.
+ */
+const UPLOAD_DRAIN_CAP_BYTES = 64 * 1024 * 1024;
+
+/** Reads and discards what is left of `request`'s body, up to the cap. A body already read or locked is left alone. */
+async function drainUnread(request: Request): Promise<void> {
+  const body = request.body;
+  if (body === null || request.bodyUsed || body.locked) return;
+  const declared = declaredLength(request.headers.get("Content-Length"));
+  if (declared !== null && declared > UPLOAD_DRAIN_CAP_BYTES) {
+    await body.cancel().catch(() => {});
+    return;
+  }
+  const reader = body.getReader();
+  let read = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      read += value.byteLength;
+      if (read > UPLOAD_DRAIN_CAP_BYTES) {
+        await reader.cancel().catch(() => {});
+        return;
+      }
+    }
+  } catch {
+    // The client went away: nobody is left to answer.
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+/** Runs `route`; an error it throws before the body was read (the gate, the declared length, accept) drains it first. */
+async function drainOnError<T>(request: Request, route: () => Promise<T>): Promise<T> {
+  try {
+    return await route();
+  } catch (error) {
+    await drainUnread(request);
+    throw error;
+  }
+}
+
 type Gate = (context: RequestContext, key: string, check: "canEdit" | "canPublish") => Promise<StoredDocument>;
 type ParseQuery = <Schema extends z.ZodType>(url: URL, schema: Schema) => z.infer<Schema>;
 
@@ -368,51 +414,52 @@ function mediaRoutes(
         );
         return { body: { media } satisfies MediaResolveResponse };
       },
-      POST: async (context) => {
-        const field = parseQuery(context.url, MediaFieldQuerySchema);
-        const { request } = context;
-        await gate(context, field.key, "canEdit");
-        const header = request.headers.get(UPLOAD_FILENAME_HEADER) ?? "";
-        let decoded: string;
-        try {
-          decoded = decodeURIComponent(header);
-        } catch {
-          throw new HttpError("bad_request", `${UPLOAD_FILENAME_HEADER} is not URI-encoded`);
-        }
-        const type = bareType(request.headers.get("Content-Type"));
-        // An empty name (a pasted image has none) is named from the type, a long one is cut. Still untrusted.
-        const filename = mediaFilename(decoded, type);
-        const size = declaredLength(request.headers.get("Content-Length"));
-        if (size !== null && size > maxBytes) throw tooLarge(maxBytes);
-        const file: MediaFileInfo = { filename, type, size };
-        const write = context.writeContext();
-        await store.accept?.(field, file, write);
+      POST: (context) =>
+        drainOnError(context.request, async () => {
+          const field = parseQuery(context.url, MediaFieldQuerySchema);
+          const { request } = context;
+          await gate(context, field.key, "canEdit");
+          const header = request.headers.get(UPLOAD_FILENAME_HEADER) ?? "";
+          let decoded: string;
+          try {
+            decoded = decodeURIComponent(header);
+          } catch {
+            throw new HttpError("bad_request", `${UPLOAD_FILENAME_HEADER} is not URI-encoded`);
+          }
+          const type = bareType(request.headers.get("Content-Type"));
+          // An empty name (a pasted image has none) is named from the type, a long one is cut. Still untrusted.
+          const filename = mediaFilename(decoded, type);
+          const size = declaredLength(request.headers.get("Content-Length"));
+          if (size !== null && size > maxBytes) throw tooLarge(maxBytes);
+          const file: MediaFileInfo = { filename, type, size };
+          const write = context.writeContext();
+          await store.accept?.(field, file, write);
 
-        const abort = new AbortController();
-        const onRequestAbort = () => abort.abort(request.signal.reason);
-        request.signal.addEventListener("abort", onRequestAbort);
-        // A listener added after the abort never fires: pass an abort that already happened on now.
-        if (request.signal.aborted) abort.abort(request.signal.reason);
-        let refusal: MediaRefusal | undefined;
-        const body = countBytes(request.body, maxBytes, size, (refused) => {
-          refusal = refused;
-          abort.abort(refused);
-        });
-        try {
-          const answer = await store.upload(body, file, field, { ...write, signal: abort.signal });
-          // The counter's verdict wins: a store that swallowed the stream error must not answer as if it stored.
-          if (refusal) throw refusal;
-          if (answer.status === "ready")
-            return { status: 201, body: { media: wireMedia(answer.media) } satisfies MediaUploadReadyResponse };
-          const processing: MediaUploadProcessingResponse = { job: answer.job };
-          if (isUsableNumber(answer.retryAfterMs)) processing.retryAfterMs = answer.retryAfterMs;
-          return { status: 202, body: processing };
-        } catch (error) {
-          throw refusal ?? error;
-        } finally {
-          request.signal.removeEventListener("abort", onRequestAbort);
-        }
-      },
+          const abort = new AbortController();
+          const onRequestAbort = () => abort.abort(request.signal.reason);
+          request.signal.addEventListener("abort", onRequestAbort);
+          // A listener added after the abort never fires: pass an abort that already happened on now.
+          if (request.signal.aborted) abort.abort(request.signal.reason);
+          let refusal: MediaRefusal | undefined;
+          const body = countBytes(request.body, maxBytes, size, (refused) => {
+            refusal = refused;
+            abort.abort(refused);
+          });
+          try {
+            const answer = await store.upload(body, file, field, { ...write, signal: abort.signal });
+            // The counter's verdict wins: a store that swallowed the stream error must not answer as if it stored.
+            if (refusal) throw refusal;
+            if (answer.status === "ready")
+              return { status: 201, body: { media: wireMedia(answer.media) } satisfies MediaUploadReadyResponse };
+            const processing: MediaUploadProcessingResponse = { job: answer.job };
+            if (isUsableNumber(answer.retryAfterMs)) processing.retryAfterMs = answer.retryAfterMs;
+            return { status: 202, body: processing };
+          } catch (error) {
+            throw refusal ?? error;
+          } finally {
+            request.signal.removeEventListener("abort", onRequestAbort);
+          }
+        }),
     },
     "media-job": {
       GET: async (context) => {
