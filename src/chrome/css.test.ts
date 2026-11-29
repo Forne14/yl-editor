@@ -93,3 +93,39 @@ test.each([
     expect(rules[at]?.body).toContain(`outline-color: var(--cms-${token})`);
   }
 });
+
+test("the media widget's rules are scoped to .cms-root, and its pseudo-elements follow :where()", () => {
+  for (const name of [
+    "cms-media__drop",
+    "cms-media__file",
+    "cms-media__thumb",
+    "cms-media__name",
+    "cms-media__meta",
+    "cms-media__preview",
+    "cms-media__status",
+    "cms-progress",
+  ]) {
+    const styled = rules.filter((rule) => rule.selector.includes(`.${name}`));
+    expect(styled.length, name).toBeGreaterThan(0);
+    for (const rule of styled) expect(rule.selector, name).toMatch(new RegExp(`:where\\(\\.cms-root \\.${name}`));
+  }
+  const pseudo = rules.filter((rule) => rule.selector.includes("::") && rule.selector.includes("cms-progress"));
+  expect(pseudo.map((rule) => rule.selector)).toEqual(
+    expect.arrayContaining([
+      ":where(.cms-root .cms-progress)::-webkit-progress-bar",
+      ":where(.cms-root .cms-progress)::-webkit-progress-value",
+      ":where(.cms-root .cms-progress)::-moz-progress-bar",
+    ]),
+  );
+  for (const rule of pseudo) expect(rule.selector).toMatch(/^:where\([^()]*(\([^()]*\))?[^()]*\)::[a-z-]+$/);
+  const media = rules.find((rule) => rule.selector === ":where(.cms-root.cms-media)");
+  expect(media?.body).toContain("width:");
+});
+
+test("the indeterminate progress stripe moves, and stands still under reduced motion", () => {
+  expect(css).toMatch(/:where\(\.cms-root \.cms-progress:indeterminate\)\s*\{[^}]*animation: cms-progress-slide/);
+  const reduced = [...css.matchAll(/@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/g)];
+  expect(reduced.some((block) => /\.cms-progress:indeterminate\)\s*\{[^}]*animation: none/.test(block[1] ?? ""))).toBe(
+    true,
+  );
+});
