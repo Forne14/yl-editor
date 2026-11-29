@@ -802,46 +802,71 @@ describe("an early answer drains the body first", () => {
     }
   });
 
-  test("a store that throws after reading part of the body: the rest is drained before the error", async () => {
+  test("a store that throws while reading: its pending read fails, then the rest is drained", async () => {
+    let pending: Promise<unknown> | undefined;
     const partial = spyStore({
       upload: async (body) => {
         const reader = body.getReader();
         await reader.read();
+        // A read it left behind, as a background reader would.
+        pending = reader.read();
+        pending.catch(() => {});
         throw new MediaRefusal("invalid", "Not an image");
       },
     });
     const metered = meteredStream(1000, 100);
     expect((await call(upload(metered.stream, { length: 1000 }), handlersWith(partial.store))).status).toBe(400);
+    await expect(pending).rejects.toThrow();
     expect(metered.seen.read).toBe(1000);
   });
 
+  /** A sink that counts what it gets, a little slower than the source. */
+  const countingSink = () => {
+    const seen = { bytes: 0 };
+    const sink = new WritableStream<Uint8Array>({
+      async write(chunk) {
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        seen.bytes += chunk.byteLength;
+      },
+    });
+    return { sink, seen };
+  };
+
   test("a store that answers processing and goes on reading in the background gets every byte", async () => {
-    let piped: Promise<number> | undefined;
+    let piped: Promise<void> | undefined;
+    const { sink, seen } = countingSink();
     const background = spyStore({
       upload: async (body) => {
-        // Pipes on after answering, as a store handing the body to a slower sink would.
-        piped = (async () => {
-          let bytes = 0;
-          await body.pipeTo(
-            new WritableStream({
-              async write(chunk) {
-                await new Promise((resolve) => setTimeout(resolve, 1));
-                bytes += chunk.byteLength;
-              },
-            }),
-          );
-          return bytes;
-        })();
+        piped = body.pipeTo(sink);
         return { status: "processing", job: "j1" };
       },
     });
     const metered = meteredStream(1000, 100);
     const { status } = await call(upload(metered.stream, { length: 1000 }), handlersWith(background.store));
     expect(status).toBe(202);
-    expect(await piped).toBe(1000);
+    await piped;
+    expect(seen.bytes).toBe(1000);
   });
 
-  test("a store that answers without ever reading the body: it is drained", async () => {
+  test("one that only takes the body after an await, once it has answered, gets every byte too", async () => {
+    let piped: Promise<void> | undefined;
+    const { sink, seen } = countingSink();
+    const later = spyStore({
+      upload: async (body) => {
+        piped = (async () => {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          await body.pipeTo(sink);
+        })();
+        return { status: "processing", job: "j3" };
+      },
+    });
+    const metered = meteredStream(1000, 100);
+    expect((await call(upload(metered.stream, { length: 1000 }), handlersWith(later.store))).status).toBe(202);
+    await piped;
+    expect(seen.bytes).toBe(1000);
+  });
+
+  test("a store that answers without reading the body owns it: nothing is drained (a known limit for the browser)", async () => {
     const lazy = spyStore({
       upload: async () => ({
         status: "ready",
@@ -850,10 +875,10 @@ describe("an early answer drains the body first", () => {
     });
     const metered = meteredStream(1000, 100);
     expect((await call(upload(metered.stream, { length: 1000 }), handlersWith(lazy.store))).status).toBe(201);
-    expect(metered.seen.read).toBe(1000);
+    expect(metered.seen.read).toBe(0);
   });
 
-  test("a store that cancels the body and answers: the rest is drained", async () => {
+  test("a store that cancels the body and answers: the cancel reaches the request body, nothing is drained", async () => {
     const cancelling = spyStore({
       upload: async (body) => {
         await body.cancel();
@@ -862,7 +887,21 @@ describe("an early answer drains the body first", () => {
     });
     const metered = meteredStream(1000, 100);
     expect((await call(upload(metered.stream, { length: 1000 }), handlersWith(cancelling.store))).status).toBe(202);
-    expect(metered.seen.read).toBe(1000);
+    expect(metered.seen.read).toBe(0);
+    expect(metered.seen.cancelled).toBe(true);
+  });
+
+  test("the handler failing after a ready answer (a bad render) drains nothing: the body was the store's", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const broken = spyStore({
+      upload: async () => ({
+        status: "ready",
+        media: { id: "m_bad", render: { kind: "image", src: "", width: 1, height: 1 }, variants: null },
+      }),
+    });
+    const metered = meteredStream(1000, 100);
+    expect((await call(upload(metered.stream, { length: 1000 }), handlersWith(broken.store))).status).toBe(500);
+    expect(metered.seen.read).toBe(0);
   });
 
   test("a store that never reads and throws: the counted body is drained too", async () => {

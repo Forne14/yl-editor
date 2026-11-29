@@ -337,6 +337,16 @@ describe("the drop guard", () => {
     expect([...image.types]).toContain("application/x-yl-editor-drag");
   });
 
+  test("data a host adds in its own dragstart gets the marker after it, in the bubble phase", () => {
+    guard.set(true);
+    byId("page-img").addEventListener("dragstart", (event) =>
+      (event as DragEvent).dataTransfer?.setData("text/plain", "card 3"),
+    );
+    const data = transfer({ types: [] });
+    drag(byId("page-img"), "dragstart", data);
+    expect([...data.types]).toEqual(["text/plain", "application/x-yl-editor-drag"]);
+  });
+
   test("a dragstart the host cancelled leaves no started-here mark", () => {
     guard.set(true);
     byId("page-img").addEventListener("dragstart", (event) => event.preventDefault());
