@@ -474,8 +474,10 @@ At rest, in edit mode, a media field is dressed like any field, plus:
   had);
 - its description (`aria-describedby`) says what it holds: empty (`mediaEmpty`), uploading (`mediaBadgeUploading`),
   upload failed (`mediaBadgeFailed`), or no alt text (`mediaAltMissing`);
-- the "No alt text" chip, a second badge in `--cms-warning` after the field's badge, when a value this session has
-  loaded has no alt text and isn't decorative. A value never loaded (its document not fetched yet) gets no chip;
+- the "No alt text" chip, a second badge in `--cms-warning` beside the field's badge, when a value this session has
+  loaded has no alt text and isn't decorative. It goes after the badge on its line; if that overflows the viewport,
+  before it; if that overflows too, on the next line under it. Never over the badge, and the same in RTL (its gap is
+  a physical `margin-left`). A value never loaded (its document not fetched yet) gets no chip;
   the Publish sheet's note covers it.
 
 A popover (a bottom sheet under 40em) with the field's label as its title. What it shows follows the field:
@@ -549,7 +551,8 @@ folder is unreadable). A clipboard image is ignored when the clipboard also hold
 - **How a drag started here is told apart.** While editing, a `dragstart` in the page whose drag already carries data
   (an image, a link, a selection, or a host's own `setData`) gets one more type, `application/x-yl-editor-drag` (an
   empty value), so a host drop zone sees it among `dataTransfer.types` during editing. A drag with no data gets
-  nothing written (Firefox would otherwise start a drag the host never had). The mark ends at that drag's `dragend` or
+  nothing written (Firefox would otherwise start a drag the host never had); data a host puts in its own
+  `dragstart` gets the type after it, once the event has bubbled to the document. The mark ends at that drag's `dragend` or
   any drop; a host that cancels its own `dragstart` ends it too, and a file drag entering without the type (one from
   the desktop, after a drag here whose `dragend` never came) ends a stale one. Known limit: a host whose own
   `dragstart` calls `clearData()` removes the type, so in WebKit (which hands a page image over as a file) a drop of

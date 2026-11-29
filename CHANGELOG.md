@@ -47,7 +47,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   (ready to save, as below); reopening the field shows it again. A file dropped or an image pasted inside the popover
   uploads too. At rest, an empty wrapper shows "Add image" (`data-cms-empty` now carries `mediaAdd`), the field's
   description says empty, uploading, upload failed or no alt text, and a loaded value with no alt text gets a "No
-  alt text" chip after its badge. New strings `mediaFieldMessage` ("{label}: {message}", for failures told outside
+  alt text" chip beside its badge (after it, else before it, else under it, never over it). New strings `mediaFieldMessage` ("{label}: {message}", for failures told outside
   the popover) and `mediaProcessingLabel` ("Processing {name}"). New `chrome.css` rules (`.cms-media`,
   `.cms-media__*`, `.cms-progress`, `.cms-field[data-cms-empty]`, `.cms-badge--warning`). The local preview needs
   `img-src blob:` in the host's CSP, else it shows a tile. See `docs/chrome.md` → Media fields → The default media
@@ -68,10 +68,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   document root) and every `cms:change`. New
   `chrome.css` rules: `.cms-field--drop`, `.cms-media-veil`, `.cms-media-veil__text`. See `docs/chrome.md` → Media
   fields → Drop and paste on the field, and the drop guard.
-- HTTP: before `POST media` answers, for a caller who passed the `canEdit` gate, it reads and discards what is left
-  of the body after an early refusal, the counter's own refusal or a store that threw, or when the store answered
-  without holding the body (a store still reading after `processing` keeps every byte; `MediaStore.upload` and
-  `docs/store.md` say a store may), up to
+- HTTP: for a caller who passed the `canEdit` gate, `POST media` reads and discards what is left of the body before
+  it answers when it refused before calling `store.upload`, or when `store.upload` rejected or the counter refused
+  (the store's stream errors first, so its reads stop). Once `store.upload` resolves, the body is the store's and is
+  never drained: a store must read it or cancel it, and may keep reading after it answers (`MediaStore.upload`,
+  `docs/store.md`; the contract checks it; one that does neither leaves the browser waiting, a known limit). Draining
+  is bounded:
   64 MiB in all and for at most 10 s (#3). Chromium, Firefox and WebKit all lost an early `413` while still sending;
   now they show it. A body declared past 64 MiB, or still coming after 10 s, is cancelled, and that browser sees a
   network error. A failed gate or a bad query answers at once.

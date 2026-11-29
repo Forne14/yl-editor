@@ -283,16 +283,20 @@ function declaredLength(header: string | null): number | null {
 
 // The upload body (§8.8). Invariants:
 // - One reader. `UploadBody` takes the request body's reader once, at the first read, and every byte goes through it:
-//   the counted stream the store reads, and the drain. So a body the store left half read, or never read, or the
-//   counter refused, can still be drained: nothing else ever locks it.
+//   the counted stream the store reads, and the drain. Nothing else ever locks the request body.
 // - Counted. The counted stream errors past `limit` (`too_large`), past a declared length, or short of one
-//   (`invalid`); `onRefuse` hears it first. Cancelling the counted stream (a store that stops reading) leaves the
-//   source to the drain. It pulls one chunk per read of the store (high water mark 0), so nothing is read ahead.
-// - Drained only for a caller allowed to edit. The POST route drains once, after the gate passed, in its `finally`,
-//   when the route threw (a refusal, the counter, the store) or the store let go of the body as it answered (never
-//   took it, never locked it, cancelled it). A store that answered and still holds the counted stream (it may read on
-//   in the background after `processing`) keeps every byte. A failed gate or a bad query answers at once and reads
-//   nothing. A store that threw loses the body to the drain, even one still reading.
+//   (`invalid`); `onRefuse` hears it first. It pulls one chunk per read of the store (high water mark 0), so nothing
+//   is read ahead. A store that cancels it cancels the request body.
+// - Ownership (a claim, decided by where the route is, never guessed from the stream's state):
+//   - before `store.upload` is called (accept, the declared length, a bad filename refused): the handler's, so it is
+//     drained;
+//   - `store.upload` rejected, or the counter refused (even if the store then answered): the handler takes it back.
+//     It errors the counted stream first (`revoke`), so the store's pending and later reads fail and its pulls stop,
+//     then drains the source;
+//   - `store.upload` resolved with no refusal: the store's, for good. It is never drained after that, even when the
+//     handler fails later (a bad render) or the store never locked it. A store must read or cancel it; one that answers
+//     without either leaves the browser waiting (a known limit, documented in `MediaStore.upload`).
+//   A failed gate or a bad query answers at once and reads nothing: only a caller allowed to edit is drained for.
 // - Bounds: the drain reads at most UPLOAD_DRAIN_CAP_BYTES in all (counted bytes included) and runs at most
 //   UPLOAD_DRAIN_DEADLINE_MS, with one timer, cleared when it ends; past either, or for a body declared past the cap,
 //   the source is cancelled. A client that goes away ends it (its read rejects).
@@ -312,9 +316,9 @@ class UploadBody {
   private read = 0;
   private finished = false;
   private readonly declared: number | null;
-  /** The counted stream handed to the store, and whether the store cancelled it. */
-  private handed: ReadableStream<Uint8Array> | undefined;
-  private cancelled = false;
+  /** The counted stream's controller, and whether the handler took the body back from the store (`revoke`). */
+  private controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+  private revoked = false;
 
   constructor(
     private readonly body: ReadableStream<Uint8Array> | null,
@@ -363,16 +367,22 @@ class UploadBody {
       onRefuse(refusal);
       controller.error(refusal);
     };
-    this.handed = new ReadableStream<Uint8Array>(
+    return new ReadableStream<Uint8Array>(
       {
+        start: (controller) => {
+          this.controller = controller;
+        },
         pull: async (controller) => {
+          if (this.revoked) return;
           let chunk: Uint8Array | undefined;
           try {
             chunk = await this.next();
           } catch (error) {
-            controller.error(error);
+            if (!this.revoked) controller.error(error);
             return;
           }
+          // Taken back while this read was on its way: the chunk is the drain's to throw away.
+          if (this.revoked) return;
           if (!chunk) {
             if (declared !== null && count < declared)
               return refuse(controller, new MediaRefusal("invalid", "The body is shorter than its Content-Length"));
@@ -385,22 +395,24 @@ class UploadBody {
             return refuse(controller, new MediaRefusal("invalid", "The body is longer than its Content-Length"));
           controller.enqueue(chunk);
         },
-        // A store that stops reading: what is left is the drain's.
-        cancel: () => {
-          this.cancelled = true;
+        // The store doesn't want the rest: the request body is cancelled, as a pipe would.
+        cancel: async () => {
+          if (!this.revoked) await this.cancel();
         },
       },
       { highWaterMark: 0 },
     );
-    return this.handed;
   }
 
-  /**
-   * Whether the store let go of the body as it answered: it never got it (an early refusal), never took a reader or a
-   * pipe on it, or cancelled it. A store that answered and still holds it (piping on in the background) keeps it.
-   */
-  get released(): boolean {
-    return this.handed === undefined || this.cancelled || !this.handed.locked;
+  /** Takes the body back from the store: its counted stream errors, so its reads fail and its pulls stop. */
+  revoke(): void {
+    if (this.revoked) return;
+    this.revoked = true;
+    try {
+      this.controller?.error(new Error("The upload body was taken back: the upload failed"));
+    } catch {
+      // Already errored or closed (the counter refused, or the store read it all).
+    }
   }
 
   /** Reads and discards what is left, within the cap and the deadline; past either, cancels. */
@@ -485,7 +497,8 @@ function mediaRoutes(
         const { request } = context;
         const upload = new UploadBody(request.body, request.headers.get("Content-Length"));
         let allowed = false;
-        let threw = false;
+        /** Whose the body is (see UploadBody's invariants): the handler's until `store.upload` resolves cleanly. */
+        let owner: "handler" | "store" = "handler";
         try {
           const field = parseQuery(context.url, MediaFieldQuerySchema);
           await gate(context, field.key, "canEdit");
@@ -520,6 +533,7 @@ function mediaRoutes(
             const answer = await store.upload(body, file, field, { ...write, signal: abort.signal });
             // The counter's verdict wins: a store that swallowed the stream error must not answer as if it stored.
             if (refusal) throw refusal;
+            owner = "store";
             if (answer.status === "ready")
               return { status: 201, body: { media: wireMedia(answer.media) } satisfies MediaUploadReadyResponse };
             const processing: MediaUploadProcessingResponse = { job: answer.job };
@@ -530,13 +544,13 @@ function mediaRoutes(
           } finally {
             request.signal.removeEventListener("abort", onRequestAbort);
           }
-        } catch (error) {
-          threw = true;
-          throw error;
         } finally {
-          // For a caller allowed to edit: what an error (a refusal, the counter, the store) left unread, or a body the
-          // store let go of as it answered (bounded above). A store that answered and still reads keeps its body.
-          if (allowed && (threw || upload.released)) await upload.drain();
+          // For a caller allowed to edit, a body the handler still owns: taken back from the store, then drained
+          // (bounded above). A body the store owns is never touched again.
+          if (allowed && owner === "handler") {
+            upload.revoke();
+            await upload.drain();
+          }
         }
       },
     },

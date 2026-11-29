@@ -219,10 +219,11 @@ export interface MediaStore<V = unknown> {
   accept?(field: MediaFieldRef, file: MediaFileInfo, context: WriteContext): Promise<void> | void;
   /**
    * Reads `body` and stores it, or answers `processing` with a job id. When `signal` aborts, or the body stream
-   * errors, it rejects and stores nothing. It may go on reading `body` after it answers (a store that hands it to a
-   * background job): while it holds a reader or a pipe on it, the handlers leave it every byte. A body it never
-   * locked, or cancelled, is read and thrown away by the handlers before the answer goes, as is the body of a store
-   * that rejects.
+   * errors, it rejects and stores nothing. Once it resolves, `body` is the store's: it must read it to the end or cancel
+   * it, and it may go on reading after it answers (a store handing it to a background job gets every byte). One that
+   * answers without reading or cancelling it leaves the browser waiting for its answer (a known limit). When it
+   * rejects, the handlers take the body back: the stream errors (its pending reads fail) and the rest is read and
+   * thrown away, so the browser sees the error.
    */
   upload(
     body: ReadableStream<Uint8Array>,
