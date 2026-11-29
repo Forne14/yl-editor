@@ -129,3 +129,13 @@ test("the indeterminate progress stripe moves, and stands still under reduced mo
     true,
   );
 });
+
+test("an empty media wrapper shows its data-cms-empty text, and the No alt text chip is the warning colour", () => {
+  const before = rules.find((rule) => rule.selector === ":where(.cms-field[data-cms-empty])::before");
+  expect(before?.body).toContain("content: attr(data-cms-empty)");
+  const box = rules.find((rule) => rule.selector === ":where(.cms-field[data-cms-empty])");
+  expect(box?.body).toContain("min-block-size:");
+  const chip = rules.find((rule) => rule.selector.includes(".cms-badge--warning"));
+  expect(chip?.selector).toContain(".cms-root .cms-badge--warning");
+  expect(chip?.body).toContain("background: var(--cms-warning)");
+});
