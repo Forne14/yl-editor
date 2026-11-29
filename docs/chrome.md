@@ -820,11 +820,12 @@ The upload task (`src/chrome/media-task.ts`) owns every retry and wait. Its head
 **An early refusal (§8.8)**
 
 Checked on Chromium, Firefox and WebKit against the demo server: when the server answers a large upload before reading
-its body (a declared length past `maxBytes`, a refusal from `accept`, a lost edit access), none of them sees the
-status: the upload stalls at about 1%, and only the stall timer could end it, as a network error. So `POST media` reads and
-throws away what is left of an unread body, up to 64 MiB, before it answers any error; with that, all three get the
-413 and show `mediaTooLarge`. A body declared past 64 MiB is cancelled unread, and a body found past it is cancelled
-there: such a browser sees a network error, with Retry. A host behind its own proxy should check its proxy does the
+its body (a declared length past `maxBytes`, a refusal from `accept`), none of them sees the
+status: the upload stalls at about 1%, and only the stall timer could end it, as a network error. So, for a caller allowed to edit,
+`POST media` reads and throws away what is left of the body before it answers (an early refusal, a store that stopped
+reading or threw, the counter's own refusal), up to 64 MiB in all and for at most 10 s; with that, all three get the
+413 and show `mediaTooLarge`. A body declared past 64 MiB, found past it, or still coming after 10 s is cancelled: such
+a browser sees a network error, with Retry. A host behind its own proxy should check its proxy does the
 same, or refuses by status before the body (a proxy's 413 maps to `too_large`).
 
 ### Strings

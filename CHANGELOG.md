@@ -64,9 +64,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   progress and `{name} · {status}`) over every copy of the field, `aria-hidden`, following scroll and resize. New
   `chrome.css` rules: `.cms-field--drop`, `.cms-media-veil`, `.cms-media-veil__text`. See `docs/chrome.md` → Media
   fields → Drop and paste on the field, and the drop guard.
-- HTTP: before `POST media` answers an error, it reads and discards what is left of an unread body, up to 64 MiB
-  (#3). Chromium, Firefox and WebKit all lost an early `413` while still sending; now they show it. A body declared
-  or found past 64 MiB is cancelled, and that browser sees a network error.
+- HTTP: before `POST media` answers, for a caller who passed the `canEdit` gate, it reads and discards what is left
+  of the body (after an early refusal, a store that stopped reading or threw, or the counter's own refusal), up to
+  64 MiB in all and for at most 10 s (#3). Chromium, Firefox and WebKit all lost an early `413` while still sending;
+  now they show it. A body declared past 64 MiB, or still coming after 10 s, is cancelled, and that browser sees a
+  network error. A failed gate or a bad query answers at once.
 - `mediaValue()` from `@yl/editor` (#3): the zod schema of a `media` field's value, `{ id, alt }` or
   `{ id, alt: "", decorative: true }` (`mediaValue().nullable()` for an optional image). It refuses `decorative` with
   alt text and any other key, so URLs and variants never get into content.
