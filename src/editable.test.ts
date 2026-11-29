@@ -106,3 +106,19 @@ test("group marks a wrapper in edit mode and renders nothing outside it", () => 
   expect(editable("pages/home").group()).toEqual({ "data-edit-group": "" });
   expect(editable(undefined).group()).toEqual({});
 });
+
+test("a media field carries its accept and maxBytes hints", () =>
+  expect(
+    editable("pages/home")("hero", "media", { label: "Hero", accept: ["image/jpeg", ".heic"], maxBytes: 40_000_000 }),
+  ).toEqual({
+    "data-edit-field": "pages/home:hero",
+    "data-edit-type": "media",
+    "data-edit-label": "Hero",
+    "data-edit-accept": "image/jpeg,.heic",
+    "data-edit-max-bytes": "40000000",
+  }));
+test("an empty accept list sets no attribute", () =>
+  expect(editable("pages/home")("hero", "media", { accept: [] })).not.toHaveProperty("data-edit-accept"));
+test.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 60])("maxBytes %s is a RangeError", (maxBytes) =>
+  expect(() => editable("pages/home")("hero", "media", { maxBytes })).toThrow(RangeError),
+);

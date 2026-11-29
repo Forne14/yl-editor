@@ -11,6 +11,10 @@ export interface EditableAttrs {
   options?: readonly string[];
   label?: string;
   headings?: readonly (2 | 3)[];
+  /** `media` only: the types the field takes (`image/*`, `image/png`, `.heic`), for an early refusal. */
+  accept?: readonly string[];
+  /** `media` only: the largest file in bytes, for an early refusal. The server decides. */
+  maxBytes?: number;
 }
 
 /**
@@ -87,6 +91,12 @@ export function editable(docKey: string | undefined): Editable {
     if (attrs?.label !== undefined) result["data-edit-label"] = attrs.label;
     if (attrs?.headings !== undefined && attrs.headings.length > 0)
       result["data-edit-headings"] = attrs.headings.join(" ");
+    if (attrs?.accept !== undefined && attrs.accept.length > 0) result["data-edit-accept"] = attrs.accept.join(",");
+    if (attrs?.maxBytes !== undefined) {
+      if (!Number.isSafeInteger(attrs.maxBytes) || attrs.maxBytes <= 0)
+        throw new RangeError("maxBytes must be a whole number of bytes above 0");
+      result["data-edit-max-bytes"] = String(attrs.maxBytes);
+    }
     return result;
   };
   const list = (path: string, attrs: EditableListAttrs = {}): Record<string, string> => {

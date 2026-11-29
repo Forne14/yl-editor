@@ -166,6 +166,12 @@
   outline-color: var(--cms-danger);
 }
 
+/* A background upload that is ready waits for the editor's word: solid, in the success colour, also while focused. */
+:where(.cms-field[data-cms-state="ready"], .cms-field[data-cms-state="ready"]:focus-visible) {
+  outline-style: solid;
+  outline-color: var(--cms-success);
+}
+
 :where(.cms-input) {
   min-height: var(--cms-control-h);
   width: 100%;
@@ -269,6 +275,12 @@
 
 :where(.cms-badge--locked) {
   background: var(--cms-muted);
+  color: var(--cms-bg);
+}
+
+/* "{label} · ready to save": a background upload waiting for the editor's word. */
+:where(.cms-root .cms-badge--ready) {
+  background: var(--cms-success);
   color: var(--cms-bg);
 }
 
@@ -717,6 +729,11 @@
   outline-color: var(--cms-danger);
 }
 
+:where(.cms-item .cms-field[data-cms-state="ready"], .cms-item .cms-field[data-cms-state="ready"]:focus-visible) {
+  outline: medium solid var(--cms-success);
+  outline-offset: calc(-1 * var(--cms-space-1) / 2);
+}
+
 /* A group (#44): the list frame's look for plain fields inside a [data-edit-group] wrapper. One dashed outline, the
  * wrapper's box plus --cms-list-pad; thin dashed lines between the fields, set by the chrome from the fields' boxes. Its
  * members ([data-cms-member], set by the chrome while the group is drawn) lose their own outline; their states are solid
@@ -801,6 +818,14 @@
 
 :where(.cms-field--failed[data-cms-member]:focus-visible) {
   outline-color: var(--cms-danger);
+}
+
+:where(
+  .cms-field[data-cms-state="ready"][data-cms-member],
+  .cms-field[data-cms-state="ready"][data-cms-member]:focus-visible
+) {
+  outline: medium solid var(--cms-success);
+  outline-offset: calc(-1 * var(--cms-space-1) / 2);
 }
 
 /* An item's toolbar sits on its top line, centred on it: at the right of the outline in a column, at the item's top left

@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>When a background upload saves</title>
+    <style>
+      :root {
+        --bg: #f4f5f8;
+        --card: #fff;
+        --fg: #16181d;
+        --muted: #5b6170;
+        --line: #e3e5eb;
+        --pick: #2557d6;
+        --pick-bg: #e8edfb;
+        --warn: #a15c07;
+        --danger: #b42318;
+        --ok: #1f7a45;
+        color-scheme: light;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme="light"]) {
+          --bg: #0f1116;
+          --card: #1b1d24;
+          --fg: #f3f4f8;
+          --muted: #aab0bf;
+          --line: #2a2d36;
+          --pick: #6b9bff;
+          --pick-bg: #1f2a44;
+          --warn: #f0b429;
+          --danger: #ff8a7a;
+          --ok: #5fd394;
+          color-scheme: dark;
+        }
+      }
+      :root[data-theme="dark"] {
+        --bg: #0f1116;
+        --card: #1b1d24;
+        --fg: #f3f4f8;
+        --muted: #aab0bf;
+        --line: #2a2d36;
+        --pick: #6b9bff;
+        --pick-bg: #1f2a44;
+        --warn: #f0b429;
+        --danger: #ff8a7a;
+        --ok: #5fd394;
+        color-scheme: dark;
+      }
+      body {
+        margin: 0;
+        padding: 32px max(16px, env(safe-area-inset-right, 0px)) 64px max(16px, env(safe-area-inset-left, 0px));
+        background: var(--bg);
+        color: var(--fg);
+        font:
+          15px/1.55 ui-sans-serif,
+          system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+      }
+      main {
+        max-width: 960px;
+        margin: 0 auto;
+      }
+      h1 {
+        font-size: 1.5rem;
+        margin: 0 0 4px;
+        text-wrap: balance;
+      }
+      h2 {
+        font-size: 1.15rem;
+        margin: 40px 0 6px;
+      }
+      p,
+      li {
+        max-width: 76ch;
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .options {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+        gap: 16px;
+        margin-top: 12px;
+      }
+      .opt {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 16px;
+        min-width: 0;
+      }
+      .opt.rec {
+        border-color: var(--pick);
+        box-shadow: 0 0 0 1px var(--pick);
+      }
+      .opt h3 {
+        margin: 0 0 4px;
+        font-size: 1rem;
+      }
+      .tag {
+        display: inline-block;
+        margin-left: 6px;
+        padding: 1px 7px;
+        border-radius: 4px;
+        background: var(--pick-bg);
+        color: var(--pick);
+        font-size: 0.75rem;
+        font-weight: 700;
+      }
+      .opt dl {
+        margin: 8px 0 0;
+        font-size: 0.9rem;
+      }
+      .opt dt {
+        font-weight: 700;
+        margin-top: 8px;
+      }
+      .opt dd {
+        margin: 2px 0 0;
+      }
+      .mock {
+        margin: 10px 0 4px;
+        padding: 12px;
+        border-radius: 8px;
+        background: var(--bg);
+        border: 1px dashed var(--line);
+        display: grid;
+        gap: 8px;
+        font-size: 0.88rem;
+      }
+      .field {
+        position: relative;
+        height: 64px;
+        border-radius: 6px;
+        background: linear-gradient(135deg, #c9a27a, #8a5a36);
+        outline: 2px dashed var(--pick);
+        outline-offset: 3px;
+      }
+      .field.ready {
+        outline: 2px solid var(--ok);
+      }
+      .field.saving {
+        outline: 2px dashed var(--warn);
+      }
+      .badge {
+        position: absolute;
+        top: -26px;
+        left: 0;
+        padding: 2px 8px;
+        border-radius: 6px;
+        background: var(--pick);
+        color: var(--card);
+        font-size: 0.8rem;
+        white-space: nowrap;
+      }
+      .field.ready .badge {
+        background: var(--ok);
+      }
+      .field.saving .badge {
+        background: var(--warn);
+      }
+      .wrap {
+        padding-top: 26px;
+      }
+      .toast {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 12px;
+        padding: 8px 12px;
+        border-radius: 6px;
+        background: var(--card);
+        border-left: 4px solid var(--pick);
+        box-shadow: 0 4px 16px rgb(0 0 0 / 12%);
+      }
+      .toast.ok {
+        border-left-color: var(--ok);
+      }
+      .toast.warn {
+        border-left-color: var(--warn);
+      }
+      .btn {
+        padding: 6px 12px;
+        border-radius: 6px;
+        border: 1px solid var(--line);
+        background: var(--card);
+        color: var(--fg);
+        font: inherit;
+        font-weight: 600;
+      }
+      .btn.primary {
+        background: var(--pick);
+        border-color: var(--pick);
+        color: var(--card);
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        background: var(--card);
+        font-size: 0.88rem;
+      }
+      .tw {
+        overflow-x: auto;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+      }
+      th,
+      td {
+        text-align: left;
+        vertical-align: top;
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--line);
+      }
+      th {
+        font-size: 0.75rem;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--muted);
+      }
+      .ask {
+        border-left: 4px solid var(--warn);
+        background: var(--card);
+        padding: 12px 16px;
+        border-radius: 6px;
+      }
+      code {
+        font-size: 0.85em;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>When does a background upload save?</h1>
+      <p class="muted">
+        #3 (Media: reshape MediaStore and ship a default media widget), PR #58. A decision for Yassine, 2026-11-29.
+      </p>
+
+      <h2>Today</h2>
+      <p>
+        When the editor leaves the image popover while a file is still uploading, the upload carries on, and
+        <strong>it saves itself whenever it finishes</strong>. That can be seconds later, or minutes later after
+        processing, and by then a lot may have changed: the list was reordered, the document was discarded or restored,
+        the Publish sheet is open, Done was pressed, another editor saved.
+      </p>
+      <p>
+        Every one of those events needs its own rule for "what if an upload lands now". Review round 1 found 10 bugs
+        there, and the module was rebuilt against a written policy. Round 2 found 7 more of the same kind: a list move
+        plus a failed read loses the image; Restore cancels an upload it should have kept; Publish says "nothing to
+        publish" after an upload saves; a failure vanishes without a message. The bugs keep coming because
+        <em>a save the editor didn't trigger, at a moment nobody chose</em> has to be safe against everything.
+      </p>
+
+      <h2>Options</h2>
+      <div class="options">
+        <div class="opt">
+          <h3>A · Keep saving by itself, keep fixing</h3>
+          <div class="mock">
+            <div class="wrap">
+              <div class="field saving"><span class="badge">Hero image · uploading</span></div>
+            </div>
+            <div class="toast ok">Hero image: upload finished and saved.</div>
+          </div>
+          <dl>
+            <dt>Editor</dt>
+            <dd>Never waits and never clicks twice. Sometimes the image saves while they're doing something else.</dd>
+            <dt>Site developer</dt>
+            <dd>Nothing changes.</dd>
+            <dt>Cost</dt>
+            <dd>
+              More review rounds on the same module, and a large rule set that every future lifecycle feature (lists,
+              scheduling) has to respect.
+            </dd>
+          </dl>
+        </div>
+
+        <div class="opt rec">
+          <h3>B · Finish in the background, save on the editor's word <span class="tag">Recommended</span></h3>
+          <div class="mock">
+            <div class="wrap">
+              <div class="field saving"><span class="badge">Hero image · uploading 62%</span></div>
+            </div>
+            <div class="wrap">
+              <div class="field ready"><span class="badge">Hero image · ready to save</span></div>
+            </div>
+            <div class="toast ok">
+              Hero image is ready. <button class="btn primary" type="button">Save</button>
+              <button class="btn" type="button">Open</button>
+            </div>
+          </div>
+          <dl>
+            <dt>Editor</dt>
+            <dd>
+              The upload still runs while they keep editing. When it finishes, the field shows
+              <em>ready to save</em> and a toast offers <strong>Save</strong>. Opening the field shows the new image
+              with alt text, and Done saves it, the same as today's path. Nothing is written until they say so.
+            </dd>
+            <dt>Page events</dt>
+            <dd>
+              A waiting image is just a value the chrome holds, so the existing open-widget rules decide.
+              <ul>
+                <li><strong>Discard or Restore:</strong> it is dropped and the toast names it.</li>
+                <li>
+                  <strong>A list change on its item:</strong> it follows the key; on a positional list it is dropped.
+                </li>
+                <li>
+                  <strong>Done:</strong> the Finish sheet offers <em>Save and finish</em> or <em>Discard upload</em>.
+                </li>
+                <li><strong>Publish:</strong> notes it and doesn't include it.</li>
+              </ul>
+            </dd>
+            <dt>Site developer</dt>
+            <dd>Nothing changes. <code>continueInBackground</code> stays; its value waits instead of saving.</dd>
+            <dt>Cost</dt>
+            <dd>
+              One extra click per background upload, plus a new field state and copy: the green "ready to save" badge
+              and toast. Uploads finished while the popover is open save exactly as today.
+            </dd>
+          </dl>
+        </div>
+
+        <div class="opt">
+          <h3>C · No background uploads</h3>
+          <div class="mock">
+            <div class="toast warn">Hero image is uploading. Wait, or Cancel upload.</div>
+          </div>
+          <dl>
+            <dt>Editor</dt>
+            <dd>
+              The popover stays open until the upload finishes or they cancel it, and clicking outside doesn't close it.
+              They wait out the upload and any processing, which can take minutes for a large file.
+            </dd>
+            <dt>Site developer</dt>
+            <dd><code>continueInBackground</code> goes away (Breaking, before any consumer exists).</dd>
+            <dt>Cost</dt>
+            <dd>The simplest code, and the worst wait for the editor.</dd>
+          </dl>
+        </div>
+
+        <div class="opt">
+          <h3>D · Save by itself, but any page event stops it</h3>
+          <div class="mock">
+            <div class="toast warn">Moving the item stopped the upload for Hero image.</div>
+          </div>
+          <dl>
+            <dt>Editor</dt>
+            <dd>
+              Like A, except that a list change, Discard, Restore, a catch-up or opening Publish while it uploads
+              cancels it, with a note. They upload again.
+            </dd>
+            <dt>Cost</dt>
+            <dd>
+              Fewer rules than A, but uploads are lost on common actions such as reordering, and the timing still drives
+              the outcome.
+            </dd>
+          </dl>
+        </div>
+      </div>
+
+      <h2>What each option removes from PR #58</h2>
+      <div class="tw">
+        <table>
+          <thead>
+            <tr>
+              <th>Round 2 finding</th>
+              <th>A</th>
+              <th>B</th>
+              <th>C</th>
+              <th>D</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>A list move plus a failed read loses the image, or holds it for an item that's gone</td>
+              <td>fix</td>
+              <td>gone (dropped with a note, editor-visible)</td>
+              <td>gone</td>
+              <td>gone</td>
+            </tr>
+            <tr>
+              <td>Restore cancels an upload it should keep</td>
+              <td>fix</td>
+              <td>gone (freeze no longer needed)</td>
+              <td>gone</td>
+              <td>gone</td>
+            </tr>
+            <tr>
+              <td>Publish stays at "nothing to publish" after an upload saves</td>
+              <td>fix</td>
+              <td>gone (nothing saves behind the sheet)</td>
+              <td>gone</td>
+              <td>fix</td>
+            </tr>
+            <tr>
+              <td>A host task's own failure vanishes silently</td>
+              <td>fix</td>
+              <td>fix</td>
+              <td>gone</td>
+              <td>fix</td>
+            </tr>
+            <tr>
+              <td>An unrelated save is announced as an upload; the Finish sheet flashes</td>
+              <td>fix</td>
+              <td>gone</td>
+              <td>gone</td>
+              <td>fix</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2>Also open: the last upload fails while the Finish sheet is open</h2>
+      <p>
+        Under A and D, Done goes ahead and the failed upload is dropped without the editor seeing it. Recommended: the
+        sheet stays open with the failure and <strong>Retry</strong> / <strong>Stop and finish</strong>. Under B this is
+        the same sheet, which also offers <strong>Save and finish</strong> for a ready image.
+      </p>
+
+      <div class="ask">
+        <strong>Asks:</strong> 1. A, B, C or D (B recommended)? 2. If B, the copy: badge "<em
+          >{label} · ready to save</em
+        >", toast "<em>{label} is ready.</em>" with Save and Open, Finish sheet "<em>Save and finish</em>" / "<em
+          >Discard upload</em
+        >". 3. The Finish sheet on a failed last upload: stays open (recommended)?
+      </div>
+    </main>
+  </body>
+</html>

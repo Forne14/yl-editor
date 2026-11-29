@@ -41,7 +41,10 @@
 //   comes: while offline, isOnline() is re-checked every OFFLINE_RECHECK_MS (15 s) on the one task timer, and the first
 //   re-check that finds it online polls. A re-check never sends a request while offline and never gives up: only a
 //   poll answer does.
-// - Terminal at once: ready, failed (job-failed), job_not_found (job-gone), 403 (forbidden), not_found (document-gone).
+// - Terminal at once: ready, failed (job-failed), job_not_found (job-gone), 403 (forbidden), not_found (document-gone),
+//   route_not_found (server: the media routes are off, and the client has warned the developer once).
+// - A send's failure: 413/415 and a bad_request without issues are refusals; a bad_request with issues (a request the
+//   client built wrong), route_not_found and any other code are `server`.
 // - Keep waiting (from gave-up only): new deadline, failure count 0, backoff from the start (next wait 1 s).
 //
 // Invariants
@@ -185,6 +188,8 @@ function sendFailure(error: unknown): MediaTaskFailure {
         ...(error.limit !== undefined ? { limit: error.limit } : {}),
       };
     case "bad_request":
+      // With issues it is a request the client built wrong (a query that failed its schema), not a refusal of the file.
+      if (error.issues !== undefined) return { kind: "server" };
       return { kind: "refused", code: "invalid", message: error.message };
     case "forbidden":
       return { kind: "forbidden", message: error.message };
@@ -201,6 +206,8 @@ function terminalPollFailure(error: unknown): MediaTaskFailure | undefined {
   if (error.code === "job_not_found") return { kind: "job-gone" };
   if (error.code === "forbidden") return { kind: "forbidden", message: error.message };
   if (error.code === "not_found") return { kind: "document-gone" };
+  // The media routes are off: no later poll can succeed. The client has warned the developer once.
+  if (error.code === "route_not_found") return { kind: "server" };
   return undefined;
 }
 

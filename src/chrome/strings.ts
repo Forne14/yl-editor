@@ -150,9 +150,106 @@ export const defaultStrings = {
   undo: "Undo",
   listReload: "The list changed, but this page couldn’t show it. Reload to see it.",
   reload: "Reload",
+  mediaAdd: "Add image",
+  mediaEmpty: "No image yet. Press Enter to add one.",
+  mediaChoose: "Choose file",
+  mediaDropHint: "or drop an image here, or paste one",
+  mediaDropTarget: "Drop to upload",
+  mediaDropHere: "Drop to upload to {label}",
+  mediaAccepts: "{types} · up to {limit}",
+  mediaReplace: "Replace",
+  mediaRemove: "Remove image",
+  mediaUploading: "{percent}%",
+  mediaUploadingUnknown: "Uploading…",
+  mediaFinishing: "Finishing…",
+  mediaProcessing: "Processing…",
+  mediaFileStatus: "{size} · {status}",
+  mediaVeilStatus: "{name} · {status}",
+  mediaProgressLabel: "Uploading {name}",
+  mediaBadgeUploading: "{label} · uploading",
+  mediaBadgeFailed: "{label} · upload failed",
+  mediaCancelUpload: "Cancel upload",
+  mediaCancelled: "Upload cancelled. Nothing was saved.",
+  mediaAlt: "Alt text",
+  mediaAltHelp: "Say what the image shows, for people who can’t see it.",
+  mediaDecorative: "Decorative: screen readers skip it",
+  mediaAltMissing: "No alt text",
+  mediaAltCheck: "This alt text was written for the previous image. Is it still right?",
+  mediaFileMeta: "{name} · {width} × {height}",
+  mediaNoPreview: "no preview in this browser",
+  mediaTooLarge: "{name} is {size}. The limit here is {limit}.",
+  mediaWrongType: "{ext} isn’t supported. Use {types}.",
+  mediaNetwork: "The upload stopped: couldn’t reach the server.",
+  mediaBusy: "The server is busy. Trying again in {seconds} s…",
+  mediaJobFailed: "The server couldn’t process {name}: {reason}",
+  mediaJobFailedGeneric: "The server couldn’t process {name}.",
+  mediaJobGone: "The server lost track of {name}. Upload it again.",
+  mediaJobSlow: "{name} is still processing after {minutes} minutes. It may still finish.",
+  mediaKeepWaiting: "Keep waiting",
+  mediaChooseAnother: "Choose another file",
+  mediaManyFiles: "Only the first file was used: this field takes one.",
+  mediaUploadingAnnounce: "{label}: uploading {name}",
+  mediaProgressAnnounce: "{label}: {percent}% uploaded",
+  mediaProcessingAnnounce: "{label}: uploaded, processing on the server",
+  mediaReadyAnnounce: "{label}: ready. Add alt text, then Done.",
+  mediaReadyBadge: "{label} · ready to save",
+  mediaReadyToast: "{label} is ready.",
+  mediaSave: "Save",
+  mediaOpen: "Open",
+  mediaListChanged: "{label}: the list changed, so the upload wasn’t saved.",
+  mediaCantSave: "{label}: this document can’t be edited any more, so the upload wasn’t saved.",
+  mediaFinishTitle: "Finish editing?",
+  mediaUploadsPending:
+    "{count} uploads are still going: {labels}. If you finish now they stop and nothing from them is saved.",
+  mediaUploadPendingOne:
+    "1 upload is still going: {label} ({percent}%). If you finish now it stops and nothing from it is saved.",
+  mediaUploadPendingOneUnknown:
+    "1 upload is still going: {label}. If you finish now it stops and nothing from it is saved.",
+  mediaKeepUploading: "Keep uploading",
+  mediaStopAndFinish: "Stop and finish",
+  mediaReadyPendingOne: "{label} is ready but not saved.",
+  mediaReadyPending: "{count} uploads are ready but not saved: {labels}.",
+  mediaSaveAndFinish: "Save and finish",
+  mediaDiscardUpload: "Discard upload",
+  mediaDiscardStops: "The upload for {label} will stop.",
+  mediaDiscardDropsReady: "The ready upload for {label} will be dropped.",
+  mediaDiscardDropsFailed: "The failed upload for {label} will be dropped.",
+  mediaStoppedBy: "{action} dropped the upload for {label}.",
+  mediaPublishPending: "{label} is still uploading and won’t be in this publish.",
+  mediaReadyNotPublished: "{label} is ready but not saved, so it won’t be in this publish.",
+  mediaPublishNoAlt: "{label} has no alt text.",
+  mediaItemGone: "{label}: the item this image was for was removed, so it wasn’t saved.",
+  mediaDiffValue: "{name} (was {previous})",
+  mediaMissing: "The image saved here can’t be found. Choose a new one.",
+  mediaRefused: "The server refused {name}: {reason}",
+  mediaServerError: "The upload failed on the server. Try again.",
+  mediaUnreadable: "{name} can’t be read. Choose it again.",
+  mediaTooLargeNoLimit: "{name} is {size}, too large for this site.",
+  mediaWrongTypeNoTypes: "{ext} isn’t supported.",
+  mediaAcceptsTypes: "{types}",
+  mediaAcceptsSize: "Up to {limit}",
+  mediaAnyImage: "Any image",
+  mediaUrlDrop: "Drop a file from your computer. Links to images can’t be uploaded.",
+  mediaThisFile: "This file",
 };
 
 export type Strings = typeof defaultStrings;
+
+/**
+ * The defaults with a host's overrides on top. An override that isn't a string (`undefined` from a missing
+ * translation, a number) is ignored with one console.warn per key, so the chrome never shows "undefined".
+ */
+export function mergeStrings(overrides: Partial<Strings> | undefined): Strings {
+  const strings: Record<string, string> = { ...defaultStrings };
+  for (const [key, value] of Object.entries(overrides ?? {})) {
+    if (typeof value === "string") strings[key] = value;
+    else
+      console.warn(
+        `[yl-editor] strings.${key} is ${value === null ? "null" : typeof value}, not a string, so the default is used.`,
+      );
+  }
+  return strings as Strings;
+}
 
 export function format(template: string, values: Record<string, string | number>): string {
   return template.replace(/\{(\w+)\}/g, (match, name: string) => (name in values ? String(values[name]) : match));

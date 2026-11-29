@@ -43,13 +43,15 @@ carry `data-edit-value` (JSON), which is used only when the stored value is miss
 
 ### `editable(docKey)(path, type, attrs?)`
 
-| Attribute            | Source                 | Meaning                                                              |
-| -------------------- | ---------------------- | -------------------------------------------------------------------- |
-| `data-edit-field`    | `"<docKey>:<path>"`    | Which document and which dotted payload path                         |
-| `data-edit-type`     | `type`                 | One of the `EditFieldType` union                                     |
-| `data-edit-options`  | `attrs.options` (JSON) | Choices for a `select`                                               |
-| `data-edit-label`    | `attrs.label`          | Human name shown in the badge                                        |
-| `data-edit-headings` | `attrs.headings`       | Heading levels a `richtext` field allows (`"2 3"`); omitted for none |
+| Attribute             | Source                 | Meaning                                                              |
+| --------------------- | ---------------------- | -------------------------------------------------------------------- |
+| `data-edit-field`     | `"<docKey>:<path>"`    | Which document and which dotted payload path                         |
+| `data-edit-type`      | `type`                 | One of the `EditFieldType` union                                     |
+| `data-edit-options`   | `attrs.options` (JSON) | Choices for a `select`                                               |
+| `data-edit-label`     | `attrs.label`          | Human name shown in the badge                                        |
+| `data-edit-headings`  | `attrs.headings`       | Heading levels a `richtext` field allows (`"2 3"`); omitted for none |
+| `data-edit-accept`    | `attrs.accept`         | `media`: types it takes, comma-joined (`image/*,.heic`); a hint      |
+| `data-edit-max-bytes` | `attrs.maxBytes`       | `media`: largest file in bytes; a hint. A RangeError unless > 0      |
 
 `EditFieldType` is `"text" | "richtext" | "media" | "select" | "number" | "url" | "date" | "tags" | "toggle"`.
 
@@ -456,6 +458,256 @@ focus leaves the input while it is still half-typed (every date is half-typed wh
 `aria-invalid="true"` and is described by the line, which is announced once when it appears. The line clears on the
 keystroke that finishes or empties the date.
 
+### Media fields
+
+The design is `docs/specs/artefacts/2026-11-media-widget.html` (§6 and §8). The default media widget, which wires all
+of this into the editor, lands in a later part of #3 (Media: reshape MediaStore and ship a default media widget); the
+rules below are the contract it follows. The package's content render, `GET media` and the drop guard run only when the
+default `media` widget is the one registered. A host widget for `media` gets `cms:change` with the value, nothing else.
+
+#### Markup
+
+```astro
+<figure {...edit.group()}>
+  <div {...edit("hero", "media", { label: "Hero image", accept: ["image/*"], maxBytes: 40_000_000 })}>
+    <img src={hero.src} srcset={hero.srcset} alt={hero.alt} width="1600" height="900" />
+  </div>
+  <figcaption {...edit("caption", "text")}>{caption}</figcaption>
+</figure>
+```
+
+What the content render targets is worked out from the markup at every render, never from layout:
+
+- the field element itself when it is an `<img>` or a `<picture>` (with an `<img>` child);
+- else its one `<img>` or `<picture>` (an `<img>` inside a `<picture>` counts as the picture);
+- an **empty wrapper**: no element children outside `.cms-root` (the chrome's own nodes, such as a list toolbar).
+  Host text in an empty wrapper stays beside the image the render inserts.
+- Nothing, with a warning and `cms:change` only, for anything else: other element children, more than one image, an
+  `svg`, `canvas`, `object`, `embed` or `iframe`, a `<picture>` without an `<img>`, and a media field inside a media
+  field (the inner one renders). A `<video>`, or a render of kind `"video"`, gets no content render yet.
+
+Candidates inside another `[data-edit-field]` are skipped. Use a wrapper for an optional image: an `<img>` field can't
+be emptied and has no Remove button. A caption is its own text field, grouped with `data-edit-group` on the figure.
+
+`accept` and `maxBytes` are hints for an early refusal; the server decides. `data-edit-accept` is split on commas,
+trimmed and lower-cased, and tokens that are neither a MIME type (`image/png`, `image/*`) nor an extension (`.heic`) are
+dropped. Matching is case-insensitive, and a file with an empty type is never refused in the browser. A file of exactly
+`maxBytes` is taken. `data-edit-max-bytes` must be digits, a safe integer above 0, else it is ignored with one warning
+(`editable()` throws a `RangeError` instead). Sizes show in 1000s (`kB`, `MB`, `GB`), as the server counts, in the locale
+of `document.documentElement.lang` (else the browser's); types show as names from a fixed table (`JPEG`, `PNG`, `WebP`,
+`AVIF`, `HEIC` …), an unknown one as its subtype in upper case.
+
+#### What the chrome writes and gives back
+
+While editing, the field element gets what every field gets (classes, `tabindex`, `aria-describedby`,
+`data-cms-state`), plus `data-cms-empty` while it is an empty wrapper; Done and `destroy()` take all of it back,
+including a `class` attribute the host never had. The content render is the only write that stays, as for text, and it
+writes only this:
+
+- On the `<img>`: `src`, `srcset` (removed when the render has none) and `alt` (`""` when decorative). `width` is the
+  host's and stays; `height` is set from the new image's aspect ratio only when the host's element had both. Nothing
+  else: not `sizes`, `class`, `loading`, `decoding`, `style` or any other attribute. On an `<img>` target the render's
+  `sources` are ignored.
+- In a `<picture>`: the same on its `<img>`. Each existing `<source>` gets the render's `type` and `srcset` in place and
+  loses its own `width` and `height`; only the surplus is added (before the `<img>`, with the first old source's
+  `sizes`) or removed. A render `sources` entry with an empty `type` or `srcset` is dropped.
+- In an empty wrapper: one `<img>`, or a `<picture>` when the render has sources, inserted before the first child that
+  isn't the chrome's, without `width` or `height`; siblings stay. So a host `:empty` rule stops matching. A
+  `> img:first-child` rule is not reliable: under a list item, the toolbar can come first.
+- For no value (Remove, or Discard to none), a wrapper loses the element it showed. An `<img>` field keeps showing, and
+  `cms:change` carries `undefined`.
+- An alt-only change (the same id) writes only `alt`, because the host's `src` may be its own crop.
+
+Render URLs are only ever set as `src` or `srcset` of an `img` or a `source`, never as `href` or in CSS. Blob preview
+URLs never reach host markup. After Done the page shows the render, not the host's own markup, until it re-renders or
+reloads (`onExit: () => location.reload()` fixes that).
+
+`cms:change` for a media field is **cancelable** and fires **before** the write, with
+`detail: { key, path, value, render }`. `render` is the render shown, `null` when it couldn't be resolved (`GET media`
+failed or doesn't know the id; nothing is written), and `undefined` when there is no value. A host that calls
+`preventDefault()` renders it itself and the chrome writes nothing; framework hosts should do that. A host that renders
+asynchronously after `preventDefault()` leaves the target and `data-cms-empty` as they were until the next attach. Text
+and rich text keep their order (the event after the write, not cancelable).
+
+Renders come from a session cache, kept per document (as `GET media` is gated), filled by upload answers and by `GET media`: lookups in one microtask are one request
+per document (split at 100 ids or about 6 kB of query), an id in flight is not asked again, and a late answer never
+overwrites a newer render of the same field. Failures and unknown ids are not cached. No render happens after
+`destroy()`.
+
+Supported unchanged: `object-fit`, `object-position`, `aspect-ratio`, `sizes`, lazy loading by the browser, a
+`<picture>` with type-switched sources. Not supported by the content render: art direction (`<source media>`: while
+editing the new image shows one crop at every width), CSS `background-image` fields, and lazy-loader libraries that read
+`data-src`. Render those from `cms:change`.
+
+#### Warnings
+
+Each is one `console.warn` per field element per kind per mount, re-checked on refresh and swap, like the group
+warnings:
+
+- a field that gets no content render (other content, more than one image, `svg`/`canvas`/`object`/`embed`/`iframe`):
+  listen for `cms:change`;
+- a media field inside a media field (the outer gets no render);
+- a `<picture>` without an `<img>`;
+- an `<img>` or `<picture>` with `data-src` or `data-srcset` (a lazy loader);
+- a `<video>` target, or a render of kind `"video"`;
+- a `<picture>` with `<source media>` (art direction);
+- an `<img>` or `<picture>` that is itself a `data-edit-item`;
+- an inline or `display: contents` wrapper (the badge and popover then anchor on its image);
+- a `data-edit-max-bytes` that isn't a whole number above 0.
+
+#### Values
+
+The stored value is `{ id, alt }`, `{ id, alt: "", decorative: true }`, or `null` (`mediaValue()` from `@yl/editor`, with
+`.nullable()` for an optional image). The chrome reads values by hand, without zod, and also takes a bare id string
+(legacy) and `{ id }` without alt. A non-string `alt` reads as not written; only `decorative === true` counts. A
+non-string or empty id is unreadable: it is never sent to `GET media`, and leaving the field untouched writes nothing.
+
+When the chrome writes a value, it writes `id`, `alt` and `decorative` first, in that order, with `decorative` only
+when true, then every other key the stored object had, as it was. A legacy string is always written back as the object.
+
+**Schema note:** make the field's schema `mediaValue()` (or one that takes the object) before editing legacy string
+values. A schema that refuses the object shows `invalidValueKept`, not a Retry.
+
+The publish diff shows a media field as one line at its path (keyed list paths are mapped to the diff's index paths):
+"new.jpg (was old.jpg)" from the filenames, falling back to ids when the publisher can't read `GET media` (a `403`) or
+both names are equal. An alt-only change shows the alt.
+
+#### Lifecycle
+
+What happens to a field's upload, or any widget's background task (`ctx.continueInBackground`, see Widgets). A
+background upload finishes in the background but never saves by itself: it waits for the editor's word.
+
+- **The field** shows one state, worked out from its save and its task, in this order: save failed or conflict, task
+  failed or given up (`data-cms-state="failed"`), uploading or processing (`data-cms-state="uploading"`), ready
+  (`data-cms-state="ready"`, a solid `--cms-success` outline), saving, saved, idle. The task never touches the save
+  queue: `ctx.unsaved` stays about saves.
+- **Ready, popover open**: a task that finishes while its popover is open is the popover's. The widget takes the ready
+  state, and Done or leaving commits it through the usual commit path (`ctx.commit`, or handing the ready task back
+  through `continueInBackground`, which is leaving).
+- **Ready, popover closed**: the field becomes a ready entry holding the value, and nothing is written. Its badge reads
+  `mediaReadyBadge` ("Hero image · ready to save", on `--cms-success`), and a badge already showing changes with it. A toast `mediaReadyToast` ("Hero image is
+  ready.") offers `mediaSave` and `mediaOpen` and stays until the editor acts. It never replaces an error toast with
+  actions; it only announces then. With several ready entries the toast names the newest, and the others show by
+  their badges. A task that becomes ready or fails while its popover is open or opening, or ready while a Publish
+  sheet is open, is told once that has gone: each failure, and one ready toast for the newest.
+- **Save** commits the ready value through the same rule as a widget's commit: unchanged sends nothing, a value marked
+  by a catch-up is held as a conflict, an item gone meanwhile gets `mediaItemGone` (a `path` error from the save says
+  the same, never a Retry), else it is saved, with the usual Saved toast. **Open** opens the field from the ready
+  entry (`ctx.background` is the task): Done saves it, Cancel or Esc keeps it ready, and the default widget's Discard
+  upload drops it (internally `discardBackground(ctx)`; not exported yet). Esc on a task that is still running stops it, as before.
+- **A widget that has closed** (it committed, cancelled or was closed from outside) and then calls
+  `continueInBackground(task)` gets `task` aborted: nothing would own it. A task that is already the field's is left
+  alone.
+- **A task whose `done` rejects** for any reason other than an abort fails with `mediaServerError`, and the toast
+  says so, with Open: opening the field again starts afresh (the Finish sheet puts the same Open on that upload's line). An abort the chrome didn't issue (an `AbortError`, or a media task
+  aborted by a reopened widget's Cancel upload) is an abort: the field goes back to idle, and nothing is told.
+- **A task handed back as it finishes** is the widget leaving with it, so it is saved, not left ready. An upload
+  already ready is settled synchronously at the hand-over; any other task whose `done` has already settled is
+  settled on the next microtask, unless a sheet opens first (then it is a ready entry the sheet lists). `done` must
+  be a native `Promise` for this: a thenable's extra turns can land after that microtask, and its value then waits as
+  a ready entry. A task handed back while a write to its list is on its way is offered once that write settles.
+- **Done** commits an open widget first (an upload it holds goes on in the background). If anything is uploading,
+  processing or ready, the Finish editing sheet shows before anything is torn down. It lists them all (ready ones as
+  `mediaReadyPendingOne` or `mediaReadyPending`). While anything runs: Keep uploading (also Esc and Close) stays in edit
+  mode; Stop and finish aborts the running and failed tasks and writes nothing: with ready values left the sheet
+  switches to Save and finish / Discard upload, else Done goes ahead. Only ready
+  values: Save and finish saves each, then Done goes ahead once the saves settle (one that fails or is held as a
+  conflict keeps edit mode, with its toast); Discard upload drops them, then Done. The sheet follows the uploads while
+  it is open: the last one becoming ready switches it to Save and finish; the last one failing keeps it open with the
+  failures, one Retry that retries each failure that can be retried, an Open on the line of each upload that broke
+  (its `done` rejected), and Stop and finish. Save and finish over a write to a ready upload's list still on its way
+  says `listBusy` and waits for the editor to press it again. It never finishes by itself, and closes if what it listed went another way.
+  `onExit` runs only once Done has finished. Done drops failed tasks and their toasts, so nothing uploads or waits
+  while not editing.
+- **`destroy()`** commits an open widget's own commit as usual, then aborts every running task and drops every ready
+  value; nothing is written after it.
+- **Discard and Restore** never write a ready value. On success they drop the document's running tasks (a job is
+  cancelled) and ready values found when they started, and the toast names them (`mediaStoppedBy`); the Discard sheet
+  names them first, by phase and redrawn as they change (`mediaDiscardStops` for a running one,
+  `mediaDiscardDropsReady`, `mediaDiscardDropsFailed`). A failed one leaves them as they were. This happens inside `api.discard` and
+  `api.restoreRevision`, so a host panel gets it too.
+- **Publish** publishes what is saved, and nothing saves behind its sheet. The sheet notes each upload in progress
+  (`mediaPublishPending`) and each ready value not saved (`mediaReadyNotPublished`), also in the "Nothing to publish"
+  state, and each media field on this page with no alt text (`mediaPublishNoAlt`). While it is open no ready toast is
+  offered or announced (one showing is hidden), so nothing can be saved behind it; it is told once the sheet closes.
+- **Lists**: Remove on an item aborts the uploads of its fields and drops their ready values, and its toast counts them
+  as dropped changes (`removedDroppedToast`). A keyed address follows its key through moves. A positional address
+  (`artists.2.photo`) may name another item once its list changes: a write to that list or a path above it (a list
+  write, or a save of the list) that lands drops its upload, running or ready, with a toast (`mediaListChanged`). A
+  write that is a no-op, refused, failed or conflicted drops nothing. While such a write is on its way, Save writes
+  nothing over it (the toast's Save says `listBusy`): its landing drops the upload, a failure leaves it ready to
+  save again. An index past the end of its list (`gallery.2` with two items) counts as gone at Save.
+- **Equality**: a value a task or a widget hands back is compared with where the field started the way it is written,
+  so a legacy id and `{ id, alt: "" }` are the same and nothing is sent. A `null` alt equals `""` unless the value is
+  decorative.
+- **`refresh()`** that finds a document gone or no longer editable aborts its running tasks and drops its ready
+  values, with a toast (`mediaCantSave`). A failed load, which locks every field, drops nothing.
+- **Leaving the page**: a `beforeunload` prompt is registered only while a task is running or a ready value waits to
+  be saved. A page restored from the back/forward cache fails an upload that was sending, with Retry. Known limit:
+  iOS, or a page the editor never interacted with, leaves without a prompt.
+- **Announcements**: background tasks announce only terminal events (a failure, ready); two announcements in one
+  synchronous run are joined.
+- **Options**: `mountEditor({ media: { jobTimeoutMs } })` is how long a job is polled after its `202` before giving
+  up (default 600 000). Anything but a positive finite number is the default, with one `console.warn`.
+
+With the default media widget registered, a media field also renders through the content render on every path that
+repaints it (a save, Discard, Restore, Take theirs, a swap, a refresh, Undo), carries `data-cms-empty` while it is an
+empty wrapper, is checked for the warnings below at scan, swap and refresh, and opens with Space as well as Enter.
+Going back to the value the page rendered (Esc after a save, Take theirs, Discard) gives the host's own markup back
+directly, with no `GET media` and no render: its `cms:change` carries the render cached for that id in this session,
+or `null`, and a listener that calls `preventDefault()` keeps the chrome's markup as it is. An alt-only write is made
+only over the image actually on the page, never over one whose render is still on its way. With any other widget a
+media field gets `cms:change` with the value on every repaint and never a text write.
+
+#### Upload and poll policy
+
+The upload task (`src/chrome/media-task.ts`) owns every retry and wait. Its header is the source; this is a copy.
+
+**The send**
+
+- The File itself is the XHR body (client.uploadMedia). No overall timeout: large files take as long as they take.
+- Stall: no upload progress event for STALL_MS (60 s) aborts the send as a network error. The stall timer runs only
+  between the first progress event and the upload's load (every byte sent); a store that answers late is never
+  killed by it. Each progress event restarts it.
+- 503 busy: sent again after its Retry-After (clamped 1-60 s; BUSY_DEFAULT_WAIT_MS when the answer has none), at most
+  MAX_BUSY_RESENDS (3) times per task, then failed with Retry. Retry resets the count. No other automatic resend.
+- Offline (environment.isOnline() false) when a send would start: nothing is sent; it fails as a network error
+  (after `uploading` is emitted, so the first state is always `uploading`).
+- Restored from the back/forward cache while sending: the send fails as a network error (Retry resends).
+- A ready answer whose render the client can't read (a kind other than image or video, a src that is not a string,
+  a width or height that is not a positive integer) is a ContentRequestError `internal`: failed `server`, with Retry.
+  Our handlers never send such a render; they answer 500 instead, which is the same `server` failure.
+
+**The poll (after a 202)**
+
+- Waits POLL_BACKOFF_MS: 1, 2, 4, 8 s, then every 15 s. A retryAfterMs from the store, or a Retry-After header (the
+  client lets the header win), sets the next wait instead, clamped 1-60 s; the backoff step advances either way.
+- One request in flight per task, at most one timer pending.
+- A readable processing answer sets the failure count back to 0. It moves neither the deadline nor the backoff.
+- A failed poll (network error, 5xx, 503, unreadable body) adds 1 to the failure count. A 503's Retry-After sets the
+  next wait. A ready poll answer with an unreadable render is an unreadable body (our handlers answer it as a 500):
+  it counts as a failed poll, so a job whose render stays broken gives up after MAX_FAILED_POLLS in a row.
+- Give-up: only after a poll answer, never while the tab is hidden. Either MAX_FAILED_POLLS (6) failures in a row, or
+  the answer is to a poll sent at or after the deadline (202 + jobTimeoutMs, default 600 000): when the deadline
+  passes, the next poll is the last one.
+- Busy wait: the wait a poll's 503 Retry-After sets, kept exactly as the server asked (clamped 1-60 s). Until it
+  has passed (`busyUntil`, a time, not the timer, so a hidden tab's late timer doesn't stretch it), a visible or
+  online event doesn't poll. A 503 without Retry-After waits the backoff step and is not a busy wait.
+- Hidden: polls go on as scheduled; a give-up they would cause waits. Once past the deadline while hidden, every
+  wait except a busy wait is at least HIDDEN_PAST_DEADLINE_MS (60 s), since only the visible tab can end it; a wait
+  the floor set is never a busy wait. Becoming visible polls once at once, unless a request is in flight, a busy
+  wait hasn't passed yet, or the task gave up; it changes nothing else.
+- Offline: a poll that comes due while offline is not sent and counts for nothing. Coming online polls at once
+  (same guard as becoming visible). Backstop, in case navigator.onLine is a false negative or the online event never
+  comes: while offline, isOnline() is re-checked every OFFLINE_RECHECK_MS (15 s) on the one task timer, and the first
+  re-check that finds it online polls. A re-check never sends a request while offline and never gives up: only a
+  poll answer does.
+- Terminal at once: ready, failed (job-failed), job_not_found (job-gone), 403 (forbidden), not_found (document-gone),
+  route_not_found (server: the media routes are off, and the client has warned the developer once).
+- A send's failure: 413/415 and a bad_request without issues are refusals; a bad_request with issues (a request the
+  client built wrong), route_not_found and any other code are `server`.
+- Keep waiting (from gave-up only): new deadline, failure count 0, backoff from the start (next wait 1 s).
+
 ### Strings
 
 Every label is a key of `defaultStrings` in `src/chrome/strings.ts`, overridable through `strings`. The lifecycle
@@ -468,7 +720,12 @@ The number and date widgets added `invalidValue` (Enter on a half-typed date or 
 (leaving one). Lists added `listTag`, `listTagNoMax`, `listAdd`, `listEmpty`, `listFull`, `listAtMin`, `itemFallback`,
 `itemChip`, `itemChipOpen`, `itemToolbar`, `itemActions`, `itemMoveUp`, `itemMoveDown`, `itemDuplicate`, `itemRemove`,
 `itemIsFirst`, `itemIsLast`, `itemDrag`, `itemMoved`, `itemSorted`, `itemAdded`, `itemDuplicated`, `itemRemoved`, `itemRestored`, `removedToast`,
-`undo`, `listReload`, `reload`, `removedDroppedToast`, `listBusy` and `undoConflict`.
+`undo`, `listReload`, `reload`, `removedDroppedToast`, `listBusy` and `undoConflict`. Media fields added every key
+starting `media` (the prototype's §4, §8.1 and §8.13 copy, plus `mediaThisFile` for `{ext}` when a file has neither an
+extension nor a type).
+
+An override that isn't a string (`undefined` from a missing translation, a number) is ignored with one `console.warn`
+per key, and the default is used.
 
 `discardDeletes` describes the built-in SQLite store with foreign keys on, which deletes a document's revisions with it.
 A custom store that keeps them should override it.
@@ -531,6 +788,17 @@ interface WidgetContext {
   commit(next: unknown): Promise<void>; // save it; the chrome closes the widget
   cancel(): void; // back out; the chrome closes the widget
   announce(message: string): void; // polite live region
+  continueInBackground(task: BackgroundTask): void; // leave; the chrome finishes `task` and commits its value
+  readonly background: BackgroundTask | undefined; // the field's task still running, when the widget opens again
+}
+interface BackgroundTask<Value = unknown> {
+  readonly done: Promise<Value>; // the value to commit; rejects once abort() stopped it
+  abort(): void; // stop and write nothing; idempotent
+  readonly state?:
+    // what the field shows; without it the task is running until `done` settles
+    | { phase: "running"; percent: number | null }
+    | { phase: "failed"; message: string; action?: { label: string; run(): void } };
+  subscribe?(listener: () => void): () => void; // the chrome calls it once, to hear every change of `state`
 }
 interface WidgetHandle {
   destroy(): void;
@@ -541,6 +809,19 @@ interface WidgetHandle {
 
 The widget owns whatever DOM it changes and restores it in `destroy` or on cancel. The chrome owns focus, the save
 queue and status. Only the first `commit` or `cancel` counts, and committing an unchanged value sends nothing, unless `unsaved` is true.
+
+`handle.commit()` means **leave**, on every path that calls it (opening another field or a sheet, Done, a list write,
+a rescan, `refresh()`, Restore, `destroy()`): a widget whose work is done commits; one whose work is still going (an
+upload) calls `ctx.continueInBackground(task)`, which settles the context like `commit` or `cancel`. The chrome keeps
+one task per field, by its address, not its element, so the task survives a move, a swap or a refresh; a different
+task for the same field aborts the old one. When `done` resolves, the value is never saved by itself: the field
+becomes ready and waits for the editor's Save (from its toast), or for Done in its popover, and then goes through the
+same path as `commit` (nothing when it equals the value the widget started from, a held conflict when another
+editor's document was taken meanwhile, else the save queue). If the field is open or opening again when it resolves,
+the widget (which gets the task as `ctx.background`) takes the ready value and commits it on leave or Done; Esc in it
+aborts a running task and keeps a ready one. A failed task shows the failed outline and one error toast with its `action`; it never replaces an
+error toast already showing, which only announces it. See Media fields → Lifecycle for Done, Discard, Restore, lists
+and refresh.
 
 The defaults: `text` (plain-text contenteditable; paste and drop are reduced to text), `number`, `url`, `date`
 (`<input type="date">`), `toggle`, `select` (a native `<select>` from `data-edit-options`) and `tags` (chips and a

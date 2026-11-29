@@ -18,8 +18,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   store gets the field as `{ key, path }`), and `alt` is no longer upload metadata: it lives in the field's value.
   Refusals are `MediaRefusal` (`too_large`, `unsupported`, `invalid`, `busy`). See `docs/store.md` → Media.
 - **Breaking:** `MediaVariantSchema` and `MediaVariant` are removed; `MediaRender` and `ResolvedMedia<V>` replace them.
-- **Breaking:** `ErrorCode` gains `job_not_found` (404), `too_large` (413), `unsupported` (415) and `busy` (503), so an
-  exhaustive switch over it needs the new cases. `ErrorEnvelope.error` may carry `limit` on `too_large`.
+- **Breaking:** `ErrorCode` gains `job_not_found` (404), `route_not_found` (404), `too_large` (413), `unsupported`
+  (415) and `busy` (503), so an exhaustive switch over it needs the new cases. `ErrorEnvelope.error` may carry `limit`
+  on `too_large`.
+- **Breaking:** an unknown route answers `404 route_not_found` instead of `not_found`, so it is never mistaken for a
+  missing document. The client logs one `console.warn` per client when it gets one.
+- `POST media` no longer refuses a missing or empty `X-Upload-Filename`: the name becomes `image.<ext from type>`. A
+  name past 200 characters is cut, keeping its extension. The client sends a well-formed name (a lone surrogate made
+  `encodeURIComponent` throw), named and cut the same way; `mediaFilename(name, type)` is exported from
+  `@yl/editor/http`.
+- A render with a blank `src` is unusable in the handlers and the client, and `sources` entries with an empty `type` or
+  `srcset` are dropped. The client's `media(key, ids)` also splits a request at about 6 kB of encoded query.
+- Chrome: a `strings` override that isn't a string is ignored with one `console.warn` per key (it used to show as
+  "undefined").
 - `ContentRequestError` has `retryAfterMs` (from a `Retry-After` header) and `limit`, and takes them as a sixth
   constructor argument. A `413`, `415` or `503` without the error envelope now maps to `too_large`, `unsupported` or
   `busy` by its status instead of `internal`.
@@ -49,7 +60,51 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   the failure policy (poll backoff 1, 2, 4, 8 then 15 s; `Retry-After` clamped to 1–60 s; give-up after 10 minutes or
   6 failed polls in a row, never while the tab is hidden, and at most one poll a minute while hidden past the
   deadline; offline sends nothing and re-checks every 15 s; a 60 s stall timer; at most 3 automatic resends on `503`).
-  Not exported yet.
+  Exported from `@yl/editor/chrome` since the lifecycle part below.
+- `editable(docKey)(path, "media", { label, accept?, maxBytes? })` (#3): `accept` becomes `data-edit-accept`
+  (comma-joined) and `maxBytes` `data-edit-max-bytes`, hints for an early refusal; a `maxBytes` that isn't a whole
+  number above 0 is a `RangeError`.
+- Chrome strings for media fields (#3): every `media*` key of the approved prototype (`mediaAdd`, `mediaUploading`,
+  `mediaWrongType`, `mediaRefused`, `mediaFileStatus`, …) plus `mediaThisFile`. See `docs/chrome.md` → Media fields.
+- Chrome (internal, for the default media widget to come, #3): `src/chrome/media-value.ts` (reading and writing a
+  media value by hand, the hints, accept matching, size and type formatting, the publish diff) and
+  `src/chrome/media-render.ts` (the content render's target, what it writes and gives back, `data-cms-empty`, the
+  markup warnings, a cancelable `cms:change` before the write, and a session render cache with batched `GET media`).
+  Not wired into the editor yet; `docs/chrome.md` → Media fields states the contract it will follow.
+- Chrome: background tasks and the media lifecycle (#3). `WidgetContext.continueInBackground(task)` lets a widget
+  leave while `task` (`BackgroundTask`: `{ done, abort, state?, subscribe? }`) runs; the chrome keeps one per field and
+  shows it on the field (`data-cms-state="uploading"`, or the failed outline with an error toast offering the task's
+  action). A task that finishes in the background never saves by itself (ruling of 2026-11-29): the field becomes
+  ready (`data-cms-state="ready"`, a `--cms-success` outline, the badge `mediaReadyBadge`), and a toast
+  (`mediaReadyToast`) offers Save (`mediaSave`), which commits it through the same path as `commit`, and Open
+  (`mediaOpen`), whose widget's Done saves it and Esc keeps it ready. One finished while its widget is open is the
+  widget's, as before, and one handed back as it finishes is saved as leaving. A ready or failed task kept back by an
+  open popover, or a ready one by an open Publish sheet (which offers no ready toast), is told once that has gone. A
+  task whose `done` rejects on its own fails with `mediaServerError` and offers Open; an abort the chrome didn't issue is an abort. `BackgroundTaskState`
+  gains `{ phase: "ready" }`, which `startBackgroundMedia` reports, and a task's `done` must be a native `Promise`. `ctx.background` is the
+  field's running or ready task when the widget opens again; `continueInBackground` called after the widget has
+  closed aborts the task it is given. Done with an upload going or ready shows the Finish editing sheet (Keep
+  uploading / Stop and finish while one runs, which stops the running and failed ones and leaves ready ones to the
+  ready actions; Save and finish (`mediaSaveAndFinish`) / Discard upload
+  (`mediaDiscardUpload`) when only ready ones are left; a failure keeps it open with one Retry for the failures that can be retried and an Open for each broken one; Save and finish over a list write on its way says `listBusy`), which never finishes by
+  itself, and `onExit` runs after it. A successful Discard or Restore drops the document's running and ready uploads
+  (their toast says so, and the Discard sheet names each by phase: `mediaDiscardStops`,
+  `mediaDiscardDropsReady`, `mediaDiscardDropsFailed`), Remove on a list item drops its upload and counts it as a dropped change, a write to the list
+  of a positional address (`artists.2.photo`) drops its upload with a note once it lands (`mediaListChanged`; a
+  write that doesn't land drops nothing, and Save writes nothing over one on its way), and a refresh that
+  finds the document gone or locked drops its uploads with a note (`mediaCantSave`). Saving a ready value for an item
+  removed meanwhile says `mediaItemGone`. A ready value that writes the same as where the field started (a legacy id
+  against `{ id, alt: "" }`) sends nothing. New strings `mediaUploadPendingOneUnknown`, `mediaReadyPendingOne` and
+  `mediaReadyPending` name uploads in the Finish sheet; `mediaSavedLater` from the prototype is not shipped. The
+  Publish sheet notes uploads in progress (`mediaPublishPending`), ready values not saved (`mediaReadyNotPublished`)
+  and missing alt text (`mediaPublishNoAlt`), and shows a media change as one line by filename. A `beforeunload`
+  prompt is registered only while an upload runs or a ready value waits to be saved. `mountEditor({ media: { jobTimeoutMs } })` sets the poll's give-up time. `startMediaTask`
+  and its types, `BackgroundTask` and `BackgroundTaskState` are exported from `@yl/editor/chrome`. With the default
+  media widget registered (it lands in the next part), media fields render through the content render and carry
+  `data-cms-empty`; going back to the value the page rendered gives the host's markup back without a `GET media`.
+  With any other widget a media field gets `cms:change` with the value and no text write.
+- Chrome: two live-region announcements made in one synchronous run are joined instead of the second replacing the
+  first (a toast still replaces the toast).
 
 - Chrome: plain fields can be grouped in one outline (#44, group close plain fields in one outline). Wrap them in an
   element with `editable(docKey).group()` (`data-edit-group`, set only in edit mode). The group gets one dashed outline

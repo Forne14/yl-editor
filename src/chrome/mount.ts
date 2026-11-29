@@ -18,8 +18,34 @@ import {
   type ListRecord,
 } from "./lists.ts";
 import { attachGroup, createOutlineWatch, createWarnings, scanGroups, type GroupRecord } from "./groups.ts";
-import { ChangesUnavailableError, Session, type Review, type SaveSlot } from "./session.ts";
-import { defaultStrings, format, type Strings } from "./strings.ts";
+import {
+  addressExists,
+  entryPhase,
+  entryState,
+  isDefaultMediaWidget,
+  MediaRenders,
+  positionalLists,
+  provideDiscardBackground,
+  provideMediaOptions,
+  readMediaOptions,
+  readyMedia,
+  readyValue,
+  shownFieldState,
+  TaskRegistry,
+  type TaskEntry,
+  type TaskOutcome,
+} from "./media-lifecycle.ts";
+import { checkMediaField, createMediaRenderer, createMediaWarnings, markEmpty } from "./media-render.ts";
+import {
+  describeMediaChange,
+  foldMediaDiff,
+  isAltMissing,
+  mediaDiffIds,
+  readMediaValue,
+  sameMediaValue,
+} from "./media-value.ts";
+import { ChangesUnavailableError, Session, type Review, type SaveSlot, type SaveState } from "./session.ts";
+import { format, mergeStrings, type Strings } from "./strings.ts";
 import type {
   DocumentState,
   EditorApi,
@@ -87,6 +113,11 @@ function textValue(record: FieldRecord, payload: unknown): unknown {
   return fromAttribute !== undefined ? fromAttribute : (record.element.textContent ?? "").trim();
 }
 
+/** The equality for a field's values: a media field's go through `sameMediaValue` (rule 9), the rest are compared as JSON. */
+function sameFieldValue(type: string, left: unknown, right: unknown): boolean {
+  return type === "media" ? sameMediaValue(left, right) : sameValue(left, right);
+}
+
 const SHORT_LIMIT = 48;
 
 function short(value: unknown): string {
@@ -127,12 +158,48 @@ function changeCount(state: DocumentState): number {
 }
 
 export function mountEditor(options: EditorOptions = {}): EditorHandle {
-  const strings: Strings = { ...defaultStrings, ...options.strings };
+  const strings: Strings = mergeStrings(options.strings);
   const base = options.base ?? "/api/content";
   const scanRoot = options.root ?? document.body;
   const widgets: Partial<Record<string, Widget>> = { ...createDefaultWidgets(strings), ...options.widgets };
   const client = createContentClient({ base });
   const disposer = new Disposer();
+  // Media (ruling 5): the package's content render and `GET media` run only for the default media widget. The
+  // lifecycle's policy (option B: a background upload waits for the editor's word, rules 1-9) and its invariants are
+  // at the top of media-lifecycle.ts; the wiring below keeps them:
+  // - a ready value is written only by `saveReady`, which the editor's word calls (the toast's Save, the popover
+  //   handing the ready task back, Save and finish), through the same `settleValue` rule as `ctx.commit`;
+  // - page events only drop entries (`tasks.dropWhere`), naming them; none writes a value;
+  // - every way a task leaves the pending set ends in `taskLeft`, the registry's one exit;
+  // - every write of a field's state goes through `showField`, which derives it from the slot and the task;
+  // - every repaint of a media field goes through `renders.show` (the renderer, its tickets, restore), and a media
+  //   field never takes the text write, whichever widget is registered.
+  const mediaOptions = readMediaOptions(options.media);
+  const mediaWarnings = createMediaWarnings();
+  const renderer = isDefaultMediaWidget(widgets.media)
+    ? createMediaRenderer({ client, warn: mediaWarnings })
+    : undefined;
+  const renders = renderer ? new MediaRenders(renderer) : undefined;
+  const isMedia = (record: FieldRecord) => renderer !== undefined && record.info.type === "media";
+  /** Bumped by every Done: a continuation that started while editing does nothing after it. */
+  let editEpoch = 0;
+  /** The open Finish editing sheet's re-draw, run on every task change while it is open (rule 5). */
+  let finishSync: (() => void) | undefined;
+  /** The open Publish or Discard sheet's re-draw of its upload lines, run on every task change (rules 4 and 6). */
+  let uploadNotes: (() => void) | undefined;
+  /** A Publish sheet is open: no ready toast is offered behind it, and none is announced (rule 6). */
+  let publishing = false;
+  /** The field the floating badge was last shown for: a task change re-draws it while it shows (finding 5). */
+  let badgeShown: FieldRecord | undefined;
+  /** The one ready toast (rule 2): the newest ready entry's, while it may be showing. */
+  let readyToast: { entry: TaskEntry; token: number } | undefined;
+  /** Numbers ready entries in the order they became ready: a deferred toast names the newest (rule 2). */
+  let readySeq = 0;
+  /**
+   * Per `key:path`, the list writes (`listWrite`) queued and not yet settled: a positional ready value doesn't save
+   * over one (rule 4). Incremented when a list write is queued, decremented in its `finally`; deleted at 0.
+   */
+  const listWritesOnWay = new Map<string, number>();
 
   const live = element("div", { class: "cms-live", role: "status", "aria-live": "polite" });
   const descriptions = element("div", { class: "cms-visually-hidden" });
@@ -252,7 +319,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       stateChanged(slot) {
         // A save that lands after destroy: the markup is the host's again.
         if (destroyed) return;
-        for (const record of recordsFor(slot)) showState(record, slot.state);
+        for (const record of recordsFor(slot)) showField(record, slot.state);
         if (slot.state === "saving") toast.show(strings.saving, "saving");
         updateBar();
         // A refresh waiting for the document's saves to settle.
@@ -268,15 +335,28 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           toast.show(strings.saved, "saved");
           settleDataOrder(slot);
         }
+        // After the Saved toast, so the note is the one that shows.
+        listLanded(slot.key, slot.path);
+        // A ready value its list write kept back is offered once that write settles (finding 2).
+        queueMicrotask(offerPending);
       },
       failed(slot, error) {
         if (destroyed) return;
+        queueMicrotask(offerPending);
+        const label = mediaLabel(slot);
+        if (label !== undefined && error instanceof ContentRequestError && error.code === "path") {
+          // The item the media was for has gone: a Retry could never succeed.
+          session.dropSaves(slot.key, (path) => path === slot.path);
+          backgroundError(format(strings.mediaItemGone, { label }));
+          return;
+        }
         toast.show(format(strings.saveFailed, { message: errorMessage(error, strings) }), "error", [
           { label: strings.retry, onClick: () => void session.retry(slot), variant: "primary" },
         ]);
       },
       conflicted(slot) {
         if (destroyed) return;
+        queueMicrotask(offerPending);
         const shown = toast.show(strings.conflict, "error", [
           { label: strings.keepMine, onClick: () => void session.keepMine(slot), variant: "danger" },
           { label: strings.takeTheirs, onClick: () => takeTheirs(slot), variant: "primary" },
@@ -287,10 +367,314 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         // That slot's save goes out after the take whatever the widget does, and the widget started from it.
         const open = active;
         if (open?.record.info.key === document.key && !open.slot.pending && !open.slot.sending) open.theirs = document;
+        // A background task is marked the same way, running or ready: Save holds its value against this document.
+        for (const entry of tasks.all()) {
+          if (entry.key !== document.key) continue;
+          const slot = session.slot(entry.key, entry.path);
+          if (!slot.pending && !slot.sending) entry.theirs = document;
+        }
       },
     },
     base,
   );
+
+  const tasks = new TaskRegistry({ ready: onTaskReady, changed: onTaskChanged, left: taskLeft }, (entry) => ({
+    phase: "failed",
+    message: strings.mediaServerError,
+    // A broken task has nothing left to retry: Open reopens the field, which starts afresh (finding 6).
+    action: { label: strings.mediaOpen, run: () => openEntry(entry) },
+  }));
+
+  /** The label of a media field shown for `slot`, if one is (only with the default media widget). */
+  function mediaLabel(slot: SaveSlot): string | undefined {
+    const record = recordsFor(slot).find(isMedia);
+    return record ? (record.info.label ?? record.info.path) : undefined;
+  }
+
+  /** A background error never replaces an error toast: the outline and the popover keep it recoverable. */
+  function backgroundError(message: string, actions: { label: string; run(): void }[] = []): number | undefined {
+    if (toast.showingError) {
+      toast.announce(message);
+      return undefined;
+    }
+    return toast.show(
+      message,
+      "error",
+      actions.map((action) => ({ label: action.label, onClick: () => action.run(), variant: "primary" as const })),
+    );
+  }
+
+  /** The one writer of a field's state: `base` is what its save slot would show; the slot's task may say more. */
+  function showField(record: FieldRecord, base: SaveState): void {
+    const entry = tasks.get(record.id);
+    showState(record, shownFieldState(base, entry ? entryPhase(entry) : undefined));
+  }
+
+  /** The floating badge; a ready entry's field says it is ready to save (rule 2). */
+  function showBadge(record: FieldRecord): void {
+    badgeShown = record;
+    badge.show(record);
+    const entry = tasks.get(record.id);
+    badge.node.classList.toggle("cms-badge--ready", entry?.ready !== undefined);
+    if (entry?.ready) badge.node.textContent = format(strings.mediaReadyBadge, { label: entry.label });
+  }
+
+  /** Whether a popover is open, or opening, on the slot: a task ready then is the popover's (rule 1). */
+  function popoverOn(slotId: string): boolean {
+    if (active && !active.closed && active.slot.id === slotId) return true;
+    return opening !== undefined && opening.ticket === openTicket && opening.record.id === slotId;
+  }
+
+  function onTaskChanged(entry: TaskEntry): void {
+    if (destroyed) return;
+    const slot = session.slot(entry.key, entry.path);
+    for (const record of recordsFor(slot)) showField(record, slot.state);
+    // A badge showing on the field says what its task says now (finding 5).
+    if (badgeShown?.id === entry.slotId && !badge.node.hidden) {
+      if (badgeShown.element.isConnected) showBadge(badgeShown);
+      else {
+        // Its field left the page (a swap, a removal): nothing is left to point at.
+        badge.hide();
+        badgeShown = undefined;
+      }
+    }
+    const registered = tasks.get(entry.slotId) === entry;
+    // The failure toast goes once the task runs again (Retry, Keep waiting) or is no longer the slot's.
+    if (!registered || entryPhase(entry) === "running") {
+      if (entry.toast !== undefined) toast.hideIf(entry.toast);
+      entry.toast = undefined;
+      entry.told = undefined;
+    }
+    // The ready toast goes with its entry.
+    if (readyToast?.entry === entry && (!registered || !entry.ready)) {
+      toast.hideIf(readyToast.token);
+      readyToast = undefined;
+    }
+    uploadNotes?.();
+    finishSync?.();
+  }
+
+  /** The one exit: every way a task leaves the pending set ends here, after the registry has synced the unload guard. */
+  function taskLeft(entry: TaskEntry, outcome: TaskOutcome): void {
+    if (destroyed) return;
+    if (outcome === "gone") backgroundError(format(strings.mediaItemGone, { label: entry.label }));
+    // A terminal event of a background task: its message once, with the action that recovers it (rule 8 too). A
+    // popover on the slot shows it instead; `offerPending` tells it once the popover has gone.
+    if (outcome === "failed" && !popoverOn(entry.slotId)) tellFailed(entry);
+    uploadNotes?.();
+  }
+
+  /** `done` resolved: the entry holds the value now. It waits for the editor's word (rule 2), or its popover's (1). */
+  function onTaskReady(entry: TaskEntry): void {
+    noteReady(entry);
+    const leaving = entry.leaving === true;
+    entry.leaving = false;
+    if (destroyed || popoverOn(entry.slotId)) return;
+    // Rule 1: it finished as its popover handed it over, which is the editor leaving with it. Never behind a sheet
+    // that has opened since (rules 5 and 6): it is a ready entry then, which the sheet lists.
+    if (leaving && !sheet.isOpen) {
+      leaveWith(entry);
+      return;
+    }
+    // Behind a Publish sheet nothing is offered or announced: the sheet's note says it, and it is told once it closes.
+    if (publishing) return;
+    tellReady(entry);
+  }
+
+  /** What every ready entry gets, however it became ready: its render cached, its place in the ready order. */
+  function noteReady(entry: TaskEntry): void {
+    const media = readyMedia(entry.task);
+    if (media) renderer?.remember(entry.key, media);
+    readySeq += 1;
+    entry.readySeq = readySeq;
+  }
+
+  /**
+   * The editor left its popover with the ready value (rule 1): it is saved. When a write to its list is on its way,
+   * Save writes nothing over it (rule 4): the entry stays ready and untold, and `offerPending` offers it once that
+   * write settles (finding 2), unless its landing dropped it.
+   */
+  function leaveWith(entry: TaskEntry): void {
+    void saveReady(entry);
+  }
+
+  /**
+   * Any entry still `leaving` is settled before a sheet builds from the pending set (finding 1): one whose value is
+   * already known is saved now; any other stops leaving, so its ready later is a ready entry the sheet lists.
+   */
+  function settleLeaving(): void {
+    for (const entry of tasks.all()) {
+      if (!entry.leaving) continue;
+      entry.leaving = false;
+      const known = readyValue(entry.task);
+      if (!known || entry.ready) continue;
+      noteReady(entry);
+      tasks.settleReady(entry, known.value);
+      leaveWith(entry);
+    }
+  }
+
+  /** The ready toast's Save (rule 3): over a list write on its way it only says the list is updating (finding 7). */
+  function saveFromToast(entry: TaskEntry): void {
+    if (tasks.get(entry.slotId) === entry && entry.ready && listWriteOnWay(entry)) {
+      toast.announce(strings.listBusy);
+      return;
+    }
+    void saveReady(entry);
+  }
+
+  /** The ready toast for `entry` (rule 2): never over an error toast, which only announces it; one toast, the newest. */
+  function tellReady(entry: TaskEntry): void {
+    entry.told = "ready";
+    const message = format(strings.mediaReadyToast, { label: entry.label });
+    if (toast.showingError) {
+      toast.announce(message);
+      return;
+    }
+    const token = toast.show(message, "info", [
+      { label: strings.mediaSave, onClick: () => saveFromToast(entry), variant: "primary" },
+      { label: strings.mediaOpen, onClick: () => openEntry(entry), variant: "ghost" },
+    ]);
+    readyToast = { entry, token };
+  }
+
+  /** The failure toast for `entry`, once per failure (Retry resets it). */
+  function tellFailed(entry: TaskEntry): void {
+    const state = entryState(entry);
+    if (state.phase !== "failed" || entry.told === "failed") return;
+    entry.told = "failed";
+    entry.toast = backgroundError(state.message, state.action ? [state.action] : []);
+  }
+
+  /**
+   * What a popover, an opening or a Publish sheet kept back, told once it has gone (rule 2, finding 5): each failure
+   * not yet told, then one ready toast for the newest ready entry not yet told; the others are marked told and stay
+   * visible by their badges. Runs after the close that called it has settled (a microtask), so an entry the close let
+   * go is not told.
+   */
+  function offerPending(): void {
+    if (destroyed || !editing) return;
+    for (const entry of tasks.failed()) if (!popoverOn(entry.slotId)) tellFailed(entry);
+    if (publishing) return;
+    const untold = tasks.holding().filter((entry) => entry.told !== "ready" && !popoverOn(entry.slotId));
+    const newest = untold.reduce<TaskEntry | undefined>(
+      (best, entry) => (best === undefined || (entry.readySeq ?? 0) > (best.readySeq ?? 0) ? entry : best),
+      undefined,
+    );
+    for (const entry of untold) entry.told = "ready";
+    if (newest) tellReady(newest);
+  }
+
+  /** Open (rule 3): the field's popover mounts from the ready entry; a broken one's starts afresh (finding 6). */
+  function openEntry(entry: TaskEntry): void {
+    if (readyToast?.entry === entry) toast.hideIf(readyToast.token);
+    if (tasks.get(entry.slotId) !== entry) return;
+    const record = fields.find((candidate) => candidate.id === entry.slotId && candidate.element.isConnected);
+    if (record) void openField(record);
+  }
+
+  /**
+   * The editor's word on a ready value (rule 3): the same commit rule as a widget's at this moment. The address gone
+   * gives mediaItemGone; else `settleValue` (the changed check, theirs → a held conflict, else the save queue). Each
+   * ends in `tasks.leave`, so in `taskLeft`. A stale call (the entry gone, or not ready) does nothing.
+   */
+  function saveReady(entry: TaskEntry): Promise<void> | undefined {
+    if (destroyed || !entry.ready || tasks.get(entry.slotId) !== entry) return undefined;
+    // A write to its list on its way may move what its index names: its landing drops the entry with a note, a failure
+    // leaves it ready for Save again (rule 4). Nothing is written over it.
+    if (listWriteOnWay(entry)) return undefined;
+    // A popover on the slot would put its own value back when it closes: it goes first, settling nothing.
+    if (popoverOn(entry.slotId)) {
+      openTicket += 1;
+      closeActive(false);
+    }
+    const state = session.documents.get(entry.key);
+    if (!state || (state.payload !== undefined && !addressExists(state.payload, entry.path, valueAtPath))) {
+      tasks.leave(entry, "gone");
+      return undefined;
+    }
+    const slot = session.slot(entry.key, entry.path);
+    const settled = settleValue(slot, entry.type, entry.initial, entry.theirs, entry.ready.value, (theirs) =>
+      showTheirsAll(slot, theirs),
+    );
+    tasks.leave(entry, "committed");
+    return settled;
+  }
+
+  /**
+   * The commit rule for a value a widget or the editor's word on a ready task hands over: the changed check against
+   * where it started, then a held conflict when it is marked theirs, else the save queue. `type` is the field's: it
+   * picks the equality.
+   */
+  function settleValue(
+    slot: SaveSlot,
+    type: string,
+    initial: unknown,
+    theirs: WireDocument | undefined,
+    next: unknown,
+    show: (theirs: WireDocument) => void,
+  ): Promise<void> | undefined {
+    const changed = !sameFieldValue(type, next, initial) || slot.state === "failed";
+    if (theirs) {
+      // Sent now, it would go out on their version and overwrite what the editor hasn't seen.
+      if (destroyed) return undefined;
+      // A value equal to theirs is nothing to decide about, and settles a conflict already held as Take theirs does.
+      if (sameFieldValue(type, next, valueAtPath(theirs.payload, slot.path))) {
+        if (slot.conflict) takeTheirs(slot);
+        else {
+          // The editor chose theirs over a value that failed to save: that value is no longer theirs to retry.
+          if (slot.state === "failed") session.takeTheirs(slot);
+          show(theirs);
+        }
+      } else if (changed) session.holdConflict(slot.key, slot.path, next, theirs);
+      else show(theirs);
+      return undefined;
+    }
+    if (!changed) return undefined;
+    return session.save(slot.key, slot.path, next);
+  }
+
+  /** `showTheirs` for every copy of a field: a task closed with nothing new to hold shows the adopted value. */
+  function showTheirsAll(slot: SaveSlot, theirs: WireDocument): void {
+    if (slot.conflict) {
+      void session.save(slot.key, slot.path, slot.failedValue);
+      return;
+    }
+    if (slot.state === "failed") return;
+    for (const record of recordsFor(slot)) {
+      render(record, valueAtPath(theirs.payload, slot.path), true);
+      showField(record, "idle");
+    }
+  }
+
+  /** The labels of `stopped` folded into a lifecycle toast: " Discard dropped the upload for Hero image." */
+  function stoppedNote(action: string, stopped: readonly TaskEntry[]): string {
+    if (stopped.length === 0) return "";
+    return ` ${format(strings.mediaStoppedBy, { action, label: labelsOf(stopped) })}`;
+  }
+
+  function labelsOf(entries: readonly TaskEntry[]): string {
+    return entries.map((entry) => entry.label).join(", ");
+  }
+
+  /**
+   * A write to `path` of `key` has landed (rule 4, finding 1): a positional address that counts its index in `path`
+   * may name another item now, so its entries, running or ready, are dropped, with a note. A write that is a no-op,
+   * refused, failed or conflicted never gets here.
+   */
+  function listLanded(key: string, path: string): void {
+    if (destroyed) return;
+    const moved = tasks.dropWhere((entry) => entry.key === key && positionalLists(entry.path).includes(path));
+    if (moved.length > 0) backgroundError(format(strings.mediaListChanged, { label: labelsOf(moved) }));
+  }
+
+  /** Whether a write to one of the lists `entry`'s positional address counts its index in is queued or on the wire. */
+  function listWriteOnWay(entry: TaskEntry): boolean {
+    return positionalLists(entry.path).some((list) => {
+      const slot = session.slot(entry.key, list);
+      return slot.pending !== undefined || slot.sending !== undefined || listWritesOnWay.has(`${entry.key}:${list}`);
+    });
+  }
 
   function recordsFor(slot: SaveSlot): FieldRecord[] {
     return fields.filter((record) => record.id === slot.id);
@@ -306,6 +690,14 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    * empty still shows its content, so its attribute stands. `cms:change` carries `undefined` either way.
    */
   function render(record: FieldRecord, value: unknown, clearMissing = false): void {
+    // No text write for media (rule 8), whichever widget is registered: an empty wrapper or an <img> never gets
+    // `textContent`. With the default widget it goes through the content render; a host widget gets cms:change only.
+    if (record.info.type === "media") {
+      const { key, path } = record.info;
+      if (renders) renders.show({ field: record.element, key, path, value, clearMissing });
+      else record.element.dispatchEvent(new CustomEvent("cms:change", { bubbles: true, detail: { key, path, value } }));
+      return;
+    }
     const target = record.element;
     const richText = record.info.type === "richtext";
     const plain = !richText && target.children.length === 0 && record.info.type !== "toggle";
@@ -394,6 +786,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     current.record.element.classList.remove("cms-field--editing");
     if (returnFocus && !destroyed) current.record.element.focus();
     queueRecheck();
+    // What the popover kept back is told once its own settling (commit, cancel, hand-over) has run.
+    queueMicrotask(offerPending);
   }
 
   async function openField(record: FieldRecord): Promise<void> {
@@ -438,6 +832,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         if (opening === mine) opening = undefined;
         // From here to `active` (or giving up) runs in one go: the re-check runs after, and sees which.
         queueRecheck();
+        // An open that gives up tells what it kept back; one that mounts keeps it.
+        queueMicrotask(offerPending);
       }
       if (ticket !== openTicket || destroyed || !editing || !record.editable) return;
       // A swap replaced the element meanwhile.
@@ -480,7 +876,20 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       // A value that failed to save is still the editor's, and the field keeps showing it.
       if (slot.state === "failed") return;
       render(record, valueAtPath(theirs.payload, info.path), true);
-      showState(record, "idle");
+      showField(record, "idle");
+    };
+    // A broken task (rule 8) has nothing left to give: the widget starts afresh, and its failure goes with it.
+    const broken = tasks.get(slot.id);
+    if (broken?.broken) tasks.abort(broken);
+    /**
+     * A popover that settles lets go of the slot's task. A commit replaces it: a ready value is this one, a running
+     * task is stopped. Esc stops a running task but keeps a ready value ready (rule 3).
+     */
+    const letGoOfTask = (committed: boolean) => {
+      const entry = tasks.get(slot.id);
+      if (!entry) return;
+      if (!entry.ready) tasks.abort(entry);
+      else if (committed) tasks.leave(entry, "committed");
     };
     const context: WidgetContext = {
       element: record.element,
@@ -493,33 +902,74 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         if (opened.closed) return;
         if (active === opened) closeActive(true);
         opened.closed = true;
-        const changed = !sameValue(next, initial) || slot.state === "failed";
-        const { theirs } = opened;
-        if (theirs) {
-          // Sent now, it would go out on their version and overwrite what the editor hasn't seen.
-          if (destroyed) return;
-          // A value equal to theirs is nothing to decide about, and settles a conflict already held as Take theirs does.
-          if (sameValue(next, valueAtPath(theirs.payload, info.path))) {
-            if (slot.conflict) takeTheirs(slot);
-            else {
-              // The editor chose theirs over a value that failed to save: that value is no longer theirs to retry.
-              if (slot.state === "failed") session.takeTheirs(slot);
-              showTheirs(theirs);
-            }
-          } else if (changed) session.holdConflict(info.key, info.path, next, theirs);
-          else showTheirs(theirs);
-          return;
-        }
-        if (changed) await session.save(info.key, info.path, next);
+        const settled = settleValue(slot, info.type, initial, opened.theirs, next, showTheirs);
+        // A commit replaces whatever the slot's task would have written: its ready value is this one, or it is stopped.
+        letGoOfTask(true);
+        await settled;
       },
       cancel() {
         if (opened.closed) return;
+        // Esc stops an upload or a job and writes nothing; a ready value stays ready.
+        letGoOfTask(false);
         if (active === opened) closeActive(true);
         opened.closed = true;
         if (opened.theirs && !destroyed) showTheirs(opened.theirs);
       },
       announce: (message) => toast.announce(message),
+      continueInBackground(task) {
+        if (opened.closed) {
+          // No orphans (rule 7): nothing would own it. The slot's own task already has an owner, the registry.
+          if (tasks.get(slot.id)?.task !== task) task.abort();
+          return;
+        }
+        if (active === opened) closeActive(true);
+        opened.closed = true;
+        if (destroyed) {
+          // destroy() drops the slot's own task (rule 7); anything else would be an orphan.
+          if (tasks.get(slot.id)?.task !== task) task.abort();
+          return;
+        }
+        const kept = tasks.get(slot.id);
+        const entry = tasks.start({
+          slotId: slot.id,
+          key: info.key,
+          path: info.path,
+          type: info.type,
+          label: info.label ?? info.path,
+          task,
+          initial: kept?.task === task ? kept.initial : initial,
+        });
+        if (opened.theirs) entry.theirs = opened.theirs;
+        // Rule 1: a ready task handed back from its popover is the editor leaving with it, which commits it. One whose
+        // `done` resolves as part of the hand-over (a media task already ready, or `done` already settled: its
+        // continuation runs before this microtask) is leaving too. Bound: the flag is cleared at its first ready, or
+        // by the microtask for a task that isn't ready yet.
+        const known = readyValue(task);
+        if (entry.ready) leaveWith(entry);
+        else if (known) {
+          // A media task already ready settles now, synchronously: nothing can open in between (finding 1).
+          noteReady(entry);
+          tasks.settleReady(entry, known.value);
+          leaveWith(entry);
+        } else {
+          entry.leaving = true;
+          queueMicrotask(() => {
+            entry.leaving = false;
+          });
+        }
+      },
+      get background() {
+        return tasks.get(slot.id)?.task;
+      },
     };
+    provideMediaOptions(context, mediaOptions);
+    // Discard upload (rule 3): the slot's task goes, a ready value unsaved. The widget stays open.
+    provideDiscardBackground(context, () => {
+      const entry = tasks.get(slot.id);
+      if (entry && !opened.closed) tasks.drop(entry);
+    });
+    // The first value seen with nothing of the editor's on the way is what the page rendered.
+    if (isMedia(record) && !committed) renders?.noteHost(record.element, initial);
     // An error toast stays until dismissed or resolved (a failed save's Retry, a conflict's choice): an info toast
     // replacing it would take the unsaved change out of view when it hides itself.
     provideStrings(context, strings);
@@ -528,6 +978,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       else toast.show(message, "info");
     });
     active = opened;
+    // The popover takes a ready entry over: the toast offering it goes.
+    if (readyToast?.entry.slotId === slot.id) toast.hideIf(readyToast.token);
     editedIn.set(slot, record.element);
     record.element.classList.add("cms-field--editing");
     try {
@@ -550,9 +1002,13 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       enterButton.blur();
     } else {
       openTicket += 1;
+      editEpoch += 1;
       dropRefreshes();
       closeActive(false, true);
       sheet.close(false);
+      // Nothing uploads or waits while not editing: Done drops what is left (failed tasks; ready values the editor
+      // chose not to save), and their toasts.
+      tasks.dropWhere(() => true);
       badge.hide();
       for (const record of fields) record.detach?.();
       for (const list of lists) list.detach?.();
@@ -582,8 +1038,17 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   function attachRecord(record: FieldRecord): void {
     descriptions.append(record.description);
     attach(record, strings.pressEnterToEdit);
-    const state = session.slot(record.info.key, record.info.path).state;
-    if (state !== "idle") showState(record, state);
+    if (isMedia(record)) {
+      checkMediaField(record.element, mediaWarnings);
+      // data-cms-empty goes on with the field's dressing and comes off with it, whichever part lets go first.
+      const giveBack = markEmpty(record.element);
+      const undress = record.detach;
+      record.detach = () => {
+        giveBack();
+        undress?.();
+      };
+    }
+    showField(record, session.slot(record.info.key, record.info.path).state);
   }
 
   /**
@@ -691,6 +1156,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const { key, path } = list.info;
     closeActive(false, true);
     let after: unknown[] | null | undefined;
+    // On its way until it settles: a positional ready value doesn't save over it (rule 4).
+    const onWay = `${key}:${path}`;
+    listWritesOnWay.set(onWay, (listWritesOnWay.get(onWay) ?? 0) + 1);
     try {
       await lifecycle(
         action,
@@ -700,6 +1168,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           if (!op) return;
           const document = await client.array(key, path, op, expectedVersion);
           session.applyWrite(expectedVersion, document);
+          // Landed: a positional upload counting its index in this list may name another item now (rule 4).
+          listLanded(key, path);
           session.touch(key, [path]);
           updateBar();
           const stored = valueAtPath(document.payload, path);
@@ -711,6 +1181,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       // Shown by `lifecycle`. After a conflict the content is another editor's: no removal of it can be put back.
       if (isConflict(error)) forgetRemovals(key);
       return { written: false, conflict: isConflict(error) };
+    } finally {
+      const left = (listWritesOnWay.get(onWay) ?? 1) - 1;
+      if (left <= 0) listWritesOnWay.delete(onWay);
+      else listWritesOnWay.set(onWay, left);
+      queueMicrotask(offerPending);
     }
     return after === undefined ? { written: false, conflict: false } : { written: true, stored: after };
   }
@@ -1560,7 +2035,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       () => {
         // On the chain, before a save queued behind the remove starts: a value inside the removed item (or on the item
         // itself) has nowhere left to go. It is dropped, and the toast says so.
-        dropped = session.dropSaves(list.info.key, (path) => path === item.path || path.startsWith(`${item.path}.`));
+        const inItem = (path: string) => path === item.path || path.startsWith(`${item.path}.`);
+        dropped = session.dropSaves(list.info.key, inItem);
+        // An upload for a field of the item has nowhere to go either: it stops (or its ready value goes), and counts
+        // as a dropped change.
+        const stopped = tasks.dropWhere((entry) => entry.key === list.info.key && inItem(entry.path));
+        dropped.push(...stopped.map((entry) => entry.path));
       },
     );
     if (!outcome.written || !removed) return;
@@ -1721,7 +2201,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   disposer.listen(scanRoot, "keydown", (event) => {
     const record = fieldFrom(event);
     if (!record || event.defaultPrevented || event.target !== record.element || active?.record === record) return;
-    if ((event as KeyboardEvent).key !== "Enter") return;
+    const key = (event as KeyboardEvent).key;
+    // Space opens a media field too: it has no text for Space to type into.
+    if (key !== "Enter" && !(key === " " && isMedia(record))) return;
     event.preventDefault();
     void openField(record);
   });
@@ -1739,11 +2221,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   });
   disposer.listen(scanRoot, "mouseover", (event) => {
     const record = fieldFrom(event);
-    if (record) badge.show(record);
+    if (record) showBadge(record);
   });
   disposer.listen(scanRoot, "focusin", (event) => {
     const record = fieldFrom(event);
-    if (record) badge.show(record);
+    if (record) showBadge(record);
   });
   disposer.listen(scanRoot, "mouseout", () => badge.hide());
   disposer.listen(scanRoot, "focusout", () => badge.hide());
@@ -1756,28 +2238,74 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   function openSheet(title: string, build: (body: HTMLElement) => (() => void) | void, opener: HTMLElement): void {
     openTicket += 1;
     closeActive(false, true);
+    settleLeaving();
     sheet.open(title, build, opener);
   }
 
-  /** `null` is a first publish. Fetched afresh each time, so another editor's change shows. */
-  async function changesOf(key: string): Promise<DiffEntry[] | null> {
-    const { document, publishedPayload } = await session.documentForPublish(key);
-    updateBar();
-    return publishedPayload === null ? null : diffPayloads(publishedPayload, document.payload);
+  /** A diff line with the text it shows: a media field's is one line, by filename (§8.11). */
+  interface ChangeLine {
+    entry: DiffEntry;
+    text?: string;
   }
 
-  function changeLine(entry: DiffEntry): HTMLElement {
+  /** The page's media fields of `key`, one per slot (only with the default media widget). */
+  function mediaFieldsOf(key: string): FieldRecord[] {
+    const seen = new Set<string>();
+    return fields.filter((record) => {
+      if (!isMedia(record) || record.info.key !== key || seen.has(record.id)) return false;
+      seen.add(record.id);
+      return true;
+    });
+  }
+
+  /** `lines` null is a first publish. Fetched afresh each time, so another editor's change shows. */
+  async function changesOf(key: string): Promise<{ lines: ChangeLine[] | null; payload: unknown }> {
+    const { document, publishedPayload } = await session.documentForPublish(key);
+    updateBar();
+    if (publishedPayload === null) return { lines: null, payload: document.payload };
+    const entries = diffPayloads(publishedPayload, document.payload);
+    const media = mediaFieldsOf(key).map((record) => record.info.path);
+    if (!renderer || media.length === 0)
+      return { lines: entries.map((entry) => ({ entry })), payload: document.payload };
+    const folded = foldMediaDiff(entries, media, publishedPayload, document.payload);
+    // foldMediaDiff hands back the entries it didn't fold as they were: a new entry is a media field's.
+    const isFolded = (entry: DiffEntry) => !entries.includes(entry);
+    const ids = [...new Set(folded.filter(isFolded).flatMap(mediaDiffIds))];
+    // A publisher without edit access may get a 403 here: the names fall back to ids.
+    const renders: Map<string, { filename?: string }> =
+      ids.length === 0 ? new Map() : await renderer.resolve(key, ids).catch(() => new Map());
+    const nameOf = (id: string) => renders.get(id)?.filename;
+    return {
+      lines: folded.map((entry) =>
+        isFolded(entry) ? { entry, text: describeMediaChange(entry, nameOf, strings) } : { entry },
+      ),
+      payload: document.payload,
+    };
+  }
+
+  function changeLine({ entry, text }: ChangeLine): HTMLElement {
     const detail =
-      entry.kind === "added"
+      text ??
+      (entry.kind === "added"
         ? format(strings.diffAdded, { value: short(entry.after) })
         : entry.kind === "removed"
           ? format(strings.diffRemoved, { value: short(entry.before) })
-          : format(strings.diffChanged, { before: short(entry.before), after: short(entry.after) });
+          : format(strings.diffChanged, { before: short(entry.before), after: short(entry.after) }));
     return element("li", { "data-path": entry.path, "data-kind": entry.kind }, [
       element("code", {}, [entry.path === "" ? strings.diffRoot : entry.path]),
       " ",
       detail,
     ]);
+  }
+
+  /** The notes for this page's media fields of `key` with no alt text in `payload`: warnings, not blockers. */
+  function noAltNotes(key: string, payload: unknown): HTMLElement[] {
+    return mediaFieldsOf(key).flatMap((record) => {
+      const read = readMediaValue(valueAtPath(payload, record.info.path));
+      if (read.status !== "media" || !isAltMissing(read.media)) return [];
+      const label = record.info.label ?? record.info.path;
+      return [element("p", { class: "cms-muted" }, [format(strings.mediaPublishNoAlt, { label })])];
+    });
   }
 
   /** Never rejects: a failure is shown in `target`. Once `isCurrent` is false, the result is dropped. */
@@ -1786,11 +2314,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       target.replaceChildren(element("p", { class: className }, [text]));
     note(strings.loadingChanges);
     try {
-      const changes = await changesOf(key);
+      const { lines, payload } = await changesOf(key);
       if (!isCurrent()) return;
-      if (changes === null) note(strings.firstPublish);
-      else if (changes.length === 0) note(strings.noDifferences);
-      else target.replaceChildren(element("ul", { class: "cms-list" }, changes.map(changeLine)));
+      if (lines === null) note(strings.firstPublish);
+      else if (lines.length === 0) note(strings.noDifferences);
+      else target.replaceChildren(element("ul", { class: "cms-list" }, lines.map(changeLine)));
+      target.append(...noAltNotes(key, payload));
     } catch (error) {
       if (isCurrent()) note(format(strings.changesFailed, { message: errorMessage(error, strings) }), "cms-error");
     }
@@ -1825,9 +2354,64 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         let isOpen = true;
         const nothing = () =>
           element("p", {}, [kind === "publish" ? strings.nothingToPublish : strings.nothingToDiscard]);
+        /**
+         * Publish: uploads in progress and ready values not saved are not changes, and the sheet says so
+         * (mediaPublishPending, mediaReadyNotPublished), under the row of their document, or apart when it has none
+         * (also in the "Nothing to publish" state). Re-drawn on every task change while the sheet is open; nothing
+         * saves behind it (rule 6).
+         */
+        const uploadsApart = element("div", { class: "cms-diff", hidden: true });
+        const uploadRows = new Map<string, HTMLElement>();
+        /** Discard: what a success does to each of a row's uploads, by phase (finding 8). */
+        const discardNote = (entry: TaskEntry) =>
+          entry.ready
+            ? strings.mediaDiscardDropsReady
+            : entryPhase(entry) === "failed"
+              ? strings.mediaDiscardDropsFailed
+              : strings.mediaDiscardStops;
+        const syncUploads = () => {
+          const byKey = new Map<string, HTMLElement[]>();
+          for (const entry of kind === "publish" ? tasks.pending() : tasks.all()) {
+            const note =
+              kind === "discard"
+                ? discardNote(entry)
+                : entry.ready
+                  ? strings.mediaReadyNotPublished
+                  : strings.mediaPublishPending;
+            const line = element("p", { class: "cms-muted" }, [format(note, { label: entry.label })]);
+            byKey.set(entry.key, [...(byKey.get(entry.key) ?? []), line]);
+          }
+          const apart: HTMLElement[] = [];
+          // Discard touches only its rows' documents: an upload elsewhere isn't its to name.
+          for (const [key, lines] of byKey) {
+            if (!uploadRows.has(key) && kind === "publish") apart.push(...lines);
+          }
+          for (const [key, holder] of uploadRows) holder.replaceChildren(...(byKey.get(key) ?? []));
+          uploadsApart.replaceChildren(...apart);
+          uploadsApart.hidden = apart.length === 0;
+        };
+        /** Behind a Publish sheet no ready toast is offered (rule 6): one showing goes, and is told again after. */
+        const watchUploads = () => {
+          uploadNotes = syncUploads;
+          if (kind !== "publish") return;
+          publishing = true;
+          if (readyToast && toast.isShowing(readyToast.token)) {
+            readyToast.entry.told = undefined;
+            toast.hideIf(readyToast.token);
+            readyToast = undefined;
+          }
+        };
+        const unwatchUploads = () => {
+          if (uploadNotes === syncUploads) uploadNotes = undefined;
+          if (kind !== "publish") return;
+          publishing = false;
+          queueMicrotask(offerPending);
+        };
         if (eligible.length === 0) {
-          body.append(nothing());
-          return;
+          body.append(nothing(), uploadsApart);
+          syncUploads();
+          watchUploads();
+          return unwatchUploads;
         }
         // A run is going: Confirm stays off whatever else tries to enable it. Only the sheet closing ends it early.
         let running = false;
@@ -1878,8 +2462,10 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             row.ticket += 1;
             if (row.review) session.endReview(key, row.review);
             rows.delete(key);
+            uploadRows.delete(key);
             gone.push(key);
           }
+          syncUploads();
           if (gone.length === 0) return;
           leftOut.push(...gone);
           // The note lists every document left out; the live region says only what is new.
@@ -1888,7 +2474,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           leftOutNote.hidden = false;
           if (rows.size > 0) return;
           const focusWasInside = body.contains(document.activeElement);
-          body.replaceChildren(nothing(), leftOutNote, othersNote);
+          body.replaceChildren(nothing(), uploadsApart, leftOutNote, othersNote);
           if (focusWasInside) sheet.node.querySelector("button")?.focus();
         };
         const showNotice = (row: SheetRow, text: string) => {
@@ -1933,7 +2519,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
               const changes = element("div", { class: "cms-diff" });
               const count = document.createTextNode(` · ${changeCount(state)}`);
               const item = element("li", { "data-key": state.key }, [element("b", {}, [state.key]), count]);
-              if (kind === "publish") item.append(changes);
+              // Publish notes the document's uploads; Discard says first what it does to them, redrawn as they change.
+              const uploads = element("div", { class: "cms-diff" });
+              uploadRows.set(state.key, uploads);
+              if (kind === "publish") item.append(changes, uploads);
+              else item.append(uploads);
               const row: SheetRow = {
                 item,
                 count,
@@ -1951,7 +2541,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         );
         syncDeleteWarnings();
         syncOthers();
-        body.append(othersNote, leftOutNote);
+        body.append(uploadsApart, othersNote, leftOutNote);
+        syncUploads();
+        watchUploads();
         for (const { key } of touched) {
           if (!session.isSaving(key)) continue;
           void writesSettled(key).then(() => {
@@ -2067,6 +2659,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
                 else await discard(key);
                 row.item.remove();
                 rows.delete(key);
+                uploadRows.delete(key);
                 if (row.review) session.endReview(key, row.review);
               } catch (error) {
                 // Reported below and by `lifecycle`; carry on with the rest.
@@ -2153,6 +2746,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         body.append(actions);
         return () => {
           isOpen = false;
+          unwatchUploads();
           for (const [key, row] of rows) if (row.review && key !== inFlight) session.endReview(key, row.review);
         };
       },
@@ -2302,14 +2896,175 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     actions.append(opener);
   }
   const revisionsButton: HTMLButtonElement = button(strings.revisions, () => openRevisions(revisionsButton), "ghost");
-  const doneButton = button(
-    strings.done,
-    () => {
-      setEditing(false);
-      options.onExit?.();
-    },
-    "ghost",
-  );
+  const doneButton: HTMLButtonElement = button(strings.done, () => requestDone(), "ghost");
+
+  /**
+   * Done (rule 5): the open widget leaves first (an upload it holds goes on in the background). Anything uploading,
+   * processing or ready gets the Finish editing sheet before anything is torn down; otherwise Done goes ahead. The
+   * sheet follows the registry while it is open, and never finishes by itself: only its buttons do.
+   */
+  function requestDone(): void {
+    openTicket += 1;
+    closeActive(false, true);
+    settleLeaving();
+    if (tasks.pending().length === 0) {
+      finishDone();
+      return;
+    }
+    openSheet(
+      strings.mediaFinishTitle,
+      (body) => {
+        const epoch = editEpoch;
+        /** The entries the sheet has listed: a failure among them keeps it open, with its Retry. */
+        const listed = new Set<TaskEntry>();
+        const text = element("div", {});
+        const row = element("div", { class: "cms-sheet__actions" });
+        let view: "running" | "failed" | "ready" | undefined;
+        /** The failures the failed view's actions were built for: a change rebuilds them (finding 6). */
+        let failedShown = "";
+        /** Save and finish is waiting for its saves: the sheet stays as it is until they settle. */
+        let saving = false;
+        const finish = (drop: (entry: TaskEntry) => boolean) => {
+          finishSync = undefined;
+          tasks.dropWhere(drop);
+          sheet.close(false);
+          finishDone();
+        };
+        // Esc and Close close the sheet: they mean Keep uploading, or keep editing.
+        const keep = button(strings.mediaKeepUploading, () => sheet.close(), "primary");
+        // Ruling (2026-11-29, finding 9): Stop and finish stops the running and failed uploads only. Ready values left
+        // switch the sheet to Save and finish / Discard upload; with none, Done goes ahead.
+        const stop = button(
+          strings.mediaStopAndFinish,
+          () => {
+            saving = true;
+            tasks.dropWhere((entry) => entry.ready === undefined);
+            saving = false;
+            if (tasks.holding().length > 0) sync();
+            else finish(() => true);
+          },
+          "danger",
+        );
+        const discardAll = button(strings.mediaDiscardUpload, () => finish(() => true), "danger");
+        const saveAll: HTMLButtonElement = button(
+          strings.mediaSaveAndFinish,
+          async () => {
+            if (saving) return;
+            // A list write on its way: nothing is written over it, and the editor is told why (as the toast's Save).
+            if (tasks.holding().some(listWriteOnWay)) {
+              toast.announce(strings.listBusy);
+              return;
+            }
+            saving = true;
+            saveAll.disabled = true;
+            discardAll.disabled = true;
+            const entries = tasks.holding();
+            const slots = entries.map((entry) => session.slot(entry.key, entry.path));
+            await Promise.allSettled(entries.map((entry) => saveReady(entry)));
+            saving = false;
+            saveAll.disabled = false;
+            discardAll.disabled = false;
+            // The token: this sheet, in the same edit session, still open.
+            if (destroyed || !editing || editEpoch !== epoch || finishSync !== sync) return;
+            // A save that didn't land (failed, or held as a conflict) is the editor's to decide: Done waits for it.
+            if (slots.some((slot) => slot.state === "failed")) {
+              finishSync = undefined;
+              sheet.close(false);
+              return;
+            }
+            if (tasks.pending().length > 0) {
+              sync();
+              return;
+            }
+            finish(() => true);
+          },
+          "primary",
+        );
+        const runningText = (running: readonly TaskEntry[]) => {
+          const [first] = running;
+          const state = first ? entryState(first) : undefined;
+          const percent = state?.phase === "running" ? state.percent : null;
+          // An unknown percent is left out, never shown as 0%.
+          return running.length === 1 && first
+            ? percent === null
+              ? format(strings.mediaUploadPendingOneUnknown, { label: first.label })
+              : format(strings.mediaUploadPendingOne, { label: first.label, percent })
+            : format(strings.mediaUploadsPending, { count: running.length, labels: labelsOf(running) });
+        };
+        const readyText = (ready: readonly TaskEntry[]) =>
+          ready.length === 1 && ready[0]
+            ? format(strings.mediaReadyPendingOne, { label: ready[0].label })
+            : format(strings.mediaReadyPending, { count: ready.length, labels: labelsOf(ready) });
+        const sync = () => {
+          if (saving) return;
+          for (const entry of tasks.pending()) listed.add(entry);
+          const running = tasks.running();
+          const ready = tasks.holding();
+          const failed = tasks.failed().filter((entry) => listed.has(entry));
+          const next =
+            running.length > 0 ? "running" : failed.length > 0 ? "failed" : ready.length > 0 ? "ready" : undefined;
+          if (next === undefined) {
+            // Everything it listed went another way (saved from its toast, dropped by a page event): nothing is left
+            // to decide, and Done is the editor's to press again.
+            finishSync = undefined;
+            sheet.close();
+            return;
+          }
+          const lines: HTMLElement[] = [];
+          if (running.length > 0) lines.push(element("p", {}, [runningText(running)]));
+          for (const entry of failed) {
+            const state = entryState(entry);
+            if (state.phase !== "failed") continue;
+            // A broken task has nothing to retry: its line carries its own Open, apart from the sheet's Retry.
+            const open =
+              entry.broken && state.action ? [" ", button(state.action.label, state.action.run, "ghost")] : [];
+            lines.push(element("p", { class: "cms-error" }, [state.message, ...open]));
+          }
+          if (ready.length > 0) lines.push(element("p", {}, [readyText(ready)]));
+          text.replaceChildren(...lines);
+          const failedNow = failed.map((entry) => entry.slotId).join("\n");
+          if (next === view && (next !== "failed" || failedNow === failedShown)) return;
+          view = next;
+          failedShown = failedNow;
+          const focusWasInside = sheet.node.contains(document.activeElement);
+          if (next === "running") row.replaceChildren(keep, stop);
+          else if (next === "ready") row.replaceChildren(saveAll, discardAll);
+          else {
+            // One Retry for every failure listed that can be retried: each runs its own action (Retry, Keep waiting).
+            // Broken ones have their Open on their line instead.
+            const recover = failed.flatMap((entry) => {
+              const state = entryState(entry);
+              return !entry.broken && state.phase === "failed" && state.action ? [state.action] : [];
+            });
+            const [first] = recover;
+            const label =
+              first && recover.every((action) => action.label === first.label) ? first.label : strings.retry;
+            const retry = button(
+              label,
+              () => {
+                for (const action of recover) action.run();
+              },
+              "primary",
+            );
+            row.replaceChildren(...(recover.length > 0 ? [retry] : []), stop);
+          }
+          if (focusWasInside) row.querySelector("button")?.focus();
+        };
+        body.append(text, row);
+        finishSync = sync;
+        sync();
+        return () => {
+          if (finishSync === sync) finishSync = undefined;
+        };
+      },
+      doneButton,
+    );
+  }
+
+  function finishDone(): void {
+    setEditing(false);
+    options.onExit?.();
+  }
   const discardButton: HTMLButtonElement = button(strings.discard, () => openBulk("discard", discardButton), "danger");
   const publishButton: HTMLButtonElement = button(strings.publish, () => openBulk("publish", publishButton), "primary");
   actions.append(revisionsButton, doneButton, discardButton, publishButton);
@@ -2391,7 +3146,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         closeActive(false);
       }
       render(record, valueAtPath(payload, record.info.path), true);
-      showState(record, "idle");
+      showField(record, "idle");
     }
     // A list's items may have come or gone with the content: only the page can draw them.
     void swapLists(key);
@@ -2447,8 +3202,30 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     });
   }
 
+  /** The entries of `key` a Discard or Restore finds when it starts: the ones its success drops (rule 4). */
+  function entriesOf(key: string): TaskEntry[] {
+    return tasks.all().filter((entry) => entry.key === key);
+  }
+
+  /** After a successful Discard or Restore: the entries it found that are still the slot's go; returns those named. */
+  function dropFound(found: readonly TaskEntry[]): TaskEntry[] {
+    return tasks.dropWhere((entry) => found.includes(entry));
+  }
+
   async function discard(key: string): Promise<void> {
-    const document = await lifecycle(
+    const found = entriesOf(key);
+    // A failure throws past this: its entries stay as they were, running or ready, and nothing is written.
+    const document = await discardNow(key);
+    const stopped = dropFound(found);
+    toast.show(
+      format(document ? strings.discarded : strings.discardedNeverPublished, { key }) +
+        stoppedNote(strings.discard, stopped),
+      "saved",
+    );
+  }
+
+  async function discardNow(key: string): Promise<WireDocument | null> {
+    return lifecycle(
       strings.discard,
       key,
       guarded(key, async (expectedVersion) => {
@@ -2477,7 +3254,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         return written;
       }),
     );
-    toast.show(format(document ? strings.discarded : strings.discardedNeverPublished, { key }), "saved");
   }
 
   async function unpublish(key: string): Promise<void> {
@@ -2499,6 +3275,13 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     // this document would only be held, and a restore that succeeds clears what is held: it is cancelled instead.
     if (active?.theirs && active.record.info.key === key) active.cancel();
     else closeActive(false, true);
+    const found = entriesOf(key);
+    await restoreNow(key, revisionId);
+    const stopped = dropFound(found);
+    toast.show(format(strings.restored, { key }) + stoppedNote(strings.restore, stopped), "saved");
+  }
+
+  async function restoreNow(key: string, revisionId: number): Promise<void> {
     await lifecycle(
       strings.restore,
       key,
@@ -2519,7 +3302,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         updateBar();
       }),
     );
-    toast.show(format(strings.restored, { key }), "saved");
   }
 
   /** Takes the page's fields and lists afresh. A field's emptied state carries over to the same element. */
@@ -2557,6 +3339,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           : strings.unknownDocument;
     if (!loadError && !state) withoutDocument.add(record);
     else withoutDocument.delete(record);
+    if (isMedia(record)) checkMediaField(record.element, mediaWarnings);
     if (editing) attachRecord(record);
   }
 
@@ -2588,6 +3371,10 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         // The failure is resolved; its toast goes, unless something newer has replaced it.
         if (loadFailureToast !== undefined) toast.hideIf(loadFailureToast);
         loadFailureToast = undefined;
+        // A document gone or no longer editable can't take what its tasks would write: running ones stop, ready ones
+        // go, with a note (rule 4). A failed load drops nothing.
+        const lost = tasks.dropWhere((entry) => session.documents.get(entry.key)?.access.edit !== true);
+        if (lost.length > 0) backgroundError(format(strings.mediaCantSave, { label: labelsOf(lost) }));
       } catch (error) {
         loadError = `${strings.loadFailed}: ${errorMessage(error, strings)}`;
         loadFailureToast = toast.show(loadError, "error", [
@@ -2613,10 +3400,15 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       if (destroyed) return;
       destroyed = true;
       dropRefreshes();
+      // An open widget's own commit is kept (the rule for open widgets); then every running task is aborted and every
+      // ready value dropped, writing nothing (rule 7).
       closeActive(false, true);
+      tasks.destroy();
+      renderer?.destroy();
       sheet.close(false);
       toast.clearTimer();
       toast.cancelAnnounce();
+      toast.endTick();
       for (const record of fields) record.detach?.();
       for (const list of lists) list.detach?.();
       for (const group of groups) group.detach?.();

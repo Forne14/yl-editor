@@ -41,6 +41,33 @@ export interface FieldInfo {
   label?: string;
 }
 
+/**
+ * What a background task shows while it runs: `running` (uploading or processing; `percent` 0..100 when known),
+ * `failed` (failed or given up), with the message the field's toast shows and the action that recovers it (Retry,
+ * Keep waiting), or `ready` once `done` has its value (the chrome still takes the value from `done`).
+ */
+export type BackgroundTaskState =
+  | { phase: "running"; percent: number | null }
+  | { phase: "failed"; message: string; action?: { label: string; run(): void } }
+  | { phase: "ready" };
+
+/**
+ * Work a widget hands to the chrome when the editor leaves it before it is done, such as an upload (see
+ * `WidgetContext.continueInBackground`). `done` resolves with the value to commit, or rejects once `abort()` stopped it.
+ * `done` must be a native `Promise`: a task handed over with `done` already settled is then settled as part of the
+ * hand-over (the widget leaving with it), which a thenable's extra turns can't promise. The exception: a sheet that
+ * opens first (Done, Publish) settles the hand-over as not leaving, and the value waits as a ready entry it lists.
+ */
+export interface BackgroundTask<Value = unknown> {
+  readonly done: Promise<Value>;
+  /** Stops the work and writes nothing. Idempotent. */
+  abort(): void;
+  /** What the field shows. Without it the task counts as running until `done` settles. */
+  readonly state?: BackgroundTaskState;
+  /** Called once by the chrome; `listener` runs after every change of `state`. Returns a function that stops it. */
+  subscribe?(listener: () => void): () => void;
+}
+
 export interface WidgetContext {
   /** The host element carrying `data-edit-field`. */
   element: HTMLElement;
@@ -58,6 +85,15 @@ export interface WidgetContext {
   cancel(): void;
   /** Say something through the polite live region. */
   announce(message: string): void;
+  /**
+   * Leave, letting `task` finish without the widget: the chrome closes it as `commit` or `cancel` would, keeps the
+   * task for this field (one per field: a different one aborts the old). When `done` resolves the value is held, never
+   * saved by itself: the field shows it ready, and the editor's Save (or Done in the widget opened again) commits it
+   * through the same path as `commit`. A ready task handed back here is leaving with it, which commits it.
+   */
+  continueInBackground(task: BackgroundTask): void;
+  /** The field's task, running or ready, when the widget opens: show its state and take it over. */
+  readonly background: BackgroundTask | undefined;
 }
 
 export interface WidgetHandle {
@@ -120,7 +156,12 @@ export interface EditorOptions {
   scheduling?: boolean;
   /** Per keyed list, by its `data-edit-list` address (`"<docKey>:<path>"`). */
   lists?: Record<string, ListOptions>;
-  /** Called when the user presses Done. */
+  /**
+   * Media fields. `jobTimeoutMs`: how long after a `202` an upload's job is polled before giving up (default 600 000,
+   * ten minutes); anything but a positive finite number is the default, with a warning.
+   */
+  media?: { jobTimeoutMs?: number };
+  /** Called when Done has finished: after the Finish editing sheet when uploads were still going. */
   onExit?: () => void;
 }
 
