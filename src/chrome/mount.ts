@@ -36,6 +36,8 @@ import {
   type TaskOutcome,
 } from "./media-lifecycle.ts";
 import { checkMediaField, createMediaRenderer, createMediaWarnings, markEmpty } from "./media-render.ts";
+import { provideMediaServices } from "./media-widget.ts";
+import type { WireMedia } from "../http/wire-types.ts";
 import {
   describeMediaChange,
   foldMediaDiff,
@@ -963,6 +965,16 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       },
     };
     provideMediaOptions(context, mediaOptions);
+    // The default media widget uploads through this editor's client, and reads and fills its render cache.
+    provideMediaServices(context, {
+      client,
+      ...(renderer
+        ? {
+            resolve: (ids: readonly string[]) => renderer.resolve(info.key, ids),
+            remember: (media: WireMedia) => renderer.remember(info.key, media),
+          }
+        : {}),
+    });
     // Discard upload (rule 3): the slot's task goes, a ready value unsaved. The widget stays open.
     provideDiscardBackground(context, () => {
       const entry = tasks.get(slot.id);
