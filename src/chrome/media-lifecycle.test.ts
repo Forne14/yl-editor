@@ -1014,3 +1014,225 @@ describe("without the default media widget", () => {
     expect(calls.some((call) => call.route === "GET /api/content/media")).toBe(false);
   });
 });
+
+// ---------- The media slot lifecycle policy (PR #58, review round 1) ----------
+
+describe("one equality for media values (rule 9)", () => {
+  test("a ready value that only writes a legacy id as its object is no change, and sends nothing", async () => {
+    stored = { ...stored, hero: "m1" };
+    await mount();
+    const task = await uploadInBackground();
+    task.resolve({ id: "m1", alt: "" });
+    await settle();
+    expect(fieldPosts()).toHaveLength(0);
+  });
+});
+
+describe("the content render keeps what is on the page (rules 1 and 6)", () => {
+  test("back to the host's value restores its markup with no lookup, even when GET media can't resolve it", async () => {
+    await mount();
+    field("hero").click();
+    await settle();
+    await lastContext().commit({ id: "m2", alt: "New" });
+    await settle();
+    expect(heroImg().getAttribute("src")).toBe("/m2.jpg");
+    handlers["GET /api/content/media"] = () => ({ json: { media: {} } });
+    const lookups = calls.length;
+    field("hero").click();
+    await settle();
+    await lastContext().commit({ id: "m1", alt: "Old" });
+    await settle();
+    expect(heroImg().getAttribute("src")).toBe("/old.jpg");
+    expect(heroImg().getAttribute("height")).toBe("900");
+    expect(calls.slice(lookups).some((call) => call.route === "GET /api/content/media")).toBe(false);
+  });
+
+  test("an alt change after a render still on its way writes the whole image, never only alt over the older one", async () => {
+    await mount();
+    const lookup = deferredAnswer();
+    handlers["GET /api/content/media"] = lookup.handler;
+    field("hero").click();
+    await settle();
+    await lastContext().commit({ id: "m2", alt: "New" });
+    await settle();
+    field("hero").click();
+    await settle();
+    await lastContext().commit({ id: "m2", alt: "Changed" });
+    await settle();
+    lookup.release({ json: { media: { m2: render("m2") } } });
+    await settle();
+    expect(heroImg().getAttribute("src")).toBe("/m2.jpg");
+    expect(heroImg().getAttribute("alt")).toBe("Changed");
+  });
+});
+
+describe("no text write for media (rule 8)", () => {
+  test("with a host media widget, a saved value never becomes the field's text", async () => {
+    await mount({}, fakeMediaWidget());
+    const seen: unknown[] = [];
+    field("gallery").addEventListener("cms:change", (event) => seen.push((event as CustomEvent).detail.value));
+    field("gallery").click();
+    await settle();
+    await lastContext().commit("m7");
+    await settle();
+    expect(fieldPosts().map((call) => call.body?.value)).toEqual(["m7"]);
+    expect(field("gallery").textContent).toBe("");
+    expect(seen).toEqual(["m7"]);
+  });
+});
+
+describe("no orphans (rule 7)", () => {
+  test("continueInBackground after the popover has closed aborts the task", async () => {
+    await mount();
+    field("hero").click();
+    await settle();
+    const ctx = lastContext();
+    ctx.cancel();
+    const late = fakeTask();
+    ctx.continueInBackground(late.task);
+    expect(late.abort).toHaveBeenCalledTimes(1);
+    expect(field("hero").dataset.cmsState).toBe("idle");
+  });
+});
+
+describe("one exit (rule 2): the Finish sheet re-checks whichever way the last task leaves", () => {
+  test("the last upload failing while the sheet is open finishes Done", async () => {
+    const onExit = vi.fn();
+    await mount({ onExit });
+    const task = await uploadInBackground();
+    buttonNamed("Done").click();
+    await settle();
+    expect(sheet().hidden).toBe(false);
+    task.fail("Hero image: the upload stopped.");
+    await settle();
+    expect(onExit).toHaveBeenCalledTimes(1);
+    expect(sheet().hidden).toBe(true);
+  });
+
+  test("the last upload's item gone while the sheet is open finishes Done", async () => {
+    stored = { ...stored, items: [] };
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        `<div data-edit-field="${KEY}:items[_key=a1].photo" data-edit-type="media" data-edit-label="Photo"></div>`,
+      );
+    const onExit = vi.fn();
+    await mount({ onExit });
+    const task = await uploadInBackground("items[_key=a1].photo");
+    buttonNamed("Done").click();
+    await settle();
+    task.resolve({ id: "m2", alt: "" });
+    await settle();
+    expect(fieldPosts()).toHaveLength(0);
+    expect(onExit).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the unload guard (rule 4)", () => {
+  test("a ready value held by a Discard still holds it until the Discard settles", async () => {
+    published = { hero: { id: "m1", alt: "Old" }, title: "Hello", gallery: null };
+    await mount();
+    const unload = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const task = await uploadInBackground();
+    const pending = deferredAnswer();
+    handlers["POST /api/content/discard"] = pending.handler;
+    const discarding = handle?.api.discard(KEY);
+    await settle();
+    task.resolve({ id: "m2", alt: "Old" });
+    await settle();
+    expect(unload()).toBe(true);
+    pending.release({ json: { document: wireDocument(published ?? {}, 9) } });
+    await discarding;
+    await settle();
+    expect(unload()).toBe(false);
+  });
+});
+
+describe("a positional address at ready (rules 3 and 5)", () => {
+  beforeEach(() => {
+    stored = { ...stored, artists: [{ name: "A" }, { name: "B" }, { name: "C" }] };
+    document.querySelector("main")?.insertAdjacentHTML(
+      "beforeend",
+      `<span data-edit-field="${KEY}:artists" data-edit-type="select">artists</span>
+       <div data-edit-field="${KEY}:artists.1.photo" data-edit-type="media" data-edit-label="Photo"></div>`,
+    );
+  });
+
+  const mountWithListWidget = () =>
+    mount({ widgets: { media: markDefaultMediaWidget(fakeMediaWidget()), select: fakeMediaWidget() } });
+
+  /** List saves wait for the returned gate; every other field save answers at once. */
+  function holdListSaves() {
+    const gate = deferredAnswer();
+    const plain = handlers["POST /api/content/field"] as Handler;
+    handlers["POST /api/content/field"] = async (body, url) => {
+      if (body?.path !== "artists") return plain(body, url);
+      const answer = await gate.handler(body, url);
+      version += 1;
+      return answer;
+    };
+    return gate;
+  }
+
+  async function commitArtists(next: unknown[]): Promise<void> {
+    field("artists").click();
+    await settle();
+    void lastContext().commit(next);
+    await settle();
+  }
+
+  test("a list write queued after the hand-over and not yet landed counts as moved", async () => {
+    await mountWithListWidget();
+    const gate = holdListSaves();
+    const task = await uploadInBackground("artists.1.photo");
+    await commitArtists([{ name: "A" }, { name: "C" }]);
+    task.resolve({ id: "m2", alt: "" });
+    await settle();
+    gate.release({ json: { document: wireDocument() } });
+    await settle();
+    expect(fieldPosts().map((call) => call.body?.path)).toEqual(["artists"]);
+    expect(field("artists.1.photo").dataset.cmsState).toBe("failed");
+  });
+
+  test("a list write still pending when the upload was handed over counts as moved", async () => {
+    await mountWithListWidget();
+    const gate = holdListSaves();
+    await commitArtists([{ name: "A" }, { name: "C" }]);
+    const task = await uploadInBackground("artists.1.photo");
+    task.resolve({ id: "m2", alt: "" });
+    await settle();
+    gate.release({ json: { document: wireDocument() } });
+    await settle();
+    expect(fieldPosts().map((call) => call.body?.path)).toEqual(["artists"]);
+    expect(field("artists.1.photo").dataset.cmsState).toBe("failed");
+  });
+
+  test("the moved hold re-checks after its read: Done meanwhile drops it, and nothing is held", async () => {
+    await mountWithListWidget();
+    const task = await uploadInBackground("artists.1.photo");
+    await commitArtists([{ name: "A" }, { name: "C" }]);
+    // Another editor moves the server on, so the refresh drops the cached document and the hold has to read it again.
+    version += 1;
+    await handle?.api.refresh();
+    await settle();
+    const read = deferredAnswer();
+    handlers["GET /api/content/document"] = read.handler;
+    task.resolve({ id: "m2", alt: "" });
+    await settle();
+    buttonNamed("Done").click();
+    await settle();
+    if (!sheet().hidden) buttonNamed("Stop and finish").click();
+    await settle();
+    read.release({ json: { document: wireDocument(), publishedPayload: published } });
+    await settle();
+    expect(toastText()).not.toContain(defaultStrings.conflict);
+    buttonNamed(defaultStrings.editThisPage).click();
+    await settle();
+    expect(field("artists.1.photo").dataset.cmsState).not.toBe("failed");
+  });
+});

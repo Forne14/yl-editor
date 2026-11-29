@@ -27,13 +27,16 @@
 //   write at all.
 // - Warnings: one console.warn per field element per kind per warnings instance (one instance per mount), so a rescan
 //   doesn't repeat them and a new mount does.
-// - Cache: one MediaRender per id, filled from ready answers (remember) and GET media; it holds at most one entry per
-//   distinct id seen this session and is emptied by destroy(). Failures and missing ids are not cached.
+// - Cache: one MediaRender per document key and id, filled from ready answers (remember) and GET media, so a render is
+//   only ever handed to the document whose access let it be read (GET media is gated per key). It holds at most one
+//   entry per distinct key and id seen this session and is emptied by destroy(). Failures and missing ids are not
+//   cached.
 // - Batching: lookups made in one microtask are one `client.media` call per document key (the client splits it at 100
 //   ids or about 6 kB of query); an id already in flight for a key is not asked again. destroy() aborts what is in
 //   flight and rejects what is queued.
-// - Tickets: each render call takes a new ticket for its record; a render whose ticket is no longer the record's
-//   newest, or that finishes after destroy(), fires nothing and writes nothing.
+// - Tickets: every call that shows a value (render, announce, restore) takes a new ticket for its record; a render
+//   whose ticket is no longer the record's newest, or that finishes after destroy(), fires nothing and writes nothing.
+//   announce and restore run synchronously, so only a render can be overtaken.
 import type { ContentClient } from "../http/client.ts";
 import type { WireMedia, WireMediaRender } from "../http/wire-types.ts";
 import { readMediaValue, type CanonicalMedia } from "./media-value.ts";
@@ -379,14 +382,21 @@ export type MediaRenderResult =
   | { status: "stale" };
 
 export interface MediaRenderer {
-  /** The cached render of `id`, if this session has one. */
-  cached(id: string): WireMediaRender | undefined;
-  /** Caches a ready answer's render. */
-  remember(media: WireMedia): void;
+  /** The render of `id` this session has for document `key`, if any. */
+  cached(key: string, id: string): WireMediaRender | undefined;
+  /** Caches a ready answer's render for the document the upload was for. */
+  remember(key: string, media: WireMedia): void;
   /** The renders of `ids` the store knows, batched per microtask; rejects when the request fails (a 403, say). */
   resolve(key: string, ids: readonly string[]): Promise<Map<string, WireMediaRender>>;
   /** Fires cms:change for `value`, then writes it unless prevented, stale, unresolved or unsupported. */
   render(request: MediaRenderRequest): Promise<MediaRenderResult>;
+  /** Takes a ticket and fires cms:change with `render: undefined`, writing nothing: a repaint with nothing to show. */
+  announce(request: MediaRenderRequest): void;
+  /**
+   * Takes a ticket, fires cms:change with the cached render (null when none is cached; undefined for no value), then
+   * gives `writes` back in reverse unless a listener prevented it. No lookup. True when it gave them back.
+   */
+  restore(request: MediaRenderRequest, writes: readonly MediaWrite[]): boolean;
   /** Aborts what is in flight; no render, cms:change or cache write after it. */
   destroy(): void;
 }
@@ -412,6 +422,13 @@ export function createMediaRenderer({ client, warn }: MediaRendererOptions): Med
   let destroyed = false;
   const controller = new AbortController();
   const tickets = new WeakMap<object, number>();
+  const cacheKey = (key: string, id: string) => `${key}\n${id}`;
+  /** A new ticket for `record`, and the check that it is still the newest. */
+  const take = (record: object) => {
+    const ticket = (tickets.get(record) ?? 0) + 1;
+    tickets.set(record, ticket);
+    return () => !destroyed && tickets.get(record) === ticket;
+  };
 
   const flush = () => {
     scheduled = false;
@@ -422,7 +439,7 @@ export function createMediaRenderer({ client, warn }: MediaRendererOptions): Med
         (renders) => {
           for (const [id, waiter] of waiting) {
             const render = renders.get(id) ?? null;
-            if (render && !destroyed) cache.set(id, render);
+            if (render && !destroyed) cache.set(cacheKey(key, id), render);
             waiter.resolve(render);
           }
         },
@@ -433,10 +450,10 @@ export function createMediaRenderer({ client, warn }: MediaRendererOptions): Med
   };
 
   const lookup = (key: string, id: string): Promise<WireMediaRender | null> => {
-    const hit = cache.get(id);
+    const slot = cacheKey(key, id);
+    const hit = cache.get(slot);
     if (hit) return Promise.resolve(hit);
     if (destroyed) return Promise.reject(abortError());
-    const slot = `${key}\n${id}`;
     const running = inflight.get(slot);
     if (running) return running;
     const promise = new Promise<WireMediaRender | null>((resolve, reject) => {
@@ -457,9 +474,9 @@ export function createMediaRenderer({ client, warn }: MediaRendererOptions): Med
   };
 
   return {
-    cached: (id) => cache.get(id),
-    remember: (media) => {
-      if (!destroyed) cache.set(media.id, media.render);
+    cached: (key, id) => cache.get(cacheKey(key, id)),
+    remember: (key, media) => {
+      if (!destroyed) cache.set(cacheKey(key, media.id), media.render);
     },
     resolve: async (key, ids) => {
       const renders = new Map<string, WireMediaRender>();
@@ -469,9 +486,7 @@ export function createMediaRenderer({ client, warn }: MediaRendererOptions): Med
     },
     render: async ({ record, field, key, path, value, previous }) => {
       if (destroyed) return { status: "stale" };
-      const ticket = (tickets.get(record) ?? 0) + 1;
-      tickets.set(record, ticket);
-      const current = () => !destroyed && tickets.get(record) === ticket;
+      const current = take(record);
       const read = readMediaValue(value);
       let render: WireMediaRender | null | undefined;
       if (read.status === "empty") render = undefined;
@@ -499,6 +514,31 @@ export function createMediaRenderer({ client, warn }: MediaRendererOptions): Med
         previous: was?.status === "media" ? was.media : null,
       });
       return { status: "written", write };
+    },
+    announce: ({ record, field, key, path, value }) => {
+      if (destroyed) return;
+      take(record);
+      dispatchMediaChange(field, { key, path, value, render: undefined });
+    },
+    restore: ({ record, field, key, path, value }, writes) => {
+      if (destroyed) return false;
+      const current = take(record);
+      const read = readMediaValue(value);
+      const render =
+        read.status === "empty"
+          ? undefined
+          : read.status === "media"
+            ? (cache.get(cacheKey(key, read.media.id)) ?? null)
+            : null;
+      const proceed = dispatchMediaChange(field, { key, path, value, render });
+      if (!current()) return false;
+      if (!proceed) {
+        refreshEmpty(field);
+        return false;
+      }
+      for (const write of [...writes].reverse()) restoreRender(write);
+      refreshEmpty(field);
+      return true;
     },
     destroy: () => {
       if (destroyed) return;

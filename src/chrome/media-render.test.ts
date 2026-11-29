@@ -464,12 +464,21 @@ describe("the renderer", () => {
     expect(results[1]?.get("c")?.src).toBe("/m/c.jpg");
     await renderer.resolve("page/home", ["a"]);
     expect(media).toHaveBeenCalledTimes(2);
-    expect(renderer.cached("a")?.src).toBe("/m/a.jpg");
+    expect(renderer.cached("page/home", "a")?.src).toBe("/m/a.jpg");
+  });
+
+  test("the cache follows the access gate: a render one document resolved is not handed to another", async () => {
+    const { media, renderer } = setup();
+    await renderer.resolve("page/home", ["a"]);
+    await renderer.resolve("page/secret", ["a"]);
+    expect(media.mock.calls.map((call) => call[0])).toEqual(["page/home", "page/secret"]);
+    await renderer.resolve("page/home", ["a"]);
+    expect(media).toHaveBeenCalledTimes(2);
   });
 
   test("ready answers fill the cache", async () => {
     const { media, renderer } = setup();
-    renderer.remember({ id: "r", render });
+    renderer.remember("page/home", { id: "r", render });
     expect(await renderer.resolve("page/home", ["r"])).toEqual(new Map([["r", render]]));
     expect(media).not.toHaveBeenCalled();
   });
@@ -607,7 +616,7 @@ describe("the renderer", () => {
       (await renderer.render({ record: {}, field: node, key: "page/home", path: "hero", value: null })).status,
     ).toBe("stale");
     expect(fired).not.toHaveBeenCalled();
-    expect(renderer.cached("m2")).toBeUndefined();
+    expect(renderer.cached("page/home", "m2")).toBeUndefined();
   });
 
   test("an alt-only change writes only alt", async () => {

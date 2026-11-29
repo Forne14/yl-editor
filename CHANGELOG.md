@@ -76,18 +76,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   commits its value when `done` resolves through the same path as `commit` (held as a conflict when another editor's
   document was taken meanwhile), and shows it on the field (`data-cms-state="uploading"`, or the failed outline with
   an error toast offering the task's action). `ctx.background` is the field's running task when the widget opens
-  again. Done with an upload going shows the Finish editing sheet (Keep uploading / Stop and finish; it finishes by
-  itself when the last one is ready), and `onExit` runs after it. Discard and Restore stop the document's uploads
-  (their toast says so), Remove on a list item stops its upload and counts it as a dropped change, a refresh that
-  finds the document gone or locked stops its uploads, and an upload for an item removed meanwhile says
-  `mediaItemGone` instead of saving; one at a positional address whose list changed meanwhile is held as a field
-  conflict. New string `mediaUploadPendingOneUnknown` names an upload of unknown progress. The Publish sheet notes uploads in progress (`mediaPublishPending`) and missing
-  alt text (`mediaPublishNoAlt`), shows a media change as one line by filename, and re-reviews a document a
-  background commit changed before Confirm goes on. A `beforeunload` prompt is registered only while an upload runs.
+  again; `continueInBackground` called after the widget has closed aborts the task it is given. Done with an upload
+  going shows the Finish editing sheet (Keep uploading / Stop and finish; it finishes by itself once nothing is left
+  to wait for: the last upload is saved, fails, is held as a conflict or its item is gone), and `onExit` runs after
+  it. Discard and Restore stop the document's uploads (their toast says so), Remove on a list item stops its upload
+  and counts it as a dropped change, a refresh that finds the document gone or locked stops its uploads, and an
+  upload for an item removed meanwhile says `mediaItemGone` instead of saving; one at a positional address whose list
+  this session wrote to since it was handed over, or has a write on its way to, is held as a field conflict. A ready
+  value that writes the same as where the field started (a legacy id against `{ id, alt: "" }`) sends nothing. New
+  string `mediaUploadPendingOneUnknown` names an upload of unknown progress. The Publish sheet notes uploads in
+  progress (`mediaPublishPending`) and missing alt text (`mediaPublishNoAlt`), shows a media change as one line by
+  filename, and re-reviews a document a background commit changed before Confirm goes on. A `beforeunload` prompt is
+  registered only while an upload runs or its finished value waits to be saved (during a Discard, say).
   `mountEditor({ media: { jobTimeoutMs } })` sets the poll's give-up time. `startMediaTask` and its types,
   `BackgroundTask` and `BackgroundTaskState` are exported from `@yl/editor/chrome`. With the default media widget
   registered (it lands in the next part), media fields render through the content render and carry
-  `data-cms-empty`; with any other widget they behave as before.
+  `data-cms-empty`; going back to the value the page rendered gives the host's markup back without a `GET media`.
+  With any other widget a media field gets `cms:change` with the value and no text write.
 - Chrome: two live-region announcements made in one synchronous run are joined instead of the second replacing the
   first (a toast still replaces the toast).
 

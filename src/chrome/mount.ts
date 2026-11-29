@@ -21,6 +21,9 @@ import { attachGroup, createOutlineWatch, createWarnings, scanGroups, type Group
 import {
   addressExists,
   isDefaultMediaWidget,
+  listsMoved,
+  markLists,
+  MediaRenders,
   positionalLists,
   provideMediaOptions,
   readMediaOptions,
@@ -29,23 +32,16 @@ import {
   taskState,
   TaskRegistry,
   type TaskEntry,
+  type TaskOutcome,
 } from "./media-lifecycle.ts";
-import {
-  checkMediaField,
-  createMediaRenderer,
-  createMediaWarnings,
-  dispatchMediaChange,
-  markEmpty,
-  restoreRender,
-  type MediaWrite,
-} from "./media-render.ts";
+import { checkMediaField, createMediaRenderer, createMediaWarnings, markEmpty } from "./media-render.ts";
 import {
   describeMediaChange,
   foldMediaDiff,
   isAltMissing,
   mediaDiffIds,
   readMediaValue,
-  sameMedia,
+  sameMediaValue,
 } from "./media-value.ts";
 import { ChangesUnavailableError, Session, type Review, type SaveSlot, type SaveState } from "./session.ts";
 import { format, mergeStrings, type Strings } from "./strings.ts";
@@ -116,12 +112,9 @@ function textValue(record: FieldRecord, payload: unknown): unknown {
   return fromAttribute !== undefined ? fromAttribute : (record.element.textContent ?? "").trim();
 }
 
-/** Whether two stored media values show the same thing: the same canonical value, or both empty. */
-function sameMediaValue(left: unknown, right: unknown): boolean {
-  const a = readMediaValue(left);
-  const b = readMediaValue(right);
-  if (a.status === "media" && b.status === "media") return sameMedia(a.media, b.media);
-  return a.status === "empty" && b.status === "empty";
+/** The equality for a field's values: a media field's go through `sameMediaValue` (rule 9), the rest are compared as JSON. */
+function sameFieldValue(type: string, left: unknown, right: unknown): boolean {
+  return type === "media" ? sameMediaValue(left, right) : sameValue(left, right);
 }
 
 const SHORT_LIMIT = 48;
@@ -171,39 +164,27 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   const client = createContentClient({ base });
   const disposer = new Disposer();
   // Media (ruling 5): the package's content render and `GET media` run only for the default media widget. The
-  // lifecycle's invariants are at the top of media-lifecycle.ts; the wiring below keeps them:
-  // - every ready answer goes through `onTaskReady`, which holds it (a freeze, a popover open or opening on the slot)
-  //   or commits it through `commitTask`, the same `settleValue` path as `ctx.commit`;
+  // lifecycle's invariants (the slot lifecycle policy, rules 1-10) are at the top of media-lifecycle.ts; the wiring
+  // below keeps them:
+  // - every ready answer goes through `onTaskReady` and `tryCommit`, which hold it (a freeze, a popover open or opening
+  //   on the slot) or decide it in `commitTask`: gone, moved, or the same `settleValue` path as `ctx.commit`;
+  // - every way a task leaves the pending set ends in `taskLeft`, the registry's one exit;
   // - every write of a field's state goes through `showField`, which derives it from the slot and the task;
-  // - every render of a media field goes through `renderMedia` (the renderer, its tickets, restoreRender).
+  // - every repaint of a media field goes through `renders.show` (the renderer, its tickets, restore), and a media
+  //   field never takes the text write, whichever widget is registered.
   const mediaOptions = readMediaOptions(options.media);
   const mediaWarnings = createMediaWarnings();
   const renderer = isDefaultMediaWidget(widgets.media)
     ? createMediaRenderer({ client, warn: mediaWarnings })
     : undefined;
+  const renders = renderer ? new MediaRenders(renderer) : undefined;
   const isMedia = (record: FieldRecord) => renderer !== undefined && record.info.type === "media";
-  /**
-   * Per media field element: the value the page rendered before the chrome wrote (`host`, known once a widget opened
-   * on it), the value shown now, and the chrome's writes since `host`, so going back to `host` gives its markup back.
-   */
-  const mediaShown = new WeakMap<
-    HTMLElement,
-    { host?: { value: unknown }; current?: { value: unknown }; writes: MediaWrite[] }
-  >();
   /** Slots whose save a background task sent, with the field's label: their Saved toast is mediaSavedLater. */
   const savedLater = new Map<string, string>();
-  /**
-   * Writes this session made per `key:path` (field saves and list writes), for positional uploads (§6.4): one counter
-   * per path written, so it holds at most one entry per path the session wrote.
-   */
-  const pathWrites = new Map<string, number>();
-  const noteWrite = (key: string, path: string) =>
-    pathWrites.set(`${key}:${path}`, (pathWrites.get(`${key}:${path}`) ?? 0) + 1);
-  /** The counters a positional address depends on, now. Undefined for a keyed or plain address. */
-  const listSnapshot = (key: string, path: string): Map<string, number> | undefined => {
-    const lists = positionalLists(path);
-    return lists.length === 0 ? undefined : new Map(lists.map((list) => [list, pathWrites.get(`${key}:${list}`) ?? 0]));
-  };
+  /** The session's writes to a path of `key` (rule 5): counted when queued, pending until settled. */
+  const writesIn = (key: string) => (path: string) => session.writesTo(key, path);
+  /** Bumped by every Done: a continuation that started while editing does nothing after it (rule 3). */
+  let editEpoch = 0;
   /** The Finish editing sheet is open. */
   let finishing = false;
   /** The open Publish sheet's hooks: a background commit re-runs a review; a task change re-draws the notes. */
@@ -338,7 +319,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         if (dataRefreshes.has(slot.key)) queueRecheck();
       },
       saved(slot, value) {
-        noteWrite(slot.key, slot.path);
         if (destroyed) return;
         for (const record of recordsFor(slot)) {
           record.cleared = undefined;
@@ -390,7 +370,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     base,
   );
 
-  const tasks = new TaskRegistry({ ready: onTaskReady, changed: onTaskChanged });
+  const tasks = new TaskRegistry({ ready: onTaskReady, changed: onTaskChanged, left: taskLeft });
 
   /** The label of a media field shown for `slot`, if one is (only with the default media widget). */
   function mediaLabel(slot: SaveSlot): string | undefined {
@@ -433,100 +413,141 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     if (destroyed) return;
     const slot = session.slot(entry.key, entry.path);
     for (const record of recordsFor(slot)) showField(record, slot.state);
-    const current = tasks.get(entry.slotId) === entry;
-    const state = taskState(entry.task);
-    if (!current || state.phase === "running") {
+    // The failure toast goes once the task runs again (Retry, Keep waiting) or is no longer the slot's.
+    if (tasks.get(entry.slotId) !== entry || taskState(entry.task).phase === "running") {
       if (entry.toast !== undefined) toast.hideIf(entry.toast);
       entry.toast = undefined;
-    } else if (entry.toast === undefined && !popoverOn(entry.slotId)) {
-      // A terminal event of a background task: its message once, with the action that recovers it.
-      entry.toast = backgroundError(state.message, state.action ? [state.action] : []);
     }
     publishNotes?.();
   }
 
-  function onTaskReady(entry: TaskEntry, value: unknown): void {
-    const media = readyMedia(entry.task);
-    if (media) renderer?.remember(media);
-    if (tasks.isFrozen(entry.key) || popoverOn(entry.slotId)) {
-      entry.ready = { value };
-      tasks.notify(entry);
-      return;
-    }
-    commitTask(entry, value);
-  }
-
-  /** Commits every held ready answer whose slot no freeze or popover holds any more. */
-  function flushReady(): void {
-    for (const entry of tasks.all()) {
-      if (!entry.ready || tasks.isFrozen(entry.key) || popoverOn(entry.slotId)) continue;
-      const { value } = entry.ready;
-      entry.ready = undefined;
-      commitTask(entry, value);
-    }
-  }
-
-  /** A ready task's value, through the same path as `ctx.commit`, once its address is known to be there. */
-  function commitTask(entry: TaskEntry, value: unknown): void {
-    tasks.release(entry);
+  /**
+   * The one exit (rule 2): every way a task leaves the pending set ends here, after the registry has synced the
+   * unload guard. It makes the outcome's announcement, re-runs the Publish review when a save went out, and re-checks
+   * the Finish sheet, finishing Done when nothing is left.
+   */
+  function taskLeft(entry: TaskEntry, outcome: TaskOutcome): void {
     if (destroyed) return;
-    const state = session.documents.get(entry.key);
-    if (!state || (state.payload !== undefined && !addressExists(state.payload, entry.path, valueAtPath))) {
-      backgroundError(format(strings.mediaItemGone, { label: entry.label }));
-      return;
+    if (outcome === "gone") backgroundError(format(strings.mediaItemGone, { label: entry.label }));
+    if (outcome === "failed") {
+      const state = taskState(entry.task);
+      if (state.phase === "failed" && entry.toast === undefined && !popoverOn(entry.slotId)) {
+        // A terminal event of a background task: its message once, with the action that recovers it.
+        entry.toast = backgroundError(state.message, state.action ? [state.action] : []);
+      }
     }
-    const slot = session.slot(entry.key, entry.path);
-    const moved = [...(entry.lists ?? [])].some(
-      ([list, count]) => (pathWrites.get(`${entry.key}:${list}`) ?? 0) !== count,
-    );
-    if (moved) {
-      // A positional address after its list changed may name another item now (§6.4): held as a field conflict
-      // against the document the session stands on, never sent. Keep mine or Take theirs decides.
-      void session.document(entry.key).then(
-        (current) => {
-          if (!destroyed && !sameValue(value, entry.initial))
-            session.holdConflict(entry.key, entry.path, value, current);
-        },
-        () => {
-          if (!destroyed) backgroundError(format(strings.mediaItemGone, { label: entry.label }));
-        },
-      );
-      return;
-    }
-    void settleValue(
-      slot,
-      entry.initial,
-      entry.theirs,
-      value,
-      (theirs) => showTheirsAll(slot, theirs),
-      () => savedLater.set(slot.id, entry.label),
-    );
-    publishWatch?.(entry.key);
-    // Done finishes by itself once the last upload is ready while its sheet is open.
+    if (outcome === "committed") publishWatch?.(entry.key);
+    publishNotes?.();
+    // Done finishes by itself once nothing is left to wait for while its sheet is open.
     if (finishing && tasks.running().length === 0) {
       sheet.close(false);
       finishDone();
     }
   }
 
+  function onTaskReady(entry: TaskEntry, value: unknown): void {
+    const media = readyMedia(entry.task);
+    if (media) renderer?.remember(entry.key, media);
+    entry.ready = { value };
+    tryCommit(entry);
+  }
+
+  /** Decides every held ready answer whose slot no freeze, popover or continuation holds any more. */
+  function flushReady(): void {
+    for (const entry of tasks.all()) tryCommit(entry);
+  }
+
+  /** A ready answer is held while a freeze or a popover is on its slot, or a continuation decides it; else decided. */
+  function tryCommit(entry: TaskEntry): void {
+    if (!entry.ready || entry.settling || tasks.get(entry.slotId) !== entry) return;
+    if (tasks.isFrozen(entry.key) || popoverOn(entry.slotId)) {
+      // Held: it stays pending, so the unload guard and the Finish sheet still count it (rule 4).
+      tasks.notify(entry);
+      return;
+    }
+    commitTask(entry, entry.ready.value);
+  }
+
+  /**
+   * A ready task's value, decided while its entry is still registered: the address gone, a positional address moved
+   * (held as a conflict), else the same path as `ctx.commit`. Each ends in `tasks.leave`, so in `taskLeft`.
+   */
+  function commitTask(entry: TaskEntry, value: unknown): void {
+    if (destroyed) return;
+    const state = session.documents.get(entry.key);
+    if (!state || (state.payload !== undefined && !addressExists(state.payload, entry.path, valueAtPath))) {
+      tasks.leave(entry, "gone");
+      return;
+    }
+    if (listsMoved(entry.lists, writesIn(entry.key))) {
+      holdMoved(entry, value);
+      return;
+    }
+    const slot = session.slot(entry.key, entry.path);
+    // Queued before the entry leaves, so the Publish re-review `taskLeft` runs reads after this save.
+    void settleValue(
+      slot,
+      entry.type,
+      entry.initial,
+      entry.theirs,
+      value,
+      (theirs) => showTheirsAll(slot, theirs),
+      () => savedLater.set(slot.id, entry.label),
+    );
+    tasks.leave(entry, "committed");
+  }
+
+  /**
+   * A positional address after its list changed may name another item now (§6.4): held as a field conflict against the
+   * document the session stands on, never sent. Keep mine or Take theirs decides. The entry keeps its ready value while
+   * the document is read; the read re-checks its token (rule 3), and a changed token hands the value back to the next
+   * flush (a thaw or a popover closing), which decides it again.
+   */
+  function holdMoved(entry: TaskEntry, value: unknown): void {
+    entry.settling = true;
+    const still = tasks.token(entry);
+    const epoch = editEpoch;
+    const current = () => !destroyed && editing && editEpoch === epoch && still();
+    const giveBack = () => {
+      entry.settling = false;
+      if (tasks.get(entry.slotId) === entry) flushReady();
+    };
+    void session.document(entry.key).then(
+      (document) => {
+        if (!current()) return giveBack();
+        entry.settling = false;
+        if (!sameFieldValue(entry.type, value, entry.initial))
+          session.holdConflict(entry.key, entry.path, value, document);
+        tasks.leave(entry, "moved");
+      },
+      () => {
+        if (!current()) return giveBack();
+        entry.settling = false;
+        tasks.leave(entry, "gone");
+      },
+    );
+  }
+
   /**
    * The commit rule for a value a widget or a task hands over: the changed check against where it started, then a held
-   * conflict when it is marked theirs, else the save queue. `sending` runs just before a save is queued.
+   * conflict when it is marked theirs, else the save queue. `type` is the field's: it picks the equality. `sending`
+   * runs just before a save is queued.
    */
   function settleValue(
     slot: SaveSlot,
+    type: string,
     initial: unknown,
     theirs: WireDocument | undefined,
     next: unknown,
     show: (theirs: WireDocument) => void,
     sending?: () => void,
   ): Promise<void> | undefined {
-    const changed = !sameValue(next, initial) || slot.state === "failed";
+    const changed = !sameFieldValue(type, next, initial) || slot.state === "failed";
     if (theirs) {
       // Sent now, it would go out on their version and overwrite what the editor hasn't seen.
       if (destroyed) return undefined;
       // A value equal to theirs is nothing to decide about, and settles a conflict already held as Take theirs does.
-      if (sameValue(next, valueAtPath(theirs.payload, slot.path))) {
+      if (sameFieldValue(type, next, valueAtPath(theirs.payload, slot.path))) {
         if (slot.conflict) takeTheirs(slot);
         else {
           // The editor chose theirs over a value that failed to save: that value is no longer theirs to retry.
@@ -575,9 +596,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    * empty still shows its content, so its attribute stands. `cms:change` carries `undefined` either way.
    */
   function render(record: FieldRecord, value: unknown, clearMissing = false): void {
-    // Media bypasses the text write: an empty wrapper or an <img> never gets `textContent = ""`.
-    if (isMedia(record)) {
-      renderMedia(record, value, clearMissing);
+    // No text write for media (rule 8), whichever widget is registered: an empty wrapper or an <img> never gets
+    // `textContent`. With the default widget it goes through the content render; a host widget gets cms:change only.
+    if (record.info.type === "media") {
+      const { key, path } = record.info;
+      if (renders) renders.show({ field: record.element, key, path, value, clearMissing });
+      else record.element.dispatchEvent(new CustomEvent("cms:change", { bubbles: true, detail: { key, path, value } }));
       return;
     }
     const target = record.element;
@@ -602,33 +626,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     target.dispatchEvent(
       new CustomEvent("cms:change", { bubbles: true, detail: { key: record.info.key, path: record.info.path, value } }),
     );
-  }
-
-  /**
-   * A media field's content render, through the renderer (its cache, batching and tickets: a late answer never writes
-   * over a newer one, and nothing renders after destroy). Writes stack per element; a value back at the one the page
-   * rendered gives every write back (restoreRender), so the host's own markup returns exactly.
-   */
-  function renderMedia(record: FieldRecord, value: unknown, clearMissing: boolean): void {
-    const field = record.element;
-    const { key, path } = record.info;
-    if (value === undefined && !clearMissing) {
-      dispatchMediaChange(field, { key, path, value, render: undefined });
-      return;
-    }
-    const shown = mediaShown.get(field) ?? { writes: [] };
-    mediaShown.set(field, shown);
-    const previous = shown.current;
-    shown.current = { value };
-    void renderer
-      ?.render({ record: field, field, key, path, value, ...(previous ? { previous: previous.value } : {}) })
-      .then((result) => {
-        if (result.status !== "written" || destroyed) return;
-        if (shown.host && sameMediaValue(value, shown.host.value)) {
-          for (const write of [...shown.writes, result.write].reverse()) restoreRender(write);
-          shown.writes = [];
-        } else shown.writes.push(result.write);
-      });
   }
 
   function takeTheirs(slot: SaveSlot): void {
@@ -794,7 +791,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const letGoOfTask = (settledReady: boolean) => {
       const entry = tasks.get(slot.id);
       if (!entry) return;
-      if (settledReady && entry.ready) tasks.release(entry);
+      if (settledReady && entry.ready) tasks.leave(entry, "committed");
       else tasks.abort(entry);
     };
     const context: WidgetContext = {
@@ -806,11 +803,13 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       },
       async commit(next) {
         if (opened.closed) return;
-        // A commit replaces whatever the slot's task would have written: its ready value is this one, or it is stopped.
-        letGoOfTask(true);
         if (active === opened) closeActive(true);
         opened.closed = true;
-        await settleValue(slot, initial, opened.theirs, next, showTheirs);
+        const settled = settleValue(slot, info.type, initial, opened.theirs, next, showTheirs);
+        // A commit replaces whatever the slot's task would have written: its ready value is this one, or it is stopped.
+        // After the save is queued, so a Publish re-review the exit runs reads it.
+        letGoOfTask(true);
+        await settled;
       },
       cancel() {
         if (opened.closed) return;
@@ -822,7 +821,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       },
       announce: (message) => toast.announce(message),
       continueInBackground(task) {
-        if (opened.closed) return;
+        if (opened.closed) {
+          // No orphans (rule 7): nothing would own it. The slot's own task already has an owner, the registry.
+          if (tasks.get(slot.id)?.task !== task) task.abort();
+          return;
+        }
         if (active === opened) closeActive(true);
         opened.closed = true;
         if (destroyed) {
@@ -834,30 +837,21 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           slotId: slot.id,
           key: info.key,
           path: info.path,
+          type: info.type,
           label: info.label ?? info.path,
           task,
           initial: kept?.task === task ? kept.initial : initial,
-          lists: kept?.task === task ? kept.lists : listSnapshot(info.key, info.path),
+          lists: kept?.task === task ? kept.lists : markLists(positionalLists(info.path), writesIn(info.key)),
         });
         if (opened.theirs) entry.theirs = opened.theirs;
-        if (entry.ready) {
-          const { value } = entry.ready;
-          entry.ready = undefined;
-          commitTask(entry, value);
-        }
+        // A ready value the popover held and handed back is decided now that the popover is gone.
+        tryCommit(entry);
       },
       background: background?.task,
     };
     provideMediaOptions(context, mediaOptions);
-    if (isMedia(record)) {
-      // The first value seen with nothing of the editor's on the way is what the page rendered.
-      const shown = mediaShown.get(record.element) ?? { writes: [] };
-      if (!shown.current && !committed) {
-        shown.host = { value: initial };
-        shown.current = { value: initial };
-      }
-      mediaShown.set(record.element, shown);
-    }
+    // The first value seen with nothing of the editor's on the way is what the page rendered.
+    if (isMedia(record) && !committed) renders?.noteHost(record.element, initial);
     // An error toast stays until dismissed or resolved (a failed save's Retry, a conflict's choice): an info toast
     // replacing it would take the unsaved change out of view when it hides itself.
     provideStrings(context, strings);
@@ -888,6 +882,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       enterButton.blur();
     } else {
       openTicket += 1;
+      editEpoch += 1;
       dropRefreshes();
       closeActive(false, true);
       sheet.close(false);
@@ -1040,6 +1035,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const { key, path } = list.info;
     closeActive(false, true);
     let after: unknown[] | null | undefined;
+    // Counted for positional uploads as soon as it is queued, and pending until it settles (rule 5).
+    const settled = session.queueWrite(key, path);
     try {
       await lifecycle(
         action,
@@ -1049,7 +1046,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           if (!op) return;
           const document = await client.array(key, path, op, expectedVersion);
           session.applyWrite(expectedVersion, document);
-          noteWrite(key, path);
+          settled();
           session.touch(key, [path]);
           updateBar();
           const stored = valueAtPath(document.payload, path);
@@ -1061,6 +1058,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       // Shown by `lifecycle`. After a conflict the content is another editor's: no removal of it can be put back.
       if (isConflict(error)) forgetRemovals(key);
       return { written: false, conflict: isConflict(error) };
+    } finally {
+      // Idempotent: a write that landed settled on the chain, before any save queued behind it.
+      settled();
     }
     return after === undefined ? { written: false, conflict: false } : { written: true, stored: after };
   }
@@ -2808,6 +2808,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         const stop = button(
           strings.mediaStopAndFinish,
           () => {
+            // Done goes ahead here, once: the exit the aborts go through must not finish it as well.
+            finishing = false;
             tasks.abortWhere(() => true);
             sheet.close(false);
             finishDone();

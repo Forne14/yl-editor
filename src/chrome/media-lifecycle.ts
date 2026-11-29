@@ -4,32 +4,44 @@
 // it into the save queue, the sheets and the render paths (spec docs/specs/artefacts/2026-11-media-widget.html §6.5,
 // §8.3-8.6, §8.9, §8.10, §8.13; §8.13 wins over §8, which wins over §6).
 //
-// Invariants
-// - Registry: at most one entry per slot id (`key:path`), never per field record, because a scan makes new records
-//   and the task follows the address (a move, a swap, a refresh). Starting a different task on a slot aborts the old
-//   one first (a new pick aborts the old); starting the same task again keeps its entry.
-// - Claims and releases: `start` claims an entry. Exactly one of these releases it, and each release unsubscribes from
-//   the task's state, drops the failure toast's token and re-syncs the unload listener:
-//   - `release`: the task's value was committed (at ready, or by a popover that took the ready state);
-//   - `abort`: everything else (Esc or Cancel in a popover, a new pick, Discard or Restore success, Stop and finish,
-//     Done dropping a failed task, `destroy()`, access lost or the document gone on refresh, the item removed, the
-//     address gone at ready). It calls the task's own `abort()` (fire-and-forget, so a job's cancelJob is too).
-// - Epoch: each entry has an epoch, bumped by every abort cause above. The continuation of `done` captured the epoch it
-//   started under and does nothing (no state, no DOM, no save) when it has moved or the entry is no longer the slot's.
-//   The task's own continuations (XHR, poll answers, Retry-After waits) check the task's epoch (media-task.ts), and
-//   `GET media` checks the renderer's tickets (media-render.ts).
-// - Freezes: `freezes` counts, per document key, the Discards and Restores running on it. While it is above 0, a ready
-//   answer is held on its entry (`ready`), never committed; `thaw` gives the count back in a `finally` of its caller.
-//   The caller drops the entries it froze on success, and on failure commits each held answer through the theirs
-//   rule once nothing freezes its key.
-// - Ready while a popover is open or opening on the slot: held on the entry too; the popover took the ready state and
-//   commits it, or the chrome commits it once the popover is gone without settling.
-// - Positional addresses (`artists.2.photo`, §6.4): the entry snapshots the session's write count of every path its
-//   index is counted in when it is handed over; at ready a moved count holds the value as a field conflict instead of
-//   saving it. The counts only go up (one per path the session wrote).
-// - Bounds: one entry per slot, one subscription per entry, one failure toast token per entry, one `beforeunload`
-//   listener on the window at most, registered only while an entry is running and removed with the last one or
-//   `destroy()`. Nothing here sets a timer.
+// Invariants (the media slot lifecycle policy on PR #58, rules 1-10)
+// - One owner (rule 1). This module owns the task registry (`TaskRegistry`) and each media field's render state
+//   (`MediaRenders`): the host's value, the chrome's writes since it, and `lastWritten`, the value actually on the page.
+//   `lastWritten` moves only when a write lands or the writes are given back, never when a render is asked for; the
+//   value wanted is the renderer's newest ticket (media-render.ts) and never stands in for it. Every repaint of a media
+//   field goes through `MediaRenders.show`, and every call there takes a ticket (render, announce, restore).
+// - Claims: `start` claims a slot's entry; at most one entry per slot id (`key:path`), never per field record, since a
+//   scan makes new records and a task follows its address. A different task on the slot aborts the old one first; the
+//   same task again keeps its entry.
+// - The pending set: an entry is pending while it is registered and its task runs or it holds a ready value not yet
+//   committed (held by a freeze, a popover, or a continuation on its way). The Finish sheet, the Publish notes and the
+//   unload guard read this set (`running()`).
+// - One exit (rule 2). An entry leaves the pending set only through `sync`, which calls `hooks.left(entry, outcome)`
+//   once per leave: committed, held (theirs), moved (a positional hold), gone (address or document), failed (failed or
+//   given up), aborted (Esc, a new pick, Discard or Restore success, Stop and finish, Done, `destroy()`, access lost, the
+//   item removed). Releases: `leave` (the value was settled: committed, held, moved, gone) and `abort` (it calls the
+//   task's own `abort()`, fire-and-forget, so a job's cancelJob too). Both unsubscribe and go through `sync`. A task
+//   that fails stays registered (Retry and Keep waiting run on it) but leaves the set; Retry puts it back.
+// - Every continuation re-checks (rule 3). Each entry has an epoch, bumped by every abort; each key has a freeze epoch,
+//   bumped by every freeze. `done`'s continuation captured the entry's epoch; a continuation of a ready value (the
+//   moved hold's `session.document()`) captures `token(entry)` (entry epoch, registration, the key's freeze epoch) and
+//   the mount adds its own (not destroyed, still editing, the same editing epoch). After the await a changed token drops
+//   the work; an entry still registered goes back to holding its ready value, and the next flush decides it again. The
+//   task's own continuations check the task's epoch (media-task.ts); `GET media` and renders check tickets.
+// - Freezes: `freezes` counts, per document key, the Discards and Restores running on it. While above 0 a ready answer
+//   is held (`ready`), never committed; `thaw` gives the count back in a `finally` of its caller, which drops the
+//   entries it froze on success and on failure commits each held answer through the theirs rule.
+// - Unload guard (rule 4): registered while the pending set is non-empty (running, held-ready, frozen-ready alike),
+//   removed with the last pending entry or `destroy()`. At most one listener.
+// - Positional addresses (rule 5, §6.4): the entry marks, at hand-over, the session's queued-write count of every path
+//   its index is counted in and whether a write there was pending. At ready it is moved when a mark was pending, a write
+//   there is pending now, or the count changed: a write counts as soon as it is queued (session.ts). Moved holds the
+//   value as a field conflict instead of saving it.
+// - Back to the host's value (rule 6) gives the recorded writes back (`renderer.restore`): no lookup, no render.
+// - Bounds: one entry per slot, one subscription per entry, one failure toast token per entry, one listener. Writes are
+//   recorded only on a field whose host value is known, and emptied by every restore. Nothing here sets a timer or
+//   retries; a dropped continuation is decided again only by a flush (a thaw, a popover closing), so each re-run needs
+//   a new freeze or popover.
 import type { ContentClient } from "../http/client.ts";
 import type { WireMedia } from "../http/wire-types.ts";
 import {
@@ -39,6 +51,8 @@ import {
   type MediaTask,
   type MediaTaskState,
 } from "./media-task.ts";
+import type { MediaRenderer, MediaWrite } from "./media-render.ts";
+import { sameMediaValue } from "./media-value.ts";
 import type { SaveState } from "./session.ts";
 import type { BackgroundTask, BackgroundTaskState, Widget, WidgetContext, WireDocument } from "./types.ts";
 
@@ -185,6 +199,8 @@ export interface TaskEntry {
   readonly slotId: string;
   readonly key: string;
   readonly path: string;
+  /** The field's type: a media field's values compare through `sameMediaValue` (rule 9). */
+  readonly type: string;
   /** The field's label, for the Finish sheet, notes and toasts. */
   readonly label: string;
   readonly task: BackgroundTask;
@@ -194,14 +210,45 @@ export interface TaskEntry {
   /** Marked by the take step: the newest document taken from another editor while it ran. */
   theirs?: WireDocument;
   /**
-   * For a positional address (`artists.2.photo`): the write count of each path its index is counted in, when the task
-   * was handed over. A write there since means the index may name another item now.
+   * For a positional address (`artists.2.photo`): per path its index is counted in, the session's queued writes there
+   * when the task was handed over, and whether one was pending then (see `listsMoved`).
    */
-  lists?: ReadonlyMap<string, number>;
-  /** A ready value not yet committed: a freeze or a popover on the slot holds it. */
+  lists?: ListMarks;
+  /** A ready value not yet committed: a freeze, a popover on the slot, or a continuation on its way holds it. */
   ready?: { value: unknown };
+  /** A continuation deciding its ready value is on its way (the moved hold's read): a flush leaves it alone. */
+  settling?: boolean;
   /** The failure toast shown for it, while it may be showing. */
   toast?: number;
+}
+
+/** Why an entry left the pending set; the one exit, `TaskRegistryHooks.left`, hears it. */
+export type TaskOutcome = "committed" | "held" | "moved" | "gone" | "failed" | "aborted";
+
+/** Per path a positional index is counted in: the writes queued there, and whether one was pending. */
+export type ListMarks = ReadonlyMap<string, { queued: number; pending: boolean }>;
+
+/** Marks `lists` with `writes` now (`Session.writesTo`). Undefined when there is nothing to mark. */
+export function markLists(
+  lists: readonly string[],
+  writes: (path: string) => { queued: number; pending: boolean },
+): ListMarks | undefined {
+  return lists.length === 0 ? undefined : new Map(lists.map((list) => [list, writes(list)]));
+}
+
+/**
+ * Whether a positional address may name another item now: a write to one of its lists was pending at hand-over, is
+ * pending now, or was queued since. A write counts as soon as it is queued, so one still on its way counts.
+ */
+export function listsMoved(
+  marks: ListMarks | undefined,
+  writes: (path: string) => { queued: number; pending: boolean },
+): boolean {
+  for (const [list, then] of marks ?? []) {
+    const now = writes(list);
+    if (then.pending || now.pending || now.queued !== then.queued) return true;
+  }
+  return false;
 }
 
 export interface TaskRegistryHooks {
@@ -209,12 +256,18 @@ export interface TaskRegistryHooks {
   ready(entry: TaskEntry, value: unknown): void;
   /** The entry's state changed, or it was added or released. */
   changed(entry: TaskEntry): void;
+  /** The one exit: the entry left the pending set. Called once per leave, after `changed` and the unload guard. */
+  left(entry: TaskEntry, outcome: TaskOutcome): void;
 }
 
 export class TaskRegistry {
   private readonly entries = new Map<string, TaskEntry>();
   private readonly unsubscribe = new Map<TaskEntry, () => void>();
   private readonly freezes = new Map<string, number>();
+  /** Bumped per key by every freeze, so a continuation can tell one started (and maybe ended) while it waited. */
+  private readonly freezeEpochs = new Map<string, number>();
+  /** The entries in the pending set, as `sync` last saw them. */
+  private readonly pending = new Set<TaskEntry>();
   private listening = false;
   private destroyed = false;
   private readonly onUnload = (event: Event) => {
@@ -239,8 +292,9 @@ export class TaskRegistry {
     return [...this.entries.values()];
   }
 
+  /** The pending set: entries whose task runs, or that hold a ready value not yet committed. */
   running(): TaskEntry[] {
-    return this.all().filter((entry) => entry.ready === undefined && taskState(entry.task).phase === "running");
+    return this.all().filter((entry) => this.isPending(entry));
   }
 
   failed(): TaskEntry[] {
@@ -258,6 +312,8 @@ export class TaskRegistry {
       return entry;
     }
     this.entries.set(entry.slotId, entry);
+    // Handed over as work still to do: a task that has already failed leaves the set at once, through the one exit.
+    this.pending.add(entry);
     this.unsubscribe.set(entry, entry.task.subscribe?.(() => this.notify(entry)) ?? (() => {}));
     const epoch = entry.epoch;
     void Promise.resolve(entry.task.done).then(
@@ -275,11 +331,11 @@ export class TaskRegistry {
     return entry;
   }
 
-  /** The task's value was committed: the entry goes without aborting the task. */
-  release(entry: TaskEntry): void {
+  /** The task's value was settled (`outcome`): the entry goes without aborting the task. */
+  leave(entry: TaskEntry, outcome: Exclude<TaskOutcome, "failed" | "aborted">): void {
     if (this.entries.get(entry.slotId) !== entry) return;
     this.entries.delete(entry.slotId);
-    this.letGo(entry);
+    this.letGo(entry, outcome);
   }
 
   /** Stops the task and writes nothing. Idempotent. */
@@ -288,7 +344,21 @@ export class TaskRegistry {
     if (this.entries.get(entry.slotId) !== entry) return;
     this.entries.delete(entry.slotId);
     entry.task.abort();
-    this.letGo(entry);
+    this.letGo(entry, "aborted");
+  }
+
+  /**
+   * A continuation of `entry`'s ready value captures this before it awaits; the check is false once the entry was
+   * aborted or let go, or a freeze started on its key (even one that has ended since).
+   */
+  token(entry: TaskEntry): () => boolean {
+    const epoch = entry.epoch;
+    const freeze = this.freezeEpochs.get(entry.key) ?? 0;
+    return () =>
+      entry.epoch === epoch &&
+      this.entries.get(entry.slotId) === entry &&
+      (this.freezeEpochs.get(entry.key) ?? 0) === freeze &&
+      !this.isFrozen(entry.key);
   }
 
   /** Aborts every entry `which` accepts; returns them. */
@@ -301,6 +371,7 @@ export class TaskRegistry {
   /** A Discard or Restore starts on `key`: its ready answers are held until `thaw`. Returns the entries it froze. */
   freeze(key: string): TaskEntry[] {
     this.freezes.set(key, (this.freezes.get(key) ?? 0) + 1);
+    this.freezeEpochs.set(key, (this.freezeEpochs.get(key) ?? 0) + 1);
     return this.all().filter((entry) => entry.key === key);
   }
 
@@ -314,10 +385,9 @@ export class TaskRegistry {
     return this.freezes.has(key);
   }
 
-  /** Re-reads every entry's state: the unload listener, and the hook for each. */
+  /** Re-reads the entry's state (its task's, or a ready value held or let go): the guard, the hook, the exit. */
   notify(entry: TaskEntry): void {
-    this.syncUnload();
-    this.hooks.changed(entry);
+    this.sync(entry, "failed");
   }
 
   destroy(): void {
@@ -326,18 +396,118 @@ export class TaskRegistry {
     this.syncUnload();
   }
 
-  private letGo(entry: TaskEntry): void {
+  private isPending(entry: TaskEntry): boolean {
+    return (
+      this.entries.get(entry.slotId) === entry &&
+      (entry.ready !== undefined || taskState(entry.task).phase === "running")
+    );
+  }
+
+  /**
+   * The one place an entry enters or leaves the pending set. `outcome` is why, if it leaves now: a registered entry
+   * can only leave by failing; `leave` and `abort` pass their own.
+   */
+  private sync(entry: TaskEntry, outcome: TaskOutcome): void {
+    const was = this.pending.has(entry);
+    const now = this.isPending(entry);
+    if (now) this.pending.add(entry);
+    else this.pending.delete(entry);
+    this.syncUnload();
+    this.hooks.changed(entry);
+    if (was && !now) this.hooks.left(entry, outcome);
+  }
+
+  private letGo(entry: TaskEntry, outcome: TaskOutcome): void {
     this.unsubscribe.get(entry)?.();
     this.unsubscribe.delete(entry);
-    this.notify(entry);
+    this.sync(entry, outcome);
   }
 
   private syncUnload(): void {
-    const wanted = !this.destroyed && this.running().length > 0;
+    const wanted = !this.destroyed && this.pending.size > 0;
     if (wanted === this.listening || !this.view) return;
     this.listening = wanted;
     if (wanted) this.view.addEventListener("beforeunload", this.onUnload);
     else this.view.removeEventListener("beforeunload", this.onUnload);
+  }
+}
+
+// ---------- What a media field shows on the page ----------
+
+interface RenderState {
+  /** The value the page rendered before the chrome wrote, once known: a widget opened with nothing of ours shown. */
+  host?: { value: unknown };
+  /** The value actually on the page: moved only when a write lands or the writes are given back. */
+  lastWritten?: { value: unknown };
+  /** The chrome's writes since `host`, oldest first. Recorded only while `host` is known: else nothing gives them back. */
+  writes: MediaWrite[];
+  /** Something was shown on it: a later open can no longer tell what the host rendered. */
+  shown: boolean;
+}
+
+export interface MediaShowRequest {
+  field: HTMLElement;
+  key: string;
+  path: string;
+  value: unknown;
+  /** Content replaced lacks the path: `undefined` then means no value, not nothing to say. */
+  clearMissing: boolean;
+}
+
+/**
+ * Each media field element's render state, and the one way to repaint one (rules 1 and 6). Per element, since a field
+ * shown twice has two sets of writes; weak, so an element a swap dropped isn't held.
+ */
+export class MediaRenders {
+  private readonly states = new WeakMap<HTMLElement, RenderState>();
+
+  constructor(private readonly renderer: MediaRenderer) {}
+
+  /** A widget opened on `field` from `value`, with nothing of the editor's on the way: the page shows `value`. */
+  noteHost(field: HTMLElement, value: unknown): void {
+    const state = this.state(field);
+    if (state.shown || state.host) return;
+    state.host = { value };
+    state.lastWritten = { value };
+  }
+
+  /** Every repaint of a media field. Each path takes a ticket, so a render still on its way never writes after it. */
+  show({ field, key, path, value, clearMissing }: MediaShowRequest): void {
+    const state = this.state(field);
+    state.shown = true;
+    const request = { record: field, field, key, path, value };
+    if (value === undefined && !clearMissing) {
+      this.renderer.announce(request);
+      return;
+    }
+    const host = state.host;
+    if (host && sameMediaValue(value, host.value)) {
+      // Back to the host's value: its own markup, given back as recorded. No lookup, no render.
+      if (this.renderer.restore(request, state.writes)) {
+        state.writes = [];
+        state.lastWritten = { value: host.value };
+      } else state.lastWritten = undefined;
+      return;
+    }
+    const previous = state.lastWritten;
+    void this.renderer.render({ ...request, ...(previous ? { previous: previous.value } : {}) }).then((result) => {
+      if (result.status === "written") {
+        if (state.host) state.writes.push(result.write);
+        state.lastWritten = { value };
+      } else if (result.status === "prevented") {
+        // The host renders it: what the page shows is no longer known.
+        state.lastWritten = undefined;
+      }
+    });
+  }
+
+  private state(field: HTMLElement): RenderState {
+    let state = this.states.get(field);
+    if (!state) {
+      state = { writes: [], shown: false };
+      this.states.set(field, state);
+    }
+    return state;
   }
 }
 

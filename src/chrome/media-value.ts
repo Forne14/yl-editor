@@ -56,11 +56,32 @@ export function writeMediaValue(media: CanonicalMedia, raw?: unknown): Record<st
   return Object.fromEntries([...own, ...extra]);
 }
 
-/** Whether two canonical values write the same `id`, `alt` and `decorative`. */
+/**
+ * Whether two canonical values write the same `id`, `alt` and `decorative`. An alt never written (`null`) writes `""`,
+ * so it equals an empty one; a decorative value's held alt is never written, so two decorative values differ only by id.
+ */
 export function sameMedia(a: CanonicalMedia | null, b: CanonicalMedia | null): boolean {
   if (a === null || b === null) return a === b;
   if (a.id !== b.id || a.decorative !== b.decorative) return false;
-  return a.decorative || a.alt === b.alt;
+  return a.decorative || (a.alt ?? "") === (b.alt ?? "");
+}
+
+/**
+ * The one equality for two stored values of a media field (rule 9 of the lifecycle policy): two readable values are
+ * the same when `sameMedia` says so and they keep the same other keys (so a legacy id equals its object, and a host
+ * widget's change to another key is still a change); two empty ones are the same; an unreadable one only equals what
+ * serialises the same.
+ */
+export function sameMediaValue(left: unknown, right: unknown): boolean {
+  const a = readMediaValue(left);
+  const b = readMediaValue(right);
+  if (a.status === "media" && b.status === "media")
+    return (
+      sameMedia(a.media, b.media) &&
+      JSON.stringify(writeMediaValue(a.media, left)) === JSON.stringify(writeMediaValue(b.media, right))
+    );
+  if (a.status === "empty" && b.status === "empty") return true;
+  return a.status === b.status && JSON.stringify(left) === JSON.stringify(right);
 }
 
 /** No alt text a reader would hear: not written or blank, and not marked decorative. */
@@ -286,18 +307,6 @@ function valueAt(payload: unknown, path: string): unknown {
   return node;
 }
 
-function sameRaw(before: unknown, after: unknown): boolean {
-  const a = readMediaValue(before);
-  const b = readMediaValue(after);
-  if (a.status === "media" && b.status === "media")
-    return (
-      sameMedia(a.media, b.media) &&
-      JSON.stringify(writeMediaValue(a.media, before)) === JSON.stringify(writeMediaValue(b.media, after))
-    );
-  if (a.status === "empty" && b.status === "empty") return true;
-  return JSON.stringify(before) === JSON.stringify(after);
-}
-
 /**
  * The diff with every entry under a media field's path folded into one entry at that path. `mediaPaths` are the page's
  * media field paths (keyed segments allowed); each is mapped to the diff's index path in `after`, else in `before`.
@@ -330,7 +339,7 @@ export function foldMediaDiff(
     folded.add(path);
     const was = valueAt(before, path);
     const now = valueAt(after, path);
-    if (sameRaw(was, now)) continue;
+    if (sameMediaValue(was, now)) continue;
     if (was === undefined) out.push({ path, kind: "added", after: now });
     else if (now === undefined) out.push({ path, kind: "removed", before: was });
     else out.push({ path, kind: "changed", before: was, after: now });
