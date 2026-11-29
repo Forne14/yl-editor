@@ -546,12 +546,21 @@ folder is unreadable). A clipboard image is ignored when the clipboard also hold
   dressed media field is cancelled, so dragging image A onto field B can't upload a copy. A link dragged over a media
   field (a URL with no file, from another page) is swallowed with `mediaUrlDrop`; elsewhere links are left alone. The
   guard and its listeners go at Done and `destroy()`.
+- **How a drag started here is told apart.** While editing, a `dragstart` in the page whose drag already carries data
+  (an image, a link, a selection, or a host's own `setData`) gets one more type, `application/x-yl-editor-drag` (an
+  empty value), so a host drop zone sees it among `dataTransfer.types` during editing. A drag with no data gets
+  nothing written (Firefox would otherwise start a drag the host never had). The mark ends at that drag's `dragend` or
+  any drop; a host that cancels its own `dragstart` ends it too, and a file drag entering without the type (one from
+  the desktop, after a drag here whose `dragend` never came) ends a stale one. Known limit: a host whose own
+  `dragstart` calls `clearData()` removes the type, so in WebKit (which hands a page image over as a file) a drop of
+  that drag on a media field would upload the image.
 - **The veil.** While a field's upload runs with its popover closed, every connected copy of the field shows a veil
   over its image (or over the field, for an empty wrapper): a `.cms-media-veil` in the chrome's root in `body`, with
   the progress bar and `{name} · {status}` (`mediaVeilStatus`, "big.png · 42%", then "Processing…"). It is
   `aria-hidden` and `pointer-events: none` (the field's description already says it is uploading), `position: fixed`
-  from the image's rendered box, and follows it through a `ResizeObserver` and capture-phase `scroll` and `resize`,
-  measured once per animation frame. It goes while the field's popover is open, when the upload is ready (the field
+  from the image's rendered box, and follows it through a `ResizeObserver` (on the image and, while any veil shows, on
+  the document root, whose box changes with layout above the field), capture-phase `scroll` and `resize`, and every
+  `cms:change` (so every content render), measured once per animation frame. It goes while the field's popover is open, when the upload is ready (the field
   then shows "ready to save" and its outline, never a veil), fails, or stops, and at Done and `destroy()`.
 
 Drop, paste and the veil belong to the default media widget (ruling 5): with a host's own `media` widget, none of them

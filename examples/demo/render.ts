@@ -160,6 +160,7 @@ export function renderPage(documents: PageDocuments, options: RenderOptions): st
   const hostToolsHtml = `<div class="host-tools" aria-label="Host tools" role="group">
           <img class="host-tools__thumb" id="host-thumb" src="/favicon.svg" alt="Demo Bakery logo" width="48" height="48">
           <div class="host-tools__zone" id="host-drop">Host drop zone</div>
+          <div class="host-tools__zone" id="host-draggable" draggable="true">Host draggable, no data</div>
           <label class="host-tools__file">Host file <input type="file" id="host-file"></label>
           <output id="host-result"></output>
         </div>`;

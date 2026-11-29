@@ -25,7 +25,8 @@
 //   body), never when the target or the focused element is a text entry, a clipboard image (`clipboardImage`, ruling
 //   6: ignored beside RTF or HTML beyond one img) opens it the same way; text is ignored.
 // - Started here (`fromHere`, a claim): set only by a dragstart nobody cancelled, which also writes the STARTED_HERE
-//   type into its own drag store. Released by its `dragend`, any drop (capture phase), a host cancelling the dragstart,
+//   type into its own drag store when that already has data (never into an empty one, which Firefox would then
+//   drag; an empty store can't carry Files, so the backstop never needs it there). Released by its `dragend`, any drop (capture phase), a host cancelling the dragstart,
 //   `set(false)`, and the backstop: a file drag entering whose types lack STARTED_HERE came from outside the window.
 //   Bound: it outlives its drag only until the next drop or outside file drag, whichever comes first.
 // - Takes. The field's class and badge follow `takes()` as it is now: checked at every dragenter and again at every
@@ -203,6 +204,11 @@ export class DropGuard {
       return;
     }
     this.fromHere = true;
+    // Only into a store that already has data (an image, a link, a selection): Firefox starts no drag from an empty
+    // one, and writing would start one the host never had. An empty store's drag can't carry Files, so the backstop
+    // never needs the type for it. (Remembering the drag by identity instead doesn't work: Firefox hands each event
+    // its own DataTransfer.)
+    if (typesOf(event.dataTransfer).length === 0) return;
     try {
       event.dataTransfer?.setData(STARTED_HERE, "");
     } catch {

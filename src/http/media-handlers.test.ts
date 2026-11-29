@@ -815,6 +815,56 @@ describe("an early answer drains the body first", () => {
     expect(metered.seen.read).toBe(1000);
   });
 
+  test("a store that answers processing and goes on reading in the background gets every byte", async () => {
+    let piped: Promise<number> | undefined;
+    const background = spyStore({
+      upload: async (body) => {
+        // Pipes on after answering, as a store handing the body to a slower sink would.
+        piped = (async () => {
+          let bytes = 0;
+          await body.pipeTo(
+            new WritableStream({
+              async write(chunk) {
+                await new Promise((resolve) => setTimeout(resolve, 1));
+                bytes += chunk.byteLength;
+              },
+            }),
+          );
+          return bytes;
+        })();
+        return { status: "processing", job: "j1" };
+      },
+    });
+    const metered = meteredStream(1000, 100);
+    const { status } = await call(upload(metered.stream, { length: 1000 }), handlersWith(background.store));
+    expect(status).toBe(202);
+    expect(await piped).toBe(1000);
+  });
+
+  test("a store that answers without ever reading the body: it is drained", async () => {
+    const lazy = spyStore({
+      upload: async () => ({
+        status: "ready",
+        media: { id: "m_lazy", render: { kind: "image", src: "/m/lazy", width: 1, height: 1 }, variants: null },
+      }),
+    });
+    const metered = meteredStream(1000, 100);
+    expect((await call(upload(metered.stream, { length: 1000 }), handlersWith(lazy.store))).status).toBe(201);
+    expect(metered.seen.read).toBe(1000);
+  });
+
+  test("a store that cancels the body and answers: the rest is drained", async () => {
+    const cancelling = spyStore({
+      upload: async (body) => {
+        await body.cancel();
+        return { status: "processing", job: "j2" };
+      },
+    });
+    const metered = meteredStream(1000, 100);
+    expect((await call(upload(metered.stream, { length: 1000 }), handlersWith(cancelling.store))).status).toBe(202);
+    expect(metered.seen.read).toBe(1000);
+  });
+
   test("a store that never reads and throws: the counted body is drained too", async () => {
     const lazy = spyStore({
       upload: async () => {

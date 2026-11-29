@@ -994,32 +994,61 @@ describe("a media field at rest", () => {
     editor.destroy();
   });
 
-  test("the No alt text chip is placed from the badge's rendered box, and kept inside the viewport", async () => {
-    const editor = await mountPage(
-      `<div id="hero" data-edit-field="pages/home:hero" data-edit-type="media" data-edit-label="Hero image"><img src="/media/m1" alt=""></div>`,
-      { hero: { id: "m1", alt: "" } },
-    );
-    const hero = document.getElementById("hero") as HTMLElement;
-    await load(hero);
-    const viewport = document.documentElement.clientWidth || window.innerWidth;
-    const rect = (left: number, top: number, width: number, height: number) =>
-      ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top }) as DOMRect;
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      if (this.classList.contains("cms-badge--warning")) {
-        const left = Number.parseFloat(this.style.getPropertyValue("--cms-badge-left")) || 0;
-        return rect(left, 0, 120, 20);
-      }
-      // The badge, drawn above its field by its transform: 30px from the top, ending 40px before the viewport's end.
-      if (this.classList.contains("cms-badge")) return rect(viewport - 140, 30, 100, 20);
-      return rect(0, 0, 0, 0);
+  describe("the No alt text chip is placed from the badge's rendered box", () => {
+    // Its gap is a physical margin-left (4px here), read from its computed style: the same in RTL.
+    const GAP = 4;
+    const place = async (badge: { left: number; top: number; width: number }) => {
+      const editor = await mountPage(
+        `<div id="hero" data-edit-field="pages/home:hero" data-edit-type="media" data-edit-label="Hero image"><img src="/media/m1" alt=""></div>`,
+        { hero: { id: "m1", alt: "" } },
+      );
+      const style = document.createElement("style");
+      style.textContent = `.cms-badge--warning { margin-left: ${GAP}px; }`;
+      document.head.append(style);
+      const hero = document.getElementById("hero") as HTMLElement;
+      await load(hero);
+      const rect = (left: number, top: number, width: number, height: number) =>
+        ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top }) as DOMRect;
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        if (this.classList.contains("cms-badge--warning")) {
+          const left = Number.parseFloat(this.style.getPropertyValue("--cms-badge-left")) || 0;
+          const top = Number.parseFloat(this.style.getPropertyValue("--cms-badge-top")) || 0;
+          // Drawn where its custom properties put it, shifted by its margin: 120 by 20.
+          return rect(left + GAP, top, 120, 20);
+        }
+        if (this.classList.contains("cms-badge")) return rect(badge.left, badge.top, badge.width, 20);
+        return rect(0, 0, 0, 0);
+      });
+      hero.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      const chip = document.querySelector<HTMLElement>(".cms-badge--warning") as HTMLElement;
+      expect(chip.hidden).toBe(false);
+      const drawn = chip.getBoundingClientRect();
+      editor.destroy();
+      style.remove();
+      return drawn;
+    };
+    const viewport = () => document.documentElement.clientWidth || window.innerWidth;
+
+    test("after the badge, a gap away, on its line", async () => {
+      const drawn = await place({ left: 100, top: 30, width: 100 });
+      expect(drawn.left).toBe(200 + GAP);
+      expect(drawn.top).toBe(30);
     });
-    hero.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
-    const chip = document.querySelector<HTMLElement>(".cms-badge--warning") as HTMLElement;
-    expect(chip.hidden).toBe(false);
-    expect(chip.style.getPropertyValue("--cms-badge-top")).toBe("30px");
-    // After the badge would put its end 80px past the viewport: pulled back to end at it.
-    expect(chip.style.getPropertyValue("--cms-badge-left")).toBe(`${viewport - 120}px`);
-    editor.destroy();
+
+    test("before the badge when after it would overflow, never over it", async () => {
+      const width = viewport();
+      const drawn = await place({ left: width - 140, top: 30, width: 100 });
+      expect(drawn.right).toBe(width - 140 - GAP);
+      expect(drawn.top).toBe(30);
+    });
+
+    test("on the next line, under the badge, when neither side fits", async () => {
+      const width = viewport();
+      const drawn = await place({ left: 50, top: 30, width: width - 60 });
+      expect(drawn.left).toBe(50);
+      expect(drawn.top).toBe(50 + GAP);
+      expect(drawn.right).toBeLessThanOrEqual(width);
+    });
   });
 
   test("Remove image: once the render empties the wrapper, the description says it is empty", async () => {

@@ -59,13 +59,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   unreadable; a running upload is replaced). A locked field says `notEditable`, a busy list `listBusy`. While editing,
   a page-wide guard refuses file drops outside media fields (`dropEffect = "none"`), so a missed drop never navigates
   away; it acts only in the bubble phase on events nobody handled, so a host's drop zones and file inputs keep
-  working. A drag started in the page is never a file drop, `dragstart` inside a media field is cancelled, and a
-  link dragged over a media field says `mediaUrlDrop`. An upload left running shows a veil (`.cms-media-veil`, with
-  progress and `{name} · {status}`) over every copy of the field, `aria-hidden`, following scroll and resize. New
+  working. A drag started in the page is never a file drop: while editing, a page drag that carries data gets the
+  extra type `application/x-yl-editor-drag` (visible to host drop zones), never written into an empty one; a host
+  cancelling its `dragstart` or a file drag entering without the type ends the mark (a host's `clearData()` removes
+  it: a known limit). `dragstart` inside a media field is cancelled, and a link dragged over a media field says
+  `mediaUrlDrop`. An upload left running shows a veil (`.cms-media-veil`, with progress and `{name} · {status}`) over
+  every copy of the field, `aria-hidden`, following scroll, resize, the layout (a `ResizeObserver` on the image and the
+  document root) and every `cms:change`. New
   `chrome.css` rules: `.cms-field--drop`, `.cms-media-veil`, `.cms-media-veil__text`. See `docs/chrome.md` → Media
   fields → Drop and paste on the field, and the drop guard.
 - HTTP: before `POST media` answers, for a caller who passed the `canEdit` gate, it reads and discards what is left
-  of the body (after an early refusal, a store that stopped reading or threw, or the counter's own refusal), up to
+  of the body after an early refusal, the counter's own refusal or a store that threw, or when the store answered
+  without holding the body (a store still reading after `processing` keeps every byte; `MediaStore.upload` and
+  `docs/store.md` say a store may), up to
   64 MiB in all and for at most 10 s (#3). Chromium, Firefox and WebKit all lost an early `413` while still sending;
   now they show it. A body declared past 64 MiB, or still coming after 10 s, is cancelled, and that browser sees a
   network error. A failed gate or a bad query answers at once.

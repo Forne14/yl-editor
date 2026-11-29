@@ -1168,7 +1168,7 @@
   left: var(--cms-badge-left, 0);
   z-index: var(--cms-z);
   /* Its top is the badge's rendered top: no transform of its own. */
-  margin-inline-start: var(--cms-space-1);
+  margin-left: var(--cms-space-1);
   padding: var(--cms-space-1) var(--cms-space-2);
   border-radius: var(--cms-radius);
   background: var(--cms-warning);

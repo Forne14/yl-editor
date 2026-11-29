@@ -7,6 +7,7 @@ import { Disposer, button, element, isItemKey, uniqueId, valueAtPath } from "./d
 import { Badge, attach, badgeText, groupByDocument, scanFields, showState, type FieldRecord } from "./fields.ts";
 import {
   attachList,
+  computedPixels,
   itemKeyOf,
   itemName,
   newItemKey,
@@ -469,15 +470,27 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const missing = !entry && mediaNote(record).altMissing;
     altChip.hidden = !missing;
     if (missing) {
-      // Placed from the badge's rendered box (its top, after its end, on the same line), then pulled back from the
-      // inline end of the viewport by however far its own rendered box goes past it.
-      const box = badge.node.getBoundingClientRect();
-      altChip.style.setProperty("--cms-badge-top", `${box.top}px`);
-      altChip.style.setProperty("--cms-badge-left", `${box.right}px`);
-      const viewport = document.documentElement.clientWidth || window.innerWidth;
-      const over = altChip.getBoundingClientRect().right - viewport;
-      if (over > 0) altChip.style.setProperty("--cms-badge-left", `${Math.max(0, box.right - over)}px`);
+      placeAltChip(badge.node.getBoundingClientRect());
     }
+  }
+
+  /**
+   * The chip beside the badge's rendered box, never over it: after it on its line, else before it, else on the next
+   * line under it. Its gap is its physical `margin-left` (the same in RTL), read from its computed style; its width
+   * from its own rendered box. Custom properties set the left edge before that margin.
+   */
+  function placeAltChip(box: DOMRect): void {
+    const gap = computedPixels(getComputedStyle(altChip), "margin-left", 4);
+    const viewport = document.documentElement.clientWidth || window.innerWidth;
+    const put = (left: number, top: number) => {
+      altChip.style.setProperty("--cms-badge-left", `${left - gap}px`);
+      altChip.style.setProperty("--cms-badge-top", `${top}px`);
+    };
+    put(box.right + gap, box.top);
+    const width = altChip.getBoundingClientRect().width;
+    if (box.right + gap + width <= viewport) return;
+    if (box.left - gap - width >= 0) return put(box.left - gap - width, box.top);
+    put(Math.max(0, Math.min(box.left, viewport - width)), box.bottom + gap);
   }
 
   function hideBadge(): void {
