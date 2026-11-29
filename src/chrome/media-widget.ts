@@ -201,7 +201,13 @@ export function backgroundUploadStatus(
   const status = uploadStatusText(upload, state, strings);
   if (status === undefined) return undefined;
   const name = shortName(cleanText(upload.file.name) || strings.mediaThisFile);
-  return { text: format(strings.mediaVeilStatus, { name, status }), percent: uploadPercent(upload, state) };
+  // The bar the popover would show: the bytes sent, else the job's own progress while it processes.
+  const job = state.phase === "processing" && state.progress !== null ? Math.floor(state.progress * 100) : null;
+  const percent = uploadPercent(upload, state) ?? job;
+  return {
+    text: format(strings.mediaVeilStatus, { name, status }),
+    percent: percent === null ? null : Math.min(100, Math.max(0, percent)),
+  };
 }
 
 /** An enumerable symbol key, as for the services, so `{ ...ctx }` passes it on. */

@@ -29,7 +29,9 @@ JPEG, PNG, WebP, AVIF, HEIC; `maxBytes` 8 MB; it can be emptied) and a card that
 Remove), plus the footer logo of `settings/site`, which only `owner` may edit (locked for the others). Their ids are
 resolved through the media store's `resolve` at page render, as a host would. Every new media store first holds two
 generated PNGs, `m1` and `m2`, which the gallery's seed names, so uploads get `m3` onwards. `&mediaJobTimeout=<ms>`
-passes `media: { jobTimeoutMs }` to `mountEditor`, to reach the "still processing" give-up in seconds. The CSP allows
+passes `media: { jobTimeoutMs }` to `mountEditor`, to reach the "still processing" give-up in seconds. Beside the
+fields, `host-tools.js` adds the host's own drop zone, file input and a page image outside any field, which the
+editor's drop guard must leave alone (each writes what it got into `#host-result`). The CSP allows
 `img-src blob:` for the widget's local preview. Visitors
 see the published versions and no `data-edit-*` attributes, script or stylesheet; editors see drafts.
 

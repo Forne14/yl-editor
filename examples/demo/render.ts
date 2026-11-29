@@ -155,6 +155,15 @@ export function renderPage(documents: PageDocuments, options: RenderOptions): st
     settingsField("logo", "media", { label: "Logo" }),
   )}>${logo ? `<img${attributes(imageAttributes(logo))}>` : ""}</div>`;
 
+  // The host's own drop zone, file input and a page image outside any field (host-tools.js): the editor's drop guard
+  // must leave the first two working, and a drag of the image onto a field must do nothing.
+  const hostToolsHtml = `<div class="host-tools" aria-label="Host tools" role="group">
+          <img class="host-tools__thumb" id="host-thumb" src="/favicon.svg" alt="Demo Bakery logo" width="48" height="48">
+          <div class="host-tools__zone" id="host-drop">Host drop zone</div>
+          <label class="host-tools__file">Host file <input type="file" id="host-file"></label>
+          <output id="host-result"></output>
+        </div>`;
+
   const head = [
     `<meta charset="utf-8">`,
     `<meta name="viewport" content="width=device-width, initial-scale=1">`,
@@ -164,6 +173,7 @@ export function renderPage(documents: PageDocuments, options: RenderOptions): st
     ...(editing
       ? [`<link rel="stylesheet" href="/pkg/chrome/chrome.css">`, `<script type="module" src="/editor.js"></script>`]
       : []),
+    ...(options.media ? [`<script type="module" src="/host-tools.js"></script>`] : []),
   ].join("\n    ");
 
   const bodyAttributes = editing
@@ -226,6 +236,7 @@ export function renderPage(documents: PageDocuments, options: RenderOptions): st
         <h2 id="gallery-title"${attributes(galleryField("title", "text", { label: "Gallery heading" }))}>${escapeHtml(text(gallery["title"]))}</h2>
         ${heroHtml}
         ${cardHtml}
+        ${hostToolsHtml}
       </section>`
           : ""
       }

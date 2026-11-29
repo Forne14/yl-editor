@@ -151,3 +151,17 @@ body {
   inline-size: 100%;
   block-size: auto;
 }
+
+/* The host's own drop zone and file input beside the media fields (host-tools.js). */
+.host-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: center;
+}
+
+.host-tools__zone {
+  padding: 1rem 1.5rem;
+  border: 2px dashed #8a8f9c;
+  border-radius: 6px;
+}

@@ -359,6 +359,262 @@ test.describe("the media widget", () => {
   });
 });
 
+// ---------- Drop, paste, the drop guard and the veil (§2.1, §3, §8.7, §8.8, §8.13) ----------
+// Drops are DragEvents dispatched with a DataTransfer built in the page: they run the guard's and the chrome's real
+// listeners on each engine, but a synthetic drop has no default action, so "doesn't navigate" is proven by the drop
+// being cancelled, not by a navigation that would have happened. The page-image drags are real (mouse-driven) drags.
+
+interface DropFile {
+  name: string;
+  type: string;
+  bytes: number[];
+}
+
+const dropPng = (name = "buns.png"): DropFile => ({ name, type: "image/png", bytes: [...makePng(200, 120, buns)] });
+
+/** A DataTransfer made in the page, holding `files` and any `data` (type → string). */
+function transferIn(page: Page, files: DropFile[], data: Record<string, string> = {}) {
+  return page.evaluateHandle(
+    ({ files, data }) => {
+      const transfer = new DataTransfer();
+      for (const file of files)
+        transfer.items.add(new File([new Uint8Array(file.bytes)], file.name, { type: file.type }));
+      for (const [type, value] of Object.entries(data)) transfer.setData(type, value);
+      return transfer;
+    },
+    { files, data },
+  );
+}
+
+/** Dispatches dragover then drop on `selector` and reads back what the page's listeners did with them. */
+function dropIn(page: Page, selector: string, files: DropFile[], data: Record<string, string> = {}) {
+  return page.evaluate(
+    ({ selector, files, data }) => {
+      const target = document.querySelector(selector) as HTMLElement;
+      const transfer = new DataTransfer();
+      for (const file of files)
+        transfer.items.add(new File([new Uint8Array(file.bytes)], file.name, { type: file.type }));
+      for (const [type, value] of Object.entries(data)) transfer.setData(type, value);
+      const fire = (type: string) => {
+        const event = new DragEvent(type, { dataTransfer: transfer, bubbles: true, cancelable: true });
+        target.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+      const entered = fire("dragenter");
+      const over = fire("dragover");
+      const effect = transfer.dropEffect;
+      const dropped = fire("drop");
+      return { entered, over, effect, dropped };
+    },
+    { selector, files, data },
+  );
+}
+
+/** Puts an image (and any text) on the system clipboard through the async clipboard API. */
+async function clipboardImage(page: Page, browserName: string, text?: string): Promise<void> {
+  if (browserName === "chromium") await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const bytes = [...makePng(200, 120, buns)];
+  await page.evaluate(
+    async ({ bytes, text }) => {
+      const items: Record<string, Blob> = { "image/png": new Blob([new Uint8Array(bytes)], { type: "image/png" }) };
+      if (text !== undefined) items["text/plain"] = new Blob([text], { type: "text/plain" });
+      await navigator.clipboard.write([new ClipboardItem(items)]);
+    },
+    { bytes, text },
+  );
+}
+
+test.describe("drop and paste on media fields", () => {
+  test("a file dropped on the field: the badge reads Drop to upload to Hero image, then it uploads", async ({
+    page,
+    demo,
+  }) => {
+    await openMedia(page);
+    const field = hero(page);
+    const dataTransfer = await transferIn(page, [dropPng("cardamom-buns.png")]);
+    await field.dispatchEvent("dragenter", { dataTransfer });
+    await field.dispatchEvent("dragover", { dataTransfer });
+    await expect(page.locator(".cms-badge:not(.cms-badge--warning)")).toHaveText("Drop to upload to Hero image");
+    await expect(field).toHaveClass(/\bcms-field--drop\b/);
+    await field.dispatchEvent("drop", { dataTransfer });
+    await expect(field).not.toHaveClass(/\bcms-field--drop\b/);
+    const popover = popoverOf(page);
+    await expect(popover.locator(".cms-media__name")).toHaveText("cardamom-buns.png");
+    await expect(popover.locator(".cms-media__preview img")).toHaveAttribute("src", "/media/m3", { timeout: 15_000 });
+    await button(popover, "Done").click();
+    await expect(field).toHaveAttribute("data-cms-state", "saved");
+    expect(((await storedGallery(demo))["hero"] as { id: string }).id).toBe("m3");
+  });
+
+  test("a file dropped off target is refused and swallowed: nothing uploads, the page stays", async ({ page }) => {
+    const uploads = countUploads(page);
+    await openMedia(page);
+    const url = page.url();
+    expect(await dropIn(page, "#about-body", [dropPng()])).toEqual({
+      entered: true,
+      over: true,
+      effect: "none",
+      dropped: true,
+    });
+    expect(await dropIn(page, ".gallery", [dropPng()])).toMatchObject({ dropped: true, effect: "none" });
+    expect(page.url()).toBe(url);
+    await expect(popoverOf(page)).toHaveCount(0);
+    expect(uploads()).toBe(0);
+  });
+
+  test("a drop on the locked field says Not editable and uploads nothing", async ({ page }) => {
+    const uploads = countUploads(page);
+    await openMedia(page);
+    await dropIn(page, "#site-logo", [dropPng()]);
+    await expect(page.locator(".cms-toast")).toContainText("Not editable");
+    await expect(popoverOf(page)).toHaveCount(0);
+    expect(uploads()).toBe(0);
+  });
+
+  test("the host's drop zone and file input keep working beside the guard", async ({ page }) => {
+    const uploads = countUploads(page);
+    await openMedia(page);
+    const result = page.locator("#host-result");
+    // The zone took its drop first: the guard saw a handled event and left it.
+    expect(await dropIn(page, "#host-drop", [dropPng("menu.png")])).toMatchObject({ dropped: true });
+    await expect(result).toHaveText("zone: menu.png");
+    // The guard leaves a file input's drag alone, so its native drop stays (a synthetic drop can't fill an input).
+    expect(await dropIn(page, "#host-file", [dropPng()])).toMatchObject({ over: false, dropped: false });
+    await page.locator("#host-file").setInputFiles(png("price-list.png"));
+    await expect(result).toHaveText("input: price-list.png");
+    await expect(popoverOf(page)).toHaveCount(0);
+    expect(uploads()).toBe(0);
+  });
+
+  test("a page image dragged onto a field does nothing, nor does a field's own image (Firefox gives it as Files)", async ({
+    page,
+  }) => {
+    const uploads = countUploads(page);
+    await openMedia(page);
+    const url = page.url();
+    await page.locator("#host-thumb").dragTo(hero(page));
+    await page.locator("#gallery-card").dragTo(hero(page));
+    // Give a late drop or navigation the time to show.
+    await page.waitForTimeout(300);
+    expect(page.url()).toBe(url);
+    await expect(hero(page)).not.toHaveClass(/\bcms-field--drop\b/);
+    await expect(popoverOf(page)).toHaveCount(0);
+    expect(uploads()).toBe(0);
+  });
+
+  test("a URL-only drag over a media field is swallowed with a toast", async ({ page }) => {
+    const uploads = countUploads(page);
+    await openMedia(page);
+    const url = page.url();
+    const link = "https://example.com/loaf.jpg";
+    expect(await dropIn(page, "#gallery-hero", [], { "text/uri-list": link, "text/plain": link })).toMatchObject({
+      over: true,
+      dropped: true,
+    });
+    await expect(page.locator(".cms-toast")).toContainText(
+      "Drop a file from your computer. Links to images can’t be uploaded.",
+    );
+    expect(page.url()).toBe(url);
+    expect(uploads()).toBe(0);
+  });
+
+  test("several files dropped: the first uploads, and it says only one was used", async ({ page }) => {
+    const uploads = countUploads(page);
+    await openMedia(page);
+    await dropIn(page, "#gallery-hero", [dropPng("first.png"), dropPng("second.png")]);
+    await expect(page.locator(".cms-toast")).toContainText("Only the first file was used: this field takes one.");
+    await expect(popoverOf(page).locator(".cms-media__name")).toHaveText("first.png");
+    await expect(popoverOf(page).locator(".cms-media__preview img")).toHaveAttribute("src", "/media/m3", {
+      timeout: 15_000,
+    });
+    expect(uploads()).toBe(1);
+  });
+
+  // A folder drop can't be built in the page (no DataTransfer API makes a directory entry): media-drop.test.ts covers
+  // it, and the popover's mediaUnreadable line is the same as a file that fails its read probe.
+
+  test("an image pasted on the focused field opens it and uploads it (a real Ctrl/⌘ V)", async ({
+    page,
+    browserName,
+  }) => {
+    const uploads = countUploads(page);
+    await openMedia(page);
+    await clipboardImage(page, browserName);
+    await hero(page).focus();
+    await page.keyboard.press("ControlOrMeta+V");
+    const popover = popoverOf(page);
+    await expect(popover.locator(".cms-media__preview img")).toHaveAttribute("src", "/media/m3", { timeout: 15_000 });
+    expect(uploads()).toBe(1);
+  });
+
+  test("a clipboard with text and an image, pasted into Alt text, pastes the text and uploads nothing", async ({
+    page,
+    browserName,
+  }) => {
+    const uploads = countUploads(page);
+    await openMedia(page);
+    await hero(page).click();
+    const alt = popoverOf(page).getByLabel("Alt text");
+    await expect(alt).toBeFocused();
+    await clipboardImage(page, browserName, "Buns on a rack");
+    await alt.fill("");
+    await page.keyboard.press("ControlOrMeta+V");
+    await expect(alt).toHaveValue("Buns on a rack");
+    await expect(popoverOf(page).locator(".cms-media__file")).toBeHidden();
+    expect(uploads()).toBe(0);
+  });
+
+  test("leaving mid-upload: the veil shows the progress over the field and follows it on scroll", async ({ page }) => {
+    await setMedia(page, { throttleMs: 150 });
+    await openMedia(page);
+    await hero(page).click();
+    const popover = popoverOf(page);
+    await choose(page, () => button(popover, "Replace").click(), png("big.png", 4_000_000));
+    await expect(rowMeta(popover)).toHaveText(/^4 MB · \d+%$/);
+    await page.mouse.click(4, 4);
+    await expect(popover).toBeHidden();
+    const veil = page.locator(".cms-media-veil");
+    await expect(veil).toBeVisible();
+    await expect(veil).toHaveAttribute("aria-hidden", "true");
+    await expect(veil).toHaveText(/^big\.png · \d+%$/);
+    await expect(veil.locator("progress")).toHaveAttribute("value", /^\d+$/);
+    const image = hero(page).locator("img");
+    const same = async () => {
+      const [a, b] = await Promise.all([veil.boundingBox(), image.boundingBox()]);
+      expect(Math.round(a?.y ?? -1)).toBe(Math.round(b?.y ?? -2));
+      expect(Math.round(a?.x ?? -1)).toBe(Math.round(b?.x ?? -2));
+      expect(Math.round(a?.width ?? -1)).toBe(Math.round(b?.width ?? -2));
+    };
+    await expect(same).toPass();
+    const before = (await veil.boundingBox())?.y ?? 0;
+    await page.evaluate(() => window.scrollBy(0, window.scrollY > 100 ? -100 : 100));
+    await expect.poll(async () => Math.round((await veil.boundingBox())?.y ?? before)).not.toBe(Math.round(before));
+    await expect(same).toPass();
+    // Opening the field again shows the popover in the same state, and the veil goes while it is open.
+    await hero(page).click();
+    await expect(rowMeta(popover)).toHaveText(/^4 MB · /);
+    await expect(veil).toHaveCount(0);
+  });
+
+  test("an early 413 reaches the browser: the handler drains the body first", async ({ page, guard }) => {
+    // The 413 shows in the console as a failed request.
+    guard.allowFailedRequests();
+    test.slow();
+    await openMedia(page);
+    await page.locator("#gallery-card").click();
+    const popover = popoverOf(page);
+    // Over the demo's 40 MB server limit; the card field gives no limit of its own, so the server is asked.
+    await choose(page, () => button(popover, "Replace").click(), {
+      name: "huge.png",
+      mimeType: "image/png",
+      buffer: makePng(20, 20, buns, 45_000_000),
+    });
+    await expect(popover.locator(".cms-diff:visible")).toHaveText("huge.png is 45 MB. The limit here is 40 MB.", {
+      timeout: 60_000,
+    });
+  });
+});
+
 test.describe("the media widget at 375px", () => {
   test.use({ viewport: { width: 375, height: 740 } });
 
