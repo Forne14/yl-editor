@@ -20,8 +20,9 @@
 //   The mount's open says `notEditable` for a locked field and `listBusy` inside a busy list, as a click would, and a
 //   drop on a running task replaces it. A URL-only drag (`text/uri-list`, no Files) over a media field is accepted and
 //   swallowed with `mediaUrlDrop`; elsewhere it is left alone. A drag started here over a media field is refused.
-// - Paste. On a focused media field (the event's target inside it, not a text entry), a clipboard image
-//   (`clipboardImage`, ruling 6: ignored beside RTF or HTML beyond one img) opens it the same way; text is ignored.
+// - Paste. On a focused media field (the event's target inside it, or the focused element: Firefox fires it on the
+//   body), never when the target or the focused element is a text entry, a clipboard image (`clipboardImage`, ruling
+//   6: ignored beside RTF or HTML beyond one img) opens it the same way; text is ignored.
 // - Drag enter and leave are counted on the window: the field under the pointer is the one the last `dragenter` named,
 //   so moving between a field's children never flickers. The count is reset by a drop, a `dragend`, the count reaching
 //   0 (the drag left the window) and `set(false)`. `over` is told each change once, which drives the badge.
@@ -270,8 +271,11 @@ export class DropGuard {
   }
 
   private onPaste(event: ClipboardEvent): void {
-    if (event.defaultPrevented || isTextEntry(event.target)) return;
-    const record = this.fieldOf(event.target);
+    // Firefox fires a paste with a non-editable element focused on the body, not on that element: the focused field
+    // is the one pasted on.
+    const focused = this.view.document.activeElement;
+    if (event.defaultPrevented || isTextEntry(event.target) || isTextEntry(focused)) return;
+    const record = this.fieldOf(event.target) ?? this.fieldOf(focused);
     if (!record) return;
     const file = clipboardImage(event.clipboardData);
     if (!file) return;
