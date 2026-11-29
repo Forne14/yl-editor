@@ -460,10 +460,69 @@ keystroke that finishes or empties the date.
 
 ### Media fields
 
-The design is `docs/specs/artefacts/2026-11-media-widget.html` (§6 and §8). The default media widget, which wires all
-of this into the editor, lands in a later part of #3 (Media: reshape MediaStore and ship a default media widget); the
-rules below are the contract it follows. The package's content render, `GET media` and the drop guard run only when the
-default `media` widget is the one registered. A host widget for `media` gets `cms:change` with the value, nothing else.
+The design is `docs/specs/artefacts/2026-11-media-widget.html` (§6 and §8). The default media widget (below) is
+registered for `media` unless the host passes its own. The package's content render, `GET media` and the drop guard
+run only when the default `media` widget is the one registered. A host widget for `media` gets `cms:change` with the
+value, nothing else.
+
+#### The default media widget
+
+A popover (a bottom sheet under 40em) with the field's label as its title. What it shows follows the field:
+
+- **Empty, or a value it can't read**: the picker. Choose file (focused) opens the system file dialog through a
+  hidden `<input type="file">`, made for each popover, never a Tab stop, and reset after every read. Its `accept` is
+  the field's MIME types, or `image/*` when the field gives only extensions or none. Under it: "or drop an image
+  here, or paste one" (hidden without hover) and `mediaAccepts` from the field's hints, left out when it has none.
+  Cancel.
+- **Filled**: a preview of the image already on the page (its `currentSrc`, else `src`; no request), Alt text
+  (focused) with its help line, Decorative, then Replace, Remove image (a wrapper field only: an `<img>` or
+  `<picture>` field can't be emptied), Cancel and Done. One `GET media` for the value's id, through the session
+  cache: an id the store no longer resolves shows the picker with `mediaMissing`; a failed lookup changes nothing.
+- **Uploading or processing**: the file's row, its name first (cut in the middle at 32 characters so the extension
+  stays; the progress bar's label carries the whole name), then `{size} · 42%`, `Finishing…` or `Processing…`; a
+  native `<progress>`, indeterminate when the browser gives no total, between every byte sent and the answer, and
+  while processing unless the job reports progress; `mediaBusy` while a 503 waits. Alt text and Decorative stay
+  writable. Cancel upload, and Done, which is `aria-disabled` until the media is ready.
+- **Ready**: the server's render as the preview, `{name} · {width} × {height}`, Alt text, Decorative, Replace, Cancel
+  and Done. Opened from a ready background upload it also offers Discard upload.
+- **Failed**: the row, the error, Retry (or Keep waiting after a give-up), Choose another file and Cancel. A refusal
+  nothing can retry (413, 415, an `invalid` refusal, a lost edit access or a document gone) shows the picker with
+  the error instead.
+
+Before anything is sent the widget refuses a file whose type the field's `accept` doesn't take (`mediaWrongType`), one
+over `maxBytes` (`mediaTooLarge`), and one it can't read: a 1-byte read probe, skipped for an empty file and run
+again on Retry, catches a folder, a cloud placeholder or a moved file (`mediaUnreadable`). The percentage is floored,
+never 100 before every byte is sent, and never goes back within one send.
+
+Alt text: Done or Enter commits `{ id, alt }` (trimmed) once ready; before that Enter commits nothing and the status
+is announced again. Decorative empties and disables Alt text and stores `{ id, alt: "", decorative: true }`;
+unticking it gives the typed text back. Replace keeps the old alt text, selected, with `mediaAltCheck` under it until
+the editor types. Leaving a filled field untouched, or edited back to its value, writes nothing.
+
+Leaving the popover (a press or focus outside, or anything that calls `handle.commit()`): ready or filled commits as
+Done; uploading, processing or failed hands the upload to the chrome with `ctx.continueInBackground` (see Lifecycle:
+it finishes there and waits ready to save); the picker writes nothing. Opening the field again mounts from
+`ctx.background` with the file, its row and the alt text typed. Esc, Cancel and Cancel upload stop an upload of this
+popover (`mediaCancelled` when one was running) and write nothing; on an upload opened from the background, Esc stops
+a running one and keeps a ready one ready.
+
+Inside the popover a dropped file or a pasted image uploads (a drop of several takes the first, `mediaManyFiles`; a
+folder is unreadable). A clipboard image is ignored when the clipboard also holds RTF, or HTML beyond a single
+`<img>`, and a paste into Alt text is always text. Drop and paste on the field itself and the page are not handled
+yet.
+
+Focus: when a state change hides the focused control (Choose file or Replace once an upload starts, Cancel upload at
+ready, Alt text when it fails), focus moves first to the new state's control: Alt text (Decorative while it is
+checked), Retry, Keep waiting or Choose file. Focus left on the page's body while the popover is open (Safari focuses no
+button on a click) goes there too. Focus in a control that stays is never moved. Progress is announced at the start,
+at 25, 50 and 75% (once each per upload, not per resend), at processing and at ready, only while the popover is open;
+errors are announced by their `role="alert"` line, which the popover's `aria-describedby` names.
+
+Previews: the file row shows a local `blob:` preview of the picked file, only up to 20 MB and for a type every engine
+shows (PNG, JPEG, GIF, WebP, AVIF, BMP), else the plain tile. A preview that fails (`error`, or `decode()` rejecting)
+is the tile, never `mediaMissing`. The first blob `error` or `securitypolicyviolation` turns blob previews off for the
+session. The host's CSP needs `img-src blob:` for them. Blob URLs never reach host markup and are revoked when the
+popover closes.
 
 #### Markup
 
@@ -826,8 +885,9 @@ and refresh.
 The defaults: `text` (plain-text contenteditable; paste and drop are reduced to text), `number`, `url`, `date`
 (`<input type="date">`), `toggle`, `select` (a native `<select>` from `data-edit-options`) and `tags` (chips and a
 text input; commas split). `richtext` falls back to the text widget with a visible note asking the host to register
-a rich widget, such as the one in `@yl/editor/richtext` (see Rich text below). `media` has no default. A type with nothing registered shows "No editor registered for <type>"; it
-never throws.
+a rich widget, such as the one in `@yl/editor/richtext` (see Rich text below). `media` is the default media widget
+(see Media fields → The default media widget). A type with nothing registered shows "No editor registered for
+<type>"; it never throws.
 
 `openPopover(anchor, label, onLeave?)` is exported for host widgets that want the same themed popover. It appends a
 `.cms-root.cms-popover` dialog to `body`, labelled by `label` and placed under `anchor` through custom properties, and
@@ -1047,4 +1107,6 @@ only inline styles it sets are computed custom properties (`--cms-badge-top`, `-
 `--cms-popover-top`, `--cms-popover-left`, `--cms-toolbar-top`, `--cms-toolbar-left`) for positioning, which a
 `style-src` policy permits through the CSSOM. The rich text widget turns off TipTap's injected `<style>` tag
 (`injectCSS: false`); the few rules ProseMirror needs are in `chrome.css` under `.cms-richtext`.
-It loads nothing from other origins and makes requests only to `base`.
+It loads nothing from other origins and makes requests only to `base`. The media widget's local preview of a file
+being uploaded is a `blob:` URL: allow `img-src blob:` to see it; without it the widget shows a plain tile until the
+server's preview arrives.
