@@ -1994,3 +1994,88 @@ describe("round 4, finding 6: a broken task offers Open", () => {
     expect(lastContext().background).toBeUndefined();
   });
 });
+
+// ---------- Review round 5 on PR #58 ----------
+
+describe("round 5, finding 1: the Finish sheet keeps Open apart from Retry", () => {
+  test("a broken entry gets its own Open; Retry retries only the failed ones", async () => {
+    await mount();
+    const hero = await uploadInBackground("hero");
+    let reject!: (error: unknown) => void;
+    const done = new Promise<unknown>((_, no) => {
+      reject = no;
+    });
+    done.catch(() => {});
+    field("gallery").click();
+    await settle();
+    lastContext().continueInBackground({ done, abort: vi.fn() });
+    buttonNamed("Done").click();
+    await settle();
+    hero.fail("Hero image: the upload stopped.");
+    reject(new Error("broke"));
+    await settle();
+    const buttons = [...sheet().querySelectorAll("button")].map((node) => node.textContent);
+    expect(buttons.filter((label) => label === "Retry")).toHaveLength(1);
+    expect(buttons.filter((label) => label === "Open")).toHaveLength(1);
+    const opened = contexts.length;
+    buttonNamed("Retry", sheet()).click();
+    await settle();
+    expect(field("hero").dataset.cmsState).toBe("uploading");
+    expect(field("gallery").dataset.cmsState).toBe("failed");
+    // Retry opened nothing: the broken upload's Open is its own.
+    expect(contexts).toHaveLength(opened);
+  });
+});
+
+describe("round 5, finding 2: Save and finish over a list write on its way", () => {
+  beforeEach(() => {
+    stored = { ...stored, artists: [{ name: "A" }, { name: "B" }, { name: "C" }] };
+    document.querySelector("main")?.insertAdjacentHTML(
+      "beforeend",
+      `<span data-edit-field="${KEY}:artists" data-edit-type="select">artists</span>
+       <div data-edit-field="${KEY}:artists.1.photo" data-edit-type="media" data-edit-label="Photo"></div>`,
+    );
+  });
+
+  test("says the list is updating, and doesn't finish", async () => {
+    const onExit = vi.fn();
+    await mount({
+      onExit,
+      widgets: { media: markDefaultMediaWidget(fakeMediaWidget()), select: fakeMediaWidget() },
+    });
+    const task = await uploadInBackground("artists.1.photo");
+    task.resolve({ id: "m2", alt: "" });
+    await settle();
+    const gate = deferredAnswer();
+    const plain = handlers["POST /api/content/field"] as Handler;
+    handlers["POST /api/content/field"] = async (body, url) => {
+      if (body?.path !== "artists") return plain(body, url);
+      await gate.handler(body, url);
+      return plain(body, url);
+    };
+    field("artists").click();
+    await settle();
+    void lastContext().commit([{ name: "A" }, { name: "C" }]);
+    await settle();
+    buttonNamed("Done").click();
+    await settle();
+    buttonNamed("Save and finish", sheet()).click();
+    expect(liveText()).toContain(defaultStrings.listBusy);
+    await settle();
+    expect(onExit).not.toHaveBeenCalled();
+    expect(fieldPosts().map((call) => call.body?.path)).toEqual(["artists"]);
+  });
+});
+
+describe("round 5, finding 4: the live badge lets go of a field that left the page", () => {
+  test("a task change for a field no longer connected hides the badge", async () => {
+    await mount();
+    const task = await uploadInBackground();
+    field("hero").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    expect(badgeNode().hidden).toBe(false);
+    field("hero").remove();
+    task.resolve({ id: "m2", alt: "" });
+    await settle();
+    expect(badgeNode().hidden).toBe(true);
+  });
+});

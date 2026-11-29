@@ -86,7 +86,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   closed aborts the task it is given. Done with an upload going or ready shows the Finish editing sheet (Keep
   uploading / Stop and finish while one runs, which stops the running and failed ones and leaves ready ones to the
   ready actions; Save and finish (`mediaSaveAndFinish`) / Discard upload
-  (`mediaDiscardUpload`) when only ready ones are left; a failure keeps it open with one Retry for every failure), which never finishes by
+  (`mediaDiscardUpload`) when only ready ones are left; a failure keeps it open with one Retry for the failures that can be retried and an Open for each broken one; Save and finish over a list write on its way says `listBusy`), which never finishes by
   itself, and `onExit` runs after it. A successful Discard or Restore drops the document's running and ready uploads
   (their toast says so, and the Discard sheet names each by phase: `mediaDiscardStops`,
   `mediaDiscardDropsReady`, `mediaDiscardDropsFailed`), Remove on a list item drops its upload and counts it as a dropped change, a write to the list

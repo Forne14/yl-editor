@@ -430,7 +430,14 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const slot = session.slot(entry.key, entry.path);
     for (const record of recordsFor(slot)) showField(record, slot.state);
     // A badge showing on the field says what its task says now (finding 5).
-    if (badgeShown?.id === entry.slotId && !badge.node.hidden) showBadge(badgeShown);
+    if (badgeShown?.id === entry.slotId && !badge.node.hidden) {
+      if (badgeShown.element.isConnected) showBadge(badgeShown);
+      else {
+        // Its field left the page (a swap, a removal): nothing is left to point at.
+        badge.hide();
+        badgeShown = undefined;
+      }
+    }
     const registered = tasks.get(entry.slotId) === entry;
     // The failure toast goes once the task runs again (Retry, Keep waiting) or is no longer the slot's.
     if (!registered || entryPhase(entry) === "running") {
@@ -2943,6 +2950,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           strings.mediaSaveAndFinish,
           async () => {
             if (saving) return;
+            // A list write on its way: nothing is written over it, and the editor is told why (as the toast's Save).
+            if (tasks.holding().some(listWriteOnWay)) {
+              toast.announce(strings.listBusy);
+              return;
+            }
             saving = true;
             saveAll.disabled = true;
             discardAll.disabled = true;
@@ -3002,7 +3014,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           if (running.length > 0) lines.push(element("p", {}, [runningText(running)]));
           for (const entry of failed) {
             const state = entryState(entry);
-            if (state.phase === "failed") lines.push(element("p", { class: "cms-error" }, [state.message]));
+            if (state.phase !== "failed") continue;
+            // A broken task has nothing to retry: its line carries its own Open, apart from the sheet's Retry.
+            const open =
+              entry.broken && state.action ? [" ", button(state.action.label, state.action.run, "ghost")] : [];
+            lines.push(element("p", { class: "cms-error" }, [state.message, ...open]));
           }
           if (ready.length > 0) lines.push(element("p", {}, [readyText(ready)]));
           text.replaceChildren(...lines);
@@ -3014,10 +3030,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           if (next === "running") row.replaceChildren(keep, stop);
           else if (next === "ready") row.replaceChildren(saveAll, discardAll);
           else {
-            // One Retry for every failure listed: each runs its own action (Retry, Keep waiting).
+            // One Retry for every failure listed that can be retried: each runs its own action (Retry, Keep waiting).
+            // Broken ones have their Open on their line instead.
             const recover = failed.flatMap((entry) => {
               const state = entryState(entry);
-              return state.phase === "failed" && state.action ? [state.action] : [];
+              return !entry.broken && state.phase === "failed" && state.action ? [state.action] : [];
             });
             const [first] = recover;
             const label =

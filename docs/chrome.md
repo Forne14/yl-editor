@@ -599,7 +599,7 @@ background upload finishes in the background but never saves by itself: it waits
   `continueInBackground(task)` gets `task` aborted: nothing would own it. A task that is already the field's is left
   alone.
 - **A task whose `done` rejects** for any reason other than an abort fails with `mediaServerError`, and the toast
-  says so, with Open: opening the field again starts afresh (the Finish sheet offers the same Open). An abort the chrome didn't issue (an `AbortError`, or a media task
+  says so, with Open: opening the field again starts afresh (the Finish sheet puts the same Open on that upload's line). An abort the chrome didn't issue (an `AbortError`, or a media task
   aborted by a reopened widget's Cancel upload) is an abort: the field goes back to idle, and nothing is told.
 - **A task handed back as it finishes** is the widget leaving with it, so it is saved, not left ready. An upload
   already ready is settled synchronously at the hand-over; any other task whose `done` has already settled is
@@ -614,7 +614,9 @@ background upload finishes in the background but never saves by itself: it waits
   values: Save and finish saves each, then Done goes ahead once the saves settle (one that fails or is held as a
   conflict keeps edit mode, with its toast); Discard upload drops them, then Done. The sheet follows the uploads while
   it is open: the last one becoming ready switches it to Save and finish; the last one failing keeps it open with the
-  failures, one Retry that retries each of them, and Stop and finish. It never finishes by itself, and closes if what it listed went another way.
+  failures, one Retry that retries each failure that can be retried, an Open on the line of each upload that broke
+  (its `done` rejected), and Stop and finish. Save and finish over a write to a ready upload's list still on its way
+  says `listBusy` and waits for the editor to press it again. It never finishes by itself, and closes if what it listed went another way.
   `onExit` runs only once Done has finished. Done drops failed tasks and their toasts, so nothing uploads or waits
   while not editing.
 - **`destroy()`** commits an open widget's own commit as usual, then aborts every running task and drops every ready

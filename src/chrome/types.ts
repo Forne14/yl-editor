@@ -55,7 +55,8 @@ export type BackgroundTaskState =
  * Work a widget hands to the chrome when the editor leaves it before it is done, such as an upload (see
  * `WidgetContext.continueInBackground`). `done` resolves with the value to commit, or rejects once `abort()` stopped it.
  * `done` must be a native `Promise`: a task handed over with `done` already settled is then settled as part of the
- * hand-over (the widget leaving with it), which a thenable's extra turns can't promise.
+ * hand-over (the widget leaving with it), which a thenable's extra turns can't promise. The exception: a sheet that
+ * opens first (Done, Publish) settles the hand-over as not leaving, and the value waits as a ready entry it lists.
  */
 export interface BackgroundTask<Value = unknown> {
   readonly done: Promise<Value>;
