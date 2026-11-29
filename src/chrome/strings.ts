@@ -166,6 +166,8 @@ export const defaultStrings = {
   mediaFileStatus: "{size} · {status}",
   mediaVeilStatus: "{name} · {status}",
   mediaProgressLabel: "Uploading {name}",
+  mediaProcessingLabel: "Processing {name}",
+  mediaFieldMessage: "{label}: {message}",
   mediaBadgeUploading: "{label} · uploading",
   mediaBadgeFailed: "{label} · upload failed",
   mediaCancelUpload: "Cancel upload",

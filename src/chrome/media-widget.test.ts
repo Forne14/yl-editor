@@ -830,3 +830,190 @@ test("in mountEditor, the widget uploads through the editor's own client, on its
   expect(opened).toEqual(["/cms/media?key=pages%2Fhome&path=hero"]);
   editor.destroy();
 });
+
+// ---------- Copy for the states the prototype shows ----------
+
+describe("copy", () => {
+  test("a failed job with no reason says the generic line, whatever its message", async () => {
+    open(null);
+    pick(makeFile("buns.jpg", "image/jpeg"));
+    await settle();
+    lastUpload().resolve({ status: "processing", job: "j1" });
+    await settle();
+    (services.client.mediaJob as ReturnType<typeof vi.fn>).mockResolvedValue({
+      status: "failed",
+      reason: " ",
+      message: "Something the store said",
+    });
+    // The first poll waits 1 s.
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    await settle();
+    expect(errorText()).toBe(format(defaultStrings.mediaJobFailedGeneric, { name: "buns.jpg" }));
+  });
+
+  test("the progress bar says Processing {name} while the server processes", async () => {
+    open(null);
+    pick(makeFile("buns.jpg", "image/jpeg"));
+    await settle();
+    lastUpload().resolve({ status: "processing", job: "j1" });
+    await settle();
+    expect(popover()?.querySelector("progress")?.getAttribute("aria-label")).toBe(
+      format(defaultStrings.mediaProcessingLabel, { name: "buns.jpg" }),
+    );
+  });
+
+  test("a failure told outside the popover names the field: mediaFieldMessage", async () => {
+    const first = open(null);
+    pick(makeFile("buns.jpg", "image/jpeg"));
+    await settle();
+    handle?.commit?.();
+    const task = first.handedOver[0] as BackgroundTask;
+    lastUpload().reject(new TypeError("offline"));
+    await settle();
+    const state = task.state as { phase: string; message: string };
+    expect(state.phase).toBe("failed");
+    expect(state.message).toBe(
+      format(defaultStrings.mediaFieldMessage, { label: "Hero image", message: defaultStrings.mediaNetwork }),
+    );
+  });
+});
+
+// ---------- §2.1 At rest, in edit mode ----------
+
+async function mountPage(html: string, payload: Record<string, unknown>) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string) => {
+      const url = new URL(input, "http://localhost");
+      if (url.pathname.endsWith("/documents"))
+        return new Response(
+          JSON.stringify({
+            documents: {
+              "pages/home": {
+                key: "pages/home",
+                type: "page",
+                version: 1,
+                isDraft: true,
+                draftUpdatedAt: null,
+                publishedAt: null,
+                access: { edit: true, publish: true },
+              },
+            },
+          }),
+        );
+      if (url.pathname.endsWith("/document"))
+        return new Response(JSON.stringify({ document: { ...DOCUMENT, payload }, publishedPayload: null }));
+      const ids = url.searchParams.getAll("id");
+      return new Response(JSON.stringify({ media: Object.fromEntries(ids.map((id) => [id, render(id)])) }));
+    }),
+  );
+  document.body.innerHTML = html;
+  const { mountEditor } = await import("./mount.ts");
+  const editor = mountEditor();
+  await editor.ready;
+  return editor;
+}
+
+const description = (field: Element) =>
+  document.getElementById(field.getAttribute("aria-describedby") ?? "")?.textContent ?? "";
+
+/** Opens the field and backs out, so the session has loaded its value. */
+async function load(field: HTMLElement): Promise<void> {
+  field.click();
+  await settle();
+  press(document.activeElement as HTMLElement, "Escape");
+  await settle();
+}
+
+describe("a media field at rest", () => {
+  test("an empty wrapper carries data-cms-empty with mediaAdd while editing, and gives it back at Done", async () => {
+    const editor = await mountPage(
+      `<div id="hero" data-edit-field="pages/home:hero" data-edit-type="media" data-edit-label="Hero image"></div>`,
+      { hero: null },
+    );
+    const hero = document.getElementById("hero") as HTMLElement;
+    expect(hero.getAttribute("data-cms-empty")).toBe(defaultStrings.mediaAdd);
+    expect(description(hero)).toContain(defaultStrings.mediaEmpty);
+    editor.destroy();
+    expect(hero.hasAttribute("data-cms-empty")).toBe(false);
+  });
+
+  test("a loaded value with no alt text shows the No alt text chip and says so in its description", async () => {
+    const editor = await mountPage(
+      `<div id="hero" data-edit-field="pages/home:hero" data-edit-type="media" data-edit-label="Hero image"><img src="/media/m1" alt=""></div>`,
+      { hero: { id: "m1", alt: "" } },
+    );
+    const hero = document.getElementById("hero") as HTMLElement;
+    const chip = () => document.querySelector<HTMLElement>(".cms-badge--warning");
+    // Not loaded yet: nothing is claimed about its alt text.
+    hero.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    expect(chip()?.hidden ?? true).toBe(true);
+    await load(hero);
+    hero.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    expect(chip()?.hidden).toBe(false);
+    expect(chip()?.textContent).toBe(defaultStrings.mediaAltMissing);
+    expect(description(hero)).toContain(defaultStrings.mediaAltMissing);
+    hero.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    expect(chip()?.hidden).toBe(true);
+    editor.destroy();
+  });
+
+  test("a decorative value, or one with alt text, has no chip", async () => {
+    const editor = await mountPage(
+      `<div id="a" data-edit-field="pages/home:a" data-edit-type="media" data-edit-label="A"><img src="/media/m1" alt=""></div>
+       <div id="b" data-edit-field="pages/home:b" data-edit-type="media" data-edit-label="B"><img src="/media/m2" alt="Buns"></div>`,
+      { a: { id: "m1", alt: "", decorative: true }, b: { id: "m2", alt: "Buns" } },
+    );
+    for (const id of ["a", "b"]) {
+      const field = document.getElementById(id) as HTMLElement;
+      await load(field);
+      field.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      expect(document.querySelector<HTMLElement>(".cms-badge--warning")?.hidden ?? true).toBe(true);
+      expect(description(field)).not.toContain(defaultStrings.mediaAltMissing);
+    }
+    editor.destroy();
+  });
+
+  test("an upload left in the background says uploading, then upload failed, in the description", async () => {
+    vi.stubGlobal(
+      "XMLHttpRequest",
+      class {
+        upload = { addEventListener() {} };
+        status = 0;
+        responseText = "";
+        private listeners = new Map<string, () => void>();
+        open() {}
+        setRequestHeader() {}
+        addEventListener(type: string, listener: () => void) {
+          this.listeners.set(type, listener);
+        }
+        getResponseHeader() {
+          return null;
+        }
+        abort() {}
+        send() {
+          (globalThis as { failUpload?: () => void }).failUpload = () => this.listeners.get("error")?.();
+        }
+      },
+    );
+    const editor = await mountPage(
+      `<div id="hero" data-edit-field="pages/home:hero" data-edit-type="media" data-edit-label="Hero image"><img src="/media/m1" alt="A loaf"></div>`,
+      { hero: { id: "m1", alt: "A loaf" } },
+    );
+    const hero = document.getElementById("hero") as HTMLElement;
+    hero.click();
+    await settle();
+    pick(makeFile("a.png", "image/png"));
+    await settle();
+    // Leaving: focus moves out of the popover, which hands the upload over.
+    const elsewhere = document.body.appendChild(document.createElement("button"));
+    elsewhere.focus();
+    await settle();
+    expect(document.querySelector(".cms-popover.cms-media")).toBeNull();
+    expect(description(hero)).toContain(format(defaultStrings.mediaBadgeUploading, { label: "Hero image" }));
+    (globalThis as { failUpload?: () => void }).failUpload?.();
+    await settle();
+    expect(description(hero)).toContain(format(defaultStrings.mediaBadgeFailed, { label: "Hero image" }));
+    editor.destroy();
+  });
+});
