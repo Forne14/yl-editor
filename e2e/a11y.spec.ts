@@ -179,6 +179,30 @@ const MEDIA_STATES: ChromeState[] = [
     await expect(popover).toContainText("The image saved here can’t be found.");
   }),
   {
+    name: "media fields at rest: an empty wrapper, and the No alt text chip on a focused field",
+    async setup({ page, demo }) {
+      await demo.seed({
+        key: "pages/gallery",
+        draft: { title: "Gallery", hero: null, card: { id: "m2", alt: "" } },
+      });
+      await openMedia(page);
+      await expect(page.locator("#gallery-hero")).toHaveAttribute("data-cms-empty", "Add image");
+      const card = page.locator("#gallery-card");
+      await card.click();
+      await expect(page.locator(".cms-popover.cms-media").getByLabel("Alt text")).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(page.locator(".cms-popover.cms-media")).toHaveCount(0);
+      // A scroll hides the badge: focus again, without scrolling, until it stays.
+      await expect(async () => {
+        await card.evaluate((node) => {
+          node.blur();
+          node.focus({ preventScroll: true });
+        });
+        await expect(page.locator(".cms-badge--warning")).toBeVisible({ timeout: 500 });
+      }).toPass();
+    },
+  },
+  {
     name: "media field ready to save, its badge and toast",
     async setup({ page }) {
       await setMedia(page, { process: "async", readyAfterPolls: 2 });

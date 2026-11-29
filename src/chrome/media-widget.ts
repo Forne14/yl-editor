@@ -371,7 +371,7 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
         if (failure.code === "unsupported") return wrongType(file);
         return format(strings.mediaRefused, { name, reason: cleanText(failure.message) });
       case "job-failed": {
-        const reason = cleanText(failure.reason) || cleanText(failure.message ?? "");
+        const reason = cleanText(failure.reason);
         return reason
           ? format(strings.mediaJobFailed, { name, reason })
           : format(strings.mediaJobFailedGeneric, { name });
@@ -539,7 +539,8 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
       const size = formatBytes(upload.file.size, locale);
       const status = shown === "running" && state ? statusText(state) : undefined;
       fileMeta.textContent = status !== undefined ? format(strings.mediaFileStatus, { size, status }) : size;
-      progress.setAttribute("aria-label", format(strings.mediaProgressLabel, { name: nameOf(upload.file) }));
+      const progressLabel = state?.phase === "processing" ? strings.mediaProcessingLabel : strings.mediaProgressLabel;
+      progress.setAttribute("aria-label", format(progressLabel, { name: nameOf(upload.file) }));
       const percent = state ? percentNow(state) : null;
       const job = state?.phase === "processing" && state.progress !== null ? Math.floor(state.progress * 100) : null;
       const value = percent ?? job;
@@ -711,8 +712,9 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
           { id: media.id, alt: record.draft.alt.trim(), decorative: record.draft.decorative },
           initialRaw,
         ),
+      // Told outside the popover (the field's toast, the Finish sheet), so it names the field.
       failure: (state) => ({
-        message: failureText(state, file),
+        message: format(strings.mediaFieldMessage, { label, message: failureText(state, file) }),
         ...(isRefusal(state) ? {} : { action: state.phase === "gave-up" ? strings.mediaKeepWaiting : strings.retry }),
       }),
     });

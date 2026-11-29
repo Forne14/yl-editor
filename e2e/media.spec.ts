@@ -267,6 +267,51 @@ test.describe("the media widget", () => {
     await expect(button(popover, "Remove image")).toHaveCount(0);
   });
 
+  test("at rest: Remove leaves an empty wrapper that says Add image, and Done gives the attribute back", async ({
+    page,
+    demo,
+  }) => {
+    await openMedia(page);
+    await hero(page).click();
+    await button(popoverOf(page), "Remove image").click();
+    await expect(hero(page)).toHaveAttribute("data-cms-state", "saved");
+    expect((await storedGallery(demo))["hero"]).toBeNull();
+    await expect(hero(page)).toHaveAttribute("data-cms-empty", "Add image");
+    expect(await hero(page).evaluate((node) => getComputedStyle(node, "::before").content)).toBe('"Add image"');
+    const description = await hero(page).evaluate(
+      (node) => document.getElementById(node.getAttribute("aria-describedby") ?? "")?.textContent ?? "",
+    );
+    expect(description).toContain("No image yet. Press Enter to add one.");
+    await page.locator(".cms-bar").getByRole("button", { name: "Done", exact: true }).click();
+    await expect(hero(page)).not.toHaveAttribute("data-cms-empty");
+  });
+
+  test("at rest: a loaded value with no alt text gets the No alt text chip after its badge", async ({ page, demo }) => {
+    await demo.seed({ key: "pages/gallery", draft: { title: "Gallery", hero: { id: "m1", alt: "" } } });
+    await openMedia(page);
+    await hero(page).click();
+    await expect(popoverOf(page).getByLabel("Alt text")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(popoverOf(page)).toHaveCount(0);
+    // Focus again, without the scroll a focus can make. A scroll hides the badge, and the one Escape's refocus may have
+    // caused can land late, so focus again until the badge stays.
+    const chip = page.locator(".cms-badge--warning");
+    await expect(async () => {
+      await hero(page).evaluate((node) => {
+        node.blur();
+        node.focus({ preventScroll: true });
+      });
+      await expect(chip).toBeVisible({ timeout: 500 });
+    }).toPass();
+    await expect(chip).toHaveText("No alt text");
+    const main = page.locator(".cms-badge:not(.cms-badge--warning)");
+    await expect(main).toHaveText("Hero image · media");
+    const badge = await main.boundingBox();
+    const chipBox = await chip.boundingBox();
+    expect(chipBox?.x ?? 0).toBeGreaterThanOrEqual((badge?.x ?? 0) + (badge?.width ?? 0));
+    expect(Math.round(chipBox?.y ?? 0)).toBe(Math.round(badge?.y ?? -1));
+  });
+
   test("keyboard only: Tab, Space and Enter, with a visible focus ring on every stop", async ({
     page,
     demo,

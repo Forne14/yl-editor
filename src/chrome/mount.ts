@@ -4,7 +4,7 @@ import { renderRichText } from "../richtext/render.ts";
 import { ContentRequestError, createContentClient } from "../http/client.ts";
 import type { WireArrayOp } from "../http/wire-types.ts";
 import { Disposer, button, element, isItemKey, uniqueId, valueAtPath } from "./dom.ts";
-import { Badge, attach, groupByDocument, scanFields, showState, type FieldRecord } from "./fields.ts";
+import { Badge, attach, badgeText, groupByDocument, scanFields, showState, type FieldRecord } from "./fields.ts";
 import {
   attachList,
   itemKeyOf,
@@ -35,7 +35,7 @@ import {
   type TaskEntry,
   type TaskOutcome,
 } from "./media-lifecycle.ts";
-import { checkMediaField, createMediaRenderer, createMediaWarnings, markEmpty } from "./media-render.ts";
+import { checkMediaField, createMediaRenderer, createMediaWarnings, findTarget, markEmpty } from "./media-render.ts";
 import { provideMediaServices } from "./media-widget.ts";
 import type { WireMedia } from "../http/wire-types.ts";
 import {
@@ -208,6 +208,10 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   const toast = new Toast(live, strings);
   const sheet = new Sheet(strings);
   const badge = new Badge();
+  /** "No alt text": a second chip after the badge, for a media value this session loaded (§2.1, §8.2 ruling 6). */
+  const altChip = element("div", { class: "cms-badge cms-badge--warning", "aria-hidden": "true", hidden: true }, [
+    strings.mediaAltMissing,
+  ]);
   const stateLine = element("b", { class: "cms-bar__actor" }, [
     [options.actorLabel, strings.draftsSaveAsYouGo].filter(Boolean).join(" · "),
   ]);
@@ -227,6 +231,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     sheet.node,
     toast.node,
     badge.node,
+    altChip,
     enterButton,
     live,
     descriptions,
@@ -410,6 +415,41 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   function showField(record: FieldRecord, base: SaveState): void {
     const entry = tasks.get(record.id);
     showState(record, shownFieldState(base, entry ? entryPhase(entry) : undefined));
+    describeMedia(record);
+  }
+
+  /**
+   * A dressed, editable media field's state in words (§8.7), and whether its value, loaded this session, has no alt
+   * text and isn't decorative (ruling 6: a value never loaded claims nothing).
+   */
+  function mediaNote(record: FieldRecord): { said?: string; altMissing: boolean } {
+    if (!isMedia(record) || !record.editable || record.detach === undefined) return { altMissing: false };
+    const label = record.info.label ?? record.info.path;
+    const entry = tasks.get(record.id);
+    const phase = entry ? entryPhase(entry) : undefined;
+    if (phase === "running") return { said: format(strings.mediaBadgeUploading, { label }), altMissing: false };
+    if (phase === "failed") return { said: format(strings.mediaBadgeFailed, { label }), altMissing: false };
+    if (findTarget(record.element).kind === "empty") return { said: strings.mediaEmpty, altMissing: false };
+    const payload = session.documents.get(record.info.key)?.payload;
+    if (payload === undefined) return { altMissing: false };
+    const committed = session.committedValue(record.info.key, record.info.path);
+    const read = readMediaValue(committed ? committed.value : valueAtPath(payload, record.info.path));
+    return { altMissing: read.status === "media" && isAltMissing(read.media) };
+  }
+
+  /** The media field's aria description says empty, uploading, failed or missing alt (§8.7). */
+  function describeMedia(record: FieldRecord): void {
+    if (!isMedia(record) || !record.editable || record.detach === undefined) return;
+    const note = mediaNote(record);
+    const base = badgeText(record);
+    record.description.textContent =
+      note.said === strings.mediaEmpty
+        ? `${base} · ${strings.mediaEmpty}`
+        : note.said !== undefined
+          ? `${note.said} · ${strings.pressEnterToEdit}`
+          : note.altMissing
+            ? `${base} · ${strings.mediaAltMissing} · ${strings.pressEnterToEdit}`
+            : `${base} · ${strings.pressEnterToEdit}`;
   }
 
   /** The floating badge; a ready entry's field says it is ready to save (rule 2). */
@@ -419,6 +459,20 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const entry = tasks.get(record.id);
     badge.node.classList.toggle("cms-badge--ready", entry?.ready !== undefined);
     if (entry?.ready) badge.node.textContent = format(strings.mediaReadyBadge, { label: entry.label });
+    describeMedia(record);
+    const missing = !entry && mediaNote(record).altMissing;
+    altChip.hidden = !missing;
+    if (missing) {
+      // Placed from the badge's rendered box: right after it, on the same line.
+      const box = badge.node.getBoundingClientRect();
+      altChip.style.setProperty("--cms-badge-top", badge.node.style.getPropertyValue("--cms-badge-top"));
+      altChip.style.setProperty("--cms-badge-left", `${box.right}px`);
+    }
+  }
+
+  function hideBadge(): void {
+    badge.hide();
+    altChip.hidden = true;
   }
 
   /** Whether a popover is open, or opening, on the slot: a task ready then is the popover's (rule 1). */
@@ -436,7 +490,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       if (badgeShown.element.isConnected) showBadge(badgeShown);
       else {
         // Its field left the page (a swap, a removal): nothing is left to point at.
-        badge.hide();
+        hideBadge();
         badgeShown = undefined;
       }
     }
@@ -1021,7 +1075,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       // Nothing uploads or waits while not editing: Done drops what is left (failed tasks; ready values the editor
       // chose not to save), and their toasts.
       tasks.dropWhere(() => true);
-      badge.hide();
+      hideBadge();
       for (const record of fields) record.detach?.();
       for (const list of lists) list.detach?.();
       for (const group of groups) group.detach?.();
@@ -1053,7 +1107,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     if (isMedia(record)) {
       checkMediaField(record.element, mediaWarnings);
       // data-cms-empty goes on with the field's dressing and comes off with it, whichever part lets go first.
-      const giveBack = markEmpty(record.element);
+      const giveBack = markEmpty(record.element, strings.mediaAdd);
       const undress = record.detach;
       record.detach = () => {
         giveBack();
@@ -2239,12 +2293,17 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const record = fieldFrom(event);
     if (record) showBadge(record);
   });
-  disposer.listen(scanRoot, "mouseout", () => badge.hide());
-  disposer.listen(scanRoot, "focusout", () => badge.hide());
+  // A media render writes right after its cms:change (unless prevented): the description follows it once it has.
+  disposer.listen(scanRoot, "cms:change", (event) => {
+    const record = event.target instanceof HTMLElement ? byElement.get(event.target) : undefined;
+    if (record && isMedia(record)) queueMicrotask(() => describeMedia(record));
+  });
+  disposer.listen(scanRoot, "mouseout", () => hideBadge());
+  disposer.listen(scanRoot, "focusout", () => hideBadge());
   disposer.listen(document, "keydown", (event) => {
     if ((event as KeyboardEvent).key === "Escape" && sheet.isOpen) sheet.close();
   });
-  disposer.listen(window, "scroll", () => badge.hide(), { passive: true });
+  disposer.listen(window, "scroll", () => hideBadge(), { passive: true });
 
   /** Every sheet goes through here: it cancels a slow popover, and an open edit lands before the sheet reads anything. */
   function openSheet(title: string, build: (body: HTMLElement) => (() => void) | void, opener: HTMLElement): void {

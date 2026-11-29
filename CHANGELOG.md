@@ -45,7 +45,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   file are refused before a byte is sent; server refusals, failures with Retry, a job given up with Keep waiting, and
   a saved image the store no longer knows each have their state. Leaving mid-upload hands it to the background
   (ready to save, as below); reopening the field shows it again. A file dropped or an image pasted inside the popover
-  uploads too. New `chrome.css` rules (`.cms-media`, `.cms-media__*`, `.cms-progress`). The local preview needs
+  uploads too. At rest, an empty wrapper shows "Add image" (`data-cms-empty` now carries `mediaAdd`), the field's
+  description says empty, uploading, upload failed or no alt text, and a loaded value with no alt text gets a "No
+  alt text" chip after its badge. New strings `mediaFieldMessage` ("{label}: {message}", for failures told outside
+  the popover) and `mediaProcessingLabel` ("Processing {name}"). New `chrome.css` rules (`.cms-media`,
+  `.cms-media__*`, `.cms-progress`, `.cms-field[data-cms-empty]`, `.cms-badge--warning`). The local preview needs
   `img-src blob:` in the host's CSP, else it shows a tile. See `docs/chrome.md` → Media fields → The default media
   widget.
 - `mediaValue()` from `@yl/editor` (#3): the zod schema of a `media` field's value, `{ id, alt }` or

@@ -1108,6 +1108,31 @@
   color: var(--cms-warning);
 }
 
+/* An empty media wrapper while editing: the chrome sets data-cms-empty to mediaAdd, and takes it off at Done. */
+:where(.cms-field[data-cms-empty]) {
+  min-block-size: calc(var(--cms-control-h) * 3);
+  background: var(--cms-list-tint);
+  cursor: pointer;
+}
+
+:where(.cms-field[data-cms-empty])::before {
+  content: attr(data-cms-empty);
+  display: block;
+  padding: var(--cms-space-5) var(--cms-space-3);
+  color: var(--cms-accent);
+  font-family: var(--cms-font);
+  font-size: var(--cms-size-md);
+  font-weight: 600;
+  text-align: center;
+}
+
+/* "No alt text": a second chip after the badge, in the warning colour, placed from the badge's box. */
+:where(.cms-root .cms-badge--warning) {
+  margin-inline-start: var(--cms-space-1);
+  background: var(--cms-warning);
+  color: var(--cms-bg);
+}
+
 /* Without hover (touch), there is nothing to drop with: the OS file sheet offers the camera and library itself. */
 @media (hover: none) {
   :where(.cms-root .cms-media__drop-hint) {

@@ -467,6 +467,17 @@ value, nothing else.
 
 #### The default media widget
 
+At rest, in edit mode, a media field is dressed like any field, plus:
+
+- an empty wrapper gets `data-cms-empty="Add image"` (`mediaAdd`), which `chrome.css` shows through `::before`
+  with a minimum height, so it has a box to click; Done and `destroy()` take it off (or give back a value the host
+  had);
+- its description (`aria-describedby`) says what it holds: empty (`mediaEmpty`), uploading (`mediaBadgeUploading`),
+  upload failed (`mediaBadgeFailed`), or no alt text (`mediaAltMissing`);
+- the "No alt text" chip, a second badge in `--cms-warning` after the field's badge, when a value this session has
+  loaded has no alt text and isn't decorative. A value never loaded (its document not fetched yet) gets no chip;
+  the Publish sheet's note covers it.
+
 A popover (a bottom sheet under 40em) with the field's label as its title. What it shows follows the field:
 
 - **Empty, or a value it can't read**: the picker. Choose file (focused) opens the system file dialog through a
@@ -479,7 +490,7 @@ A popover (a bottom sheet under 40em) with the field's label as its title. What 
   `<picture>` field can't be emptied), Cancel and Done. One `GET media` for the value's id, through the session
   cache: an id the store no longer resolves shows the picker with `mediaMissing`; a failed lookup changes nothing.
 - **Uploading or processing**: the file's row, its name first (cut in the middle at 32 characters so the extension
-  stays; the progress bar's label carries the whole name), then `{size} · 42%`, `Finishing…` or `Processing…`; a
+  stays; the progress bar's label, `mediaProgressLabel` or `mediaProcessingLabel`, carries the whole name), then `{size} · 42%`, `Finishing…` or `Processing…`; a
   native `<progress>`, indeterminate when the browser gives no total, between every byte sent and the answer, and
   while processing unless the job reports progress; `mediaBusy` while a 503 waits. Alt text and Decorative stay
   writable. Cancel upload, and Done, which is `aria-disabled` until the media is ready.
@@ -487,7 +498,9 @@ A popover (a bottom sheet under 40em) with the field's label as its title. What 
   and Done. Opened from a ready background upload it also offers Discard upload.
 - **Failed**: the row, the error, Retry (or Keep waiting after a give-up), Choose another file and Cancel. A refusal
   nothing can retry (413, 415, an `invalid` refusal, a lost edit access or a document gone) shows the picker with
-  the error instead.
+  the error instead. A failed job says `mediaJobFailed` with the store's `reason`, or `mediaJobFailedGeneric` when
+  the reason is empty. Told outside the popover (the field's toast, the Finish sheet), a failure names the field:
+  `mediaFieldMessage`, "{label}: {message}".
 
 Before anything is sent the widget refuses a file whose type the field's `accept` doesn't take (`mediaWrongType`), one
 over `maxBytes` (`mediaTooLarge`), and one it can't read: a 1-byte read probe, skipped for an empty file and run
