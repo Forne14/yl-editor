@@ -467,6 +467,15 @@ describe("the renderer", () => {
     expect(renderer.cached("a")?.src).toBe("/m/a.jpg");
   });
 
+  test("the cache follows the access gate: a render one document resolved is not handed to another", async () => {
+    const { media, renderer } = setup();
+    await renderer.resolve("page/home", ["a"]);
+    await renderer.resolve("page/secret", ["a"]);
+    expect(media.mock.calls.map((call) => call[0])).toEqual(["page/home", "page/secret"]);
+    await renderer.resolve("page/home", ["a"]);
+    expect(media).toHaveBeenCalledTimes(2);
+  });
+
   test("ready answers fill the cache", async () => {
     const { media, renderer } = setup();
     renderer.remember({ id: "r", render });

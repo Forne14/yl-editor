@@ -164,6 +164,13 @@ describe("sameMedia and isAltMissing", () => {
     expect(sameMedia(null, media("m1", "a"))).toBe(false);
   });
 
+  test("an alt never written equals an empty one, unless one of them is decorative", () => {
+    expect(sameMedia(media("m1", null), media("m1", ""))).toBe(true);
+    expect(sameMedia(media("m1", ""), media("m1", null))).toBe(true);
+    expect(sameMedia(media("m1", null), media("m1", "a"))).toBe(false);
+    expect(sameMedia(media("m1", null), media("m1", "", true))).toBe(false);
+  });
+
   test("two decorative values with different held alts are the same written value", () => {
     expect(sameMedia(media("m1", "held", true), media("m1", "", true))).toBe(true);
   });
