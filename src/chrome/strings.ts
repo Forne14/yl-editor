@@ -198,6 +198,8 @@ export const defaultStrings = {
     "{count} uploads are still going: {labels}. If you finish now they stop and nothing from them is saved.",
   mediaUploadPendingOne:
     "1 upload is still going: {label} ({percent}%). If you finish now it stops and nothing from it is saved.",
+  mediaUploadPendingOneUnknown:
+    "1 upload is still going: {label}. If you finish now it stops and nothing from it is saved.",
   mediaKeepUploading: "Keep uploading",
   mediaStopAndFinish: "Stop and finish",
   mediaDiscardStops: "The upload for {label} will stop.",

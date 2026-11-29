@@ -80,7 +80,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   itself when the last one is ready), and `onExit` runs after it. Discard and Restore stop the document's uploads
   (their toast says so), Remove on a list item stops its upload and counts it as a dropped change, a refresh that
   finds the document gone or locked stops its uploads, and an upload for an item removed meanwhile says
-  `mediaItemGone` instead of saving. The Publish sheet notes uploads in progress (`mediaPublishPending`) and missing
+  `mediaItemGone` instead of saving; one at a positional address whose list changed meanwhile is held as a field
+  conflict. New string `mediaUploadPendingOneUnknown` names an upload of unknown progress. The Publish sheet notes uploads in progress (`mediaPublishPending`) and missing
   alt text (`mediaPublishNoAlt`), shows a media change as one line by filename, and re-reviews a document a
   background commit changed before Confirm goes on. A `beforeunload` prompt is registered only while an upload runs.
   `mountEditor({ media: { jobTimeoutMs } })` sets the poll's give-up time. `startMediaTask` and its types,

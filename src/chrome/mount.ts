@@ -21,6 +21,7 @@ import { attachGroup, createOutlineWatch, createWarnings, scanGroups, type Group
 import {
   addressExists,
   isDefaultMediaWidget,
+  positionalLists,
   provideMediaOptions,
   readMediaOptions,
   readyMedia,
@@ -191,6 +192,18 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   >();
   /** Slots whose save a background task sent, with the field's label: their Saved toast is mediaSavedLater. */
   const savedLater = new Map<string, string>();
+  /**
+   * Writes this session made per `key:path` (field saves and list writes), for positional uploads (§6.4): one counter
+   * per path written, so it holds at most one entry per path the session wrote.
+   */
+  const pathWrites = new Map<string, number>();
+  const noteWrite = (key: string, path: string) =>
+    pathWrites.set(`${key}:${path}`, (pathWrites.get(`${key}:${path}`) ?? 0) + 1);
+  /** The counters a positional address depends on, now. Undefined for a keyed or plain address. */
+  const listSnapshot = (key: string, path: string): Map<string, number> | undefined => {
+    const lists = positionalLists(path);
+    return lists.length === 0 ? undefined : new Map(lists.map((list) => [list, pathWrites.get(`${key}:${list}`) ?? 0]));
+  };
   /** The Finish editing sheet is open. */
   let finishing = false;
   /** The open Publish sheet's hooks: a background commit re-runs a review; a task change re-draws the notes. */
@@ -325,6 +338,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         if (dataRefreshes.has(slot.key)) queueRecheck();
       },
       saved(slot, value) {
+        noteWrite(slot.key, slot.path);
         if (destroyed) return;
         for (const record of recordsFor(slot)) {
           record.cleared = undefined;
@@ -462,6 +476,23 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       return;
     }
     const slot = session.slot(entry.key, entry.path);
+    const moved = [...(entry.lists ?? [])].some(
+      ([list, count]) => (pathWrites.get(`${entry.key}:${list}`) ?? 0) !== count,
+    );
+    if (moved) {
+      // A positional address after its list changed may name another item now (§6.4): held as a field conflict
+      // against the document the session stands on, never sent. Keep mine or Take theirs decides.
+      void session.document(entry.key).then(
+        (current) => {
+          if (!destroyed && !sameValue(value, entry.initial))
+            session.holdConflict(entry.key, entry.path, value, current);
+        },
+        () => {
+          if (!destroyed) backgroundError(format(strings.mediaItemGone, { label: entry.label }));
+        },
+      );
+      return;
+    }
     void settleValue(
       slot,
       entry.initial,
@@ -806,6 +837,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           label: info.label ?? info.path,
           task,
           initial: kept?.task === task ? kept.initial : initial,
+          lists: kept?.task === task ? kept.lists : listSnapshot(info.key, info.path),
         });
         if (opened.theirs) entry.theirs = opened.theirs;
         if (entry.ready) {
@@ -1017,6 +1049,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           if (!op) return;
           const document = await client.array(key, path, op, expectedVersion);
           session.applyWrite(expectedVersion, document);
+          noteWrite(key, path);
           session.touch(key, [path]);
           updateBar();
           const stored = valueAtPath(document.payload, path);
@@ -2759,12 +2792,13 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         const [first] = running;
         const firstState = first ? taskState(first.task) : undefined;
         // Not live: the sheet says where the uploads were when it opened.
+        const percent = firstState?.phase === "running" ? firstState.percent : null;
+        // An unknown percent is left out, never shown as 0%.
         const text =
           running.length === 1 && first
-            ? format(strings.mediaUploadPendingOne, {
-                label: first.label,
-                percent: firstState?.phase === "running" ? (firstState.percent ?? 0) : 0,
-              })
+            ? percent === null
+              ? format(strings.mediaUploadPendingOneUnknown, { label: first.label })
+              : format(strings.mediaUploadPendingOne, { label: first.label, percent })
             : format(strings.mediaUploadsPending, {
                 count: running.length,
                 labels: running.map((entry) => entry.label).join(", "),

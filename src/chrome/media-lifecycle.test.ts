@@ -9,6 +9,7 @@ import {
   addressExists,
   contextMediaOptions,
   markDefaultMediaWidget,
+  positionalLists,
   readMediaOptions,
   shownFieldState,
   startBackgroundMedia,
@@ -283,6 +284,20 @@ describe("addresses at ready", () => {
     expect(addressExists(payload, "items[_key=b2].photo", valueAtPath)).toBe(false);
     expect(addressExists(payload, "hero", valueAtPath)).toBe(true);
     expect(addressExists({}, "hero", valueAtPath)).toBe(true);
+  });
+});
+
+describe("positional addresses", () => {
+  test("name the paths their indexes are counted in", () => {
+    expect(positionalLists("artists.2.photo")).toEqual(["artists"]);
+    expect(positionalLists("page.rows.0.cells.1.img")).toEqual([
+      "page",
+      "page.rows",
+      "page.rows.0",
+      "page.rows.0.cells",
+    ]);
+    expect(positionalLists("artists[_key=a].photo")).toEqual([]);
+    expect(positionalLists("hero")).toEqual([]);
   });
 });
 

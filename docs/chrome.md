@@ -595,7 +595,10 @@ What happens to a field's upload, or any widget's background task (`ctx.continue
   publishes a diff it didn't show.
 - **Lists**: Remove on an item aborts the uploads of its fields and its toast counts them as dropped changes
   (`removedDroppedToast`). When a task becomes ready, its address is checked against the document: an item gone
-  meanwhile gets `mediaItemGone` and nothing is written; a `path` error from the save says the same, never a Retry.
+  meanwhile gets `mediaItemGone` and nothing is written; a `path` error from the save says the same, never a Retry. A
+  positional address (`artists.2.photo`) whose list this session wrote to since the upload was handed over (a list
+  write, or a save of the list or a path above it) is held as a field conflict (Keep mine / Take theirs), never written
+  to whatever item now sits at that index.
 - **`refresh()`** aborts the tasks of a document no longer returned or no longer editable. A failed load, which locks
   every field, aborts nothing.
 - **Leaving the page**: a `beforeunload` prompt is registered only while a task is running. A page restored from the

@@ -24,6 +24,9 @@
 //   rule once nothing freezes its key.
 // - Ready while a popover is open or opening on the slot: held on the entry too; the popover took the ready state and
 //   commits it, or the chrome commits it once the popover is gone without settling.
+// - Positional addresses (`artists.2.photo`, §6.4): the entry snapshots the session's write count of every path its
+//   index is counted in when it is handed over; at ready a moved count holds the value as a field conflict instead of
+//   saving it. The counts only go up (one per path the session wrote).
 // - Bounds: one entry per slot, one subscription per entry, one failure toast token per entry, one `beforeunload`
 //   listener on the window at most, registered only while an entry is running and removed with the last one or
 //   `destroy()`. Nothing here sets a timer.
@@ -190,6 +193,11 @@ export interface TaskEntry {
   epoch: number;
   /** Marked by the take step: the newest document taken from another editor while it ran. */
   theirs?: WireDocument;
+  /**
+   * For a positional address (`artists.2.photo`): the write count of each path its index is counted in, when the task
+   * was handed over. A write there since means the index may name another item now.
+   */
+  lists?: ReadonlyMap<string, number>;
   /** A ready value not yet committed: a freeze or a popover on the slot holds it. */
   ready?: { value: unknown };
   /** The failure toast shown for it, while it may be showing. */
@@ -334,6 +342,18 @@ export class TaskRegistry {
 }
 
 // ---------- Addresses ----------
+
+/**
+ * The paths a positional field address counts its indexes in, and their ancestors: `artists.2.photo` gives `artists`;
+ * `page.rows.0.cells.1.img` gives `page`, `page.rows`, `page.rows.0`, `page.rows.0.cells`. Empty for a keyed or plain
+ * path. A write to any of them can move what the index names (§6.4).
+ */
+export function positionalLists(path: string): string[] {
+  const parts = path.split(".");
+  const last = parts.findLastIndex((part) => /^\d+$/.test(part));
+  if (last <= 0) return [];
+  return parts.slice(0, last).map((_, index) => parts.slice(0, index + 1).join("."));
+}
 
 /**
  * Whether the item a field path sits in is still in `payload`: every segment but the last resolves to an object. A path
