@@ -1922,10 +1922,10 @@ describe("round 4, findings 2 and 7: a ready value and a list write on its way",
   test("handed back ready while its list is being written, it is offered, not lost", async () => {
     await mountWithListWidget();
     const gate = gateArtists();
+    await startArtistsSave();
     field("artists.1.photo").click();
     await settle();
     const photo = lastContext();
-    await startArtistsSave();
     const task = fakeTask();
     task.resolve({ id: "m2", alt: "" });
     await settle();

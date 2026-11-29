@@ -80,7 +80,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   (`mediaOpen`), whose widget's Done saves it and Esc keeps it ready. One finished while its widget is open is the
   widget's, as before, and one handed back as it finishes is saved as leaving. A ready or failed task kept back by an
   open popover, or a ready one by an open Publish sheet (which offers no ready toast), is told once that has gone. A
-  task whose `done` rejects on its own fails with `mediaServerError`; an abort the chrome didn't issue is an abort. `ctx.background` is the
+  task whose `done` rejects on its own fails with `mediaServerError` and offers Open; an abort the chrome didn't issue is an abort. `BackgroundTaskState`
+  gains `{ phase: "ready" }`, which `startBackgroundMedia` reports, and a task's `done` must be a native `Promise`. `ctx.background` is the
   field's running or ready task when the widget opens again; `continueInBackground` called after the widget has
   closed aborts the task it is given. Done with an upload going or ready shows the Finish editing sheet (Keep
   uploading / Stop and finish while one runs, which stops the running and failed ones and leaves ready ones to the

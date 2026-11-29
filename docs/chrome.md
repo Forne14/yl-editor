@@ -585,7 +585,7 @@ background upload finishes in the background but never saves by itself: it waits
   state, and Done or leaving commits it through the usual commit path (`ctx.commit`, or handing the ready task back
   through `continueInBackground`, which is leaving).
 - **Ready, popover closed**: the field becomes a ready entry holding the value, and nothing is written. Its badge reads
-  `mediaReadyBadge` ("Hero image · ready to save", on `--cms-success`). A toast `mediaReadyToast` ("Hero image is
+  `mediaReadyBadge` ("Hero image · ready to save", on `--cms-success`), and a badge already showing changes with it. A toast `mediaReadyToast` ("Hero image is
   ready.") offers `mediaSave` and `mediaOpen` and stays until the editor acts. It never replaces an error toast with
   actions; it only announces then. With several ready entries the toast names the newest, and the others show by
   their badges. A task that becomes ready or fails while its popover is open or opening, or ready while a Publish
@@ -599,10 +599,13 @@ background upload finishes in the background but never saves by itself: it waits
   `continueInBackground(task)` gets `task` aborted: nothing would own it. A task that is already the field's is left
   alone.
 - **A task whose `done` rejects** for any reason other than an abort fails with `mediaServerError`, and the toast
-  says so. Opening the field again starts afresh. An abort the chrome didn't issue (an `AbortError`, or a media task
+  says so, with Open: opening the field again starts afresh (the Finish sheet offers the same Open). An abort the chrome didn't issue (an `AbortError`, or a media task
   aborted by a reopened widget's Cancel upload) is an abort: the field goes back to idle, and nothing is told.
-- **A task handed back as it finishes** (already ready, or its `done` already settled) is the widget leaving with it,
-  so it is saved, not left ready.
+- **A task handed back as it finishes** is the widget leaving with it, so it is saved, not left ready. An upload
+  already ready is settled synchronously at the hand-over; any other task whose `done` has already settled is
+  settled on the next microtask, unless a sheet opens first (then it is a ready entry the sheet lists). `done` must
+  be a native `Promise` for this: a thenable's extra turns can land after that microtask, and its value then waits as
+  a ready entry. A task handed back while a write to its list is on its way is offered once that write settles.
 - **Done** commits an open widget first (an upload it holds goes on in the background). If anything is uploading,
   processing or ready, the Finish editing sheet shows before anything is torn down. It lists them all (ready ones as
   `mediaReadyPendingOne` or `mediaReadyPending`). While anything runs: Keep uploading (also Esc and Close) stays in edit
@@ -630,7 +633,8 @@ background upload finishes in the background but never saves by itself: it waits
   (`artists.2.photo`) may name another item once its list changes: a write to that list or a path above it (a list
   write, or a save of the list) that lands drops its upload, running or ready, with a toast (`mediaListChanged`). A
   write that is a no-op, refused, failed or conflicted drops nothing. While such a write is on its way, Save writes
-  nothing over it: its landing drops the upload, a failure leaves it ready to save again.
+  nothing over it (the toast's Save says `listBusy`): its landing drops the upload, a failure leaves it ready to
+  save again. An index past the end of its list (`gallery.2` with two items) counts as gone at Save.
 - **Equality**: a value a task or a widget hands back is compared with where the field started the way it is written,
   so a legacy id and `{ id, alt: "" }` are the same and nothing is sent. A `null` alt equals `""` unless the value is
   decorative.

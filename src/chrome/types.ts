@@ -42,17 +42,20 @@ export interface FieldInfo {
 }
 
 /**
- * What a background task shows while it runs: `running` (uploading or processing; `percent` 0..100 when known) or
+ * What a background task shows while it runs: `running` (uploading or processing; `percent` 0..100 when known),
  * `failed` (failed or given up), with the message the field's toast shows and the action that recovers it (Retry,
- * Keep waiting).
+ * Keep waiting), or `ready` once `done` has its value (the chrome still takes the value from `done`).
  */
 export type BackgroundTaskState =
   | { phase: "running"; percent: number | null }
-  | { phase: "failed"; message: string; action?: { label: string; run(): void } };
+  | { phase: "failed"; message: string; action?: { label: string; run(): void } }
+  | { phase: "ready" };
 
 /**
  * Work a widget hands to the chrome when the editor leaves it before it is done, such as an upload (see
  * `WidgetContext.continueInBackground`). `done` resolves with the value to commit, or rejects once `abort()` stopped it.
+ * `done` must be a native `Promise`: a task handed over with `done` already settled is then settled as part of the
+ * hand-over (the widget leaving with it), which a thenable's extra turns can't promise.
  */
 export interface BackgroundTask<Value = unknown> {
   readonly done: Promise<Value>;
