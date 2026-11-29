@@ -530,6 +530,42 @@ describe("the address at ready", () => {
   });
 });
 
+describe("a positional address (§6.4)", () => {
+  beforeEach(() => {
+    stored = { ...stored, artists: [{ name: "A" }, { name: "B" }, { name: "C" }] };
+    document.querySelector("main")?.insertAdjacentHTML(
+      "beforeend",
+      `<span data-edit-field="${KEY}:artists" data-edit-type="select">artists</span>
+       <div data-edit-field="${KEY}:artists.1.photo" data-edit-type="media" data-edit-label="Photo"></div>`,
+    );
+  });
+
+  const mountWithListWidget = () =>
+    mount({ widgets: { media: markDefaultMediaWidget(fakeMediaWidget()), select: fakeMediaWidget() } });
+
+  test("ready after a write to its list is held as a conflict, never written to the item now at that index", async () => {
+    await mountWithListWidget();
+    const task = await uploadInBackground("artists.1.photo");
+    field("artists").click();
+    await settle();
+    await lastContext().commit([{ name: "A" }, { name: "C" }]);
+    await settle();
+    task.resolve({ id: "m2", alt: "" });
+    await settle();
+    expect(fieldPosts().map((call) => call.body?.path)).toEqual(["artists"]);
+    expect(toastText()).toContain(defaultStrings.conflict);
+    expect(field("artists.1.photo").dataset.cmsState).toBe("failed");
+  });
+
+  test("with its list untouched, it saves as usual", async () => {
+    await mountWithListWidget();
+    const task = await uploadInBackground("artists.1.photo");
+    task.resolve({ id: "m2", alt: "" });
+    await settle();
+    expect(fieldPosts().map((call) => call.body?.path)).toEqual(["artists.1.photo"]);
+  });
+});
+
 describe("refresh and the back/forward cache", () => {
   test("refresh aborts the tasks of a document no longer editable", async () => {
     await mount();
@@ -591,6 +627,17 @@ describe("Done", () => {
     expect(onExit).not.toHaveBeenCalled();
     expect(field("hero").classList.contains("cms-field")).toBe(true);
     expect(task.abort).not.toHaveBeenCalled();
+  });
+
+  test("an upload whose percent is unknown is named without one, never as 0%", async () => {
+    await mount();
+    await uploadInBackground("hero", fakeTask(null));
+    buttonNamed("Done").click();
+    await settle();
+    expect(sheet().textContent).toContain(
+      "1 upload is still going: Hero image. If you finish now it stops and nothing from it is saved.",
+    );
+    expect(sheet().textContent).not.toContain("0%");
   });
 
   test("Keep uploading stays in edit mode", async () => {
@@ -912,6 +959,23 @@ describe("the content render, with the default media widget registered", () => {
     await mount();
     await handle?.api.refresh();
     expect(warn.mock.calls.filter(([message]) => String(message).includes("gets no content render"))).toHaveLength(1);
+  });
+
+  test("warns once about an <img> or <picture> field that is itself a data-edit-item", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    document.querySelector("main")?.insertAdjacentHTML(
+      "beforeend",
+      `<img data-edit-field="${KEY}:card" data-edit-type="media" data-edit-item="${KEY}:cards[_key=a]" src="/c.jpg" alt="">
+       <picture data-edit-field="${KEY}:banner" data-edit-type="media" data-edit-item="${KEY}:banners[_key=b]"><img src="/b.jpg" alt=""></picture>`,
+    );
+    await mount();
+    await handle?.api.refresh();
+    const told = warn.mock.calls
+      .map(([message]) => String(message))
+      .filter((message) => message.includes("is a data-edit-item"));
+    expect(told).toHaveLength(2);
+    expect(told[0]).toContain("<img");
+    expect(told[1]).toContain("<picture");
   });
 
   test("Space opens a media field", async () => {
