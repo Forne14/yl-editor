@@ -60,6 +60,22 @@ const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({
   body: match[2] ?? "",
 }));
 
+test("a ready field and its badge use the success colour, scoped, and keep it while focused", () => {
+  for (const [focusSelector, selector] of [
+    [".cms-field:focus-visible", '.cms-field[data-cms-state="ready"]:focus-visible'],
+    [".cms-item .cms-field:focus-visible", '.cms-item .cms-field[data-cms-state="ready"]:focus-visible'],
+    [".cms-field[data-cms-member]:focus-visible", '.cms-field[data-cms-state="ready"][data-cms-member]:focus-visible'],
+  ] as const) {
+    const focusAt = rules.findIndex((rule) => rule.selector.includes(focusSelector) && /\boutline:/.test(rule.body));
+    const at = rules.findIndex((rule) => rule.selector.includes(selector));
+    expect(at, `${selector} rule`).toBeGreaterThan(focusAt);
+    expect(rules[at]?.body).toMatch(/outline(-color)?: [^;]*var\(--cms-success\)/);
+  }
+  const badge = rules.find((rule) => rule.selector.includes(".cms-badge--ready"));
+  expect(badge?.selector).toContain(".cms-root .cms-badge--ready");
+  expect(badge?.body).toContain("background: var(--cms-success)");
+});
+
 test.each([
   ["a plain field", ".cms-field:focus-visible", ".cms-field--%:focus-visible"],
   ["a list item's field", ".cms-item .cms-field:focus-visible", ".cms-item .cms-field--%:focus-visible"],

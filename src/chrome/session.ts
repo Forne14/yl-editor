@@ -43,6 +43,8 @@ export interface SessionEvents {
   /** `error` is a `ContentRequestError`, or whatever `fetch` threw when the server was unreachable. */
   failed(slot: SaveSlot, error: unknown): void;
   conflicted(slot: SaveSlot, current: WireDocument): void;
+  /** A save of `slot` was queued (not a value held against a conflict): a positional upload may name another item. */
+  queued?(slot: SaveSlot): void;
   /**
    * The session took another editor's document as the latest (see `Session.take`): a catch-up, or Keep mine or Take
    * theirs adopting a held one. Every conflict held for its key already stands against it.
@@ -79,11 +81,6 @@ export class Session {
   private readonly writes = new Map<string, number>();
   /** The newest `documentForPublish` per key: an older one still in flight touches nothing. */
   private readonly reads = new Map<string, number>();
-  /**
-   * Per `key:path`: the writes queued this session (field saves and the list writes `queueWrite` reports; it only goes
-   * up), and the list writes queued but not yet settled. One entry per path written, for positional addresses (§6.4).
-   */
-  private readonly pathWrites = new Map<string, { queued: number; open: number }>();
   private readonly storageKey: string;
 
   constructor(
@@ -317,46 +314,11 @@ export class Session {
       this.hold(slot, value);
       return Promise.resolve();
     }
-    this.countWrite(key, path);
     slot.pending = { value };
     this.setState(slot, "saving");
+    this.events.queued?.(slot);
     if (!slot.scheduled) slot.scheduled = this.enqueue(key, () => this.flush(slot));
     return slot.scheduled;
-  }
-
-  /**
-   * A write to `path` that isn't a field save (a list operation) is queued now: it counts at once. Call the result once
-   * it has settled, landed or not; calling it again does nothing.
-   */
-  queueWrite(key: string, path: string): () => void {
-    const count = this.countWrite(key, path);
-    count.open += 1;
-    let settled = false;
-    return () => {
-      if (settled) return;
-      settled = true;
-      count.open -= 1;
-    };
-  }
-
-  /**
-   * The writes to `path` this session queued (it only goes up), and whether one is queued or on the wire now: a field
-   * save not yet landed, or a list write not yet settled.
-   */
-  writesTo(key: string, path: string): { queued: number; pending: boolean } {
-    const id = `${key}:${path}`;
-    const count = this.pathWrites.get(id);
-    const slot = this.slots.get(id);
-    const saving = slot?.pending !== undefined || slot?.sending !== undefined;
-    return { queued: count?.queued ?? 0, pending: saving || (count?.open ?? 0) > 0 };
-  }
-
-  private countWrite(key: string, path: string): { queued: number; open: number } {
-    const id = `${key}:${path}`;
-    const count = this.pathWrites.get(id) ?? { queued: 0, open: 0 };
-    count.queued += 1;
-    this.pathWrites.set(id, count);
-    return count;
   }
 
   /**

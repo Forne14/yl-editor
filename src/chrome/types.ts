@@ -83,11 +83,12 @@ export interface WidgetContext {
   announce(message: string): void;
   /**
    * Leave, letting `task` finish without the widget: the chrome closes it as `commit` or `cancel` would, keeps the
-   * task for this field (one per field: a different one aborts the old) and, when `done` resolves, commits its value
-   * through the same path as `commit`, unless the field has been opened again by then.
+   * task for this field (one per field: a different one aborts the old). When `done` resolves the value is held, never
+   * saved by itself: the field shows it ready, and the editor's Save (or Done in the widget opened again) commits it
+   * through the same path as `commit`. A ready task handed back here is leaving with it, which commits it.
    */
   continueInBackground(task: BackgroundTask): void;
-  /** The field's task, still in the background when the widget opens again: show its state and take it over. */
+  /** The field's task, running or ready, when the widget opens: show its state and take it over. */
   readonly background: BackgroundTask | undefined;
 }
 

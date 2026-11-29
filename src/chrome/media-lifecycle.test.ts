@@ -583,14 +583,18 @@ describe("Save and Open (rule 3)", () => {
     expect(field("hero").dataset.cmsState).toBe("idle");
   });
 
-  test("a catch-up while it runs marks it theirs: Save holds it as a conflict, never sent", async () => {
+  test("a catch-up while it runs marks it theirs: Done in its popover holds it as a conflict, never sent", async () => {
     await mount();
     const task = await uploadInBackground();
     await catchUp();
     task.resolve({ id: "m2", alt: "Old" });
     await settle();
     expect(fieldPosts()).toHaveLength(0);
-    saveFromToast();
+    // The catch-up's error toast is showing, so the ready toast only announced: the popover is the way to save.
+    expect(liveText()).toContain("Hero image is ready.");
+    field("hero").click();
+    await settle();
+    lastContext().continueInBackground(task.task);
     await settle();
     expect(fieldPosts()).toHaveLength(0);
     expect(toastText()).toContain(defaultStrings.conflict);
