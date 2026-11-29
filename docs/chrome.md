@@ -529,7 +529,7 @@ failed or doesn't know the id; nothing is written), and `undefined` when there i
 asynchronously after `preventDefault()` leaves the target and `data-cms-empty` as they were until the next attach. Text
 and rich text keep their order (the event after the write, not cancelable).
 
-Renders come from a session cache filled by upload answers and by `GET media`: lookups in one microtask are one request
+Renders come from a session cache, kept per document (as `GET media` is gated), filled by upload answers and by `GET media`: lookups in one microtask are one request
 per document (split at 100 ids or about 6 kB of query), an id in flight is not asked again, and a late answer never
 overwrites a newer render of the same field. Failures and unknown ids are not cached. No render happens after
 `destroy()`.
@@ -581,9 +581,14 @@ What happens to a field's upload, or any widget's background task (`ctx.continue
   saved, idle. The task never touches the save queue: `ctx.unsaved` stays about saves.
 - **Done** commits an open widget first (an upload it holds goes on in the background). If anything is still
   uploading or processing, the Finish editing sheet shows before anything is torn down: Keep uploading (also Esc and
-  Close) stays in edit mode; Stop and finish aborts every task, writes nothing, then Done goes ahead. If the last task
-  becomes ready while the sheet is open, its value is saved and Done finishes by itself. `onExit` runs only once Done
-  has finished. Done drops failed and given-up tasks and their toasts, so nothing uploads while not editing.
+  Close) stays in edit mode; Stop and finish aborts every task, writes nothing, then Done goes ahead. While the sheet
+  is open, Done finishes by itself once nothing is left to wait for, whichever way the last task goes: its value is
+  saved, held as a conflict, its item is gone, or it fails or gives up (then dropped, as Done drops it). `onExit` runs
+  only once Done has finished. Done drops failed and given-up tasks and their toasts, so nothing uploads while not
+  editing.
+- **A widget that has closed** (it committed, cancelled or was closed from outside) and then calls
+  `continueInBackground(task)` gets `task` aborted: nothing would own it. A task that is already the field's is left
+  alone.
 - **`destroy()`** commits an open widget as usual, then aborts every task; nothing is written after it.
 - **Discard and Restore** freeze the document's tasks while they run: a value ready meanwhile is held. On success the
   tasks are aborted (a job is cancelled) and the toast says so (`mediaStoppedBy`); the Discard sheet names them first
@@ -597,11 +602,17 @@ What happens to a field's upload, or any widget's background task (`ctx.continue
   (`removedDroppedToast`). When a task becomes ready, its address is checked against the document: an item gone
   meanwhile gets `mediaItemGone` and nothing is written; a `path` error from the save says the same, never a Retry. A
   positional address (`artists.2.photo`) whose list this session wrote to since the upload was handed over (a list
-  write, or a save of the list or a path above it) is held as a field conflict (Keep mine / Take theirs), never written
-  to whatever item now sits at that index.
+  write, or a save of the list or a path above it; a write counts as soon as it is queued), or that had such a write
+  on its way at hand-over or at ready, is held as a field conflict (Keep mine / Take theirs), never written to
+  whatever item now sits at that index. If a Discard, Restore or Done starts while that hold reads the document, the
+  read is dropped and the value waits as any other held value does.
+- **Equality**: a value a task or a widget hands back is compared with where the field started the way it is written,
+  so a legacy id and `{ id, alt: "" }` are the same and nothing is sent. A `null` alt equals `""` unless the value is
+  decorative.
 - **`refresh()`** aborts the tasks of a document no longer returned or no longer editable. A failed load, which locks
   every field, aborts nothing.
-- **Leaving the page**: a `beforeunload` prompt is registered only while a task is running. A page restored from the
+- **Leaving the page**: a `beforeunload` prompt is registered only while a task is running or its finished value waits
+  to be saved (a Discard or Restore holds it, or a widget open on the field). A page restored from the
   back/forward cache fails an upload that was sending, with Retry. Known limit: iOS, or a page the editor never
   interacted with, leaves without a prompt.
 - **Announcements**: background tasks announce only terminal events (a failure, `mediaSavedLater`); two announcements
@@ -612,7 +623,11 @@ What happens to a field's upload, or any widget's background task (`ctx.continue
 With the default media widget registered, a media field also renders through the content render on every path that
 repaints it (a save, Discard, Restore, Take theirs, a swap, a refresh, Undo), carries `data-cms-empty` while it is an
 empty wrapper, is checked for the warnings below at scan, swap and refresh, and opens with Space as well as Enter.
-Going back to the value the page rendered (Esc after a save, Take theirs, Discard) gives the host's own markup back.
+Going back to the value the page rendered (Esc after a save, Take theirs, Discard) gives the host's own markup back
+directly, with no `GET media` and no render: its `cms:change` carries the render cached for that id in this session,
+or `null`, and a listener that calls `preventDefault()` keeps the chrome's markup as it is. An alt-only write is made
+only over the image actually on the page, never over one whose render is still on its way. With any other widget a
+media field gets `cms:change` with the value on every repaint and never a text write.
 
 #### Upload and poll policy
 
