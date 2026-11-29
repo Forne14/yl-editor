@@ -883,7 +883,7 @@ describe("copy", () => {
 async function mountPage(html: string, payload: Record<string, unknown>) {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: string) => {
+    vi.fn(async (input: string, init?: RequestInit) => {
       const url = new URL(input, "http://localhost");
       if (url.pathname.endsWith("/documents"))
         return new Response(
@@ -903,6 +903,11 @@ async function mountPage(html: string, payload: Record<string, unknown>) {
         );
       if (url.pathname.endsWith("/document"))
         return new Response(JSON.stringify({ document: { ...DOCUMENT, payload }, publishedPayload: null }));
+      if (url.pathname.endsWith("/field")) {
+        const body = JSON.parse(String(init?.body)) as { path: string; value: unknown };
+        payload = { ...payload, [body.path]: body.value };
+        return new Response(JSON.stringify({ document: { ...DOCUMENT, payload, version: 2 } }));
+      }
       const ids = url.searchParams.getAll("id");
       return new Response(JSON.stringify({ media: Object.fromEntries(ids.map((id) => [id, render(id)])) }));
     }),
@@ -955,6 +960,21 @@ describe("a media field at rest", () => {
     expect(description(hero)).toContain(defaultStrings.mediaAltMissing);
     hero.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
     expect(chip()?.hidden).toBe(true);
+    editor.destroy();
+  });
+
+  test("Remove image: once the render empties the wrapper, the description says it is empty", async () => {
+    const editor = await mountPage(
+      `<div id="hero" data-edit-field="pages/home:hero" data-edit-type="media" data-edit-label="Hero image"><img src="/media/m1" alt="A loaf"></div>`,
+      { hero: { id: "m1", alt: "A loaf" } },
+    );
+    const hero = document.getElementById("hero") as HTMLElement;
+    hero.click();
+    await settle();
+    buttonNamed(defaultStrings.mediaRemove).click();
+    await settle();
+    expect(hero.getAttribute("data-cms-empty")).toBe(defaultStrings.mediaAdd);
+    expect(description(hero)).toContain(defaultStrings.mediaEmpty);
     editor.destroy();
   });
 
