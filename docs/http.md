@@ -203,11 +203,13 @@ both in `Allow`.
 - `POST media` checks, in order: the query, the verdict, `X-Upload-Filename` (URI-decoding that fails is
   `400 bad_request`; a missing or blank name becomes `image.<ext from type>`, `image` when the type is unknown, and a
   name past 200 characters is cut, keeping its extension; it is still untrusted), a declared `Content-Length` past `maxBytes` (`413 too_large`), then `store.accept`. All of that
-  is decided before a byte of the body is read. Once the caller passed the `canEdit` gate, the handler reads and discards
-  what is left unread before it answers, when the route failed (an early refusal, the counter's own refusal, a store
-  that threw) or the store answered without holding the body (it never locked it, or cancelled it), up to 64 MiB in
-  all and for at most 10 s. A store that answers and still holds a reader or a pipe on the body (reading on in the
-  background after `processing`) keeps every byte. Browsers otherwise report an early answer on an upload still in
+  is decided before a byte of the body is read. Once the caller passed the `canEdit` gate, who owns the body decides:
+  refused before `store.upload` is called, the handler reads and discards it before it answers; when `store.upload`
+  rejects or the counter refuses, the handler takes it back (the store's stream errors, so its reads stop) and reads
+  and discards the rest; once `store.upload` resolves, it is the store's and the handler never touches it again, even
+  if it fails afterwards. Draining stops at 64 MiB in all and after 10 s. A store must read the body or cancel it
+  (cancelling cancels the request body); it may answer first and keep reading. Known limit: one that answers without
+  either leaves the browser waiting. Browsers otherwise report an early answer on an upload still in
   flight as a network error, and lose the status. A body declared past 64 MiB, or still coming after 10 s, is
   cancelled, so that browser sees a network error. A failed gate or a bad query answers at once and reads nothing. The body then reaches `store.upload` through a byte counter that errors
   the stream past `maxBytes`, past the declared length, or short of it, and aborts the store's `signal`; the

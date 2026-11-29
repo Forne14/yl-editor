@@ -26,7 +26,8 @@
 //   6: ignored beside RTF or HTML beyond one img) opens it the same way; text is ignored.
 // - Started here (`fromHere`, a claim): set only by a dragstart nobody cancelled, which also writes the STARTED_HERE
 //   type into its own drag store when that already has data (never into an empty one, which Firefox would then
-//   drag; an empty store can't carry Files, so the backstop never needs it there). Released by its `dragend`, any drop (capture phase), a host cancelling the dragstart,
+//   drag; an empty store can't carry Files, so the backstop never needs it there); data a host adds in its own
+//   dragstart gets it in the bubble phase, after the host. Released by its `dragend`, any drop (capture phase), a host cancelling the dragstart,
 //   `set(false)`, and the backstop: a file drag entering whose types lack STARTED_HERE came from outside the window.
 //   Bound: it outlives its drag only until the next drop or outside file drag, whichever comes first.
 // - Takes. The field's class and badge follow `takes()` as it is now: checked at every dragenter and again at every
@@ -178,7 +179,7 @@ export class DropGuard {
     const doc = this.view.document;
     this.listeners = [
       [doc, "dragstart", (event) => this.onDragStart(event as DragEvent), true],
-      [doc, "dragstart", (event) => this.onDragStartBubble(event), false],
+      [doc, "dragstart", (event) => this.onDragStartBubble(event as DragEvent), false],
       [doc, "dragend", () => this.onDragEnd(), true],
       [this.view, "dragenter", (event) => this.track(event), true],
       [this.view, "dragleave", () => this.leave(), true],
@@ -216,9 +217,23 @@ export class DropGuard {
     }
   }
 
-  /** A host that cancelled the drag in its own dragstart: there will be no dragend. */
-  private onDragStartBubble(event: Event): void {
-    if (event.defaultPrevented) this.fromHere = false;
+  /**
+   * A host that cancelled the drag in its own dragstart: there will be no dragend. One that went on and put data in a
+   * store that had none at capture time gets the marker now, after its data.
+   */
+  private onDragStartBubble(event: DragEvent): void {
+    if (event.defaultPrevented) {
+      this.fromHere = false;
+      return;
+    }
+    if (!this.fromHere) return;
+    const types = typesOf(event.dataTransfer);
+    if (types.length === 0 || types.includes(STARTED_HERE)) return;
+    try {
+      event.dataTransfer?.setData(STARTED_HERE, "");
+    } catch {
+      // A drag store that can't be written: the flag alone tells, until its dragend or a drop.
+    }
   }
 
   private onDragEnd(): void {
