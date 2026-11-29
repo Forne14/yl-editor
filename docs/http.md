@@ -203,7 +203,9 @@ both in `Allow`.
 - `POST media` checks, in order: the query, the verdict, `X-Upload-Filename` (URI-decoding that fails is
   `400 bad_request`; a missing or blank name becomes `image.<ext from type>`, `image` when the type is unknown, and a
   name past 200 characters is cut, keeping its extension; it is still untrusted), a declared `Content-Length` past `maxBytes` (`413 too_large`), then `store.accept`. All of that
-  answers before a byte of the body is read. The body then reaches `store.upload` through a byte counter that errors
+  is decided before a byte of the body is read. Before it answers an error, the handler reads and discards up to 64 MiB
+  of a body nobody has read. Browsers otherwise report an early answer on an upload still in flight as a network
+  error, and lose the status. A body declared past 64 MiB is cancelled unread, so that browser sees a network error. The body then reaches `store.upload` through a byte counter that errors
   the stream past `maxBytes`, past the declared length, or short of it, and aborts the store's `signal`; the
   counter's verdict is the answer even when the store swallows the stream error. With no `Content-Length`, `size` is
   `null` and the counter alone enforces. A file of exactly `maxBytes` goes through. The type passed on is
