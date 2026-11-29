@@ -288,8 +288,11 @@ function declaredLength(header: string | null): number | null {
 // - Counted. The counted stream errors past `limit` (`too_large`), past a declared length, or short of one
 //   (`invalid`); `onRefuse` hears it first. Cancelling the counted stream (a store that stops reading) leaves the
 //   source to the drain. It pulls one chunk per read of the store (high water mark 0), so nothing is read ahead.
-// - Drained only for a caller allowed to edit. The POST route drains once, after the gate passed, in its `finally`
-//   (an error or not); a failed gate or a bad query answers at once and reads nothing.
+// - Drained only for a caller allowed to edit. The POST route drains once, after the gate passed, in its `finally`,
+//   when the route threw (a refusal, the counter, the store) or the store let go of the body as it answered (never
+//   took it, never locked it, cancelled it). A store that answered and still holds the counted stream (it may read on
+//   in the background after `processing`) keeps every byte. A failed gate or a bad query answers at once and reads
+//   nothing. A store that threw loses the body to the drain, even one still reading.
 // - Bounds: the drain reads at most UPLOAD_DRAIN_CAP_BYTES in all (counted bytes included) and runs at most
 //   UPLOAD_DRAIN_DEADLINE_MS, with one timer, cleared when it ends; past either, or for a body declared past the cap,
 //   the source is cancelled. A client that goes away ends it (its read rejects).
@@ -309,6 +312,9 @@ class UploadBody {
   private read = 0;
   private finished = false;
   private readonly declared: number | null;
+  /** The counted stream handed to the store, and whether the store cancelled it. */
+  private handed: ReadableStream<Uint8Array> | undefined;
+  private cancelled = false;
 
   constructor(
     private readonly body: ReadableStream<Uint8Array> | null,
@@ -357,7 +363,7 @@ class UploadBody {
       onRefuse(refusal);
       controller.error(refusal);
     };
-    return new ReadableStream<Uint8Array>(
+    this.handed = new ReadableStream<Uint8Array>(
       {
         pull: async (controller) => {
           let chunk: Uint8Array | undefined;
@@ -380,10 +386,21 @@ class UploadBody {
           controller.enqueue(chunk);
         },
         // A store that stops reading: what is left is the drain's.
-        cancel: () => {},
+        cancel: () => {
+          this.cancelled = true;
+        },
       },
       { highWaterMark: 0 },
     );
+    return this.handed;
+  }
+
+  /**
+   * Whether the store let go of the body as it answered: it never got it (an early refusal), never took a reader or a
+   * pipe on it, or cancelled it. A store that answered and still holds it (piping on in the background) keeps it.
+   */
+  get released(): boolean {
+    return this.handed === undefined || this.cancelled || !this.handed.locked;
   }
 
   /** Reads and discards what is left, within the cap and the deadline; past either, cancels. */
@@ -468,6 +485,7 @@ function mediaRoutes(
         const { request } = context;
         const upload = new UploadBody(request.body, request.headers.get("Content-Length"));
         let allowed = false;
+        let threw = false;
         try {
           const field = parseQuery(context.url, MediaFieldQuerySchema);
           await gate(context, field.key, "canEdit");
@@ -512,9 +530,13 @@ function mediaRoutes(
           } finally {
             request.signal.removeEventListener("abort", onRequestAbort);
           }
+        } catch (error) {
+          threw = true;
+          throw error;
         } finally {
-          // For a caller allowed to edit: what the store, the counter or an early refusal left unread (bounded above).
-          if (allowed) await upload.drain();
+          // For a caller allowed to edit: what an error (a refusal, the counter, the store) left unread, or a body the
+          // store let go of as it answered (bounded above). A store that answered and still reads keeps its body.
+          if (allowed && (threw || upload.released)) await upload.drain();
         }
       },
     },

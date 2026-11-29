@@ -204,8 +204,10 @@ both in `Allow`.
   `400 bad_request`; a missing or blank name becomes `image.<ext from type>`, `image` when the type is unknown, and a
   name past 200 characters is cut, keeping its extension; it is still untrusted), a declared `Content-Length` past `maxBytes` (`413 too_large`), then `store.accept`. All of that
   is decided before a byte of the body is read. Once the caller passed the `canEdit` gate, the handler reads and discards
-  what is left unread before it answers (an early refusal, a store that stopped reading or threw, the counter's own
-  refusal), up to 64 MiB in all and for at most 10 s. Browsers otherwise report an early answer on an upload still in
+  what is left unread before it answers, when the route failed (an early refusal, the counter's own refusal, a store
+  that threw) or the store answered without holding the body (it never locked it, or cancelled it), up to 64 MiB in
+  all and for at most 10 s. A store that answers and still holds a reader or a pipe on the body (reading on in the
+  background after `processing`) keeps every byte. Browsers otherwise report an early answer on an upload still in
   flight as a network error, and lose the status. A body declared past 64 MiB, or still coming after 10 s, is
   cancelled, so that browser sees a network error. A failed gate or a bad query answers at once and reads nothing. The body then reaches `store.upload` through a byte counter that errors
   the stream past `maxBytes`, past the declared length, or short of it, and aborts the store's `signal`; the
