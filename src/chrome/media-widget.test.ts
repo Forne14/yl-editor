@@ -450,6 +450,18 @@ describe("an upload", () => {
     expect(commit).toHaveBeenCalledWith({ id: "m9", alt: "Buns on a rack" });
   });
 
+  test("focus left on body (Safari: a clicked button takes no focus) goes to the new view's control", async () => {
+    open(null);
+    const press = new MouseEvent("pointerdown", { bubbles: true, cancelable: true });
+    Object.defineProperty(press, "pointerType", { value: "mouse" });
+    buttonNamed(defaultStrings.mediaChoose).dispatchEvent(press);
+    (document.activeElement as HTMLElement).blur();
+    expect(document.activeElement).toBe(document.body);
+    pick(makeFile("buns.jpg", "image/jpeg"));
+    await settle();
+    expect(document.activeElement).toBe(altInput());
+  });
+
   test("Enter in Alt text before ready commits nothing and announces the status again", async () => {
     const { commit, announce } = open(null);
     pick(makeFile("buns.jpg", "image/jpeg"));
