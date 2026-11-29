@@ -2017,11 +2017,13 @@ describe("round 5, finding 1: the Finish sheet keeps Open apart from Retry", () 
     const buttons = [...sheet().querySelectorAll("button")].map((node) => node.textContent);
     expect(buttons.filter((label) => label === "Retry")).toHaveLength(1);
     expect(buttons.filter((label) => label === "Open")).toHaveLength(1);
+    const opened = contexts.length;
     buttonNamed("Retry", sheet()).click();
     await settle();
     expect(field("hero").dataset.cmsState).toBe("uploading");
     expect(field("gallery").dataset.cmsState).toBe("failed");
-    expect(contexts.at(-1)?.element).not.toBe(field("gallery"));
+    // Retry opened nothing: the broken upload's Open is its own.
+    expect(contexts).toHaveLength(opened);
   });
 });
 
