@@ -324,6 +324,19 @@ describe("the drop guard", () => {
     expect(host.open).toHaveBeenCalledTimes(1);
   });
 
+  test("the marker type is written only into a drag store that already has data (Firefox drags no empty one)", () => {
+    guard.set(true);
+    const empty = transfer({ types: [] });
+    const writeEmpty = vi.spyOn(empty, "setData");
+    drag(byId("page-img"), "dragstart", empty);
+    expect(writeEmpty).not.toHaveBeenCalled();
+    expect([...empty.types]).toEqual([]);
+    drag(byId("page-img"), "dragend", undefined);
+    const image = transfer({ types: ["text/uri-list"] });
+    drag(byId("page-img"), "dragstart", image);
+    expect([...image.types]).toContain("application/x-yl-editor-drag");
+  });
+
   test("a dragstart the host cancelled leaves no started-here mark", () => {
     guard.set(true);
     byId("page-img").addEventListener("dragstart", (event) => event.preventDefault());

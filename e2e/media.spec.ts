@@ -486,6 +486,23 @@ test.describe("drop and paste on media fields", () => {
     expect(uploads()).toBe(0);
   });
 
+  test("a host draggable with no drag data doesn't start a drag while editing, as at rest (Firefox)", async ({
+    page,
+    browserName,
+  }) => {
+    // Firefox starts a drag only when its dragstart leaves data in the store: the guard must not write any there.
+    test.skip(browserName !== "firefox", "Chromium and WebKit drag a draggable with no data at rest too");
+    await openMedia(page);
+    await page.evaluate(() => {
+      const seen = { over: 0 };
+      (window as unknown as { dragSeen: typeof seen }).dragSeen = seen;
+      window.addEventListener("dragover", () => (seen.over += 1), true);
+    });
+    await page.locator("#host-draggable").dragTo(page.locator("#gallery-title"));
+    await page.waitForTimeout(200);
+    expect(await page.evaluate(() => (window as unknown as { dragSeen: { over: number } }).dragSeen.over)).toBe(0);
+  });
+
   test("a page image dragged onto a field does nothing, nor does a field's own image (Firefox gives it as Files)", async ({
     page,
   }) => {
