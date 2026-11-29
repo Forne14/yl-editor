@@ -1,0 +1,342 @@
+// The default media widget in a real browser (spec docs/specs/artefacts/2026-11-media-widget.html §2.2-2.7, §3,
+// §8.10, §8.12, §8.13; option B of 2026-11-media-background-save.html), on the demo's `?media=1` page: a hero in a
+// wrapper (accept and an 8 MB maxBytes), a card that is the <img> itself, and a footer logo only `owner` may edit.
+// Files come through the file chooser (`setInputFiles`); the test store's switches (POST /__test/media) drive 202 jobs,
+// failures and the demo's upload throttle.
+import type { Locator, Page } from "@playwright/test";
+import { buns, makePng } from "../examples/demo/media-images.ts";
+import { expect, test, waitForEditor, type Demo } from "./fixtures.ts";
+
+const tabKey = (browserName: string): string => (browserName === "webkit" ? "Alt+Tab" : "Tab");
+
+async function openMedia(page: Page, query = ""): Promise<void> {
+  await page.goto(`/?edit=1&media=1${query}`);
+  await waitForEditor(page);
+}
+
+async function setMedia(page: Page, mode: Record<string, unknown>): Promise<void> {
+  const response = await page.request.post("/__test/media", { data: mode });
+  expect(response.ok()).toBe(true);
+}
+
+const png = (name = "buns.png", size = 0) => ({ name, mimeType: "image/png", buffer: makePng(200, 120, buns, size) });
+
+/** Presses `trigger` (a click, or a key on the focused control) and hands `file` to the file chooser it opens. */
+async function choose(page: Page, press: () => Promise<void>, file: string | ReturnType<typeof png>): Promise<void> {
+  const chooser = page.waitForEvent("filechooser");
+  await press();
+  await (await chooser).setFiles(typeof file === "string" ? png(file) : file);
+}
+
+const popoverOf = (page: Page) => page.locator(".cms-popover.cms-media");
+const hero = (page: Page) => page.locator("#gallery-hero");
+const button = (scope: Locator, name: string) => scope.getByRole("button", { name, exact: true });
+const rowMeta = (popover: Locator) => popover.locator(".cms-media__file .cms-media__meta");
+
+async function storedGallery(demo: Demo) {
+  const row = await demo.readDoc("pages/gallery");
+  return (row?.draft ?? row?.published ?? {}) as Record<string, unknown>;
+}
+
+/** Counts the uploads the page sends. */
+function countUploads(page: Page): () => number {
+  let count = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/api/content/media") count += 1;
+  });
+  return () => count;
+}
+
+test.describe("the media widget", () => {
+  test("pick, upload with progress, ready, alt text, Done saves { id, alt } and the page image updates", async ({
+    page,
+    demo,
+  }) => {
+    await demo.seed({
+      key: "pages/gallery",
+      draft: { title: "Gallery", hero: null },
+      published: { title: "Gallery", hero: null },
+    });
+    await setMedia(page, { throttleMs: 40 });
+    await openMedia(page);
+    await hero(page).click();
+    const popover = popoverOf(page);
+    const choose_ = button(popover, "Choose file");
+    await expect(choose_).toBeFocused();
+    await expect(popover).toContainText("JPEG, PNG, WebP, AVIF");
+    await choose(page, () => choose_.click(), png("cardamom-buns.png", 3_000_000));
+    await expect(popover.locator(".cms-media__name")).toHaveText("cardamom-buns.png");
+    // The row's total is the file's size, and a percentage shows while it sends.
+    await expect(rowMeta(popover)).toHaveText(/^3 MB · ([1-9]|[1-9]\d)%$/);
+    await expect(popover.getByRole("progressbar", { name: "Uploading cardamom-buns.png" })).toBeVisible();
+    await expect(button(popover, "Done")).toHaveAttribute("aria-disabled", "true");
+    const alt = popover.getByLabel("Alt text");
+    await expect(alt).toBeFocused();
+    await alt.fill("Cardamom buns cooling on a rack");
+    await expect(popover.locator(".cms-media__preview img")).toHaveAttribute("src", /^\/media\/m\d+$/, {
+      timeout: 15_000,
+    });
+    await expect(popover).toContainText("cardamom-buns.png · 200 × 120");
+    await expect(alt).toBeFocused();
+    await button(popover, "Done").click();
+    await expect(popover).toBeHidden();
+    await expect(hero(page)).toHaveAttribute("data-cms-state", "saved");
+    const saved = (await storedGallery(demo))["hero"] as { id: string; alt: string };
+    expect(saved).toEqual({ id: expect.stringMatching(/^m\d+$/), alt: "Cardamom buns cooling on a rack" });
+    const img = hero(page).locator("img");
+    await expect(img).toHaveAttribute("src", `/media/${saved.id}`);
+    await expect(img).toHaveAttribute("alt", "Cardamom buns cooling on a rack");
+  });
+
+  test('Decorative stores alt "" and decorative, and the page image gets alt=""', async ({ page, demo }) => {
+    await openMedia(page);
+    await hero(page).click();
+    const popover = popoverOf(page);
+    await expect(popover.getByLabel("Alt text")).toHaveValue("A sourdough loaf on a floured board");
+    await popover.getByLabel("Decorative: screen readers skip it").check();
+    await expect(popover.getByLabel("Alt text")).toBeDisabled();
+    await button(popover, "Done").click();
+    await expect(hero(page)).toHaveAttribute("data-cms-state", "saved");
+    expect((await storedGallery(demo))["hero"]).toEqual({ id: "m1", alt: "", decorative: true });
+    await expect(hero(page).locator("img")).toHaveAttribute("alt", "");
+  });
+
+  test("Replace keeps the alt text, selected, and asks whether it is still right", async ({ page, demo }) => {
+    await openMedia(page);
+    await hero(page).click();
+    const popover = popoverOf(page);
+    await choose(page, () => button(popover, "Replace").click(), "buns.png");
+    const alt = popover.getByLabel("Alt text");
+    await expect(alt).toHaveValue("A sourdough loaf on a floured board");
+    await expect(
+      popover.getByText("This alt text was written for the previous image. Is it still right?"),
+    ).toBeVisible();
+    await expect(popover.locator(".cms-media__preview img")).toHaveAttribute("src", /^\/media\/m3$/);
+    await button(popover, "Done").click();
+    await expect(hero(page)).toHaveAttribute("data-cms-state", "saved");
+    expect((await storedGallery(demo))["hero"]).toEqual({ id: "m3", alt: "A sourdough loaf on a floured board" });
+  });
+
+  test("a wrong type and a file over the limit are refused before a byte is sent", async ({ page }) => {
+    const uploads = countUploads(page);
+    await openMedia(page);
+    await hero(page).click();
+    const popover = popoverOf(page);
+    await choose(page, () => button(popover, "Replace").click(), {
+      name: "menu.pdf",
+      mimeType: "application/pdf",
+      buffer: Buffer.from("%PDF-1.4"),
+    });
+    await expect(popover.locator(".cms-diff:visible")).toHaveText(
+      /^PDF isn’t supported\. Use JPEG, PNG, WebP, AVIF,? or HEIC\.$/,
+    );
+    // Replace went with the filled view: focus moved to the picker's Choose file, not to the page.
+    await expect(button(popover, "Choose file")).toBeFocused();
+    await choose(page, () => button(popover, "Choose file").click(), png("harbour-raw.png", 8_000_001));
+    await expect(popover.locator(".cms-diff:visible")).toHaveText("harbour-raw.png is 8 MB. The limit here is 8 MB.");
+    expect(uploads()).toBe(0);
+  });
+
+  test("a 202 job is polled to ready", async ({ page, demo }) => {
+    await setMedia(page, { process: "async", readyAfterPolls: 2 });
+    await openMedia(page);
+    await hero(page).click();
+    const popover = popoverOf(page);
+    await choose(page, () => button(popover, "Replace").click(), "buns.png");
+    await expect(rowMeta(popover)).toHaveText(/ · Processing…$/);
+    await expect(popover.locator(".cms-media__preview img")).toHaveAttribute("src", /^\/media\/m3$/, {
+      timeout: 15_000,
+    });
+    await button(popover, "Done").click();
+    await expect(hero(page)).toHaveAttribute("data-cms-state", "saved");
+    expect(((await storedGallery(demo))["hero"] as { id: string }).id).toBe("m3");
+  });
+
+  test("a failed job says why, moves focus to Retry, and Retry uploads again", async ({ page }) => {
+    await setMedia(page, { process: "async", readyAfterPolls: 1, fail: "the image is too tall" });
+    await openMedia(page);
+    await hero(page).click();
+    const popover = popoverOf(page);
+    await choose(page, () => button(popover, "Replace").click(), "panorama.png");
+    await expect(popover.locator(".cms-diff:visible")).toHaveText(
+      "The server couldn’t process panorama.png: the image is too tall",
+      {
+        timeout: 15_000,
+      },
+    );
+    // Focus was in Alt text, which the failed view hides: it moved to Retry, not to the page.
+    await expect(button(popover, "Retry")).toBeFocused();
+    await setMedia(page, { fail: null });
+    await button(popover, "Retry").click();
+    await expect(popover.locator(".cms-media__preview img")).toHaveAttribute("src", /^\/media\/m\d+$/, {
+      timeout: 15_000,
+    });
+  });
+
+  test("a dropped connection moves focus to Retry", async ({ page, guard }) => {
+    guard.allowFailedRequests();
+    await page.route("**/api/content/media?*", (route) =>
+      route.request().method() === "POST" ? route.abort("connectionreset") : route.fallback(),
+    );
+    await openMedia(page);
+    await hero(page).click();
+    const popover = popoverOf(page);
+    await choose(page, () => button(popover, "Replace").click(), "buns.png");
+    await expect(popover.locator(".cms-diff:visible")).toHaveText("The upload stopped: couldn’t reach the server.");
+    await expect(button(popover, "Retry")).toBeFocused();
+    await expect(button(popover, "Choose another file")).toBeVisible();
+  });
+
+  test("Cancel upload stops it mid-upload, says so, and saves nothing", async ({ page, demo }) => {
+    await setMedia(page, { throttleMs: 200 });
+    await openMedia(page);
+    await hero(page).click();
+    const popover = popoverOf(page);
+    await choose(page, () => button(popover, "Replace").click(), png("big.png", 3_000_000));
+    await expect(rowMeta(popover)).toHaveText(/^3 MB · /);
+    await button(popover, "Cancel upload").click();
+    await expect(popover).toBeHidden();
+    await expect(page.locator(".cms-toast")).toContainText("Upload cancelled. Nothing was saved.");
+    await expect(hero(page)).toBeFocused();
+    await expect(hero(page)).not.toHaveAttribute("data-cms-state", "uploading");
+    expect((await storedGallery(demo))["hero"]).toEqual({ id: "m1", alt: "A sourdough loaf on a floured board" });
+    await expect(hero(page).locator("img")).toHaveAttribute("src", "/media/m1");
+  });
+
+  test("leaving mid-upload: it finishes in the background, then waits ready to save for the toast's Save", async ({
+    page,
+    demo,
+  }) => {
+    await setMedia(page, { process: "async", readyAfterPolls: 3 });
+    await openMedia(page);
+    await hero(page).click();
+    const popover = popoverOf(page);
+    await choose(page, () => button(popover, "Replace").click(), "buns.png");
+    await popover.getByLabel("Alt text").fill("Buns");
+    await expect(rowMeta(popover)).toHaveText(/ · Processing…$/);
+    await page.locator("#gallery-title").evaluate((node) => node.scrollIntoView());
+    await page.mouse.click(4, 4);
+    await expect(popover).toBeHidden();
+    await expect(hero(page)).toHaveAttribute("data-cms-state", "uploading");
+    await expect(hero(page)).toHaveAttribute("data-cms-state", "ready", { timeout: 15_000 });
+    const toast = page.locator(".cms-toast");
+    await expect(toast).toContainText("Hero image is ready.");
+    // The badge shows on focus: move focus off the field and back.
+    await page.locator("#gallery-title").focus();
+    await hero(page).focus();
+    await expect(page.locator(".cms-badge")).toHaveText("Hero image · ready to save");
+    // Nothing is written until the editor says so.
+    expect(((await storedGallery(demo))["hero"] as { id: string }).id).toBe("m1");
+    await button(toast, "Save").click();
+    await expect(hero(page)).toHaveAttribute("data-cms-state", "saved");
+    expect((await storedGallery(demo))["hero"]).toEqual({ id: "m3", alt: "Buns" });
+  });
+
+  test("Esc on a ready upload opened again keeps it ready, and writes nothing", async ({ page, demo }) => {
+    await setMedia(page, { process: "async", readyAfterPolls: 2 });
+    await openMedia(page);
+    await hero(page).click();
+    const popover = popoverOf(page);
+    await choose(page, () => button(popover, "Replace").click(), "buns.png");
+    await expect(rowMeta(popover)).toHaveText(/ · Processing…$/);
+    await page.mouse.click(4, 4);
+    await expect(hero(page)).toHaveAttribute("data-cms-state", "ready", { timeout: 15_000 });
+    await button(page.locator(".cms-toast"), "Open").click();
+    await expect(popover.locator(".cms-media__preview img")).toHaveAttribute("src", "/media/m3");
+    await expect(button(popover, "Discard upload")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(popover).toBeHidden();
+    await expect(hero(page)).toHaveAttribute("data-cms-state", "ready");
+    expect(((await storedGallery(demo))["hero"] as { id: string }).id).toBe("m1");
+  });
+
+  test("a locked media field opens nothing and says why", async ({ page }) => {
+    const uploads = countUploads(page);
+    await openMedia(page);
+    await page.locator("#site-logo").click();
+    await expect(page.locator(".cms-toast")).toContainText("Not editable");
+    await expect(popoverOf(page)).toHaveCount(0);
+    expect(uploads()).toBe(0);
+  });
+
+  test("an <img> field has no Remove image", async ({ page }) => {
+    await openMedia(page);
+    await page.locator("#gallery-card").click();
+    const popover = popoverOf(page);
+    await expect(button(popover, "Replace")).toBeVisible();
+    await expect(button(popover, "Remove image")).toHaveCount(0);
+  });
+
+  test("keyboard only: Tab, Space and Enter, with a visible focus ring on every stop", async ({
+    page,
+    demo,
+    browserName,
+  }) => {
+    await openMedia(page);
+    const field = hero(page);
+    const ringed = async (locator: Locator) => {
+      await expect(locator).toBeFocused();
+      const ring = await locator.evaluate((node) => ({
+        visible: node.matches(":focus-visible"),
+        style: getComputedStyle(node).outlineStyle,
+      }));
+      expect(ring.visible).toBe(true);
+      expect(ring.style).not.toBe("none");
+    };
+    await page.locator("#gallery-title").focus();
+    await page.keyboard.press(tabKey(browserName));
+    await ringed(field);
+    await page.keyboard.press("Space");
+    const popover = popoverOf(page);
+    const alt = popover.getByLabel("Alt text");
+    await ringed(alt);
+    await page.keyboard.press(tabKey(browserName));
+    await ringed(popover.getByLabel("Decorative: screen readers skip it"));
+    await page.keyboard.press(tabKey(browserName));
+    const replace = button(popover, "Replace");
+    await ringed(replace);
+    const chooser = page.waitForEvent("filechooser");
+    await page.keyboard.press("Enter");
+    // The dialog is up: focus stays on the button that opened it.
+    const dialog = await chooser;
+    await expect(replace).toBeFocused();
+    await dialog.setFiles(png("buns.png"));
+    // Replace went with the filled view; focus moved to Alt text, its old text selected.
+    await ringed(alt);
+    await expect(popover.locator(".cms-media__preview img")).toHaveAttribute("src", "/media/m3");
+    await expect(alt).toBeFocused();
+    await page.keyboard.type("Buns on a rack");
+    await page.keyboard.press("Enter");
+    await expect(popover).toBeHidden();
+    await expect(field).toBeFocused();
+    await expect(field).toHaveAttribute("data-cms-state", "saved");
+    expect((await storedGallery(demo))["hero"]).toEqual({ id: "m3", alt: "Buns on a rack" });
+  });
+});
+
+test.describe("the media widget at 375px", () => {
+  test.use({ viewport: { width: 375, height: 740 } });
+
+  test("is a bottom sheet, filled and while uploading", async ({ page }) => {
+    await setMedia(page, { process: "async", readyAfterPolls: 50 });
+    await openMedia(page);
+    await hero(page).click();
+    const popover = popoverOf(page);
+    const atBottom = async () => {
+      const box = await popover.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box?.x).toBe(0);
+      expect(Math.round(box?.width ?? 0)).toBe(375);
+      expect(Math.round((box?.y ?? 0) + (box?.height ?? 0))).toBe(740);
+    };
+    await expect(popover.getByLabel("Alt text")).toBeVisible();
+    await atBottom();
+    await choose(page, () => button(popover, "Replace").click(), "buns.png");
+    await expect(rowMeta(popover)).toHaveText(/ · Processing…$/);
+    await atBottom();
+    for (const control of [button(popover, "Cancel upload"), popover.getByLabel("Alt text")]) {
+      const box = await control.boundingBox();
+      expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+    }
+  });
+});

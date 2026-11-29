@@ -9,8 +9,9 @@
 // axe is injected with `page.evaluate`, which no CSP governs, and the guard (fixtures.ts) would fail any test where it
 // tripped one. It runs in legacy mode, so it never opens a second page in the context while a widget holds focus.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Demo, type Guard } from "./fixtures.ts";
-import type { Locator, Page } from "@playwright/test";
+import { buns, makePng } from "../examples/demo/media-images.ts";
+import { expect, test, waitForEditor, type Demo, type Guard } from "./fixtures.ts";
+import type { FileChooser, Locator, Page } from "@playwright/test";
 
 const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 const SCHEMES = ["light", "dark"] as const;
@@ -75,7 +76,128 @@ const popoverState = (name: string, selector: string, ready: (popover: Locator) 
   },
 });
 
+// ---------- The media widget's popover states (`?media=1`, the test store's switches) ----------
+
+const MEDIA_PNG = () => ({ name: "buns.png", mimeType: "image/png", buffer: makePng(200, 120, buns) });
+
+async function openMedia(page: Page, query = ""): Promise<void> {
+  await page.goto(`/?edit=1&media=1${query}`);
+  await waitForEditor(page);
+}
+
+async function setMedia(page: Page, mode: Record<string, unknown>): Promise<void> {
+  expect((await page.request.post("/__test/media", { data: mode })).ok()).toBe(true);
+}
+
+/** Opens the hero and, with `file`, picks it through Replace (or Choose file on an empty hero). */
+async function openHero(page: Page, file?: Parameters<FileChooser["setFiles"]>[0]): Promise<Locator> {
+  await page.locator("#gallery-hero").click();
+  const popover = page.locator(".cms-popover.cms-media");
+  await expect(popover).toBeVisible();
+  if (file) {
+    const chooser = page.waitForEvent("filechooser");
+    await popover.getByRole("button", { name: /^(Replace|Choose file)$/ }).click();
+    await (await chooser).setFiles(file);
+  }
+  return popover;
+}
+
+const mediaState = (name: string, setup: (context: StateContext) => Promise<void>): ChromeState => ({
+  name: `media popover: ${name}`,
+  setup,
+});
+
+const MEDIA_STATES: ChromeState[] = [
+  mediaState("picker on an empty field", async ({ page, demo }) => {
+    await demo.seed({ key: "pages/gallery", draft: { title: "Gallery", hero: null } });
+    await openMedia(page);
+    const popover = await openHero(page);
+    await expect(popover.getByRole("button", { name: "Choose file" })).toBeFocused();
+  }),
+  mediaState("filled, alt text focused", async ({ page }) => {
+    await openMedia(page);
+    const popover = await openHero(page);
+    await expect(popover.getByLabel("Alt text")).toBeFocused();
+  }),
+  mediaState("decorative", async ({ page }) => {
+    await openMedia(page);
+    const popover = await openHero(page);
+    await popover.getByLabel("Decorative: screen readers skip it").check();
+    await expect(popover.getByLabel("Alt text")).toBeDisabled();
+  }),
+  mediaState("uploading, determinate", async ({ page }) => {
+    await setMedia(page, { throttleMs: 300 });
+    await openMedia(page);
+    const popover = await openHero(page, { ...MEDIA_PNG(), buffer: makePng(200, 120, buns, 3_000_000) });
+    await expect(popover.locator(".cms-media__file .cms-media__meta")).toHaveText(/^3 MB · /);
+  }),
+  mediaState("processing, the alt text kept and asked about", async ({ page }) => {
+    await setMedia(page, { process: "async", readyAfterPolls: 50 });
+    await openMedia(page);
+    const popover = await openHero(page, MEDIA_PNG());
+    await expect(popover.locator(".cms-media__file .cms-media__meta")).toHaveText(/Processing…$/);
+    await expect(popover.getByText("Is it still right?", { exact: false })).toBeVisible();
+  }),
+  mediaState("server busy, trying again", async ({ page, guard }) => {
+    // The 503 the store answers is logged by the browser.
+    guard.allowFailedRequests();
+    await setMedia(page, { busy: 1, retryAfterMs: 30_000 });
+    await openMedia(page);
+    const popover = await openHero(page, MEDIA_PNG());
+    await expect(popover).toContainText("The server is busy. Trying again in");
+  }),
+  mediaState("ready", async ({ page }) => {
+    await openMedia(page);
+    const popover = await openHero(page, MEDIA_PNG());
+    await expect(popover.locator(".cms-media__preview img")).toHaveAttribute("src", "/media/m3");
+  }),
+  mediaState("wrong type refused", async ({ page }) => {
+    await openMedia(page);
+    const popover = await openHero(page, {
+      name: "menu.pdf",
+      mimeType: "application/pdf",
+      buffer: Buffer.from("%PDF"),
+    });
+    await expect(popover.locator(".cms-diff:visible")).toContainText("PDF isn’t supported");
+  }),
+  mediaState("job failed, with Retry", async ({ page }) => {
+    await setMedia(page, { process: "async", readyAfterPolls: 1, fail: "the image is too tall" });
+    await openMedia(page);
+    const popover = await openHero(page, MEDIA_PNG());
+    await expect(popover.getByRole("button", { name: "Retry" })).toBeFocused({ timeout: 15_000 });
+  }),
+  mediaState("gave up waiting, with Keep waiting", async ({ page }) => {
+    await setMedia(page, { process: "async", readyAfterPolls: 50 });
+    await openMedia(page, "&mediaJobTimeout=1500");
+    const popover = await openHero(page, MEDIA_PNG());
+    await expect(popover.getByRole("button", { name: "Keep waiting" })).toBeFocused({ timeout: 15_000 });
+  }),
+  mediaState("saved image no longer found", async ({ page, demo }) => {
+    await demo.seed({ key: "pages/gallery", draft: { title: "Gallery", hero: { id: "m99", alt: "Gone" } } });
+    await openMedia(page);
+    const popover = await openHero(page);
+    await expect(popover).toContainText("The image saved here can’t be found.");
+  }),
+  {
+    name: "media field ready to save, its badge and toast",
+    async setup({ page }) {
+      await setMedia(page, { process: "async", readyAfterPolls: 2 });
+      await openMedia(page);
+      const popover = await openHero(page, MEDIA_PNG());
+      await expect(popover.locator(".cms-media__file .cms-media__meta")).toHaveText(/Processing…$/);
+      await page.mouse.click(4, 4);
+      const hero = page.locator("#gallery-hero");
+      await expect(hero).toHaveAttribute("data-cms-state", "ready", { timeout: 15_000 });
+      await page.locator("#gallery-title").focus();
+      await hero.focus();
+      await expect(page.locator(".cms-badge")).toHaveText("Hero image · ready to save");
+      await expect(page.locator(".cms-toast")).toContainText("Hero image is ready.");
+    },
+  },
+];
+
 const STATES: ChromeState[] = [
+  ...MEDIA_STATES,
   {
     name: "idle bar",
     async setup({ demo }) {
