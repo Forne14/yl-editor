@@ -7,6 +7,8 @@ import type { EditFieldType } from "../editable.ts";
 import { button, element, uniqueId } from "./dom.ts";
 import { defaultStrings, format, type Strings } from "./strings.ts";
 import type { Widget, WidgetContext, WidgetHandle } from "./types.ts";
+// An import cycle (media-widget.ts uses this file's popover and status), safe: neither reads the other at load time.
+import { mediaWidget } from "./media-widget.ts";
 
 export interface Popover {
   root: HTMLElement;
@@ -40,7 +42,8 @@ export function openPopover(anchor: HTMLElement, label: string, onLeave?: () => 
   return openChromePopover(anchor, label, { onLeave });
 }
 
-function openChromePopover(anchor: HTMLElement, label: string, options: PopoverOptions = {}): Popover {
+/** `openPopover` with the chrome's own options. Shared with the default media widget; `index.ts` doesn't re-export it. */
+export function openChromePopover(anchor: HTMLElement, label: string, options: PopoverOptions = {}): Popover {
   const titleId = uniqueId("cms-popover-title");
   const root = element("div", { class: "cms-root cms-popover", role: "dialog", "aria-labelledby": titleId }, [
     element("p", { class: "cms-popover__title", id: titleId }, [label]),
@@ -278,7 +281,7 @@ export function contextStrings(ctx: WidgetContext): Strings {
 }
 
 /** An info toast where the chrome provides one; a context built elsewhere only announces it. */
-function showStatus(ctx: WidgetContext, message: string): void {
+export function showStatus(ctx: WidgetContext, message: string): void {
   ((ctx as StatusContext)[STATUS] ?? ctx.announce)(message);
 }
 
@@ -723,7 +726,7 @@ export function createDefaultWidgets(strings: Strings = defaultStrings): Record<
     toggle: toggleWidget(strings),
     select: selectWidget(strings),
     tags: tagsWidget(strings),
-    media: missingWidget(strings, "media"),
+    media: mediaWidget(strings),
   };
 }
 

@@ -149,6 +149,8 @@ const lastUpload = () => uploads.at(-1) as PendingUpload;
 
 beforeEach(() => {
   document.body.innerHTML = `<main><div id="field" data-edit-field="pages/home:hero" data-edit-type="media" data-edit-accept="image/jpeg,image/png,image/webp" data-edit-max-bytes="8000000"><img src="/media/m1" alt="A loaf"></div><p id="outside" tabindex="-1">Outside</p></main>`;
+  // The prototype's copy is British: no serial comma in "JPEG, PNG or WebP".
+  document.documentElement.lang = "en-GB";
   uploads = [];
   resolved = new Map([["m1", render("m1")]]);
   services = fakeServices();
@@ -222,8 +224,9 @@ describe("the picker", () => {
 describe("a filled field", () => {
   test("shows the page's image as the preview, focuses Alt text, offers Replace, Remove image, Cancel and Done", async () => {
     open({ id: "m1", alt: "A loaf" });
-    expect(popover()?.querySelector<HTMLImageElement>(".cms-media__preview img")?.getAttribute("src")).toBe(
-      "/media/m1",
+    // currentSrc, which the browser resolves: no request of its own.
+    expect(popover()?.querySelector<HTMLImageElement>(".cms-media__preview img")?.getAttribute("src")).toMatch(
+      /\/media\/m1$/,
     );
     expect(document.activeElement).toBe(altInput());
     expect(altInput().value).toBe("A loaf");
@@ -473,12 +476,17 @@ describe("an upload", () => {
     open({ id: "m1", alt: "A loaf" });
     pick(makeFile("buns.jpg", "image/jpeg"));
     await settle();
+    const check = () =>
+      [...(popover()?.querySelectorAll<HTMLElement>(".cms-media__status--warn") ?? [])].find(
+        (node) => node.textContent === defaultStrings.mediaAltCheck,
+      ) as HTMLElement;
     expect(altInput().value).toBe("A loaf");
-    expect(popover()?.textContent).toContain(defaultStrings.mediaAltCheck);
+    expect(check().hidden).toBe(false);
+    expect(altInput().getAttribute("aria-describedby")).toContain(check().id);
     expect(altInput().selectionStart).toBe(0);
     expect(altInput().selectionEnd).toBe("A loaf".length);
     typeInto(altInput(), "Buns");
-    expect(popover()?.textContent).not.toContain(defaultStrings.mediaAltCheck);
+    expect(check().hidden).toBe(true);
   });
 
   test("no blob preview above 20 MB or for a type the browser can't show; a blob error stops them for the session", async () => {
@@ -737,4 +745,76 @@ test("destroy removes the popover and aborts an upload nobody took over", async 
   expect(document.getElementById("field")?.outerHTML).toBe(
     `<div id="field" data-edit-field="pages/home:hero" data-edit-type="media" data-edit-accept="image/jpeg,image/png,image/webp" data-edit-max-bytes="8000000"><img src="/media/m1" alt="A loaf"></div>`,
   );
+});
+
+// ---------- Mounted by the editor ----------
+
+const DOCUMENT = {
+  id: 1,
+  key: "pages/home",
+  type: "page",
+  slug: "home",
+  payload: { hero: null },
+  isDraft: true,
+  publishedAt: null,
+  draftUpdatedAt: null,
+  previousSlugs: [],
+  retiredAt: null,
+  version: 1,
+  scheduledAt: null,
+};
+
+test.skip("in mountEditor, the widget uploads through the editor's own client, on its base", async () => {
+  const opened: string[] = [];
+  class FakeXhr {
+    upload = { addEventListener() {} };
+    status = 0;
+    responseText = "";
+    open(_method: string, url: string) {
+      opened.push(url);
+    }
+    setRequestHeader() {}
+    addEventListener() {}
+    getResponseHeader() {
+      return null;
+    }
+    abort() {}
+    send() {}
+  }
+  vi.stubGlobal("XMLHttpRequest", FakeXhr);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string) => {
+      const { pathname } = new URL(input, "http://localhost");
+      if (pathname.endsWith("/documents"))
+        return new Response(
+          JSON.stringify({
+            documents: {
+              "pages/home": {
+                key: "pages/home",
+                type: "page",
+                version: 1,
+                isDraft: true,
+                draftUpdatedAt: null,
+                publishedAt: null,
+                access: { edit: true, publish: true },
+              },
+            },
+          }),
+        );
+      if (pathname.endsWith("/document"))
+        return new Response(JSON.stringify({ document: DOCUMENT, publishedPayload: null }));
+      return new Response(JSON.stringify({ media: {} }));
+    }),
+  );
+  document.body.innerHTML = `<div data-edit-field="pages/home:hero" data-edit-type="media" data-edit-label="Hero image"></div>`;
+  const { mountEditor } = await import("./mount.ts");
+  const editor = mountEditor({ base: "/cms" });
+  await editor.ready;
+  (document.querySelector("[data-edit-field]") as HTMLElement).click();
+  await settle();
+  pick(makeFile("a.png", "image/png"));
+  await settle();
+  expect(opened).toEqual(["/cms/media?key=pages%2Fhome&path=hero"]);
+  editor.destroy();
 });
