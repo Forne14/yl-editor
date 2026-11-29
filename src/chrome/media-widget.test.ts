@@ -957,6 +957,8 @@ describe("a media field at rest", () => {
     hero.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
     expect(chip()?.hidden).toBe(false);
     expect(chip()?.textContent).toBe(defaultStrings.mediaAltMissing);
+    // The field's badge stays the only `.cms-badge`, for hosts and specs that look it up.
+    expect(document.querySelectorAll(".cms-badge")).toHaveLength(1);
     expect(description(hero)).toContain(defaultStrings.mediaAltMissing);
     hero.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
     expect(chip()?.hidden).toBe(true);
