@@ -26,6 +26,15 @@ describe("mergeStrings", () => {
 });
 
 describe("media strings", () => {
+  test("the ready-entry copy follows the background-save ruling", () => {
+    expect(defaultStrings.mediaReadyBadge).toBe("{label} · ready to save");
+    expect(defaultStrings.mediaReadyToast).toBe("{label} is ready.");
+    expect(defaultStrings.mediaSave).toBe("Save");
+    expect(defaultStrings.mediaOpen).toBe("Open");
+    expect(defaultStrings.mediaSaveAndFinish).toBe("Save and finish");
+    expect(defaultStrings.mediaDiscardUpload).toBe("Discard upload");
+  });
+
   test("wrong-type copy names the extension, not the file", () => {
     expect(defaultStrings.mediaWrongType).toBe("{ext} isn’t supported. Use {types}.");
     expect(defaultStrings.mediaWrongTypeNoTypes).toBe("{ext} isn’t supported.");
@@ -45,7 +54,12 @@ describe("media strings", () => {
       [...table.matchAll(/^\s+(media\w+):\s*\n?\s*"((?:[^"\\]|\\.)*)"/gm)].map((match) => [match[1], match[2]]),
     );
     expect(Object.keys(proposed).length).toBeGreaterThan(60);
-    for (const [key, text] of Object.entries(proposed))
+    // Removed by the background-save ruling (option B, 2026-11-29): an upload never saves by itself.
+    const removed = new Set(["mediaSavedLater"]);
+    for (const key of removed) expect(key in defaultStrings).toBe(false);
+    for (const [key, text] of Object.entries(proposed)) {
+      if (removed.has(key)) continue;
       expect([key, (defaultStrings as Record<string, string>)[key]]).toEqual([key, text]);
+    }
   });
 });
