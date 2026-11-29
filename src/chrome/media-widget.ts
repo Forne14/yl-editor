@@ -588,7 +588,10 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
     const active = doc.activeElement;
     for (const [node, on] of parts) if (on) node.hidden = false;
     const losing = active !== null && root.contains(active) && parts.some(([node, on]) => !on && node.contains(active));
-    if (losing) focusPrimary();
+    // Safari doesn't focus a button on a click, so a press on Replace or Choose file leaves focus on body while the
+    // popover stays open: the state change takes it to the new view's control as well.
+    const lost = active === null || active === doc.body || active === doc.documentElement;
+    if (losing || lost) focusPrimary();
     for (const [node, on] of parts) if (!on) node.hidden = true;
   }
 
