@@ -212,7 +212,7 @@ export const defaultStrings = {
   mediaSaveAndFinish: "Save and finish",
   mediaDiscardUpload: "Discard upload",
   mediaDiscardStops: "The upload for {label} will stop.",
-  mediaStoppedBy: "{action} stopped the upload for {label}.",
+  mediaStoppedBy: "{action} dropped the upload for {label}.",
   mediaPublishPending: "{label} is still uploading and won’t be in this publish.",
   mediaReadyNotPublished: "{label} is ready but not saved, so it won’t be in this publish.",
   mediaPublishNoAlt: "{label} has no alt text.",

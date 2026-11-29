@@ -1103,7 +1103,7 @@ describe("Discard and Restore (rule 4)", () => {
     await discarding;
     await settle();
     expect(fieldPosts()).toHaveLength(0);
-    expect(toastText()).toContain("Discard stopped the upload for Hero image, Gallery.");
+    expect(toastText()).toContain("Discard dropped the upload for Hero image, Gallery.");
     expect(unloadBlocked()).toBe(false);
   });
 
@@ -1145,7 +1145,7 @@ describe("Discard and Restore (rule 4)", () => {
     await handle?.api.restoreRevision(KEY, 1);
     await settle();
     expect(task.abort).toHaveBeenCalledTimes(1);
-    expect(toastText()).toContain("Restore stopped the upload for Hero image.");
+    expect(toastText()).toContain("Restore dropped the upload for Hero image.");
   });
 
   test("a failed Restore leaves a ready entry ready", async () => {

@@ -547,7 +547,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     }
   }
 
-  /** The labels of `stopped` folded into a lifecycle toast: " Discard stopped the upload for Hero image." */
+  /** The labels of `stopped` folded into a lifecycle toast: " Discard dropped the upload for Hero image." */
   function stoppedNote(action: string, stopped: readonly TaskEntry[]): string {
     if (stopped.length === 0) return "";
     return ` ${format(strings.mediaStoppedBy, { action, label: labelsOf(stopped) })}`;
