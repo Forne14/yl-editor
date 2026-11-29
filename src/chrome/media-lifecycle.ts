@@ -18,19 +18,22 @@
 //    field; the popover mounts from the entry (`ctx.background`); Done saves it, Cancel/Esc keeps it ready, Discard
 //    upload (`discardBackground(ctx)`) drops it.
 // 4. Page events never write a ready value. A successful Discard or Restore drops the document's running and ready
-//    entries (those it found when it started) and names them in its toast; a failed one leaves them. A write queued to
-//    a list a positional address counts its index in drops that address's entries with a note; a keyed address follows
-//    its key. A catch-up marks entries theirs. A refresh that finds a document gone or no longer editable aborts its
-//    running tasks and drops its ready entries, with a note.
-// 5. Done. The Finish sheet lists running and ready entries. Any running: Keep uploading / Stop and finish. Only ready:
-//    Save and finish (saves each, then Done once they settle) / Discard upload (drops them, then Done). It follows the
-//    registry while open: the last running becoming ready switches it to the ready actions; the last running failing
-//    keeps it open with the failure, Retry and Stop and finish. It never finishes by itself.
+//    entries (those it found when it started) and names them in its toast; a failed one leaves them. A write to a list
+//    a positional address counts its index in drops that address's entries with a note once it has landed (a no-op,
+//    refused, failed or conflicted write drops nothing); while such a write is on its way, Save writes nothing over
+//    it. A keyed address follows its key. A catch-up marks entries theirs. A refresh that finds a document gone or no
+//    longer editable aborts its running tasks and drops its ready entries, with a note.
+// 5. Done. The Finish sheet lists running and ready entries. Any running: Keep uploading / Stop and finish, which stops
+//    the running and failed ones only: ready ones left switch it to the ready actions (ruling, 2026-11-29). Only
+//    ready: Save and finish (saves each, then Done once they settle) / Discard upload (drops them, then Done). It
+//    follows the registry while open: the last running becoming ready switches it to the ready actions; a failure
+//    keeps it open with the failures, one Retry for all of them and Stop and finish. It never finishes by itself.
 // 6. Publish: nothing saves behind the sheet. Running entries are noted (`mediaPublishPending`), ready ones too
-//    (`mediaReadyNotPublished`).
+//    (`mediaReadyNotPublished`), and no ready toast is offered or announced while it is open.
 // 7. Unload. The guard covers running and ready entries. `destroy()` aborts running entries and drops ready ones.
-// 8. Silent failures. A task whose `done` rejects for any reason other than our own abort becomes failed with
-//    `mediaServerError` (`broken`), and the editor is told.
+// 8. Silent failures. A task whose `done` rejects for any reason other than an abort (ours, or one someone else
+//    issued: an `AbortError` or a media task's aborted state) becomes failed with `mediaServerError` (`broken`), and
+//    the editor is told. An abort someone else issued leaves as aborted, told nothing.
 //
 // Invariants that keep it
 // - One owner. This module owns the task registry (`TaskRegistry`) and each media field's render state
@@ -44,21 +47,28 @@
 //   failed (its task's state says so, or it is `broken`). The pending set is running ∪ ready: the Finish sheet, the
 //   Publish notes and the unload guard read it.
 // - Only the editor writes a ready value: nothing in this module or in a page event commits one. The commit paths are
-//   the toast's Save, the popover (`ctx.commit`, or the ready task handed back), and the Finish sheet's Save and finish,
-//   each going through the mount's one commit rule (`settleValue`).
+//   the toast's Save, the popover (`ctx.commit`, the ready task handed back, or one that finishes as it is handed
+//   back: `leaving`), and the Finish sheet's Save and finish, each through the mount's one commit rule (`settleValue`).
 // - One exit. An entry leaves the pending set only through `sync`, which calls `hooks.left(entry, outcome)` once per
 //   leave: committed (the editor's word), gone (the address at Save), dropped (a ready value thrown away: Discard upload,
-//   a page event, Done, `destroy()`), failed (failed or broken), aborted (a running task stopped). Releases: `leave`
-//   (without aborting) and `abort` (it calls the task's `abort()`); `drop` picks between them. All unsubscribe and go
-//   through `sync`. A failed entry stays registered (Retry and Keep waiting run on it) but leaves the set; Retry puts it
-//   back.
-// - Continuation tokens. Each entry has an epoch, bumped by every abort; `done`'s continuation captured it and does
-//   nothing once it moved or the entry is no longer the slot's (an abort is ours, so its rejection is never a failure).
-//   The mount's continuations (Save and finish) check their own token: not destroyed, still editing, the same Done.
+//   a page event, Done, `destroy()`), failed (failed or broken), aborted (a running task stopped, by us or not).
+//   Releases: `leave` (without aborting) and `abort` (it calls the task's `abort()`); `drop` picks between them; an
+//   abort we didn't issue lets go as aborted without calling it. All unsubscribe and go through `sync`. A failed entry
+//   stays registered (Retry and Keep waiting run on it) but leaves the set; Retry puts it back.
+// - Told once. `told` is the phase an entry's toast was told for; a popover on the slot, an opening or a Publish sheet
+//   keeps it untold, and the mount's `offerPending` tells it once they have gone (failures each, one ready toast for
+//   the newest by `readySeq`, the others marked told). Running again resets it.
+// - Continuation tokens. Each entry has an epoch, bumped by every abort and leave; `done`'s continuation captured it
+//   and does nothing once it moved or the entry is no longer the slot's. The mount's continuations (Save and finish)
+//   check their own token: not destroyed, still editing, the same Done.
 // - Back to the host's value gives the recorded writes back (`renderer.restore`): no lookup, no render.
+// - Counters and resets: `readySeq` only goes up (an order, never compared to a bound). The mount's
+//   `listWritesOnWay` counts list writes per path, incremented when queued and decremented in their `finally`, deleted
+//   at 0. `leaving` is cleared at the first ready or by one microtask.
 // - Bounds: one entry per slot, one subscription per entry, one failure toast token per entry, one ready toast, one
-//   listener. Writes are recorded only on a field whose host value is known, and emptied by every restore. Nothing here
-//   sets a timer or retries, and nothing waits on a page event: a ready value waits only for the editor.
+//   listener, one deferred `offerPending` microtask per close. Writes are recorded only on a field whose host value is
+//   known, and emptied by every restore. Nothing here sets a timer or retries, and nothing waits on a page event: a
+//   ready value waits only for the editor.
 import type { ContentClient } from "../http/client.ts";
 import type { WireMedia } from "../http/wire-types.ts";
 import {
@@ -254,10 +264,25 @@ export interface TaskEntry {
   broken?: Extract<BackgroundTaskState, { phase: "failed" }>;
   /** The failure toast shown for it, while it may be showing. */
   toast?: number;
+  /** The phase its toast was told for (ready or failed): told once per phase, reset when it runs again. */
+  told?: "ready" | "failed";
+  /** Its place in the order entries became ready: a deferred ready toast names the newest. */
+  readySeq?: number;
+  /**
+   * Handed over by its popover as it finished (rule 1): its first ready saves it as leaving. Set at hand-over; cleared
+   * at that ready, or by the next microtask when the task wasn't ready at hand-over.
+   */
+  leaving?: boolean;
 }
 
 /** Why an entry left the pending set; the one exit, `TaskRegistryHooks.left`, hears it. */
 export type TaskOutcome = "committed" | "gone" | "dropped" | "failed" | "aborted";
+
+/** Whether `done` rejected because the task was aborted: an `AbortError`, or a media task whose state is aborted. */
+function isAbort(error: unknown, task: BackgroundTask): boolean {
+  if (typeof error === "object" && error !== null && (error as { name?: unknown }).name === "AbortError") return true;
+  return MEDIA in task && (task as MediaBackgroundTask).media.state.phase === "aborted";
+}
 
 /** What an entry's task shows: a broken entry shows its failure, whatever its task says. */
 export function entryState(entry: TaskEntry): BackgroundTaskState {
@@ -351,9 +376,18 @@ export class TaskRegistry {
         this.sync(entry, "failed");
         this.hooks.ready(entry);
       },
-      () => {
-        // Our own abort bumped the epoch first, so it never gets here: anything else broke the task (rule 8).
+      (error: unknown) => {
+        // Our own abort bumped the epoch first, so it never gets here.
         if (!current()) return;
+        // An abort someone else issued (a reopened widget's Cancel upload on `ctx.background`) is still an abort: the
+        // entry goes as aborted, told nothing (finding 3).
+        if (isAbort(error, entry.task)) {
+          entry.epoch += 1;
+          this.entries.delete(entry.slotId);
+          this.letGo(entry, "aborted");
+          return;
+        }
+        // Anything else broke the task (rule 8).
         entry.broken = { phase: "failed", message: this.brokenMessage };
         this.unsubscribe.get(entry)?.();
         this.unsubscribe.delete(entry);

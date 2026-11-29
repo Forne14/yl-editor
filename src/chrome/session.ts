@@ -42,10 +42,7 @@ export interface SessionEvents {
   saved(slot: SaveSlot, value: unknown, document: WireDocument): void;
   /** `error` is a `ContentRequestError`, or whatever `fetch` threw when the server was unreachable. */
   failed(slot: SaveSlot, error: unknown): void;
-  conflicted(slot: SaveSlot, current: WireDocument): void;
-  /** A save of `slot` was queued (not a value held against a conflict): a positional upload may name another item. */
-  queued?(slot: SaveSlot): void;
-  /**
+  conflicted(slot: SaveSlot, current: WireDocument): void; /**
    * The session took another editor's document as the latest (see `Session.take`): a catch-up, or Keep mine or Take
    * theirs adopting a held one. Every conflict held for its key already stands against it.
    */
@@ -316,7 +313,6 @@ export class Session {
     }
     slot.pending = { value };
     this.setState(slot, "saving");
-    this.events.queued?.(slot);
     if (!slot.scheduled) slot.scheduled = this.enqueue(key, () => this.flush(slot));
     return slot.scheduled;
   }

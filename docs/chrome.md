@@ -588,7 +588,8 @@ background upload finishes in the background but never saves by itself: it waits
   `mediaReadyBadge` ("Hero image · ready to save", on `--cms-success`). A toast `mediaReadyToast` ("Hero image is
   ready.") offers `mediaSave` and `mediaOpen` and stays until the editor acts. It never replaces an error toast with
   actions; it only announces then. With several ready entries the toast names the newest, and the others show by
-  their badges.
+  their badges. A task that becomes ready or fails while its popover is open or opening, or ready while a Publish
+  sheet is open, is told once that has gone: each failure, and one ready toast for the newest.
 - **Save** commits the ready value through the same rule as a widget's commit: unchanged sends nothing, a value marked
   by a catch-up is held as a conflict, an item gone meanwhile gets `mediaItemGone` (a `path` error from the save says
   the same, never a Retry), else it is saved, with the usual Saved toast. **Open** opens the field from the ready
@@ -597,32 +598,39 @@ background upload finishes in the background but never saves by itself: it waits
 - **A widget that has closed** (it committed, cancelled or was closed from outside) and then calls
   `continueInBackground(task)` gets `task` aborted: nothing would own it. A task that is already the field's is left
   alone.
-- **A task whose `done` rejects** for any reason other than the chrome's own abort fails with `mediaServerError`, and
-  the toast says so. Opening the field again starts afresh.
+- **A task whose `done` rejects** for any reason other than an abort fails with `mediaServerError`, and the toast
+  says so. Opening the field again starts afresh. An abort the chrome didn't issue (an `AbortError`, or a media task
+  aborted by a reopened widget's Cancel upload) is an abort: the field goes back to idle, and nothing is told.
+- **A task handed back as it finishes** (already ready, or its `done` already settled) is the widget leaving with it,
+  so it is saved, not left ready.
 - **Done** commits an open widget first (an upload it holds goes on in the background). If anything is uploading,
   processing or ready, the Finish editing sheet shows before anything is torn down. It lists them all (ready ones as
   `mediaReadyPendingOne` or `mediaReadyPending`). While anything runs: Keep uploading (also Esc and Close) stays in edit
-  mode; Stop and finish aborts every task, drops every ready value, writes nothing, then Done goes ahead. Only ready
+  mode; Stop and finish aborts the running and failed tasks and writes nothing: with ready values left the sheet
+  switches to Save and finish / Discard upload, else Done goes ahead. Only ready
   values: Save and finish saves each, then Done goes ahead once the saves settle (one that fails or is held as a
   conflict keeps edit mode, with its toast); Discard upload drops them, then Done. The sheet follows the uploads while
   it is open: the last one becoming ready switches it to Save and finish; the last one failing keeps it open with the
-  failure, its Retry and Stop and finish. It never finishes by itself, and closes if what it listed went another way.
+  failures, one Retry that retries each of them, and Stop and finish. It never finishes by itself, and closes if what it listed went another way.
   `onExit` runs only once Done has finished. Done drops failed tasks and their toasts, so nothing uploads or waits
   while not editing.
 - **`destroy()`** commits an open widget's own commit as usual, then aborts every running task and drops every ready
   value; nothing is written after it.
 - **Discard and Restore** never write a ready value. On success they drop the document's running tasks (a job is
   cancelled) and ready values found when they started, and the toast names them (`mediaStoppedBy`); the Discard sheet
-  names them first (`mediaDiscardStops`). A failed one leaves them as they were. This happens inside `api.discard` and
+  names them first, by phase and redrawn as they change (`mediaDiscardStops` for a running one,
+  `mediaDiscardDropsReady`, `mediaDiscardDropsFailed`). A failed one leaves them as they were. This happens inside `api.discard` and
   `api.restoreRevision`, so a host panel gets it too.
 - **Publish** publishes what is saved, and nothing saves behind its sheet. The sheet notes each upload in progress
   (`mediaPublishPending`) and each ready value not saved (`mediaReadyNotPublished`), also in the "Nothing to publish"
-  state, and each media field on this page with no alt text (`mediaPublishNoAlt`).
+  state, and each media field on this page with no alt text (`mediaPublishNoAlt`). While it is open no ready toast is
+  offered or announced (one showing is hidden), so nothing can be saved behind it; it is told once the sheet closes.
 - **Lists**: Remove on an item aborts the uploads of its fields and drops their ready values, and its toast counts them
   as dropped changes (`removedDroppedToast`). A keyed address follows its key through moves. A positional address
-  (`artists.2.photo`) may name another item once its list changes: a write queued to that list or a path above it (a
-  list write, or a save of the list) drops its upload, running or ready, and once that write settles a toast says so
-  (`mediaListChanged`).
+  (`artists.2.photo`) may name another item once its list changes: a write to that list or a path above it (a list
+  write, or a save of the list) that lands drops its upload, running or ready, with a toast (`mediaListChanged`). A
+  write that is a no-op, refused, failed or conflicted drops nothing. While such a write is on its way, Save writes
+  nothing over it: its landing drops the upload, a failure leaves it ready to save again.
 - **Equality**: a value a task or a widget hands back is compared with where the field started the way it is written,
   so a legacy id and `{ id, alt: "" }` are the same and nothing is sent. A `null` alt equals `""` unless the value is
   decorative.
