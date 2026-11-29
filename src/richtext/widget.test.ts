@@ -36,6 +36,8 @@ function context(value: unknown = "<p>Fresh <strong>bread</strong>.</p>", unsave
     commit,
     cancel,
     announce,
+    continueInBackground: vi.fn(),
+    background: undefined,
     unsaved,
   };
   return { ctx, commit, cancel, announce };

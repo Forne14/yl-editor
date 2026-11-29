@@ -572,6 +572,48 @@ The publish diff shows a media field as one line at its path (keyed list paths a
 "new.jpg (was old.jpg)" from the filenames, falling back to ids when the publisher can't read `GET media` (a `403`) or
 both names are equal. An alt-only change shows the alt.
 
+#### Lifecycle
+
+What happens to a field's upload, or any widget's background task (`ctx.continueInBackground`, see Widgets):
+
+- **The field** shows one state, worked out from its save and its task, in this order: save failed or conflict, task
+  failed or given up (`data-cms-state="failed"`), uploading or processing (`data-cms-state="uploading"`), saving,
+  saved, idle. The task never touches the save queue: `ctx.unsaved` stays about saves.
+- **Done** commits an open widget first (an upload it holds goes on in the background). If anything is still
+  uploading or processing, the Finish editing sheet shows before anything is torn down: Keep uploading (also Esc and
+  Close) stays in edit mode; Stop and finish aborts every task, writes nothing, then Done goes ahead. If the last task
+  becomes ready while the sheet is open, its value is saved and Done finishes by itself. `onExit` runs only once Done
+  has finished. Done drops failed and given-up tasks and their toasts, so nothing uploads while not editing.
+- **`destroy()`** commits an open widget as usual, then aborts every task; nothing is written after it.
+- **Discard and Restore** freeze the document's tasks while they run: a value ready meanwhile is held. On success the
+  tasks are aborted (a job is cancelled) and the toast says so (`mediaStoppedBy`); the Discard sheet names them first
+  (`mediaDiscardStops`). On failure or a conflict they go on, and a held value commits through the conflict rule. This
+  happens inside `api.discard` and `api.restoreRevision`, so a host panel gets it too.
+- **Publish** publishes what is saved. The sheet notes each upload in progress (`mediaPublishPending`), also in the
+  "Nothing to publish" state, and each media field on this page with no alt text (`mediaPublishNoAlt`). A background
+  commit while the sheet is open re-runs that document's review, and Confirm waits for it, so the sheet never
+  publishes a diff it didn't show.
+- **Lists**: Remove on an item aborts the uploads of its fields and its toast counts them as dropped changes
+  (`removedDroppedToast`). When a task becomes ready, its address is checked against the document: an item gone
+  meanwhile gets `mediaItemGone` and nothing is written; a `path` error from the save says the same, never a Retry. A
+  positional address (`artists.2.photo`) whose list this session wrote to since the upload was handed over (a list
+  write, or a save of the list or a path above it) is held as a field conflict (Keep mine / Take theirs), never written
+  to whatever item now sits at that index.
+- **`refresh()`** aborts the tasks of a document no longer returned or no longer editable. A failed load, which locks
+  every field, aborts nothing.
+- **Leaving the page**: a `beforeunload` prompt is registered only while a task is running. A page restored from the
+  back/forward cache fails an upload that was sending, with Retry. Known limit: iOS, or a page the editor never
+  interacted with, leaves without a prompt.
+- **Announcements**: background tasks announce only terminal events (a failure, `mediaSavedLater`); two announcements
+  in one synchronous run are joined.
+- **Options**: `mountEditor({ media: { jobTimeoutMs } })` is how long a job is polled after its `202` before giving
+  up (default 600 000). Anything but a positive finite number is the default, with one `console.warn`.
+
+With the default media widget registered, a media field also renders through the content render on every path that
+repaints it (a save, Discard, Restore, Take theirs, a swap, a refresh, Undo), carries `data-cms-empty` while it is an
+empty wrapper, is checked for the warnings below at scan, swap and refresh, and opens with Space as well as Enter.
+Going back to the value the page rendered (Esc after a save, Take theirs, Discard) gives the host's own markup back.
+
 #### Upload and poll policy
 
 The upload task (`src/chrome/media-task.ts`) owns every retry and wait. Its header is the source; this is a copy.
@@ -701,6 +743,17 @@ interface WidgetContext {
   commit(next: unknown): Promise<void>; // save it; the chrome closes the widget
   cancel(): void; // back out; the chrome closes the widget
   announce(message: string): void; // polite live region
+  continueInBackground(task: BackgroundTask): void; // leave; the chrome finishes `task` and commits its value
+  readonly background: BackgroundTask | undefined; // the field's task still running, when the widget opens again
+}
+interface BackgroundTask<Value = unknown> {
+  readonly done: Promise<Value>; // the value to commit; rejects once abort() stopped it
+  abort(): void; // stop and write nothing; idempotent
+  readonly state?:
+    // what the field shows; without it the task is running until `done` settles
+    | { phase: "running"; percent: number | null }
+    | { phase: "failed"; message: string; action?: { label: string; run(): void } };
+  subscribe?(listener: () => void): () => void; // the chrome calls it once, to hear every change of `state`
 }
 interface WidgetHandle {
   destroy(): void;
@@ -711,6 +764,18 @@ interface WidgetHandle {
 
 The widget owns whatever DOM it changes and restores it in `destroy` or on cancel. The chrome owns focus, the save
 queue and status. Only the first `commit` or `cancel` counts, and committing an unchanged value sends nothing, unless `unsaved` is true.
+
+`handle.commit()` means **leave**, on every path that calls it (opening another field or a sheet, Done, a list write,
+a rescan, `refresh()`, Restore, `destroy()`): a widget whose work is done commits; one whose work is still going (an
+upload) calls `ctx.continueInBackground(task)`, which settles the context like `commit` or `cancel`. The chrome keeps
+one task per field, by its address, not its element, so the task survives a move, a swap or a refresh; a different
+task for the same field aborts the old one. When `done` resolves, the value goes through the same path as `commit`:
+nothing when it equals the value the widget started from, a held conflict when another editor's document was taken
+meanwhile, else the save queue (its Saved toast is `mediaSavedLater`). If the field is open or opening again by then,
+the widget (which got the task as `ctx.background`) takes the ready value and commits it on leave or Done; Esc in it
+aborts the task. A failed task shows the failed outline and one error toast with its `action`; it never replaces an
+error toast already showing, which only announces it. See Media fields → Lifecycle for Done, Discard, Restore, lists
+and refresh.
 
 The defaults: `text` (plain-text contenteditable; paste and drop are reduced to text), `number`, `url`, `date`
 (`<input type="date">`), `toggle`, `select` (a native `<select>` from `data-edit-options`) and `tags` (chips and a

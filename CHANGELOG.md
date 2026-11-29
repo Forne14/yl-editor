@@ -60,7 +60,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   the failure policy (poll backoff 1, 2, 4, 8 then 15 s; `Retry-After` clamped to 1–60 s; give-up after 10 minutes or
   6 failed polls in a row, never while the tab is hidden, and at most one poll a minute while hidden past the
   deadline; offline sends nothing and re-checks every 15 s; a 60 s stall timer; at most 3 automatic resends on `503`).
-  Not exported yet.
+  Exported from `@yl/editor/chrome` since the lifecycle part below.
 - `editable(docKey)(path, "media", { label, accept?, maxBytes? })` (#3): `accept` becomes `data-edit-accept`
   (comma-joined) and `maxBytes` `data-edit-max-bytes`, hints for an early refusal; a `maxBytes` that isn't a whole
   number above 0 is a `RangeError`.
@@ -71,6 +71,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `src/chrome/media-render.ts` (the content render's target, what it writes and gives back, `data-cms-empty`, the
   markup warnings, a cancelable `cms:change` before the write, and a session render cache with batched `GET media`).
   Not wired into the editor yet; `docs/chrome.md` → Media fields states the contract it will follow.
+- Chrome: background tasks and the media lifecycle (#3). `WidgetContext.continueInBackground(task)` lets a widget
+  leave while `task` (`BackgroundTask`: `{ done, abort, state?, subscribe? }`) runs; the chrome keeps one per field,
+  commits its value when `done` resolves through the same path as `commit` (held as a conflict when another editor's
+  document was taken meanwhile), and shows it on the field (`data-cms-state="uploading"`, or the failed outline with
+  an error toast offering the task's action). `ctx.background` is the field's running task when the widget opens
+  again. Done with an upload going shows the Finish editing sheet (Keep uploading / Stop and finish; it finishes by
+  itself when the last one is ready), and `onExit` runs after it. Discard and Restore stop the document's uploads
+  (their toast says so), Remove on a list item stops its upload and counts it as a dropped change, a refresh that
+  finds the document gone or locked stops its uploads, and an upload for an item removed meanwhile says
+  `mediaItemGone` instead of saving; one at a positional address whose list changed meanwhile is held as a field
+  conflict. New string `mediaUploadPendingOneUnknown` names an upload of unknown progress. The Publish sheet notes uploads in progress (`mediaPublishPending`) and missing
+  alt text (`mediaPublishNoAlt`), shows a media change as one line by filename, and re-reviews a document a
+  background commit changed before Confirm goes on. A `beforeunload` prompt is registered only while an upload runs.
+  `mountEditor({ media: { jobTimeoutMs } })` sets the poll's give-up time. `startMediaTask` and its types,
+  `BackgroundTask` and `BackgroundTaskState` are exported from `@yl/editor/chrome`. With the default media widget
+  registered (it lands in the next part), media fields render through the content render and carry
+  `data-cms-empty`; with any other widget they behave as before.
+- Chrome: two live-region announcements made in one synchronous run are joined instead of the second replacing the
+  first (a toast still replaces the toast).
 
 - Chrome: plain fields can be grouped in one outline (#44, group close plain fields in one outline). Wrap them in an
   element with `editable(docKey).group()` (`data-edit-group`, set only in edit mode). The group gets one dashed outline

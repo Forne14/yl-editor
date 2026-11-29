@@ -304,7 +304,8 @@ test("only one toast shows at a time", async () => {
   expect(document.querySelectorAll(".cms-toast")).toHaveLength(1);
   expect(visibleToast().textContent).toContain("Second");
   expect(visibleToast().textContent).not.toContain("First");
-  expect(document.querySelector(".cms-live")?.textContent).toBe("Second");
+  // Two announcements in one tick are joined (media spec §8.10): the toast is replaced, the live region is not.
+  expect(document.querySelector(".cms-live")?.textContent).toBe("First Second");
 });
 
 describe("the live region", () => {
@@ -334,9 +335,10 @@ describe("the live region", () => {
       api.status("Same");
       api.status("Same");
       api.status("Other");
-      expect(live()).toBe("Other");
+      // In one tick, so joined to the repeat it drops (media spec §8.10).
+      expect(live()).toBe("Same Other");
       vi.advanceTimersByTime(1000);
-      expect(live()).toBe("Other");
+      expect(live()).toBe("Same Other");
     } finally {
       vi.useRealTimers();
     }
