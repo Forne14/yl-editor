@@ -327,6 +327,19 @@ describe("the drop guard", () => {
     expect(drag(byId("outside"), "drop", url).defaultPrevented).toBe(false);
   });
 
+  test("a paste Firefox fires on the body still goes to the focused field; one with a text input focused never", () => {
+    guard.set(true);
+    byId("hero").tabIndex = 0;
+    byId("hero").focus();
+    const file = image();
+    expect(paste(document.body, transfer({ files: [file] })).defaultPrevented).toBe(true);
+    expect(host.open).toHaveBeenCalledWith(records.get(byId("hero")), { file, unreadable: false, many: false });
+    host.open.mockClear();
+    byId("text").focus();
+    expect(paste(document.body, transfer({ files: [file] })).defaultPrevented).toBe(false);
+    expect(host.open).not.toHaveBeenCalled();
+  });
+
   test("set(false) mid-drag takes the class off and tells over", () => {
     guard.set(true);
     drag(byId("hero-img"), "dragenter", files());
