@@ -547,6 +547,25 @@ test.describe("drop and paste on media fields", () => {
     expect(uploads()).toBe(1);
   });
 
+  test("an image pasted with Choose file focused uploads (a real Ctrl/⌘ V; Firefox fires it on the body)", async ({
+    page,
+    demo,
+    browserName,
+  }) => {
+    await demo.seed({ key: "pages/gallery", draft: { title: "Gallery", hero: null } });
+    const uploads = countUploads(page);
+    await openMedia(page);
+    await hero(page).click();
+    const popover = popoverOf(page);
+    const chooseFile = button(popover, "Choose file");
+    await expect(chooseFile).toBeFocused();
+    await clipboardImage(page, browserName);
+    await chooseFile.focus();
+    await page.keyboard.press("ControlOrMeta+V");
+    await expect(popover.locator(".cms-media__preview img")).toHaveAttribute("src", "/media/m3", { timeout: 15_000 });
+    expect(uploads()).toBe(1);
+  });
+
   test("a clipboard with text and an image, pasted into Alt text, pastes the text and uploads nothing", async ({
     page,
     browserName,
