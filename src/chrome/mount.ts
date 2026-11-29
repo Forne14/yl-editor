@@ -469,10 +469,14 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const missing = !entry && mediaNote(record).altMissing;
     altChip.hidden = !missing;
     if (missing) {
-      // Placed from the badge's rendered box: right after it, on the same line.
+      // Placed from the badge's rendered box (its top, after its end, on the same line), then pulled back from the
+      // inline end of the viewport by however far its own rendered box goes past it.
       const box = badge.node.getBoundingClientRect();
-      altChip.style.setProperty("--cms-badge-top", badge.node.style.getPropertyValue("--cms-badge-top"));
+      altChip.style.setProperty("--cms-badge-top", `${box.top}px`);
       altChip.style.setProperty("--cms-badge-left", `${box.right}px`);
+      const viewport = document.documentElement.clientWidth || window.innerWidth;
+      const over = altChip.getBoundingClientRect().right - viewport;
+      if (over > 0) altChip.style.setProperty("--cms-badge-left", `${Math.max(0, box.right - over)}px`);
     }
   }
 
@@ -2388,6 +2392,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   disposer.listen(scanRoot, "cms:change", (event) => {
     const record = event.target instanceof HTMLElement ? byElement.get(event.target) : undefined;
     if (record && isMedia(record)) queueMicrotask(() => describeMedia(record));
+    // Any field's render may move the page under a veil without a scroll or a resize (the frame runs after the write).
+    veils?.remeasure();
   });
   disposer.listen(scanRoot, "mouseout", () => hideBadge());
   disposer.listen(scanRoot, "focusout", () => hideBadge());

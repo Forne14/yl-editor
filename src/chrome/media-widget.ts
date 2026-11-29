@@ -35,7 +35,8 @@
 //
 // What it owns and gives back: the popover (in body) and everything in it, including the file input, made per popover
 // and reset after every read; at most one blob URL, revoked when the file changes and in `destroy`; one subscription
-// to its task, one busy countdown interval, one document `securitypolicyviolation` listener. `destroy` releases all of
+// to its task, one busy countdown interval, one document `securitypolicyviolation` listener, one document `paste`
+// listener (Firefox fires a paste with a popover button focused on the body: the focused popover's). `destroy` releases all of
 // them and aborts an upload nobody took over (not handed to the chrome, not the chrome's own `ctx.background`). It
 // writes nothing to host markup: the chrome's content render shows the committed value.
 //
@@ -872,14 +873,23 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
     stop();
   });
 
-  root.addEventListener("paste", (event) => {
-    // A paste into a text input is text, whatever else the clipboard holds.
-    if (isTextEntry(event.target)) return;
+  /** A paste on a popover control: an image uploads; a paste into a text input is text, whatever else it holds. */
+  const onPaste = (event: ClipboardEvent) => {
+    if (isTextEntry(event.target) || isTextEntry(doc.activeElement)) return;
     const file = clipboardImage(event.clipboardData);
     if (!file) return;
     event.preventDefault();
     void beginUpload(file);
-  });
+  };
+  root.addEventListener("paste", onPaste);
+  // Firefox fires a paste with a button focused (Choose file, Replace) on the body, never reaching the popover: one
+  // whose focused element is in this popover is its own.
+  const onDocumentPaste = (event: ClipboardEvent) => {
+    if (event.defaultPrevented || root.contains(event.target as Node | null)) return;
+    const focused = doc.activeElement;
+    if (focused && root.contains(focused)) onPaste(event);
+  };
+  doc.addEventListener("paste", onDocumentPaste);
 
   let dragDepth = 0;
   const setOver = (over: boolean) => {
@@ -963,6 +973,7 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
       busyTimer = undefined;
       revokeThumb();
       doc.removeEventListener("securitypolicyviolation", handleViolation);
+      doc.removeEventListener("paste", onDocumentPaste);
       popover.close();
     },
   };

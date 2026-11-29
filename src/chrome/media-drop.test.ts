@@ -287,11 +287,12 @@ describe("the drop guard", () => {
     expect(drag(byId("file-input"), "drop", input).defaultPrevented).toBe(false);
   });
 
-  test("a drag started in this document is not a file drop, even with Files in its types (Firefox)", () => {
+  test("a drag started in this document is not a file drop, even with Files in its types (WebKit)", () => {
     guard.set(true);
-    const start = drag(byId("page-img"), "dragstart", transfer({ types: ["text/uri-list"] }));
+    // The same drag store all the way: its dragstart marked it.
+    const data = transfer({ types: ["Files", "text/uri-list"], files: [image("page.png")] });
+    const start = drag(byId("page-img"), "dragstart", data);
     expect(start.defaultPrevented).toBe(false);
-    const data = files();
     drag(byId("hero-img"), "dragenter", data);
     const over = drag(byId("hero-img"), "dragover", data);
     expect(over.defaultPrevented).toBe(true);

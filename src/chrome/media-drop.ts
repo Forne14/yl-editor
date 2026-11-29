@@ -7,8 +7,9 @@
 // - When it listens. `DropGuard.set(true)` is called by the mount only while editing with at least one dressed media
 //   field of the default widget; `set(false)` (Done, `destroy()`, a rescan that leaves none) removes every listener it
 //   added, and clears the drag it was tracking. Idempotent both ways: at most one set of listeners.
-// - What it listens to. On the document, capture phase: `dragstart` (marks the drag as started here, and cancels it
-//   inside a dressed media field, so image A dragged onto field B never uploads a copy), `dragend` (unmarks it). On the
+// - What it listens to. On the document, capture phase: `dragstart` (cancels it inside a dressed media field, so image
+//   A dragged onto field B never uploads a copy; else marks the drag as started here), `dragend` (unmarks it). On the
+//   document, bubble phase: `dragstart` (a host that cancelled it unmarks it: there will be no dragend). On the
 //   window, capture phase: `dragenter`, `dragleave` and `drop`, which only count and track the field under the pointer
 //   (so a host's stopPropagation can't leave the class on). On the window, bubble phase: `dragenter`, `dragover` and
 //   `drop`, which act, and only when no one called preventDefault before (a host drop zone, the popover's own drop
@@ -23,6 +24,12 @@
 // - Paste. On a focused media field (the event's target inside it, or the focused element: Firefox fires it on the
 //   body), never when the target or the focused element is a text entry, a clipboard image (`clipboardImage`, ruling
 //   6: ignored beside RTF or HTML beyond one img) opens it the same way; text is ignored.
+// - Started here (`fromHere`, a claim): set only by a dragstart nobody cancelled, which also writes the STARTED_HERE
+//   type into its own drag store. Released by its `dragend`, any drop (capture phase), a host cancelling the dragstart,
+//   `set(false)`, and the backstop: a file drag entering whose types lack STARTED_HERE came from outside the window.
+//   Bound: it outlives its drag only until the next drop or outside file drag, whichever comes first.
+// - Takes. The field's class and badge follow `takes()` as it is now: checked at every dragenter and again at every
+//   dragover over the same field, so a field that locks or whose list goes busy mid-drag loses the class.
 // - Drag enter and leave are counted on the window: the field under the pointer is the one the last `dragenter` named,
 //   so moving between a field's children never flickers. The count is reset by a drop, a `dragend`, the count reaching
 //   0 (the drag left the window) and `set(false)`. `over` is told each change once, which drives the badge.
@@ -35,8 +42,11 @@
 //   only through `--cms-veil-*` custom properties (`style.setProperty`), from the box element's rendered box
 //   (`getBoundingClientRect`), in viewport coordinates. A box with no client rects or no area hides its veil.
 // - Veil bounds: at most one veil per named element; one ResizeObserver, observing exactly the box elements veiled
-//   now; one capture-phase `scroll` and one `resize` listener on the window, added with the first veil and removed with
-//   the last; at most one pending animation frame, which measures every veil. `destroy()` removes every veil, the
+//   now plus the document root (its box moves with layout above a field that is no scroll, resize or change of the
+//   field's own box), the root added with the first veil and removed with the last, as are one capture-phase `scroll`
+//   and one `resize` listener on the window; at most one pending animation frame, which measures every veil and which
+//   `remeasure()` (the mount calls it on every `cms:change`, so after every content render) asks for only while veils
+//   exist. `destroy()` removes every veil, the
 //   observer, the listeners and the frame.
 import { addHostClass, element, removeHostClass } from "./dom.ts";
 import type { FieldRecord } from "./fields.ts";
@@ -104,6 +114,12 @@ function elementOf(target: EventTarget | null): Element | undefined {
   return target instanceof Node ? (target.parentElement ?? undefined) : undefined;
 }
 
+/**
+ * The type a drag started in this page carries (set at its dragstart): a file drag without it came from outside, so a
+ * started-here flag still up then is stale.
+ */
+const STARTED_HERE = "application/x-yl-editor-drag";
+
 const isFileInput = (node: Element | undefined): boolean => node instanceof HTMLInputElement && node.type === "file";
 
 export interface DropGuardHost {
@@ -123,7 +139,10 @@ type Listener = [target: EventTarget, type: string, listener: (event: Event) => 
 
 export class DropGuard {
   private listeners: Listener[] | undefined;
-  /** A drag started in this document (any `dragstart`), until its `dragend` or a drop. */
+  /**
+   * A drag started in this document (a `dragstart` nobody cancelled), until its `dragend`, a drop, a host cancelling it
+   * in the bubble phase, or the next file drag entering without the STARTED_HERE type.
+   */
   private fromHere = false;
   /** Whether the drop being dispatched now started here: the capture-phase drop clears `fromHere` before bubbling. */
   private dropFromHere = false;
@@ -131,6 +150,8 @@ export class DropGuard {
   private depth = 0;
   /** The media field the last `dragenter` of a file drag named, and the one carrying `cms-field--drop`. */
   private current: FieldRecord | undefined;
+  /** Whether `current` took a drop when last checked: dragover checks again. */
+  private currentTakes = false;
   private marked: HTMLElement | undefined;
 
   constructor(
@@ -155,7 +176,8 @@ export class DropGuard {
     }
     const doc = this.view.document;
     this.listeners = [
-      [doc, "dragstart", (event) => this.onDragStart(event), true],
+      [doc, "dragstart", (event) => this.onDragStart(event as DragEvent), true],
+      [doc, "dragstart", (event) => this.onDragStartBubble(event), false],
       [doc, "dragend", () => this.onDragEnd(), true],
       [this.view, "dragenter", (event) => this.track(event), true],
       [this.view, "dragleave", () => this.leave(), true],
@@ -173,10 +195,24 @@ export class DropGuard {
     return node ? this.host.fieldAt(node) : undefined;
   }
 
-  private onDragStart(event: Event): void {
+  private onDragStart(event: DragEvent): void {
+    // Image A dragged onto field B would upload a copy of A: a drag out of a dressed media field never starts. A
+    // cancelled dragstart gets no dragend, so it is never marked.
+    if (this.fieldOf(event.target)) {
+      event.preventDefault();
+      return;
+    }
     this.fromHere = true;
-    // Image A dragged onto field B would upload a copy of A: a drag out of a dressed media field never starts.
-    if (this.fieldOf(event.target)) event.preventDefault();
+    try {
+      event.dataTransfer?.setData(STARTED_HERE, "");
+    } catch {
+      // A drag store that can't be written: the flag alone tells, until its dragend or a drop.
+    }
+  }
+
+  /** A host that cancelled the drag in its own dragstart: there will be no dragend. */
+  private onDragStartBubble(event: Event): void {
+    if (event.defaultPrevented) this.fromHere = false;
   }
 
   private onDragEnd(): void {
@@ -188,6 +224,8 @@ export class DropGuard {
   private track(event: Event): void {
     this.depth += 1;
     const transfer = (event as DragEvent).dataTransfer;
+    // Backstop: files from outside the window, while a drag started here is still marked (its dragend never came).
+    if (this.fromHere && hasFiles(transfer) && !typesOf(transfer).includes(STARTED_HERE)) this.fromHere = false;
     this.show(!this.fromHere && hasFiles(transfer) ? this.fieldOf(event.target) : undefined);
   }
 
@@ -198,9 +236,11 @@ export class DropGuard {
 
   /** Marks the field a file is over: the class on an editable one, the badge on any. */
   private show(record: FieldRecord | undefined): void {
-    if (record === this.current) return;
+    const takes = record !== undefined && this.host.takes(record);
+    if (record === this.current && takes === this.currentTakes) return;
     this.current = record;
-    const mark = record && this.host.takes(record) ? record.element : undefined;
+    this.currentTakes = takes;
+    const mark = record && takes ? record.element : undefined;
     if (mark !== this.marked) {
       if (this.marked) removeHostClass(this.marked, "cms-field--drop");
       if (mark) addHostClass(mark, "cms-field--drop");
@@ -237,6 +277,8 @@ export class DropGuard {
       if (!record && isFileInput(elementOf(event.target))) return;
       event.preventDefault();
       if (transfer) transfer.dropEffect = record ? "copy" : "none";
+      // The field may have stopped taking a drop (its list went busy, or it was locked): the class and badge follow.
+      if (record && record === this.current) this.show(record);
       return;
     }
     if (record && isUrlOnly(transfer)) {
@@ -329,7 +371,7 @@ export class Veils {
   /** Shows exactly `specs`: adds, updates and removes veils, and measures them in the next frame. */
   /** Measures every veil again in the next frame: a content render or a `cms:change` may have moved the page. */
   remeasure(): void {
-    throw new Error("not implemented");
+    if (this.veils.size > 0) this.schedule();
   }
 
   sync(specs: readonly VeilSpec[]): void {
@@ -385,6 +427,10 @@ export class Veils {
   private listen(on: boolean): void {
     if (on === this.listening) return;
     this.listening = on;
+    // The root's box changes with layout above a field that is no scroll, resize or change of the field's own box.
+    const root = this.view.document.documentElement;
+    if (on) this.observe(root);
+    else this.observer?.unobserve(root);
     const method = on ? "addEventListener" : "removeEventListener";
     this.view[method]("scroll", this.schedule, { capture: true, passive: true } as AddEventListenerOptions);
     this.view[method]("resize", this.schedule);
