@@ -19,9 +19,10 @@ const SCHEMES = ["light", "dark"] as const;
 const tabKey = (browserName: string): string => (browserName === "webkit" ? "Alt+Tab" : "Tab");
 
 /** axe over the chrome only (not the demo page around it), one line per failing node. */
-async function axeChrome(page: Page): Promise<string[]> {
+async function axeChrome(page: Page, disabledRules: string[] = []): Promise<string[]> {
   let builder = new AxeBuilder({ page }).setLegacyMode().withTags(WCAG_TAGS).include(".cms-root");
   if ((await page.locator(".cms-field").count()) > 0) builder = builder.include(".cms-field");
+  if (disabledRules.length > 0) builder = builder.disableRules(disabledRules);
   const { violations } = await builder.analyze();
   return violations.flatMap((violation) =>
     violation.nodes.map(
@@ -31,12 +32,26 @@ async function axeChrome(page: Page): Promise<string[]> {
   );
 }
 
+type AxeRun = (page: Page) => Promise<string[]>;
+
+/**
+ * axe without `aria-prohibited-attr`, on Firefox only, for the few media states below. On them Firefox's content process
+ * segfaults while that rule runs (EXC_BAD_ACCESS, a null read in XUL called from JIT code, in the macOS crash report),
+ * when it walks `<section aria-labelledby>` whose labelling heading is a field carrying the chrome's `aria-describedby`.
+ * The DOM is the same as in states that pass, so it is the browser, not our markup (#3 PR 3 diagnosis). Chromium and
+ * WebKit run the full rule set on these states, and Firefox runs it on every other state.
+ */
+const axeWithoutProhibitedAttrOnFirefox =
+  (browserName: string): AxeRun =>
+  (page) =>
+    axeChrome(page, browserName === "firefox" ? ["aria-prohibited-attr"] : []);
+
 /** Runs axe in light and dark, the page staying in whatever state the test built. */
-async function expectNoAxeViolations(page: Page): Promise<void> {
+async function expectNoAxeViolations(page: Page, run: AxeRun = (target) => axeChrome(target)): Promise<void> {
   const found: string[] = [];
   for (const colorScheme of SCHEMES) {
     await page.emulateMedia({ colorScheme });
-    found.push(...(await axeChrome(page)).map((line) => `[${colorScheme}] ${line}`));
+    found.push(...(await run(page)).map((line) => `[${colorScheme}] ${line}`));
   }
   await page.emulateMedia({ colorScheme: null });
   expect(found).toEqual([]);
@@ -63,6 +78,8 @@ interface ChromeState {
   name: string;
   /** Builds the state from a fresh tenant and leaves the page in it. */
   setup(context: StateContext): Promise<void>;
+  /** How axe runs on it, per engine. Default: the full rule set. */
+  axe?: (browserName: string) => AxeRun;
 }
 
 const popoverState = (name: string, selector: string, ready: (popover: Locator) => Promise<void>): ChromeState => ({
@@ -160,18 +177,24 @@ const MEDIA_STATES: ChromeState[] = [
     });
     await expect(popover.locator(".cms-diff:visible")).toContainText("PDF isn’t supported");
   }),
-  mediaState("job failed, with Retry", async ({ page }) => {
-    await setMedia(page, { process: "async", readyAfterPolls: 1, fail: "the image is too tall" });
-    await openMedia(page);
-    const popover = await openHero(page, MEDIA_PNG());
-    await expect(popover.getByRole("button", { name: "Retry" })).toBeFocused({ timeout: 15_000 });
-  }),
-  mediaState("gave up waiting, with Keep waiting", async ({ page }) => {
-    await setMedia(page, { process: "async", readyAfterPolls: 50 });
-    await openMedia(page, "&mediaJobTimeout=1500");
-    const popover = await openHero(page, MEDIA_PNG());
-    await expect(popover.getByRole("button", { name: "Keep waiting" })).toBeFocused({ timeout: 15_000 });
-  }),
+  {
+    ...mediaState("job failed, with Retry", async ({ page }) => {
+      await setMedia(page, { process: "async", readyAfterPolls: 1, fail: "the image is too tall" });
+      await openMedia(page);
+      const popover = await openHero(page, MEDIA_PNG());
+      await expect(popover.getByRole("button", { name: "Retry" })).toBeFocused({ timeout: 15_000 });
+    }),
+    axe: axeWithoutProhibitedAttrOnFirefox,
+  },
+  {
+    ...mediaState("gave up waiting, with Keep waiting", async ({ page }) => {
+      await setMedia(page, { process: "async", readyAfterPolls: 50 });
+      await openMedia(page, "&mediaJobTimeout=1500");
+      const popover = await openHero(page, MEDIA_PNG());
+      await expect(popover.getByRole("button", { name: "Keep waiting" })).toBeFocused({ timeout: 15_000 });
+    }),
+    axe: axeWithoutProhibitedAttrOnFirefox,
+  },
   mediaState("saved image no longer found", async ({ page, demo }) => {
     await demo.seed({ key: "pages/gallery", draft: { title: "Gallery", hero: { id: "m99", alt: "Gone" } } });
     await openMedia(page);
@@ -180,6 +203,7 @@ const MEDIA_STATES: ChromeState[] = [
   }),
   {
     name: "media fields at rest: an empty wrapper, and the No alt text chip on a focused field",
+    axe: axeWithoutProhibitedAttrOnFirefox,
     async setup({ page, demo }) {
       await demo.seed({
         key: "pages/gallery",
@@ -448,9 +472,9 @@ const STATES: ChromeState[] = [
 
 test.describe("axe, desktop", () => {
   for (const state of STATES) {
-    test(`no WCAG 2.2 AA violations: ${state.name}`, async ({ page, demo, guard }) => {
+    test(`no WCAG 2.2 AA violations: ${state.name}`, async ({ page, demo, guard, browserName }) => {
       await state.setup({ page, demo, guard });
-      await expectNoAxeViolations(page);
+      await expectNoAxeViolations(page, state.axe?.(browserName));
     });
   }
 });
@@ -458,9 +482,9 @@ test.describe("axe, desktop", () => {
 test.describe("axe, 375px wide", () => {
   test.use({ viewport: { width: 375, height: 740 } });
   for (const state of STATES) {
-    test(`no WCAG 2.2 AA violations at 375px: ${state.name}`, async ({ page, demo, guard }) => {
+    test(`no WCAG 2.2 AA violations at 375px: ${state.name}`, async ({ page, demo, guard, browserName }) => {
       await state.setup({ page, demo, guard });
-      await expectNoAxeViolations(page);
+      await expectNoAxeViolations(page, state.axe?.(browserName));
     });
   }
 });
