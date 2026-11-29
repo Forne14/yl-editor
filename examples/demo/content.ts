@@ -1,6 +1,6 @@
 // The demo site's content model: two document types, their schemas, the default seed, and who may do what.
 import { createAccessEngine, documentAccess, type Catalogue } from "@yl/editor/access";
-import { keyedItems, richText, type RegistryEntry, type SchemaRegistry } from "@yl/editor";
+import { keyedItems, mediaValue, richText, type RegistryEntry, type SchemaRegistry } from "@yl/editor";
 import { z } from "zod";
 
 export const STATUS_OPTIONS = ["draft", "live", "archived"] as const;
@@ -21,9 +21,19 @@ export const pageSchema = z.object({
   team: keyedItems(z.object({ name: z.string(), role: z.string().optional() })).optional(),
   // A second keyed list, laid out as a row that wraps into a grid (`?rowlist=1`).
   crew: keyedItems(z.object({ name: z.string(), role: z.string().optional() })).optional(),
+  // Media fields (`?media=1`): a hero in a wrapper, which may be emptied, and a card that is the <img> itself.
+  hero: mediaValue().nullable().optional(),
+  card: mediaValue().optional(),
 });
 
-export const settingsSchema = z.object({ footer: z.string() });
+/** The ids the demo's media store holds from the start, in the order it stores them (see server.ts). */
+export const SEEDED_MEDIA = { hero: "m1", card: "m2" } as const;
+
+export const settingsSchema = z.object({
+  footer: z.string(),
+  // Only `owner` may edit settings: the locked media field of `?media=1`.
+  logo: mediaValue().nullable().optional(),
+});
 
 const entries: RegistryEntry[] = [
   { type: "page", collection: "pages", schema: pageSchema },
@@ -85,6 +95,15 @@ export const defaultSeed: readonly SeedContent[] = [
         { _key: "cleo", name: "Cleo", role: "Pastry" },
         { _key: "dee", name: "Dee", role: "Deliveries" },
       ],
+    },
+  },
+  {
+    type: "page",
+    slug: "gallery",
+    payload: {
+      title: "Gallery",
+      hero: { id: SEEDED_MEDIA.hero, alt: "A sourdough loaf on a floured board" },
+      card: { id: SEEDED_MEDIA.card, alt: "Cardamom buns cooling on a rack" },
     },
   },
   { type: "settings", slug: "site", payload: { footer: "Demo Bakery Ltd" } },

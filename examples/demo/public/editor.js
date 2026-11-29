@@ -3,10 +3,12 @@
 // widget comes bundled with TipTap from /richtext.js (see richtext-bundle.ts), unless the page asks for the fallback.
 import { mountEditor } from "/pkg/chrome/index.js";
 
-const { actorLabel, scheduling, richtext } = document.body.dataset;
+const { actorLabel, scheduling, richtext, mediaJobTimeout } = document.body.dataset;
 const widgets = richtext === "fallback" ? {} : { richtext: (await import("/richtext.js")).richTextWidget };
 const lists = { "pages/team:team": { newItem: () => ({ name: "New member", role: "" }) } };
-const editor = mountEditor({ actorLabel, scheduling: scheduling === "1", widgets, lists });
+// `?mediaJobTimeout=` shortens the job poll's give-up, so a spec can reach "still processing" in seconds.
+const media = mediaJobTimeout ? { jobTimeoutMs: Number(mediaJobTimeout) } : undefined;
+const editor = mountEditor({ actorLabel, scheduling: scheduling === "1", widgets, lists, media });
 
 // Specs reach the handle through `window.demoEditor` and wait on `data-editor-ready` instead of sleeping.
 window.demoEditor = editor;

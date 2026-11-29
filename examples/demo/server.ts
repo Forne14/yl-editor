@@ -6,16 +6,18 @@
 // type imports, and is handed dist's MediaRefusal). The media routes go to a second handlers instance with the
 // `media` option; uploads stream in, everything else is buffered as before. Stored files are served at /media/<id>.
 // POST /__test/media (test hooks only) flips the store's switches: { process: "sync" | "async", readyAfterPolls, fail,
-// busy, retryAfterMs }, any subset; it answers the mode now in force.
+// busy, retryAfterMs }, plus the demo's own throttleMs (each chunk of an upload body waits that long, so a spec sees
+// progress), any subset; it answers the mode now in force. A new store first holds two seeded images (m1, m2), which
+// pages/gallery's seed names; `?media=1` renders that page, resolving its ids through the store at page render.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
-import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { MediaRefusal } from "@yl/editor";
+import { MediaRefusal, type MediaRender } from "@yl/editor";
 import { createContentHandlers, type ContentHandlers } from "@yl/editor/http";
 import { createTestMediaStore, type TestMediaMode, type TestMediaStore } from "../../src/media-test-store.ts";
 import { access, canEditAnything, registry, type Session } from "./content.ts";
+import { buns, loaf, makePng } from "./media-images.ts";
 import { renderPage } from "./render.ts";
 import { richTextBundle } from "./richtext-bundle.ts";
 import { TENANT_ID, existingTenant, tenantFor, type Tenant } from "./tenants.ts";
@@ -33,12 +35,29 @@ const MEDIA_ROUTES = new Set(["/api/content/media", "/api/content/media-job"]);
 interface TenantMedia {
   store: TestMediaStore;
   handlers: ContentHandlers;
+  /** Demo switch (`POST /__test/media { throttleMs }`): each chunk of an upload body waits this long, so a spec sees progress. */
+  throttleMs: number;
 }
 
-// Keyed by the tenant object, so a dropped or reset tenant starts with an empty media store too.
-const tenantMedia = new WeakMap<Tenant, TenantMedia>();
+// Keyed by the tenant object, so a dropped or reset tenant starts with a fresh media store too.
+const tenantMedia = new WeakMap<Tenant, Promise<TenantMedia>>();
 
-function mediaFor(tenant: Tenant): TenantMedia {
+/** The images every new media store holds first, so `SEEDED_MEDIA`'s ids (m1, m2) resolve. */
+const SEED_IMAGES = [
+  { filename: "sourdough-loaf.png", bytes: makePng(320, 180, loaf) },
+  { filename: "cardamom-buns.png", bytes: makePng(240, 140, buns) },
+];
+
+async function seedMedia(store: TestMediaStore): Promise<void> {
+  const signal = new AbortController().signal;
+  for (const image of SEED_IMAGES) {
+    const body = new Blob([new Uint8Array(image.bytes)]).stream();
+    const info = { filename: image.filename, type: "image/png", size: image.bytes.length };
+    await store.upload(body, info, { key: "pages/gallery", path: "seed" }, { signal });
+  }
+}
+
+function mediaFor(tenant: Tenant): Promise<TenantMedia> {
   let media = tenantMedia.get(tenant);
   if (!media) {
     const store = createTestMediaStore({ MediaRefusal, maxBytes: MEDIA_MAX_BYTES });
@@ -50,28 +69,68 @@ function mediaFor(tenant: Tenant): TenantMedia {
       actor: (locals) => (locals as Session).actor,
       media: { store, maxBytes: MEDIA_MAX_BYTES },
     });
-    media = { store, handlers };
+    media = seedMedia(store).then(() => ({ store, handlers, throttleMs: 0 }));
     tenantMedia.set(tenant, media);
   }
   return media;
+}
+
+/** The body of an upload, each chunk held back by the tenant's throttle (0: as it comes). */
+function throttled(body: IncomingMessage, tenantId: string): ReadableStream<Uint8Array> {
+  const tenant = existingTenant(tenantId);
+  const media = tenant ? tenantMedia.get(tenant) : undefined;
+  // Pulled, not pushed: Readable.toWeb keeps enqueueing after a cancel (a browser's aborted upload) and throws
+  // "Controller is already closed" out of the server.
+  const chunks = body[Symbol.asyncIterator]() as AsyncIterator<Buffer>;
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { value, done } = await chunks.next();
+        if (done) return controller.close();
+        const throttleMs = media ? (await media).throttleMs : 0;
+        if (throttleMs > 0) await new Promise((resolve) => setTimeout(resolve, throttleMs));
+        controller.enqueue(new Uint8Array(value));
+      } catch (error) {
+        controller.error(error);
+      }
+    },
+    async cancel() {
+      await chunks.return?.();
+      body.destroy();
+    },
+  });
+}
+
+/** The renders of a page's media values, resolved at page render as a host would. */
+async function resolveMedia(tenant: Tenant, values: unknown[]): Promise<Map<string, MediaRender>> {
+  const ids = values.flatMap((value) => {
+    const id = typeof value === "object" && value !== null ? (value as { id?: unknown }).id : value;
+    return typeof id === "string" && id !== "" ? [id] : [];
+  });
+  if (ids.length === 0) return new Map();
+  const { store } = await mediaFor(tenant);
+  const found = await store.resolve([...new Set(ids)]);
+  return new Map([...found].map(([id, media]) => [id, media.render]));
 }
 
 const isMediaUpload = (method: string, url: string) =>
   method === "POST" && new URL(url).pathname === "/api/content/media";
 
 async function setMediaMode(request: Request, tenant: Tenant): Promise<Response> {
-  const { store } = mediaFor(tenant);
-  const body = (await request.json().catch(() => ({}))) as Partial<TestMediaMode>;
+  const media = await mediaFor(tenant);
+  const { store } = media;
+  const body = (await request.json().catch(() => ({}))) as Partial<TestMediaMode> & { throttleMs?: unknown };
+  if (typeof body.throttleMs === "number" && body.throttleMs >= 0) media.throttleMs = body.throttleMs;
   if (body.process === "sync" || body.process === "async") store.mode.process = body.process;
   if (typeof body.readyAfterPolls === "number") store.mode.readyAfterPolls = body.readyAfterPolls;
   if (typeof body.fail === "string" || body.fail === null) store.mode.fail = body.fail;
   if (typeof body.busy === "number") store.mode.busy = body.busy;
   if (typeof body.retryAfterMs === "number") store.mode.retryAfterMs = body.retryAfterMs;
-  return json(store.mode);
+  return json({ ...store.mode, throttleMs: media.throttleMs });
 }
 
-function serveMedia(tenant: Tenant, id: string): Response {
-  const file = mediaFor(tenant).store.file(id);
+async function serveMedia(tenant: Tenant, id: string): Promise<Response> {
+  const file = (await mediaFor(tenant)).store.file(id);
   if (!file) return notFound();
   return new Response(file.bytes as BlobPart, { headers: { "content-type": file.type, "cache-control": "no-cache" } });
 }
@@ -97,7 +156,7 @@ async function toRequest(message: IncomingMessage): Promise<Request> {
   if (method === "GET" || method === "HEAD") return new Request(url, { method, headers });
   // An upload streams through to the handlers, which count its bytes against their own limit.
   if (isMediaUpload(method, url)) {
-    const body = Readable.toWeb(message) as unknown as ReadableStream<Uint8Array>;
+    const body = throttled(message, tenantIdOf(message));
     return new Request(url, { method, headers, body, duplex: "half" } as RequestInit);
   }
   const chunks: Buffer[] = [];
@@ -146,19 +205,41 @@ async function renderHome(request: Request, tenant: Tenant): Promise<Response> {
   const lists = url.searchParams.get("lists") === "1";
   const rowlist = url.searchParams.get("rowlist") === "1";
   const groups = url.searchParams.get("groups") === "1";
-  const [home, about, settings, team, crew] = await Promise.all([
+  const media = url.searchParams.get("media") === "1";
+  const [home, about, settings, team, crew, gallery] = await Promise.all([
     read("pages/home"),
     read("pages/about"),
     read("settings/site"),
     lists ? read("pages/team") : null,
     rowlist ? read("pages/crew") : null,
+    media ? read("pages/gallery") : null,
   ]);
   const scheduling = url.searchParams.get("scheduling") === "1";
   const richtextFallback = url.searchParams.get("richtext") === "fallback";
+  // Ids become URLs at page render, through the store's resolve, as a host's page would.
+  const field = (document: { payload: unknown } | null, name: string) =>
+    typeof document?.payload === "object" && document.payload !== null
+      ? (document.payload as Record<string, unknown>)[name]
+      : undefined;
+  const renders = media
+    ? await resolveMedia(tenant, [field(gallery, "hero"), field(gallery, "card"), field(settings, "logo")])
+    : new Map<string, MediaRender>();
+  const timeout = Number(url.searchParams.get("mediaJobTimeout"));
   return html(
     renderPage(
-      { home, about, settings, team, crew },
-      { session, editing, scheduling, richtextFallback, lists, rowlist, groups },
+      { home, about, settings, team, crew, gallery },
+      {
+        session,
+        editing,
+        scheduling,
+        richtextFallback,
+        lists,
+        rowlist,
+        groups,
+        media,
+        renders,
+        ...(Number.isFinite(timeout) && timeout > 0 ? { mediaJobTimeoutMs: timeout } : {}),
+      },
     ),
   );
 }
@@ -186,7 +267,8 @@ async function route(request: Request): Promise<Response> {
   if (pathname === "/__test/media" && request.method === "POST")
     return TEST_HOOKS ? setMediaMode(request, await tenantFor(tenantId, sessionOf)) : notFound();
   if (pathname.startsWith("/__test/")) return TEST_HOOKS ? handleTestHook(request, tenantId) : notFound();
-  if (MEDIA_ROUTES.has(pathname)) return mediaFor(await tenantFor(tenantId, sessionOf)).handlers.handle(request);
+  if (MEDIA_ROUTES.has(pathname))
+    return (await mediaFor(await tenantFor(tenantId, sessionOf))).handlers.handle(request);
   if (pathname.startsWith("/api/content/")) return (await tenantFor(tenantId, sessionOf)).handlers.handle(request);
   if (request.method !== "GET") return notFound();
   if (pathname.startsWith("/media/"))
