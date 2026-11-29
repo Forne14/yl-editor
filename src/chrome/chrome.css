@@ -1128,9 +1128,19 @@
 
 /* "No alt text": a second chip after the badge, in the warning colour, placed from the badge's box. */
 :where(.cms-root .cms-badge--warning) {
+  position: fixed;
+  top: var(--cms-badge-top, 0);
+  left: var(--cms-badge-left, 0);
+  z-index: var(--cms-z);
+  transform: translateY(calc(-100% - var(--cms-space-1)));
   margin-inline-start: var(--cms-space-1);
+  padding: var(--cms-space-1) var(--cms-space-2);
+  border-radius: var(--cms-radius);
   background: var(--cms-warning);
   color: var(--cms-bg);
+  font-size: var(--cms-size-sm);
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 /* Without hover (touch), there is nothing to drop with: the OS file sheet offers the camera and library itself. */

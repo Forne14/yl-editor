@@ -209,7 +209,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   const sheet = new Sheet(strings);
   const badge = new Badge();
   /** "No alt text": a second chip after the badge, for a media value this session loaded (§2.1, §8.2 ruling 6). */
-  const altChip = element("div", { class: "cms-badge cms-badge--warning", "aria-hidden": "true", hidden: true }, [
+  // Not a `.cms-badge`: the field's badge stays the one element of that class, for hosts and specs that look it up.
+  const altChip = element("div", { class: "cms-badge--warning", "aria-hidden": "true", hidden: true }, [
     strings.mediaAltMissing,
   ]);
   const stateLine = element("b", { class: "cms-bar__actor" }, [
