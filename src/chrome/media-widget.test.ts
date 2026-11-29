@@ -764,7 +764,7 @@ const DOCUMENT = {
   scheduledAt: null,
 };
 
-test.skip("in mountEditor, the widget uploads through the editor's own client, on its base", async () => {
+test("in mountEditor, the widget uploads through the editor's own client, on its base", async () => {
   const opened: string[] = [];
   class FakeXhr {
     upload = { addEventListener() {} };
