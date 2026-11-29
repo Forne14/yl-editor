@@ -16,7 +16,14 @@ import {
 import { valueAtPath } from "./dom.ts";
 import { Toast } from "./ui.ts";
 import { defaultStrings } from "./strings.ts";
-import type { BackgroundTask, BackgroundTaskState, EditorHandle, EditorOptions, Widget, WidgetContext } from "./types.ts";
+import type {
+  BackgroundTask,
+  BackgroundTaskState,
+  EditorHandle,
+  EditorOptions,
+  Widget,
+  WidgetContext,
+} from "./types.ts";
 
 // ---------- Fixture ----------
 
@@ -66,7 +73,8 @@ function installFetch(): void {
       const body = typeof init.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
       calls.push({ route, body });
       const handler = handlers[route];
-      if (!handler) return new Response(JSON.stringify({ error: { code: "not_found", message: "none" } }), { status: 404 });
+      if (!handler)
+        return new Response(JSON.stringify({ error: { code: "not_found", message: "none" } }), { status: 404 });
       const answer = await handler(body, url);
       return new Response(JSON.stringify(answer.json), { status: answer.status ?? 200 });
     }),
@@ -183,7 +191,8 @@ async function settle(): Promise<void> {
   for (let round = 0; round < 12; round += 1) await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-const field = (path: string) => document.querySelector<HTMLElement>(`[data-edit-field="${KEY}:${path}"]`) as HTMLElement;
+const field = (path: string) =>
+  document.querySelector<HTMLElement>(`[data-edit-field="${KEY}:${path}"]`) as HTMLElement;
 const heroImg = () => field("hero").querySelector("img") as HTMLImageElement;
 const toastText = () => {
   const node = document.querySelector<HTMLElement>(".cms-toast");
@@ -419,7 +428,10 @@ describe("continueInBackground", () => {
 
   test("a background error never replaces an error toast with actions", async () => {
     await mount();
-    handlers["POST /api/content/field"] = () => ({ status: 500, json: { error: { code: "internal", message: "down" } } });
+    handlers["POST /api/content/field"] = () => ({
+      status: 500,
+      json: { error: { code: "internal", message: "down" } },
+    });
     field("title").click();
     field("title").textContent = "Changed";
     field("title").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
@@ -438,7 +450,11 @@ describe("continueInBackground", () => {
     handlers["POST /api/content/unpublish"] = () => ({
       status: 409,
       json: {
-        error: { code: "conflict", message: "moved", current: wireDocument({ ...stored, hero: { id: "m9", alt: "" } }, 8) },
+        error: {
+          code: "conflict",
+          message: "moved",
+          current: wireDocument({ ...stored, hero: { id: "m9", alt: "" } }, 8),
+        },
       },
     });
     await handle?.api.unpublish(KEY).catch(() => {});
@@ -479,10 +495,12 @@ describe("continueInBackground", () => {
 describe("the address at ready", () => {
   test("an item that is gone gives mediaItemGone and writes nothing", async () => {
     stored = { ...stored, items: [] };
-    document.querySelector("main")?.insertAdjacentHTML(
-      "beforeend",
-      `<div data-edit-field="${KEY}:items[_key=a1].photo" data-edit-type="media" data-edit-label="Photo"></div>`,
-    );
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        `<div data-edit-field="${KEY}:items[_key=a1].photo" data-edit-type="media" data-edit-label="Photo"></div>`,
+      );
     await mount();
     const task = await uploadInBackground("items[_key=a1].photo");
     task.resolve({ id: "m2", alt: "" });
@@ -493,11 +511,16 @@ describe("the address at ready", () => {
 
   test("a path error on a media save is mediaItemGone too, never a Retry that can't succeed", async () => {
     stored = { ...stored, items: [{ _key: "a1", photo: null }] };
-    document.querySelector("main")?.insertAdjacentHTML(
-      "beforeend",
-      `<div data-edit-field="${KEY}:items[_key=a1].photo" data-edit-type="media" data-edit-label="Photo"></div>`,
-    );
-    handlers["POST /api/content/field"] = () => ({ status: 400, json: { error: { code: "path", message: "no item" } } });
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        `<div data-edit-field="${KEY}:items[_key=a1].photo" data-edit-type="media" data-edit-label="Photo"></div>`,
+      );
+    handlers["POST /api/content/field"] = () => ({
+      status: 400,
+      json: { error: { code: "path", message: "no item" } },
+    });
     await mount();
     const task = await uploadInBackground("items[_key=a1].photo");
     task.resolve({ id: "m2", alt: "" });
@@ -519,7 +542,10 @@ describe("refresh and the back/forward cache", () => {
   test("a failed load that locks every field aborts nothing", async () => {
     await mount();
     const task = await uploadInBackground();
-    handlers["GET /api/content/documents"] = () => ({ status: 500, json: { error: { code: "internal", message: "x" } } });
+    handlers["GET /api/content/documents"] = () => ({
+      status: 500,
+      json: { error: { code: "internal", message: "x" } },
+    });
     await handle?.api.refresh();
     expect(task.abort).not.toHaveBeenCalled();
   });
@@ -735,7 +761,9 @@ describe("the Publish sheet", () => {
 
   test("Confirm waits for the re-run review", async () => {
     published = { hero: { id: "m1", alt: "Old" }, title: "Hello", gallery: null };
-    handlers["POST /api/content/publish"] = (body) => ({ json: { document: wireDocument(stored, Number(body?.expectedVersion) + 1) } });
+    handlers["POST /api/content/publish"] = (body) => ({
+      json: { document: wireDocument(stored, Number(body?.expectedVersion) + 1) },
+    });
     await mount();
     field("title").click();
     field("title").textContent = "Changed";
@@ -744,15 +772,19 @@ describe("the Publish sheet", () => {
     const task = await uploadInBackground();
     buttonNamed("Publish").click();
     await settle();
-    const reads = () => calls.filter((call) => call.route === "GET /api/content/document").length;
-    const before = reads();
+    // The re-run review's read hangs until released.
+    const read = deferredAnswer();
+    handlers["GET /api/content/document"] = read.handler;
     task.resolve({ id: "m2", alt: "Old" });
+    await settle();
+    expect(fieldPosts()).toHaveLength(2);
     buttonNamed("Publish", sheet()).click();
     await settle();
-    const publishAt = calls.findIndex((call) => call.route === "POST /api/content/publish");
-    const lastRead = calls.map((call) => call.route).lastIndexOf("GET /api/content/document");
-    expect(reads()).toBeGreaterThan(before);
-    expect(publishAt).toBeGreaterThan(lastRead);
+    expect(calls.some((call) => call.route === "POST /api/content/publish")).toBe(false);
+    read.release({ json: { document: wireDocument(), publishedPayload: published } });
+    await settle();
+    expect(calls.some((call) => call.route === "POST /api/content/publish")).toBe(true);
+    expect(sheet().textContent ?? "").not.toContain("is still uploading");
   });
 
   test("notes a media field on this page with no alt text", async () => {
@@ -775,7 +807,10 @@ describe("the Publish sheet", () => {
 describe("a list item's upload", () => {
   test("Remove aborts it and counts it as a dropped change", async () => {
     const edit = editable(KEY);
-    const items = [{ _key: "a1", name: "One", photo: null }, { _key: "b2", name: "Two", photo: null }];
+    const items = [
+      { _key: "a1", name: "One", photo: null },
+      { _key: "b2", name: "Two", photo: null },
+    ];
     stored = { ...stored, items };
     const attrs = (record: Record<string, string>) =>
       Object.entries(record)
@@ -787,10 +822,12 @@ describe("a list item's upload", () => {
           `<li${attrs(edit.item("items", item, index))}><h3${attrs(edit(`${itemPath("items", item, index)}.name`, "text"))}>${item.name}</h3><div${attrs(edit(`${itemPath("items", item, index)}.photo`, "media", { label: "Photo" }))}></div></li>`,
       )
       .join("");
-    document.querySelector("main")?.insertAdjacentHTML(
-      "beforeend",
-      `<ul${attrs(edit.list("items", { label: "Items", noun: "item", plural: "items", min: 0, itemLabel: "name" }))}>${li}</ul>`,
-    );
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        `<ul${attrs(edit.list("items", { label: "Items", noun: "item", plural: "items", min: 0, itemLabel: "name" }))}>${li}</ul>`,
+      );
     handlers["POST /api/content/array"] = () => {
       stored = { ...stored, items: [items[0]] };
       version += 1;
@@ -866,10 +903,12 @@ describe("the content render, with the default media widget registered", () => {
 
   test("checks the markup at scan, with one warning per field", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    document.querySelector("main")?.insertAdjacentHTML(
-      "beforeend",
-      `<div data-edit-field="${KEY}:odd" data-edit-type="media"><span>not an image</span></div>`,
-    );
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        `<div data-edit-field="${KEY}:odd" data-edit-type="media"><span>not an image</span></div>`,
+      );
     await mount();
     await handle?.api.refresh();
     expect(warn.mock.calls.filter(([message]) => String(message).includes("gets no content render"))).toHaveLength(1);

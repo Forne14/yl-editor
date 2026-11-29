@@ -18,7 +18,35 @@ import {
   type ListRecord,
 } from "./lists.ts";
 import { attachGroup, createOutlineWatch, createWarnings, scanGroups, type GroupRecord } from "./groups.ts";
-import { ChangesUnavailableError, Session, type Review, type SaveSlot } from "./session.ts";
+import {
+  addressExists,
+  isDefaultMediaWidget,
+  provideMediaOptions,
+  readMediaOptions,
+  readyMedia,
+  shownFieldState,
+  taskState,
+  TaskRegistry,
+  type TaskEntry,
+} from "./media-lifecycle.ts";
+import {
+  checkMediaField,
+  createMediaRenderer,
+  createMediaWarnings,
+  dispatchMediaChange,
+  markEmpty,
+  restoreRender,
+  type MediaWrite,
+} from "./media-render.ts";
+import {
+  describeMediaChange,
+  foldMediaDiff,
+  isAltMissing,
+  mediaDiffIds,
+  readMediaValue,
+  sameMedia,
+} from "./media-value.ts";
+import { ChangesUnavailableError, Session, type Review, type SaveSlot, type SaveState } from "./session.ts";
 import { format, mergeStrings, type Strings } from "./strings.ts";
 import type {
   DocumentState,
@@ -87,6 +115,14 @@ function textValue(record: FieldRecord, payload: unknown): unknown {
   return fromAttribute !== undefined ? fromAttribute : (record.element.textContent ?? "").trim();
 }
 
+/** Whether two stored media values show the same thing: the same canonical value, or both empty. */
+function sameMediaValue(left: unknown, right: unknown): boolean {
+  const a = readMediaValue(left);
+  const b = readMediaValue(right);
+  if (a.status === "media" && b.status === "media") return sameMedia(a.media, b.media);
+  return a.status === "empty" && b.status === "empty";
+}
+
 const SHORT_LIMIT = 48;
 
 function short(value: unknown): string {
@@ -133,6 +169,33 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   const widgets: Partial<Record<string, Widget>> = { ...createDefaultWidgets(strings), ...options.widgets };
   const client = createContentClient({ base });
   const disposer = new Disposer();
+  // Media (ruling 5): the package's content render and `GET media` run only for the default media widget. The
+  // lifecycle's invariants are at the top of media-lifecycle.ts; the wiring below keeps them:
+  // - every ready answer goes through `onTaskReady`, which holds it (a freeze, a popover open or opening on the slot)
+  //   or commits it through `commitTask`, the same `settleValue` path as `ctx.commit`;
+  // - every write of a field's state goes through `showField`, which derives it from the slot and the task;
+  // - every render of a media field goes through `renderMedia` (the renderer, its tickets, restoreRender).
+  const mediaOptions = readMediaOptions(options.media);
+  const mediaWarnings = createMediaWarnings();
+  const renderer = isDefaultMediaWidget(widgets.media)
+    ? createMediaRenderer({ client, warn: mediaWarnings })
+    : undefined;
+  const isMedia = (record: FieldRecord) => renderer !== undefined && record.info.type === "media";
+  /**
+   * Per media field element: the value the page rendered before the chrome wrote (`host`, known once a widget opened
+   * on it), the value shown now, and the chrome's writes since `host`, so going back to `host` gives its markup back.
+   */
+  const mediaShown = new WeakMap<
+    HTMLElement,
+    { host?: { value: unknown }; current?: { value: unknown }; writes: MediaWrite[] }
+  >();
+  /** Slots whose save a background task sent, with the field's label: their Saved toast is mediaSavedLater. */
+  const savedLater = new Map<string, string>();
+  /** The Finish editing sheet is open. */
+  let finishing = false;
+  /** The open Publish sheet's hooks: a background commit re-runs a review; a task change re-draws the notes. */
+  let publishWatch: ((key: string) => void) | undefined;
+  let publishNotes: (() => void) | undefined;
 
   const live = element("div", { class: "cms-live", role: "status", "aria-live": "polite" });
   const descriptions = element("div", { class: "cms-visually-hidden" });
@@ -252,8 +315,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       stateChanged(slot) {
         // A save that lands after destroy: the markup is the host's again.
         if (destroyed) return;
-        for (const record of recordsFor(slot)) showState(record, slot.state);
-        if (slot.state === "saving") toast.show(strings.saving, "saving");
+        for (const record of recordsFor(slot)) showField(record, slot.state);
+        if (slot.state === "saving") {
+          if (savedLater.has(slot.id)) status(strings.saving, "saving");
+          else toast.show(strings.saving, "saving");
+        }
         updateBar();
         // A refresh waiting for the document's saves to settle.
         if (dataRefreshes.has(slot.key)) queueRecheck();
@@ -265,17 +331,29 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           if (!TEXT_TYPES.has(record.info.type)) render(record, value);
         }
         if (slot.state === "saved") {
-          toast.show(strings.saved, "saved");
+          const label = savedLater.get(slot.id);
+          savedLater.delete(slot.id);
+          if (label !== undefined) status(format(strings.mediaSavedLater, { label }), "saved");
+          else toast.show(strings.saved, "saved");
           settleDataOrder(slot);
         }
       },
       failed(slot, error) {
         if (destroyed) return;
+        const label = savedLater.get(slot.id) ?? mediaLabel(slot);
+        savedLater.delete(slot.id);
+        if (label !== undefined && error instanceof ContentRequestError && error.code === "path") {
+          // The item the media was for has gone: a Retry could never succeed.
+          session.dropSaves(slot.key, (path) => path === slot.path);
+          backgroundError(format(strings.mediaItemGone, { label }));
+          return;
+        }
         toast.show(format(strings.saveFailed, { message: errorMessage(error, strings) }), "error", [
           { label: strings.retry, onClick: () => void session.retry(slot), variant: "primary" },
         ]);
       },
       conflicted(slot) {
+        savedLater.delete(slot.id);
         if (destroyed) return;
         const shown = toast.show(strings.conflict, "error", [
           { label: strings.keepMine, onClick: () => void session.keepMine(slot), variant: "danger" },
@@ -287,10 +365,170 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         // That slot's save goes out after the take whatever the widget does, and the widget started from it.
         const open = active;
         if (open?.record.info.key === document.key && !open.slot.pending && !open.slot.sending) open.theirs = document;
+        // A background task is marked the same way: its value, when ready, is held against this document.
+        for (const entry of tasks.all()) {
+          if (entry.key !== document.key) continue;
+          const slot = session.slot(entry.key, entry.path);
+          if (!slot.pending && !slot.sending) entry.theirs = document;
+        }
       },
     },
     base,
   );
+
+  const tasks = new TaskRegistry({ ready: onTaskReady, changed: onTaskChanged });
+
+  /** The label of a media field shown for `slot`, if one is (only with the default media widget). */
+  function mediaLabel(slot: SaveSlot): string | undefined {
+    const record = recordsFor(slot).find(isMedia);
+    return record ? (record.info.label ?? record.info.path) : undefined;
+  }
+
+  /** Background info and saved messages: while an error toast shows, only announce (provideStatus's rule). */
+  function status(message: string, kind: StatusKind): void {
+    if (toast.showingError) toast.announce(message);
+    else toast.show(message, kind);
+  }
+
+  /** A background error never replaces an error toast: the outline and the popover keep it recoverable. */
+  function backgroundError(message: string, actions: { label: string; run(): void }[] = []): number | undefined {
+    if (toast.showingError) {
+      toast.announce(message);
+      return undefined;
+    }
+    return toast.show(
+      message,
+      "error",
+      actions.map((action) => ({ label: action.label, onClick: () => action.run(), variant: "primary" as const })),
+    );
+  }
+
+  /** The one writer of a field's state: `base` is what its save slot would show; the slot's task may say more. */
+  function showField(record: FieldRecord, base: SaveState): void {
+    const entry = tasks.get(record.id);
+    showState(record, shownFieldState(base, entry && entry.ready === undefined ? entry.task : undefined));
+  }
+
+  /** Whether a popover is open, or opening, on the slot: a ready answer then waits for it. */
+  function popoverOn(slotId: string): boolean {
+    if (active && !active.closed && active.slot.id === slotId) return true;
+    return opening !== undefined && opening.ticket === openTicket && opening.record.id === slotId;
+  }
+
+  function onTaskChanged(entry: TaskEntry): void {
+    if (destroyed) return;
+    const slot = session.slot(entry.key, entry.path);
+    for (const record of recordsFor(slot)) showField(record, slot.state);
+    const current = tasks.get(entry.slotId) === entry;
+    const state = taskState(entry.task);
+    if (!current || state.phase === "running") {
+      if (entry.toast !== undefined) toast.hideIf(entry.toast);
+      entry.toast = undefined;
+    } else if (entry.toast === undefined && !popoverOn(entry.slotId)) {
+      // A terminal event of a background task: its message once, with the action that recovers it.
+      entry.toast = backgroundError(state.message, state.action ? [state.action] : []);
+    }
+    publishNotes?.();
+  }
+
+  function onTaskReady(entry: TaskEntry, value: unknown): void {
+    const media = readyMedia(entry.task);
+    if (media) renderer?.remember(media);
+    if (tasks.isFrozen(entry.key) || popoverOn(entry.slotId)) {
+      entry.ready = { value };
+      tasks.notify(entry);
+      return;
+    }
+    commitTask(entry, value);
+  }
+
+  /** Commits every held ready answer whose slot no freeze or popover holds any more. */
+  function flushReady(): void {
+    for (const entry of tasks.all()) {
+      if (!entry.ready || tasks.isFrozen(entry.key) || popoverOn(entry.slotId)) continue;
+      const { value } = entry.ready;
+      entry.ready = undefined;
+      commitTask(entry, value);
+    }
+  }
+
+  /** A ready task's value, through the same path as `ctx.commit`, once its address is known to be there. */
+  function commitTask(entry: TaskEntry, value: unknown): void {
+    tasks.release(entry);
+    if (destroyed) return;
+    const state = session.documents.get(entry.key);
+    if (!state || (state.payload !== undefined && !addressExists(state.payload, entry.path, valueAtPath))) {
+      backgroundError(format(strings.mediaItemGone, { label: entry.label }));
+      return;
+    }
+    const slot = session.slot(entry.key, entry.path);
+    void settleValue(
+      slot,
+      entry.initial,
+      entry.theirs,
+      value,
+      (theirs) => showTheirsAll(slot, theirs),
+      () => savedLater.set(slot.id, entry.label),
+    );
+    publishWatch?.(entry.key);
+    // Done finishes by itself once the last upload is ready while its sheet is open.
+    if (finishing && tasks.running().length === 0) {
+      sheet.close(false);
+      finishDone();
+    }
+  }
+
+  /**
+   * The commit rule for a value a widget or a task hands over: the changed check against where it started, then a held
+   * conflict when it is marked theirs, else the save queue. `sending` runs just before a save is queued.
+   */
+  function settleValue(
+    slot: SaveSlot,
+    initial: unknown,
+    theirs: WireDocument | undefined,
+    next: unknown,
+    show: (theirs: WireDocument) => void,
+    sending?: () => void,
+  ): Promise<void> | undefined {
+    const changed = !sameValue(next, initial) || slot.state === "failed";
+    if (theirs) {
+      // Sent now, it would go out on their version and overwrite what the editor hasn't seen.
+      if (destroyed) return undefined;
+      // A value equal to theirs is nothing to decide about, and settles a conflict already held as Take theirs does.
+      if (sameValue(next, valueAtPath(theirs.payload, slot.path))) {
+        if (slot.conflict) takeTheirs(slot);
+        else {
+          // The editor chose theirs over a value that failed to save: that value is no longer theirs to retry.
+          if (slot.state === "failed") session.takeTheirs(slot);
+          show(theirs);
+        }
+      } else if (changed) session.holdConflict(slot.key, slot.path, next, theirs);
+      else show(theirs);
+      return undefined;
+    }
+    if (!changed) return undefined;
+    sending?.();
+    return session.save(slot.key, slot.path, next);
+  }
+
+  /** `showTheirs` for every copy of a field: a task closed with nothing new to hold shows the adopted value. */
+  function showTheirsAll(slot: SaveSlot, theirs: WireDocument): void {
+    if (slot.conflict) {
+      void session.save(slot.key, slot.path, slot.failedValue);
+      return;
+    }
+    if (slot.state === "failed") return;
+    for (const record of recordsFor(slot)) {
+      render(record, valueAtPath(theirs.payload, slot.path), true);
+      showField(record, "idle");
+    }
+  }
+
+  /** The labels of `stopped` folded into a lifecycle toast: " Discard stopped the upload for Hero image." */
+  function stoppedNote(action: string, stopped: readonly TaskEntry[]): string {
+    if (stopped.length === 0) return "";
+    return ` ${format(strings.mediaStoppedBy, { action, label: stopped.map((entry) => entry.label).join(", ") })}`;
+  }
 
   function recordsFor(slot: SaveSlot): FieldRecord[] {
     return fields.filter((record) => record.id === slot.id);
@@ -306,6 +544,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    * empty still shows its content, so its attribute stands. `cms:change` carries `undefined` either way.
    */
   function render(record: FieldRecord, value: unknown, clearMissing = false): void {
+    // Media bypasses the text write: an empty wrapper or an <img> never gets `textContent = ""`.
+    if (isMedia(record)) {
+      renderMedia(record, value, clearMissing);
+      return;
+    }
     const target = record.element;
     const richText = record.info.type === "richtext";
     const plain = !richText && target.children.length === 0 && record.info.type !== "toggle";
@@ -328,6 +571,33 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     target.dispatchEvent(
       new CustomEvent("cms:change", { bubbles: true, detail: { key: record.info.key, path: record.info.path, value } }),
     );
+  }
+
+  /**
+   * A media field's content render, through the renderer (its cache, batching and tickets: a late answer never writes
+   * over a newer one, and nothing renders after destroy). Writes stack per element; a value back at the one the page
+   * rendered gives every write back (restoreRender), so the host's own markup returns exactly.
+   */
+  function renderMedia(record: FieldRecord, value: unknown, clearMissing: boolean): void {
+    const field = record.element;
+    const { key, path } = record.info;
+    if (value === undefined && !clearMissing) {
+      dispatchMediaChange(field, { key, path, value, render: undefined });
+      return;
+    }
+    const shown = mediaShown.get(field) ?? { writes: [] };
+    mediaShown.set(field, shown);
+    const previous = shown.current;
+    shown.current = { value };
+    void renderer
+      ?.render({ record: field, field, key, path, value, ...(previous ? { previous: previous.value } : {}) })
+      .then((result) => {
+        if (result.status !== "written" || destroyed) return;
+        if (shown.host && sameMediaValue(value, shown.host.value)) {
+          for (const write of [...shown.writes, result.write].reverse()) restoreRender(write);
+          shown.writes = [];
+        } else shown.writes.push(result.write);
+      });
   }
 
   function takeTheirs(slot: SaveSlot): void {
@@ -394,6 +664,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     current.record.element.classList.remove("cms-field--editing");
     if (returnFocus && !destroyed) current.record.element.focus();
     queueRecheck();
+    // A ready answer the popover held and didn't settle is committed now. After the widget's own settling, which runs
+    // synchronously from here (continueInBackground, commit, cancel), so the answer isn't committed twice.
+    queueMicrotask(flushReady);
   }
 
   async function openField(record: FieldRecord): Promise<void> {
@@ -438,6 +711,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         if (opening === mine) opening = undefined;
         // From here to `active` (or giving up) runs in one go: the re-check runs after, and sees which.
         queueRecheck();
+        // An open that gives up lets a ready answer it held go.
+        queueMicrotask(flushReady);
       }
       if (ticket !== openTicket || destroyed || !editing || !record.editable) return;
       // A swap replaced the element meanwhile.
@@ -480,7 +755,16 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       // A value that failed to save is still the editor's, and the field keeps showing it.
       if (slot.state === "failed") return;
       render(record, valueAtPath(theirs.payload, info.path), true);
-      showState(record, "idle");
+      showField(record, "idle");
+    };
+    /** The task this slot already runs in the background: the widget mounts from it. */
+    const background = tasks.get(slot.id);
+    /** A popover that settles lets go of the slot's task: committed if it was ready, else stopped. */
+    const letGoOfTask = (settledReady: boolean) => {
+      const entry = tasks.get(slot.id);
+      if (!entry) return;
+      if (settledReady && entry.ready) tasks.release(entry);
+      else tasks.abort(entry);
     };
     const context: WidgetContext = {
       element: record.element,
@@ -491,39 +775,57 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       },
       async commit(next) {
         if (opened.closed) return;
+        // A commit replaces whatever the slot's task would have written: its ready value is this one, or it is stopped.
+        letGoOfTask(true);
         if (active === opened) closeActive(true);
         opened.closed = true;
-        const changed = !sameValue(next, initial) || slot.state === "failed";
-        const { theirs } = opened;
-        if (theirs) {
-          // Sent now, it would go out on their version and overwrite what the editor hasn't seen.
-          if (destroyed) return;
-          // A value equal to theirs is nothing to decide about, and settles a conflict already held as Take theirs does.
-          if (sameValue(next, valueAtPath(theirs.payload, info.path))) {
-            if (slot.conflict) takeTheirs(slot);
-            else {
-              // The editor chose theirs over a value that failed to save: that value is no longer theirs to retry.
-              if (slot.state === "failed") session.takeTheirs(slot);
-              showTheirs(theirs);
-            }
-          } else if (changed) session.holdConflict(info.key, info.path, next, theirs);
-          else showTheirs(theirs);
-          return;
-        }
-        if (changed) await session.save(info.key, info.path, next);
+        await settleValue(slot, initial, opened.theirs, next, showTheirs);
       },
       cancel() {
         if (opened.closed) return;
+        // Esc stops an upload or a job and writes nothing.
+        letGoOfTask(false);
         if (active === opened) closeActive(true);
         opened.closed = true;
         if (opened.theirs && !destroyed) showTheirs(opened.theirs);
       },
       announce: (message) => toast.announce(message),
-      continueInBackground() {
-        throw new Error("not implemented");
+      continueInBackground(task) {
+        if (opened.closed) return;
+        if (active === opened) closeActive(true);
+        opened.closed = true;
+        if (destroyed) {
+          task.abort();
+          return;
+        }
+        const kept = tasks.get(slot.id);
+        const entry = tasks.start({
+          slotId: slot.id,
+          key: info.key,
+          path: info.path,
+          label: info.label ?? info.path,
+          task,
+          initial: kept?.task === task ? kept.initial : initial,
+        });
+        if (opened.theirs) entry.theirs = opened.theirs;
+        if (entry.ready) {
+          const { value } = entry.ready;
+          entry.ready = undefined;
+          commitTask(entry, value);
+        }
       },
-      background: undefined,
+      background: background?.task,
     };
+    provideMediaOptions(context, mediaOptions);
+    if (isMedia(record)) {
+      // The first value seen with nothing of the editor's on the way is what the page rendered.
+      const shown = mediaShown.get(record.element) ?? { writes: [] };
+      if (!shown.current && !committed) {
+        shown.host = { value: initial };
+        shown.current = { value: initial };
+      }
+      mediaShown.set(record.element, shown);
+    }
     // An error toast stays until dismissed or resolved (a failed save's Retry, a conflict's choice): an info toast
     // replacing it would take the unsaved change out of view when it hides itself.
     provideStrings(context, strings);
@@ -557,6 +859,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       dropRefreshes();
       closeActive(false, true);
       sheet.close(false);
+      // Nothing uploads while not editing: Done drops what is left (failed and given-up tasks), and their toasts.
+      tasks.abortWhere(() => true);
       badge.hide();
       for (const record of fields) record.detach?.();
       for (const list of lists) list.detach?.();
@@ -586,8 +890,17 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   function attachRecord(record: FieldRecord): void {
     descriptions.append(record.description);
     attach(record, strings.pressEnterToEdit);
-    const state = session.slot(record.info.key, record.info.path).state;
-    if (state !== "idle") showState(record, state);
+    if (isMedia(record)) {
+      checkMediaField(record.element, mediaWarnings);
+      // data-cms-empty goes on with the field's dressing and comes off with it, whichever part lets go first.
+      const giveBack = markEmpty(record.element);
+      const undress = record.detach;
+      record.detach = () => {
+        giveBack();
+        undress?.();
+      };
+    }
+    showField(record, session.slot(record.info.key, record.info.path).state);
   }
 
   /**
@@ -1564,7 +1877,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       () => {
         // On the chain, before a save queued behind the remove starts: a value inside the removed item (or on the item
         // itself) has nowhere left to go. It is dropped, and the toast says so.
-        dropped = session.dropSaves(list.info.key, (path) => path === item.path || path.startsWith(`${item.path}.`));
+        const inItem = (path: string) => path === item.path || path.startsWith(`${item.path}.`);
+        dropped = session.dropSaves(list.info.key, inItem);
+        // An upload for a field of the item has nowhere to go either: it stops, and counts as a dropped change.
+        const stopped = tasks.abortWhere((entry) => entry.key === list.info.key && inItem(entry.path));
+        dropped.push(...stopped.map((entry) => entry.path));
       },
     );
     if (!outcome.written || !removed) return;
@@ -1725,7 +2042,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   disposer.listen(scanRoot, "keydown", (event) => {
     const record = fieldFrom(event);
     if (!record || event.defaultPrevented || event.target !== record.element || active?.record === record) return;
-    if ((event as KeyboardEvent).key !== "Enter") return;
+    const key = (event as KeyboardEvent).key;
+    // Space opens a media field too: it has no text for Space to type into.
+    if (key !== "Enter" && !(key === " " && isMedia(record))) return;
     event.preventDefault();
     void openField(record);
   });
@@ -1763,25 +2082,70 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     sheet.open(title, build, opener);
   }
 
-  /** `null` is a first publish. Fetched afresh each time, so another editor's change shows. */
-  async function changesOf(key: string): Promise<DiffEntry[] | null> {
-    const { document, publishedPayload } = await session.documentForPublish(key);
-    updateBar();
-    return publishedPayload === null ? null : diffPayloads(publishedPayload, document.payload);
+  /** A diff line with the text it shows: a media field's is one line, by filename (§8.11). */
+  interface ChangeLine {
+    entry: DiffEntry;
+    text?: string;
   }
 
-  function changeLine(entry: DiffEntry): HTMLElement {
+  /** The page's media fields of `key`, one per slot (only with the default media widget). */
+  function mediaFieldsOf(key: string): FieldRecord[] {
+    const seen = new Set<string>();
+    return fields.filter((record) => {
+      if (!isMedia(record) || record.info.key !== key || seen.has(record.id)) return false;
+      seen.add(record.id);
+      return true;
+    });
+  }
+
+  /** `lines` null is a first publish. Fetched afresh each time, so another editor's change shows. */
+  async function changesOf(key: string): Promise<{ lines: ChangeLine[] | null; payload: unknown }> {
+    const { document, publishedPayload } = await session.documentForPublish(key);
+    updateBar();
+    if (publishedPayload === null) return { lines: null, payload: document.payload };
+    const entries = diffPayloads(publishedPayload, document.payload);
+    const media = mediaFieldsOf(key).map((record) => record.info.path);
+    if (!renderer || media.length === 0)
+      return { lines: entries.map((entry) => ({ entry })), payload: document.payload };
+    const folded = foldMediaDiff(entries, media, publishedPayload, document.payload);
+    // foldMediaDiff hands back the entries it didn't fold as they were: a new entry is a media field's.
+    const isFolded = (entry: DiffEntry) => !entries.includes(entry);
+    const ids = [...new Set(folded.filter(isFolded).flatMap(mediaDiffIds))];
+    // A publisher without edit access may get a 403 here: the names fall back to ids.
+    const renders: Map<string, { filename?: string }> =
+      ids.length === 0 ? new Map() : await renderer.resolve(key, ids).catch(() => new Map());
+    const nameOf = (id: string) => renders.get(id)?.filename;
+    return {
+      lines: folded.map((entry) =>
+        isFolded(entry) ? { entry, text: describeMediaChange(entry, nameOf, strings) } : { entry },
+      ),
+      payload: document.payload,
+    };
+  }
+
+  function changeLine({ entry, text }: ChangeLine): HTMLElement {
     const detail =
-      entry.kind === "added"
+      text ??
+      (entry.kind === "added"
         ? format(strings.diffAdded, { value: short(entry.after) })
         : entry.kind === "removed"
           ? format(strings.diffRemoved, { value: short(entry.before) })
-          : format(strings.diffChanged, { before: short(entry.before), after: short(entry.after) });
+          : format(strings.diffChanged, { before: short(entry.before), after: short(entry.after) }));
     return element("li", { "data-path": entry.path, "data-kind": entry.kind }, [
       element("code", {}, [entry.path === "" ? strings.diffRoot : entry.path]),
       " ",
       detail,
     ]);
+  }
+
+  /** The notes for this page's media fields of `key` with no alt text in `payload`: warnings, not blockers. */
+  function noAltNotes(key: string, payload: unknown): HTMLElement[] {
+    return mediaFieldsOf(key).flatMap((record) => {
+      const read = readMediaValue(valueAtPath(payload, record.info.path));
+      if (read.status !== "media" || !isAltMissing(read.media)) return [];
+      const label = record.info.label ?? record.info.path;
+      return [element("p", { class: "cms-muted" }, [format(strings.mediaPublishNoAlt, { label })])];
+    });
   }
 
   /** Never rejects: a failure is shown in `target`. Once `isCurrent` is false, the result is dropped. */
@@ -1790,11 +2154,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       target.replaceChildren(element("p", { class: className }, [text]));
     note(strings.loadingChanges);
     try {
-      const changes = await changesOf(key);
+      const { lines, payload } = await changesOf(key);
       if (!isCurrent()) return;
-      if (changes === null) note(strings.firstPublish);
-      else if (changes.length === 0) note(strings.noDifferences);
-      else target.replaceChildren(element("ul", { class: "cms-list" }, changes.map(changeLine)));
+      if (lines === null) note(strings.firstPublish);
+      else if (lines.length === 0) note(strings.noDifferences);
+      else target.replaceChildren(element("ul", { class: "cms-list" }, lines.map(changeLine)));
+      target.append(...noAltNotes(key, payload));
     } catch (error) {
       if (isCurrent()) note(format(strings.changesFailed, { message: errorMessage(error, strings) }), "cms-error");
     }
@@ -1829,9 +2194,37 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         let isOpen = true;
         const nothing = () =>
           element("p", {}, [kind === "publish" ? strings.nothingToPublish : strings.nothingToDiscard]);
+        /**
+         * Publish: uploads in progress are not changes, and the sheet says so (mediaPublishPending), under the row of
+         * their document, or apart when it has none (also in the "Nothing to publish" state). Re-drawn on every task
+         * change while the sheet is open.
+         */
+        const uploadsApart = element("div", { class: "cms-diff", hidden: true });
+        const uploadRows = new Map<string, HTMLElement>();
+        const syncUploads = () => {
+          if (kind !== "publish") return;
+          const byKey = new Map<string, HTMLElement[]>();
+          for (const entry of tasks.running()) {
+            const line = element("p", { class: "cms-muted" }, [
+              format(strings.mediaPublishPending, { label: entry.label }),
+            ]);
+            byKey.set(entry.key, [...(byKey.get(entry.key) ?? []), line]);
+          }
+          const apart: HTMLElement[] = [];
+          for (const [key, lines] of byKey) {
+            if (!uploadRows.has(key)) apart.push(...lines);
+          }
+          for (const [key, holder] of uploadRows) holder.replaceChildren(...(byKey.get(key) ?? []));
+          uploadsApart.replaceChildren(...apart);
+          uploadsApart.hidden = apart.length === 0;
+        };
         if (eligible.length === 0) {
-          body.append(nothing());
-          return;
+          body.append(nothing(), uploadsApart);
+          syncUploads();
+          publishNotes = syncUploads;
+          return () => {
+            if (publishNotes === syncUploads) publishNotes = undefined;
+          };
         }
         // A run is going: Confirm stays off whatever else tries to enable it. Only the sheet closing ends it early.
         let running = false;
@@ -1882,8 +2275,10 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             row.ticket += 1;
             if (row.review) session.endReview(key, row.review);
             rows.delete(key);
+            uploadRows.delete(key);
             gone.push(key);
           }
+          syncUploads();
           if (gone.length === 0) return;
           leftOut.push(...gone);
           // The note lists every document left out; the live region says only what is new.
@@ -1892,7 +2287,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           leftOutNote.hidden = false;
           if (rows.size > 0) return;
           const focusWasInside = body.contains(document.activeElement);
-          body.replaceChildren(nothing(), leftOutNote, othersNote);
+          body.replaceChildren(nothing(), uploadsApart, leftOutNote, othersNote);
           if (focusWasInside) sheet.node.querySelector("button")?.focus();
         };
         const showNotice = (row: SheetRow, text: string) => {
@@ -1937,7 +2332,19 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
               const changes = element("div", { class: "cms-diff" });
               const count = document.createTextNode(` · ${changeCount(state)}`);
               const item = element("li", { "data-key": state.key }, [element("b", {}, [state.key]), count]);
-              if (kind === "publish") item.append(changes);
+              if (kind === "publish") {
+                const uploads = element("div", { class: "cms-diff" });
+                uploadRows.set(state.key, uploads);
+                item.append(changes, uploads);
+              } else {
+                // Discard stops the document's uploads first, and says so before anything happens.
+                for (const entry of tasks.all().filter((task) => task.key === state.key))
+                  item.append(
+                    element("div", { class: "cms-diff" }, [
+                      element("p", { class: "cms-muted" }, [format(strings.mediaDiscardStops, { label: entry.label })]),
+                    ]),
+                  );
+              }
               const row: SheetRow = {
                 item,
                 count,
@@ -1955,7 +2362,26 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         );
         syncDeleteWarnings();
         syncOthers();
-        body.append(othersNote, leftOutNote);
+        body.append(uploadsApart, othersNote, leftOutNote);
+        syncUploads();
+        /**
+         * Reviews re-run because a background commit landed while the sheet was open: Confirm waits for each, as it
+         * waits for writesSettled, so the sheet never publishes a diff it didn't show. One per document at a time.
+         */
+        const rereviews = new Map<string, Promise<void>>();
+        const watch = (key: string) => {
+          const row = rows.get(key);
+          if (!row || kind !== "publish") return;
+          // At once: the review the commit's save would otherwise move forward ends here, unshown.
+          const again = review(key, row).finally(() => {
+            if (rereviews.get(key) === again) rereviews.delete(key);
+          });
+          rereviews.set(key, again);
+        };
+        if (kind === "publish") {
+          publishWatch = watch;
+          publishNotes = syncUploads;
+        }
         for (const { key } of touched) {
           if (!session.isSaving(key)) continue;
           void writesSettled(key).then(() => {
@@ -2036,6 +2462,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
               (key) => only === undefined && session.documents.get(key)?.touched !== true,
             );
             await Promise.all(unconfirmed.map(writesSettled));
+            while (rereviews.size > 0) await Promise.all([...rereviews.values()]);
             if (!isOpen) return;
             recheckRows();
             if (rows.size === 0) return;
@@ -2065,12 +2492,16 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
               if (!isOpen) break;
               const row = rows.get(key);
               if (!row) continue;
+              // A background commit during the run re-reviews this document: it goes out on that review.
+              await rereviews.get(key);
+              if (!isOpen) break;
               inFlight = key;
               try {
                 if (kind === "publish") await publish(key, when, row.review);
                 else await discard(key);
                 row.item.remove();
                 rows.delete(key);
+                uploadRows.delete(key);
                 if (row.review) session.endReview(key, row.review);
               } catch (error) {
                 // Reported below and by `lifecycle`; carry on with the rest.
@@ -2157,6 +2588,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         body.append(actions);
         return () => {
           isOpen = false;
+          if (publishWatch === watch) publishWatch = undefined;
+          if (publishNotes === syncUploads) publishNotes = undefined;
           for (const [key, row] of rows) if (row.review && key !== inFlight) session.endReview(key, row.review);
         };
       },
@@ -2306,14 +2739,62 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     actions.append(opener);
   }
   const revisionsButton: HTMLButtonElement = button(strings.revisions, () => openRevisions(revisionsButton), "ghost");
-  const doneButton = button(
-    strings.done,
-    () => {
-      setEditing(false);
-      options.onExit?.();
-    },
-    "ghost",
-  );
+  const doneButton: HTMLButtonElement = button(strings.done, () => requestDone(), "ghost");
+
+  /**
+   * Done: the open widget leaves first (an upload it holds goes on in the background). Anything still uploading or
+   * processing gets the Finish editing sheet before anything is torn down; otherwise Done goes ahead.
+   */
+  function requestDone(): void {
+    openTicket += 1;
+    closeActive(false, true);
+    const running = tasks.running();
+    if (running.length === 0) {
+      finishDone();
+      return;
+    }
+    openSheet(
+      strings.mediaFinishTitle,
+      (body) => {
+        const [first] = running;
+        const firstState = first ? taskState(first.task) : undefined;
+        // Not live: the sheet says where the uploads were when it opened.
+        const text =
+          running.length === 1 && first
+            ? format(strings.mediaUploadPendingOne, {
+                label: first.label,
+                percent: firstState?.phase === "running" ? (firstState.percent ?? 0) : 0,
+              })
+            : format(strings.mediaUploadsPending, {
+                count: running.length,
+                labels: running.map((entry) => entry.label).join(", "),
+              });
+        // Esc and Close close the sheet: they mean Keep uploading.
+        const keep = button(strings.mediaKeepUploading, () => sheet.close(), "primary");
+        const stop = button(
+          strings.mediaStopAndFinish,
+          () => {
+            tasks.abortWhere(() => true);
+            sheet.close(false);
+            finishDone();
+          },
+          "danger",
+        );
+        body.append(element("p", {}, [text]), element("div", { class: "cms-sheet__actions" }, [keep, stop]));
+        finishing = true;
+        return () => {
+          finishing = false;
+        };
+      },
+      doneButton,
+    );
+  }
+
+  function finishDone(): void {
+    finishing = false;
+    setEditing(false);
+    options.onExit?.();
+  }
   const discardButton: HTMLButtonElement = button(strings.discard, () => openBulk("discard", discardButton), "danger");
   const publishButton: HTMLButtonElement = button(strings.publish, () => openBulk("publish", publishButton), "primary");
   actions.append(revisionsButton, doneButton, discardButton, publishButton);
@@ -2395,7 +2876,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         closeActive(false);
       }
       render(record, valueAtPath(payload, record.info.path), true);
-      showState(record, "idle");
+      showField(record, "idle");
     }
     // A list's items may have come or gone with the content: only the page can draw them.
     void swapLists(key);
@@ -2451,8 +2932,41 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     });
   }
 
+  /**
+   * Runs a Discard or Restore of `key` with its tasks frozen: a ready answer meanwhile is held. On success the tasks it
+   * froze are dropped (aborted, so a job is cancelled) and returned; on failure or a conflict they thaw, and a held
+   * answer commits through the theirs rule (the catch-up has marked them).
+   */
+  async function frozenFor<Result>(key: string, run: () => Promise<Result>): Promise<[Result, TaskEntry[]]> {
+    const frozen = tasks.freeze(key);
+    let result: Result;
+    try {
+      result = await run();
+    } finally {
+      tasks.thaw(key);
+    }
+    const stopped = frozen.filter((entry) => tasks.get(entry.slotId) === entry);
+    for (const entry of stopped) tasks.abort(entry);
+    flushReady();
+    return [result, stopped];
+  }
+
   async function discard(key: string): Promise<void> {
-    const document = await lifecycle(
+    try {
+      const [document, stopped] = await frozenFor(key, () => discardNow(key));
+      toast.show(
+        format(document ? strings.discarded : strings.discardedNeverPublished, { key }) +
+          stoppedNote(strings.discard, stopped),
+        "saved",
+      );
+    } catch (error) {
+      flushReady();
+      throw error;
+    }
+  }
+
+  async function discardNow(key: string): Promise<WireDocument | null> {
+    return lifecycle(
       strings.discard,
       key,
       guarded(key, async (expectedVersion) => {
@@ -2481,7 +2995,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         return written;
       }),
     );
-    toast.show(format(document ? strings.discarded : strings.discardedNeverPublished, { key }), "saved");
   }
 
   async function unpublish(key: string): Promise<void> {
@@ -2503,6 +3016,14 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     // this document would only be held, and a restore that succeeds clears what is held: it is cancelled instead.
     if (active?.theirs && active.record.info.key === key) active.cancel();
     else closeActive(false, true);
+    const [, stopped] = await frozenFor(key, () => restoreNow(key, revisionId)).catch((error: unknown) => {
+      flushReady();
+      throw error;
+    });
+    toast.show(format(strings.restored, { key }) + stoppedNote(strings.restore, stopped), "saved");
+  }
+
+  async function restoreNow(key: string, revisionId: number): Promise<void> {
     await lifecycle(
       strings.restore,
       key,
@@ -2523,7 +3044,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         updateBar();
       }),
     );
-    toast.show(format(strings.restored, { key }), "saved");
   }
 
   /** Takes the page's fields and lists afresh. A field's emptied state carries over to the same element. */
@@ -2561,6 +3081,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           : strings.unknownDocument;
     if (!loadError && !state) withoutDocument.add(record);
     else withoutDocument.delete(record);
+    if (isMedia(record)) checkMediaField(record.element, mediaWarnings);
     if (editing) attachRecord(record);
   }
 
@@ -2592,6 +3113,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         // The failure is resolved; its toast goes, unless something newer has replaced it.
         if (loadFailureToast !== undefined) toast.hideIf(loadFailureToast);
         loadFailureToast = undefined;
+        // A document gone or no longer editable can't take what its tasks would write. A failed load aborts nothing.
+        tasks.abortWhere((entry) => session.documents.get(entry.key)?.access.edit !== true);
       } catch (error) {
         loadError = `${strings.loadFailed}: ${errorMessage(error, strings)}`;
         loadFailureToast = toast.show(loadError, "error", [
@@ -2617,10 +3140,14 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       if (destroyed) return;
       destroyed = true;
       dropRefreshes();
+      // A ready popover value is committed (the rule for open widgets); every task is aborted after it, writing nothing.
       closeActive(false, true);
+      tasks.destroy();
+      renderer?.destroy();
       sheet.close(false);
       toast.clearTimer();
       toast.cancelAnnounce();
+      toast.endTick();
       for (const record of fields) record.detach?.();
       for (const list of lists) list.detach?.();
       for (const group of groups) group.detach?.();

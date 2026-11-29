@@ -21,6 +21,14 @@ export class Toast {
   readonly node: HTMLElement;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private announceTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The text a repeated announcement puts back once the region has been empty long enough. */
+  private waiting: string | undefined;
+  /**
+   * Whether an announcement was made in this synchronous run; the microtask after it ends it (`tick` tells a stale
+   * microtask from the newest). No timer.
+   */
+  private joining = false;
+  private tick = 0;
   private shown = 0;
 
   constructor(
@@ -67,17 +75,33 @@ export class Toast {
     return !this.node.hidden && this.node.dataset.kind === "error";
   }
 
-  /** Puts `message` in the live region. The same message again is announced again. */
+  /**
+   * Puts `message` in the live region. The same message again is announced again. Two in one tick (one synchronous run,
+   * before the next microtask) are joined, so the second doesn't overwrite the first before a screen reader reads it.
+   */
   announce(message: string): void {
+    let text = message;
+    if (this.joining) {
+      const before = this.waiting ?? this.live.textContent ?? "";
+      if (before !== "" && before !== message) text = `${before} ${message}`;
+    } else {
+      this.joining = true;
+      const tick = ++this.tick;
+      queueMicrotask(() => {
+        if (this.tick === tick) this.joining = false;
+      });
+    }
     this.cancelAnnounce();
-    if (this.live.textContent !== message) {
-      this.live.textContent = message;
+    if (this.live.textContent !== text) {
+      this.live.textContent = text;
       return;
     }
     this.live.textContent = "";
+    this.waiting = text;
     this.announceTimer = setTimeout(() => {
       this.announceTimer = undefined;
-      this.live.textContent = message;
+      this.waiting = undefined;
+      this.live.textContent = text;
     }, REANNOUNCE_MS);
   }
 
@@ -85,6 +109,13 @@ export class Toast {
   cancelAnnounce(): void {
     if (this.announceTimer !== undefined) clearTimeout(this.announceTimer);
     this.announceTimer = undefined;
+    this.waiting = undefined;
+  }
+
+  /** Stops joining: what is announced next replaces what the region holds. Called on teardown. */
+  endTick(): void {
+    this.tick += 1;
+    this.joining = false;
   }
 
   hide(): void {
