@@ -38,6 +38,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Chrome: the default `media` widget (#3, Media: reshape MediaStore and ship a default media widget), replacing "No
+  editor registered for media". A popover (a bottom sheet under 40em) with Choose file, the file's row (name, then
+  `{size} · 42%`), a native progress bar, a preview, Alt text and Decorative; Replace keeps the alt text and asks
+  "Is it still right?"; Remove image on wrapper fields only. A wrong type, a file over `maxBytes` and an unreadable
+  file are refused before a byte is sent; server refusals, failures with Retry, a job given up with Keep waiting, and
+  a saved image the store no longer knows each have their state. Leaving mid-upload hands it to the background
+  (ready to save, as below); reopening the field shows it again. A file dropped or an image pasted inside the popover
+  uploads too. At rest, an empty wrapper shows "Add image" (`data-cms-empty` now carries `mediaAdd`), the field's
+  description says empty, uploading, upload failed or no alt text, and a loaded value with no alt text gets a "No
+  alt text" chip after its badge. New strings `mediaFieldMessage` ("{label}: {message}", for failures told outside
+  the popover) and `mediaProcessingLabel` ("Processing {name}"). New `chrome.css` rules (`.cms-media`,
+  `.cms-media__*`, `.cms-progress`, `.cms-field[data-cms-empty]`, `.cms-badge--warning`). The local preview needs
+  `img-src blob:` in the host's CSP, else it shows a tile. See `docs/chrome.md` → Media fields → The default media
+  widget.
 - `mediaValue()` from `@yl/editor` (#3): the zod schema of a `media` field's value, `{ id, alt }` or
   `{ id, alt: "", decorative: true }` (`mediaValue().nullable()` for an optional image). It refuses `decorative` with
   alt text and any other key, so URLs and variants never get into content.

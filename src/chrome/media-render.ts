@@ -15,7 +15,8 @@
 //     non-chrome child; siblings and host text stay;
 //   - for no value: a wrapper loses the element it targets; an `<img>` or `<picture>` field is never emptied;
 //   - an alt-only change (same id) writes only `alt`;
-//   - `data-cms-empty`, only on a field dressed through markEmpty, and only to match the wrapper after a write.
+//   - `data-cms-empty` (its value the text markEmpty was given, `mediaAdd`), only on a field dressed through markEmpty,
+//     and only to match the wrapper after a write.
 //   Render URLs go only into `src`/`srcset` of `img` and `source`, never `href` or CSS.
 // - Never touches: `sizes`, `class`, `loading`, `decoding`, `style`, any other attribute, any element outside the
 //   target, a `<video>`, an "other" target, an art direction `media` attribute. No `textContent` write.
@@ -206,25 +207,29 @@ export interface MediaWrite {
   readonly changes: readonly MarkupChange[];
 }
 
-/** Fields dressed with data-cms-empty, and the value the host had on that attribute (null: none). */
-const dressed = new WeakMap<HTMLElement, string | null>();
+/** Fields dressed with data-cms-empty: the value the host had on that attribute (null: none), and the text it shows. */
+const dressed = new WeakMap<HTMLElement, { before: string | null; text: string }>();
 
 /** Matches data-cms-empty to the wrapper, on a dressed field only. Call after a cancelled cms:change too. */
 export function refreshEmpty(field: HTMLElement): void {
-  if (!dressed.has(field)) return;
-  if (findTarget(field).kind === "empty") field.setAttribute("data-cms-empty", "");
+  const dress = dressed.get(field);
+  if (!dress) return;
+  if (findTarget(field).kind === "empty") field.setAttribute("data-cms-empty", dress.text);
   else field.removeAttribute("data-cms-empty");
 }
 
-/** Dresses `field` with data-cms-empty while it is an empty wrapper. The closure gives the attribute back. */
-export function markEmpty(field: HTMLElement): () => void {
-  if (!dressed.has(field)) dressed.set(field, field.getAttribute("data-cms-empty"));
+/**
+ * Dresses `field` with data-cms-empty while it is an empty wrapper; its value is `text` (`mediaAdd`), which the
+ * stylesheet's `::before` shows. The closure gives the attribute back.
+ */
+export function markEmpty(field: HTMLElement, text = ""): () => void {
+  if (!dressed.has(field)) dressed.set(field, { before: field.getAttribute("data-cms-empty"), text });
   refreshEmpty(field);
   let done = false;
   return () => {
     if (done || !dressed.has(field)) return;
     done = true;
-    const before = dressed.get(field) ?? null;
+    const before = dressed.get(field)?.before ?? null;
     dressed.delete(field);
     if (before === null) field.removeAttribute("data-cms-empty");
     else field.setAttribute("data-cms-empty", before);

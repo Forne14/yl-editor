@@ -23,7 +23,14 @@ footer that is locked for the others) and `cron` (may only run `POST /api/conten
 `pages/home` covers text, richtext, toggle, select, number, tags, date and url fields. `pages/about` has two text
 fields, for multi-document publish and discard. `pages/team` is a keyed list (max 4, Duplicate on),
 rendered only with `&lists=1` so the specs that walk the whole page are unaffected. `pages/crew` is a second keyed list (max 6, Duplicate on) laid out as a row that wraps into a grid on a narrow page, rendered only
-with `&rowlist=1` (`/?edit=1&rowlist=1`): it shows the chrome drawing its lines on a row and a grid axis. `&groups=1` wraps the hero and the facts in `editable(docKey).group()` wrappers, so the chrome draws each as one outline with lines between its fields. `settings/site` has the footer, a type only `owner` may edit. Visitors
+with `&rowlist=1` (`/?edit=1&rowlist=1`): it shows the chrome drawing its lines on a row and a grid axis. `&groups=1` wraps the hero and the facts in `editable(docKey).group()` wrappers, so the chrome draws each as one outline with lines between its fields. `settings/site` has the footer, a type only `owner` may edit.
+`&media=1` (`/?edit=1&media=1`) renders `pages/gallery` with the default media widget: a hero in a wrapper (`accept`
+JPEG, PNG, WebP, AVIF, HEIC; `maxBytes` 8 MB; it can be emptied) and a card that is the `<img>` itself (no hints, no
+Remove), plus the footer logo of `settings/site`, which only `owner` may edit (locked for the others). Their ids are
+resolved through the media store's `resolve` at page render, as a host would. Every new media store first holds two
+generated PNGs, `m1` and `m2`, which the gallery's seed names, so uploads get `m3` onwards. `&mediaJobTimeout=<ms>`
+passes `media: { jobTimeoutMs }` to `mountEditor`, to reach the "still processing" give-up in seconds. The CSP allows
+`img-src blob:` for the widget's local preview. Visitors
 see the published versions and no `data-edit-*` attributes, script or stylesheet; editors see drafts.
 
 ## Tenants
@@ -36,23 +43,23 @@ the cookie you are on `default`. Restarting the server forgets everything.
 Only with `DEMO_TEST_HOOKS=1`, and the server listens on 127.0.0.1 only. They act on the request's tenant. Use them
 through `e2e/fixtures.ts` rather than directly.
 
-| Route                       | Does                                                                                |
-| --------------------------- | ----------------------------------------------------------------------------------- |
-| `POST /__test/reset`        | `{ empty? }`: the default seed again, or an empty database                          |
-| `POST /__test/drop`         | Forgets the tenant                                                                  |
-| `POST /__test/role`         | `{ role }`: sets the `demo-role` cookie                                             |
-| `GET /__test/sign-in?role=` | Same, then redirects to `/?edit=1`                                                  |
-| `GET /__test/whoami`        | `{ tenant, role }`                                                                  |
-| `POST /__test/seed`         | `{ documents: [...] }`: raw SQL upsert, payloads as stored text, no checks          |
-| `POST /__test/delete`       | `{ keys }`                                                                          |
-| `GET /__test/doc?key=`      | The row as stored, with its revisions; `404` when absent                            |
-| `GET /__test/csp-reports`   | CSP violation reports sent to `/__csp-report` for this tenant                       |
-| `POST /__test/media`        | Switches for the tenant's test media store (202, ready after N polls, failed, busy) |
-| `GET /media/<id>`           | A file the test media store holds                                                   |
-| `GET /__test/changes`       | Successful writes seen by the handlers' `onChange`                                  |
-| `POST /__test/clock`        | `{ now }`: fixes the store clock (ISO), or `null` for real time                     |
-| `GET /__test/csp-violation` | A page with an inline `style` attribute, for the guard's own test                   |
-| `GET /__test/console-error` | A page that logs a console error and throws, for the guard's own test               |
+| Route                       | Does                                                                                                                           |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /__test/reset`        | `{ empty? }`: the default seed again, or an empty database                                                                     |
+| `POST /__test/drop`         | Forgets the tenant                                                                                                             |
+| `POST /__test/role`         | `{ role }`: sets the `demo-role` cookie                                                                                        |
+| `GET /__test/sign-in?role=` | Same, then redirects to `/?edit=1`                                                                                             |
+| `GET /__test/whoami`        | `{ tenant, role }`                                                                                                             |
+| `POST /__test/seed`         | `{ documents: [...] }`: raw SQL upsert, payloads as stored text, no checks                                                     |
+| `POST /__test/delete`       | `{ keys }`                                                                                                                     |
+| `GET /__test/doc?key=`      | The row as stored, with its revisions; `404` when absent                                                                       |
+| `GET /__test/csp-reports`   | CSP violation reports sent to `/__csp-report` for this tenant                                                                  |
+| `POST /__test/media`        | Switches for the tenant's test media store (202, ready after N polls, failed, busy) and `throttleMs` (each upload chunk waits) |
+| `GET /media/<id>`           | A file the test media store holds                                                                                              |
+| `GET /__test/changes`       | Successful writes seen by the handlers' `onChange`                                                                             |
+| `POST /__test/clock`        | `{ now }`: fixes the store clock (ISO), or `null` for real time                                                                |
+| `GET /__test/csp-violation` | A page with an inline `style` attribute, for the guard's own test                                                              |
+| `GET /__test/console-error` | A page that logs a console error and throws, for the guard's own test                                                          |
 
 ## Timeouts
 

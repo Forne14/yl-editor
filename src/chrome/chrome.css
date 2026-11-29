@@ -957,6 +957,199 @@
   font-size: var(--cms-size-sm);
 }
 
+/* ---------- The media widget (docs/specs/artefacts/2026-11-media-widget.html, "proposed") ---------- */
+
+/* Wider than a form popover: it holds a preview. Under 40em the bottom-sheet rule below wins. */
+:where(.cms-root.cms-media) {
+  width: min(26em, calc(100vw - 2 * var(--cms-space-4)));
+  overflow-wrap: anywhere;
+}
+
+/* Picker: one real button, the drop target around it, and the accepted types. */
+:where(.cms-root .cms-media__drop) {
+  display: grid;
+  justify-items: center;
+  gap: var(--cms-space-2);
+  padding: var(--cms-space-4) var(--cms-space-3);
+  border: medium dashed var(--cms-border);
+  border-radius: var(--cms-radius);
+  text-align: center;
+}
+
+:where(.cms-root .cms-media__drop[data-over]) {
+  border-color: var(--cms-accent);
+  background: var(--cms-list-tint);
+}
+
+:where(.cms-root .cms-media__drop p) {
+  margin: 0;
+  font-size: var(--cms-size-sm);
+}
+
+/* The file being sent: a thumbnail (or the plain tile), its name, then its size and status. */
+:where(.cms-root .cms-media__file) {
+  display: grid;
+  grid-template-columns: calc(var(--cms-control-h) * 1.5) 1fr;
+  align-items: center;
+  gap: var(--cms-space-3);
+}
+
+:where(.cms-root .cms-media__thumb) {
+  display: block;
+  inline-size: calc(var(--cms-control-h) * 1.5);
+  block-size: var(--cms-control-h);
+  border-radius: var(--cms-radius);
+  object-fit: cover;
+  background: var(--cms-list-tint);
+}
+
+:where(.cms-root .cms-media__name) {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+:where(.cms-root .cms-media__meta) {
+  margin: 0;
+  color: var(--cms-muted);
+  font-size: var(--cms-size-sm);
+}
+
+/* The value's preview: contained, never cropped, so the editor sees the whole image. */
+:where(.cms-root .cms-media__preview) {
+  display: grid;
+  place-items: center;
+  margin: 0;
+  min-block-size: calc(var(--cms-control-h) * 3);
+  max-block-size: calc(var(--cms-control-h) * 5);
+  border-radius: var(--cms-radius);
+  background: var(--cms-list-tint);
+  overflow: hidden;
+}
+
+:where(.cms-root .cms-media__preview img) {
+  max-inline-size: 100%;
+  max-block-size: calc(var(--cms-control-h) * 5);
+  object-fit: contain;
+}
+
+:where(.cms-root .cms-media__preview p) {
+  margin: 0;
+  font-size: var(--cms-size-sm);
+}
+
+/* Native <progress>, so assistive technology reads its value; restyled from tokens. */
+:where(.cms-root .cms-progress) {
+  appearance: none;
+  inline-size: 100%;
+  block-size: var(--cms-space-2);
+  border: none;
+  border-radius: var(--cms-radius);
+  background: var(--cms-border);
+  color: var(--cms-accent);
+  overflow: hidden;
+}
+
+/* Pseudo-elements can't sit inside :where(), so they follow it. */
+:where(.cms-root .cms-progress)::-webkit-progress-bar {
+  background: var(--cms-border);
+}
+
+:where(.cms-root .cms-progress)::-webkit-progress-value {
+  background: var(--cms-accent);
+}
+
+:where(.cms-root .cms-progress)::-moz-progress-bar {
+  background: var(--cms-accent);
+}
+
+/* Indeterminate: a moving stripe; under reduced motion a still, striped bar. */
+:where(.cms-root .cms-progress:indeterminate) {
+  background: linear-gradient(90deg, transparent 0 30%, var(--cms-accent) 30% 60%, transparent 60% 100%) 0 0 / 200% 100%
+    var(--cms-border);
+  animation: cms-progress-slide 1.4s linear infinite;
+}
+
+:where(.cms-root .cms-progress:indeterminate)::-webkit-progress-bar {
+  background: transparent;
+}
+
+:where(.cms-root .cms-progress:indeterminate)::-moz-progress-bar {
+  background: transparent;
+}
+
+@keyframes cms-progress-slide {
+  from {
+    background-position: 100% 0;
+  }
+
+  to {
+    background-position: -100% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where(.cms-root .cms-progress:indeterminate) {
+    animation: none;
+    background: repeating-linear-gradient(
+      45deg,
+      var(--cms-accent) 0 var(--cms-space-1),
+      var(--cms-border) var(--cms-space-1) var(--cms-space-2)
+    );
+  }
+}
+
+:where(.cms-root .cms-media__status) {
+  margin: 0;
+  font-size: var(--cms-size-sm);
+}
+
+:where(.cms-root .cms-media__status--warn) {
+  color: var(--cms-warning);
+}
+
+/* An empty media wrapper while editing: the chrome sets data-cms-empty to mediaAdd, and takes it off at Done. */
+:where(.cms-field[data-cms-empty]) {
+  min-block-size: calc(var(--cms-control-h) * 3);
+  background: var(--cms-list-tint);
+  cursor: pointer;
+}
+
+:where(.cms-field[data-cms-empty])::before {
+  content: attr(data-cms-empty);
+  display: block;
+  padding: var(--cms-space-5) var(--cms-space-3);
+  color: var(--cms-accent);
+  font-family: var(--cms-font);
+  font-size: var(--cms-size-md);
+  font-weight: 600;
+  text-align: center;
+}
+
+/* "No alt text": a second chip after the badge, in the warning colour, placed from the badge's box. */
+:where(.cms-root .cms-badge--warning) {
+  position: fixed;
+  top: var(--cms-badge-top, 0);
+  left: var(--cms-badge-left, 0);
+  z-index: var(--cms-z);
+  transform: translateY(calc(-100% - var(--cms-space-1)));
+  margin-inline-start: var(--cms-space-1);
+  padding: var(--cms-space-1) var(--cms-space-2);
+  border-radius: var(--cms-radius);
+  background: var(--cms-warning);
+  color: var(--cms-bg);
+  font-size: var(--cms-size-sm);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Without hover (touch), there is nothing to drop with: the OS file sheet offers the camera and library itself. */
+@media (hover: none) {
+  :where(.cms-root .cms-media__drop-hint) {
+    display: none;
+  }
+}
+
 /* ---------- Motion ---------- */
 
 :where(.cms-item__tools) {
