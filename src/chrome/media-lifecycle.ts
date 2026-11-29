@@ -538,3 +538,8 @@ export function addressExists(payload: unknown, path: string, read: (root: unkno
   const node = read(payload, parent);
   return typeof node === "object" && node !== null;
 }
+
+/** Drops the field's background task from its popover (Discard upload). */
+export function discardBackground(_ctx: WidgetContext): void {
+  throw new Error("not implemented");
+}
