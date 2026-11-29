@@ -1126,6 +1126,41 @@
   text-align: center;
 }
 
+/* The host element while a file is dragged over it: edit mode only, taken off on dragleave, drop and Done. After the
+   field states, list items and group members, so it wins over their outlines while the drag lasts. */
+:where(.cms-field--drop) {
+  outline-style: solid;
+  outline-color: var(--cms-accent);
+  outline-offset: calc(var(--cms-space-1) * -1);
+}
+
+/* Progress over a field while its upload goes on with the popover closed: in the chrome's root, placed from the field's
+   rendered box through --cms-veil-* (style.setProperty). Nothing goes into host markup, and it never takes a press. */
+:where(.cms-root .cms-media-veil) {
+  position: fixed;
+  top: var(--cms-veil-top, 0);
+  left: var(--cms-veil-left, 0);
+  z-index: var(--cms-z);
+  display: grid;
+  align-content: end;
+  gap: var(--cms-space-1);
+  inline-size: var(--cms-veil-width, 0);
+  block-size: var(--cms-veil-height, 0);
+  overflow: hidden;
+  padding: var(--cms-space-2);
+  border-radius: var(--cms-radius);
+  background: linear-gradient(transparent 40%, color-mix(in srgb, var(--cms-bg) 85%, transparent));
+  color: var(--cms-fg);
+  pointer-events: none;
+}
+
+:where(.cms-root .cms-media-veil__text) {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* "No alt text": a second chip after the badge, in the warning colour, placed from the badge's box. */
 :where(.cms-root .cms-badge--warning) {
   position: fixed;

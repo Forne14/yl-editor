@@ -37,6 +37,7 @@
 //   now; one capture-phase `scroll` and one `resize` listener on the window, added with the first veil and removed with
 //   the last; at most one pending animation frame, which measures every veil. `destroy()` removes every veil, the
 //   observer, the listeners and the frame.
+import { addHostClass, element, removeHostClass } from "./dom.ts";
 import type { FieldRecord } from "./fields.ts";
 
 /** A file taken from a drop or a paste, with what the popover says about it. */
@@ -48,25 +49,61 @@ export interface DroppedFile {
   readonly many: boolean;
 }
 
+const typesOf = (transfer: DataTransfer | null | undefined): string[] => [...(transfer?.types ?? [])];
+
 /** Whether a drag or drop carries files from outside the page. */
 export function hasFiles(transfer: DataTransfer | null | undefined): boolean {
-  throw new Error("not implemented");
+  return typesOf(transfer).includes("Files");
 }
+
+/** A drag that carries a link and no file: an image dragged from another page, a link from the address bar. */
+const isUrlOnly = (transfer: DataTransfer | null | undefined): boolean =>
+  !hasFiles(transfer) && typesOf(transfer).includes("text/uri-list");
 
 /** The first file of a drop; undefined for a Files drop with no File. Call during the drop event. */
 export function droppedFile(transfer: DataTransfer | null | undefined): DroppedFile | undefined {
-  throw new Error("not implemented");
+  const files = [...(transfer?.files ?? [])];
+  const file = files[0];
+  if (!file) return undefined;
+  // Entries are readable only during the drop event. A folder has a File of its own, which can't be read.
+  const entry = transfer?.items?.[0]?.webkitGetAsEntry?.();
+  return { file, unreadable: entry?.isDirectory === true, many: files.length > 1 };
+}
+
+/** HTML on the clipboard that is nothing but one image (a browser's "Copy image"). */
+function isOneImage(html: string): boolean {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const nodes = [...doc.body.querySelectorAll("*")].filter(
+    (node) => !["meta", "style", "link"].includes(node.localName),
+  );
+  return nodes.length === 1 && nodes[0]?.localName === "img" && (doc.body.textContent ?? "").trim() === "";
 }
 
 /** The clipboard's image, unless it also holds RTF or HTML beyond one img (an Excel or Word copy): ruling 6. */
 export function clipboardImage(data: DataTransfer | null | undefined): File | undefined {
-  throw new Error("not implemented");
+  if (!data) return undefined;
+  const types = typesOf(data);
+  if (types.includes("text/rtf")) return undefined;
+  if (types.includes("text/html") && !isOneImage(data.getData("text/html"))) return undefined;
+  return [...data.files].find((file) => file.type.startsWith("image/"));
 }
 
 /** A target a paste types into: a paste there is text, whatever else the clipboard holds. */
 export function isTextEntry(target: EventTarget | null): boolean {
-  throw new Error("not implemented");
+  return (
+    target instanceof HTMLTextAreaElement ||
+    (target instanceof HTMLInputElement && target.type !== "checkbox" && target.type !== "file") ||
+    (target instanceof HTMLElement && target.isContentEditable)
+  );
 }
+
+/** The element an event is on: a text node's parent. */
+function elementOf(target: EventTarget | null): Element | undefined {
+  if (target instanceof Element) return target;
+  return target instanceof Node ? (target.parentElement ?? undefined) : undefined;
+}
+
+const isFileInput = (node: Element | undefined): boolean => node instanceof HTMLInputElement && node.type === "file";
 
 export interface DropGuardHost {
   /** The dressed media field `node` is in (outside the chrome's surfaces), while editing. */
@@ -81,19 +118,165 @@ export interface DropGuardHost {
   urlDrop(record: FieldRecord): void;
 }
 
+type Listener = [target: EventTarget, type: string, listener: (event: Event) => void, capture: boolean];
+
 export class DropGuard {
+  private listeners: Listener[] | undefined;
+  /** A drag started in this document (any `dragstart`), until its `dragend` or a drop. */
+  private fromHere = false;
+  /** Whether the drop being dispatched now started here: the capture-phase drop clears `fromHere` before bubbling. */
+  private dropFromHere = false;
+  /** Drag enters minus leaves on the window: 0 means the drag isn't over the page. */
+  private depth = 0;
+  /** The media field the last `dragenter` of a file drag named, and the one carrying `cms-field--drop`. */
+  private current: FieldRecord | undefined;
+  private marked: HTMLElement | undefined;
+
   constructor(
     private readonly host: DropGuardHost,
     private readonly view: Window = window,
   ) {}
 
   get installed(): boolean {
-    throw new Error("not implemented");
+    return this.listeners !== undefined;
   }
 
   /** Installs (true) or removes (false) the guard's listeners. Idempotent. */
   set(on: boolean): void {
-    throw new Error("not implemented");
+    if (on === this.installed) return;
+    if (!on) {
+      for (const [target, type, listener, capture] of this.listeners ?? [])
+        target.removeEventListener(type, listener, capture);
+      this.listeners = undefined;
+      this.reset();
+      this.fromHere = false;
+      return;
+    }
+    const doc = this.view.document;
+    this.listeners = [
+      [doc, "dragstart", (event) => this.onDragStart(event), true],
+      [doc, "dragend", () => this.onDragEnd(), true],
+      [this.view, "dragenter", (event) => this.track(event), true],
+      [this.view, "dragleave", () => this.leave(), true],
+      [this.view, "drop", () => this.onDropCapture(), true],
+      [this.view, "dragenter", (event) => this.accept(event as DragEvent), false],
+      [this.view, "dragover", (event) => this.accept(event as DragEvent), false],
+      [this.view, "drop", (event) => this.onDrop(event as DragEvent), false],
+      [doc, "paste", (event) => this.onPaste(event as ClipboardEvent), false],
+    ];
+    for (const [target, type, listener, capture] of this.listeners) target.addEventListener(type, listener, capture);
+  }
+
+  private fieldOf(target: EventTarget | null): FieldRecord | undefined {
+    const node = elementOf(target);
+    return node ? this.host.fieldAt(node) : undefined;
+  }
+
+  private onDragStart(event: Event): void {
+    this.fromHere = true;
+    // Image A dragged onto field B would upload a copy of A: a drag out of a dressed media field never starts.
+    if (this.fieldOf(event.target)) event.preventDefault();
+  }
+
+  private onDragEnd(): void {
+    this.fromHere = false;
+    this.reset();
+  }
+
+  /** Counts the enter, and follows the field under the pointer: the one this enter names. */
+  private track(event: Event): void {
+    this.depth += 1;
+    const transfer = (event as DragEvent).dataTransfer;
+    this.show(!this.fromHere && hasFiles(transfer) ? this.fieldOf(event.target) : undefined);
+  }
+
+  private leave(): void {
+    this.depth = Math.max(0, this.depth - 1);
+    if (this.depth === 0) this.show(undefined);
+  }
+
+  /** Marks the field a file is over: the class on an editable one, the badge on any. */
+  private show(record: FieldRecord | undefined): void {
+    if (record === this.current) return;
+    this.current = record;
+    const mark = record && this.host.takes(record) ? record.element : undefined;
+    if (mark !== this.marked) {
+      if (this.marked) removeHostClass(this.marked, "cms-field--drop");
+      if (mark) addHostClass(mark, "cms-field--drop");
+      this.marked = mark;
+    }
+    this.host.over(record);
+  }
+
+  private reset(): void {
+    this.depth = 0;
+    this.show(undefined);
+  }
+
+  private onDropCapture(): void {
+    // A drop ends every drag, including one started here whose dragend never comes (its source left the page).
+    this.dropFromHere = this.fromHere;
+    this.fromHere = false;
+    this.reset();
+  }
+
+  /** dragenter and dragover, once nobody else took them: accept over a media field, refuse elsewhere. */
+  private accept(event: DragEvent): void {
+    if (event.defaultPrevented) return;
+    const transfer = event.dataTransfer;
+    const record = this.fieldOf(event.target);
+    if (this.fromHere) {
+      // A page image dragged onto a field: never a file drop, and never a navigation (Firefox).
+      if (!record) return;
+      event.preventDefault();
+      if (transfer) transfer.dropEffect = "none";
+      return;
+    }
+    if (hasFiles(transfer)) {
+      if (!record && isFileInput(elementOf(event.target))) return;
+      event.preventDefault();
+      if (transfer) transfer.dropEffect = record ? "copy" : "none";
+      return;
+    }
+    if (record && isUrlOnly(transfer)) {
+      event.preventDefault();
+      if (transfer) transfer.dropEffect = "copy";
+    }
+  }
+
+  private onDrop(event: DragEvent): void {
+    const fromHere = this.dropFromHere;
+    this.dropFromHere = false;
+    if (event.defaultPrevented) return;
+    const transfer = event.dataTransfer;
+    const record = this.fieldOf(event.target);
+    if (fromHere) {
+      if (record) event.preventDefault();
+      return;
+    }
+    if (hasFiles(transfer)) {
+      if (!record && isFileInput(elementOf(event.target))) return;
+      // A missed drop never navigates away to the file.
+      event.preventDefault();
+      if (!record) return;
+      const dropped = droppedFile(transfer);
+      if (dropped) this.host.open(record, dropped);
+      return;
+    }
+    if (record && isUrlOnly(transfer)) {
+      event.preventDefault();
+      this.host.urlDrop(record);
+    }
+  }
+
+  private onPaste(event: ClipboardEvent): void {
+    if (event.defaultPrevented || isTextEntry(event.target)) return;
+    const record = this.fieldOf(event.target);
+    if (!record) return;
+    const file = clipboardImage(event.clipboardData);
+    if (!file) return;
+    event.preventDefault();
+    this.host.open(record, { file, unreadable: false, many: false });
   }
 }
 
@@ -109,7 +292,26 @@ export interface VeilSpec {
   readonly percent: number | null;
 }
 
+interface Veil {
+  readonly node: HTMLElement;
+  readonly progress: HTMLProgressElement;
+  readonly status: HTMLElement;
+  box: Element;
+}
+
 export class Veils {
+  private readonly veils = new Map<HTMLElement, Veil>();
+  private observer: ResizeObserver | undefined;
+  private frame: number | undefined;
+  private listening = false;
+  private readonly schedule = () => {
+    if (this.frame !== undefined) return;
+    this.frame = this.view.requestAnimationFrame(() => {
+      this.frame = undefined;
+      this.measure();
+    });
+  };
+
   constructor(
     private readonly container: HTMLElement,
     private readonly view: Window = window,
@@ -117,15 +319,85 @@ export class Veils {
 
   /** The veils shown now, by field element. For tests and the mount's checks. */
   get shown(): ReadonlyMap<HTMLElement, HTMLElement> {
-    throw new Error("not implemented");
+    return new Map([...this.veils].map(([field, veil]) => [field, veil.node]));
   }
 
   /** Shows exactly `specs`: adds, updates and removes veils, and measures them in the next frame. */
   sync(specs: readonly VeilSpec[]): void {
-    throw new Error("not implemented");
+    const wanted = new Map(specs.map((spec) => [spec.element, spec]));
+    for (const [field, veil] of this.veils) {
+      if (wanted.has(field)) continue;
+      this.observer?.unobserve(veil.box);
+      veil.node.remove();
+      this.veils.delete(field);
+    }
+    for (const spec of wanted.values()) {
+      let veil = this.veils.get(spec.element);
+      if (!veil) {
+        const progress = element("progress", { class: "cms-progress", max: "100" });
+        const status = element("p", { class: "cms-media__status cms-media-veil__text" });
+        const node = element("div", { class: "cms-media-veil", "aria-hidden": "true", hidden: true }, [
+          progress,
+          status,
+        ]);
+        veil = { node, progress, status, box: spec.box };
+        this.veils.set(spec.element, veil);
+        this.container.append(node);
+        this.observe(spec.box);
+      } else if (veil.box !== spec.box) {
+        this.observer?.unobserve(veil.box);
+        veil.box = spec.box;
+        this.observe(spec.box);
+      }
+      veil.status.textContent = spec.text;
+      if (spec.percent === null) veil.progress.removeAttribute("value");
+      else veil.progress.value = spec.percent;
+    }
+    this.listen(this.veils.size > 0);
+    if (this.veils.size > 0) this.schedule();
   }
 
   destroy(): void {
-    throw new Error("not implemented");
+    this.sync([]);
+    this.observer?.disconnect();
+    this.observer = undefined;
+    if (this.frame !== undefined) this.view.cancelAnimationFrame(this.frame);
+    this.frame = undefined;
+  }
+
+  private observe(box: Element): void {
+    const Observer = (this.view as Window & { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
+    if (!Observer) return;
+    this.observer ??= new Observer(this.schedule);
+    this.observer.observe(box);
+  }
+
+  /** A scroll anywhere (capture: a scrolling container's doesn't bubble) or a resize moves the boxes. */
+  private listen(on: boolean): void {
+    if (on === this.listening) return;
+    this.listening = on;
+    const method = on ? "addEventListener" : "removeEventListener";
+    this.view[method]("scroll", this.schedule, { capture: true, passive: true } as AddEventListenerOptions);
+    this.view[method]("resize", this.schedule);
+    if (!on && this.frame !== undefined) {
+      this.view.cancelAnimationFrame(this.frame);
+      this.frame = undefined;
+    }
+  }
+
+  private measure(): void {
+    for (const veil of this.veils.values()) {
+      const { box, node } = veil;
+      const rect = box.getBoundingClientRect();
+      if (!box.isConnected || box.getClientRects().length === 0 || rect.width <= 0 || rect.height <= 0) {
+        node.hidden = true;
+        continue;
+      }
+      node.style.setProperty("--cms-veil-top", `${rect.top}px`);
+      node.style.setProperty("--cms-veil-left", `${rect.left}px`);
+      node.style.setProperty("--cms-veil-width", `${rect.width}px`);
+      node.style.setProperty("--cms-veil-height", `${rect.height}px`);
+      node.hidden = false;
+    }
   }
 }
