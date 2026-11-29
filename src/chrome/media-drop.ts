@@ -327,6 +327,11 @@ export class Veils {
   }
 
   /** Shows exactly `specs`: adds, updates and removes veils, and measures them in the next frame. */
+  /** Measures every veil again in the next frame: a content render or a `cms:change` may have moved the page. */
+  remeasure(): void {
+    throw new Error("not implemented");
+  }
+
   sync(specs: readonly VeilSpec[]): void {
     const wanted = new Map(specs.map((spec) => [spec.element, spec]));
     for (const [field, veil] of this.veils) {

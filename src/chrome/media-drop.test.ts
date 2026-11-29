@@ -43,6 +43,10 @@ function transfer({
     })),
     dropEffect: "none",
     getData: (type: string) => data[type] ?? "",
+    setData(type: string, value: string) {
+      if (!types.includes(type)) types.push(type);
+      data[type] = value;
+    },
   } as unknown as DataTransfer;
 }
 
@@ -309,6 +313,60 @@ describe("the drop guard", () => {
     expect(host.open).toHaveBeenCalledTimes(1);
   });
 
+  test("a dragstart we cancel leaves no started-here mark: the next desktop file drop still uploads", () => {
+    guard.set(true);
+    expect(drag(byId("hero-img"), "dragstart", transfer({ types: ["text/uri-list"] })).defaultPrevented).toBe(true);
+    // A cancelled dragstart gets no dragend.
+    drag(byId("logo-img"), "dragenter", files());
+    expect(drag(byId("hero-img"), "dragover", files()).defaultPrevented).toBe(true);
+    drag(byId("hero-img"), "drop", files());
+    expect(host.open).toHaveBeenCalledTimes(1);
+  });
+
+  test("a dragstart the host cancelled leaves no started-here mark", () => {
+    guard.set(true);
+    byId("page-img").addEventListener("dragstart", (event) => event.preventDefault());
+    drag(byId("page-img"), "dragstart", transfer({ types: ["text/uri-list"] }));
+    drag(byId("hero-img"), "drop", files());
+    expect(host.open).toHaveBeenCalledTimes(1);
+  });
+
+  test("a stale mark goes at the next file drag that doesn't carry it; a drag started here keeps it", () => {
+    guard.set(true);
+    // WebKit hands a page image over as Files: the drag carries the guard's mark.
+    const own = transfer({ types: ["Files", "text/uri-list"], files: [image("page.png")] });
+    drag(byId("page-img"), "dragstart", own);
+    drag(byId("hero-img"), "dragenter", own);
+    drag(byId("hero-img"), "drop", own);
+    expect(host.open).not.toHaveBeenCalled();
+    // Its dragend never came (the source left the page) and no drop ended it either.
+    drag(byId("page-img"), "dragstart", transfer({ types: ["text/uri-list"] }));
+    const desktop = files();
+    drag(byId("hero-img"), "dragenter", desktop);
+    expect(byId("hero").classList.contains("cms-field--drop")).toBe(true);
+    drag(byId("hero-img"), "drop", desktop);
+    expect(host.open).toHaveBeenCalledTimes(1);
+  });
+
+  test("dragover re-checks whether the field takes a drop, and the class and badge follow", () => {
+    guard.set(true);
+    let takes = true;
+    host.takes = () => takes;
+    const data = files();
+    drag(byId("hero-img"), "dragenter", data);
+    expect(byId("hero").classList.contains("cms-field--drop")).toBe(true);
+    const told = host.over.mock.calls.length;
+    takes = false;
+    drag(byId("hero-img"), "dragover", data);
+    expect(byId("hero").classList.contains("cms-field--drop")).toBe(false);
+    expect(host.over.mock.calls.length).toBe(told + 1);
+    drag(byId("hero-img"), "dragover", data);
+    expect(host.over.mock.calls.length).toBe(told + 1);
+    takes = true;
+    drag(byId("hero-img"), "dragover", data);
+    expect(byId("hero").classList.contains("cms-field--drop")).toBe(true);
+  });
+
   test("dragstart inside a dressed media field is cancelled, locked or not", () => {
     guard.set(true);
     expect(drag(byId("hero-img"), "dragstart", transfer({ types: ["text/uri-list"] })).defaultPrevented).toBe(true);
@@ -482,11 +540,12 @@ describe("veils", () => {
     expect(veils.shown.get(byId("hero"))?.style.getPropertyValue("--cms-veil-top")).toBe("-90px");
   });
 
-  test("observes exactly the boxes veiled now, and lets go of the listeners with the last veil", () => {
+  test("observes exactly the boxes veiled now and the document root, and lets go with the last veil", () => {
     veils.sync([spec("hero"), spec("copy")]);
-    expect(observed).toEqual(new Set([byId("hero-img"), byId("copy-img")]));
+    // The root's box moves with any layout change above a field that is no scroll, resize or change of its own box.
+    expect(observed).toEqual(new Set([byId("hero-img"), byId("copy-img"), document.documentElement]));
     veils.sync([spec("copy")]);
-    expect(observed).toEqual(new Set([byId("copy-img")]));
+    expect(observed).toEqual(new Set([byId("copy-img"), document.documentElement]));
     expect(container.querySelectorAll(".cms-media-veil")).toHaveLength(1);
     veils.sync([]);
     runFrames();
@@ -503,6 +562,19 @@ describe("veils", () => {
     expect(veils.shown.get(byId("hero"))).toBe(first);
     expect(first?.querySelector("progress")?.getAttribute("value")).toBe("75");
     expect(first?.textContent).toBe("buns.png · 75");
+  });
+
+  test("remeasure asks for the one frame, only while there are veils", () => {
+    veils.remeasure();
+    expect(frames).toHaveLength(0);
+    veils.sync([spec("hero")]);
+    runFrames();
+    box(byId("hero-img"), { top: 300, left: 20, width: 300, height: 200 });
+    veils.remeasure();
+    veils.remeasure();
+    expect(frames).toHaveLength(1);
+    runFrames();
+    expect(veils.shown.get(byId("hero"))?.style.getPropertyValue("--cms-veil-top")).toBe("300px");
   });
 
   test("destroy removes every veil, the observer, the listeners and the frame", () => {
@@ -713,6 +785,42 @@ describe("in the editor", () => {
     expect(byId("hero").hasAttribute("class")).toBe(false);
     expect(drag(byId("outside"), "dragover", files()).defaultPrevented).toBe(false);
     expect(drag(byId("hero"), "drop", files()).defaultPrevented).toBe(false);
+  });
+
+  test("a cms:change anywhere re-measures the veils (a content render can move a field without a scroll)", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    await mount();
+    drag(byId("hero"), "drop", files(image("buns.png")));
+    await settle();
+    byId("elsewhere").focus();
+    await settle();
+    const img = byId("hero").querySelector("img") as HTMLImageElement;
+    const at = (top: number) => {
+      img.getBoundingClientRect = () =>
+        ({ top, left: 0, width: 100, height: 50, right: 100, bottom: top + 50 }) as DOMRect;
+      img.getClientRects = () => [img.getBoundingClientRect()] as unknown as DOMRectList;
+    };
+    at(40);
+    for (const frame of frames.splice(0)) frame(0);
+    const veil = document.querySelector<HTMLElement>(".cms-media-veil") as HTMLElement;
+    expect(veil.style.getPropertyValue("--cms-veil-top")).toBe("40px");
+    // The title's text render pushes the hero down: no scroll, no resize, no change to the image's own box.
+    at(90);
+    byId("title").dispatchEvent(new CustomEvent("cms:change", { bubbles: true, detail: {} }));
+    for (const frame of frames.splice(0)) frame(0);
+    expect(veil.style.getPropertyValue("--cms-veil-top")).toBe("90px");
   });
 
   test("no media field dressed: no guard", async () => {
