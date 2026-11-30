@@ -1110,24 +1110,127 @@ interface EditorApi {
 
 All visuals come from custom properties declared with neutral defaults in `chrome.css`, in light and dark (via
 `prefers-color-scheme`). They are declared on `.cms-root`, every chrome surface, and on `.cms-field`, the host
-elements being edited, which sit outside `.cms-root`. Override both from your own stylesheet:
-
-```css
-.cms-root,
-.cms-field {
-  --cms-font: "Inter", sans-serif;
-  --cms-accent: #c2410c;
-  --cms-outline: 2px dashed #c2410c;
-  --cms-radius: 0;
-}
-```
+elements being edited, which sit outside `.cms-root`. A host restyles the chrome by overriding them from its own
+stylesheet, loaded after `chrome.css`, on both selectors.
 
 Every default rule is wrapped in `:where()`, so it has no specificity and your selectors win without `!important`.
-Outside the token block the stylesheet has no raw colours, pixel sizes or radii.
+The one exception is `.cms-root [hidden] { display: none; }`, so a hidden chrome node stays hidden whatever `display` you
+give it.
+Outside the token block the stylesheet has no raw colours, pixel sizes or radii. A theme needs no chrome class
+selector: it sets tokens and every surface (bar, badges, popovers, panels, sheets, toasts, lists, groups, rich text,
+media) follows.
+
+The example host theme below, "Editorial" (Georgia, paper and ink, a terracotta accent, square corners, a dotted
+outline and a hard offset shadow), is `examples/themes/editorial.css` in this repo. It is an example to copy, not a
+package export. Every text pair the chrome draws passes WCAG 2.2 AA (4.5:1) in it, in both schemes (a test checks
+it). The list tint is checked over `--cms-bg`; it is drawn over your page, so text on it keeps that contrast only
+when your page background is close to `--cms-bg`. The demo shows it with `&theme=editorial` (see `examples/demo/README.md`).
+
+```css
+/*
+ * Example host theme for @yl/editor ("Editorial").
+ *
+ * Load it after the chrome's stylesheet:
+ *   <link rel="stylesheet" href="/pkg/chrome/chrome.css">
+ *   <link rel="stylesheet" href="/editorial.css">
+ *
+ * It only sets --cms-* tokens. It targets no chrome class but the two the tokens live on, so it keeps working when
+ * the chrome's markup changes, and every surface (bar, badges, popovers, panels, sheets, toasts, lists, groups,
+ * rich text, media) follows it. Every text pair passes WCAG 2.2 AA (4.5:1) in both schemes.
+ *
+ * Dark mode follows the visitor's system setting (prefers-color-scheme), as the chrome's own defaults do.
+ */
+
+.cms-root,
+.cms-field {
+  --cms-font: Georgia, "Times New Roman", serif;
+  --cms-size-sm: 0.8125rem;
+  --cms-size-md: 0.9375rem;
+  --cms-line: 1.45;
+  --cms-bg: #fbf7f1;
+  --cms-fg: #241c15;
+  --cms-muted: #6b5d50;
+  --cms-border: #d9cdbf;
+  --cms-accent: #a3360f;
+  --cms-accent-fg: #fffaf3;
+  --cms-danger: #9f1d2b;
+  --cms-success: #2f6b3a;
+  --cms-warning: #8a5300;
+  --cms-outline: 2px dotted var(--cms-accent);
+  --cms-radius: 0;
+  --cms-shadow: 4px 4px 0 rgb(36 28 21 / 18%);
+  --cms-list-line: thin dotted var(--cms-accent);
+  --cms-list-tint: color-mix(in srgb, var(--cms-accent) 6%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  .cms-root,
+  .cms-field {
+    --cms-bg: #1e1915;
+    --cms-fg: #f3ebe1;
+    --cms-muted: #b9a998;
+    --cms-border: #4a3f35;
+    --cms-accent: #f08a5d;
+    --cms-accent-fg: #1e1915;
+    --cms-danger: #ff9b8f;
+    --cms-success: #8fd19e;
+    --cms-warning: #e8b04a;
+    --cms-outline: 2px dotted var(--cms-accent);
+    --cms-shadow: 4px 4px 0 rgb(0 0 0 / 50%);
+  }
+}
+
+/*
+ * Hosts with their own dark toggle: put `data-theme="light"` or `data-theme="dark"` on <html>, delete the
+ * @media block above, and use these two rules instead. They REPLACE the @media block; keeping both makes
+ * data-theme="light" do nothing on a dark system. The first follows the system setting unless the host has chosen light, the second applies
+ * when the host has chosen dark.
+ *
+ * @media (prefers-color-scheme: dark) {
+ *   :root:not([data-theme="light"]) :is(.cms-root, .cms-field) {
+ *     --cms-bg: #1e1915;
+ *     --cms-fg: #f3ebe1;
+ *     --cms-muted: #b9a998;
+ *     --cms-border: #4a3f35;
+ *     --cms-accent: #f08a5d;
+ *     --cms-accent-fg: #1e1915;
+ *     --cms-danger: #ff9b8f;
+ *     --cms-success: #8fd19e;
+ *     --cms-warning: #e8b04a;
+ *     --cms-outline: 2px dotted var(--cms-accent);
+ *     --cms-shadow: 4px 4px 0 rgb(0 0 0 / 50%);
+ *   }
+ * }
+ *
+ * :root[data-theme="dark"] :is(.cms-root, .cms-field) {
+ *   --cms-bg: #1e1915;
+ *   --cms-fg: #f3ebe1;
+ *   --cms-muted: #b9a998;
+ *   --cms-border: #4a3f35;
+ *   --cms-accent: #f08a5d;
+ *   --cms-accent-fg: #1e1915;
+ *   --cms-danger: #ff9b8f;
+ *   --cms-success: #8fd19e;
+ *   --cms-warning: #e8b04a;
+ *   --cms-outline: 2px dotted var(--cms-accent);
+ *   --cms-shadow: 4px 4px 0 rgb(0 0 0 / 50%);
+ * }
+ */
+```
+
+### A host with its own dark toggle (`[data-theme]`)
+
+By default dark follows the system setting. A host that lets the visitor choose sets an attribute on `<html>`
+(`data-theme="light"` or `data-theme="dark"`); the chrome itself never reads it. The commented block at the end of the
+theme replaces the `@media` block: delete the `@media` block and uncomment these two rules. Keeping both makes
+`data-theme="light"` do nothing on a dark system.
+
+### Tokens
 
 | Token               | Light default                                                     | Dark default                   |
 | ------------------- | ----------------------------------------------------------------- | ------------------------------ |
 | `--cms-font`        | `ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif` | same                           |
+| `--cms-font-mono`   | `ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`        | same                           |
 | `--cms-size-sm`     | `0.8125rem`                                                       | same                           |
 | `--cms-size-md`     | `0.9375rem`                                                       | same                           |
 | `--cms-line`        | `1.4` (line height)                                               | same                           |
@@ -1151,12 +1254,31 @@ Outside the token block the stylesheet has no raw colours, pixel sizes or radii.
 | `--cms-z`           | `1000`                                                            | same                           |
 | `--cms-control-h`   | `44px` (minimum touch target; the fixed height of a `select`)     | same                           |
 | `--cms-sheet-max-h` | `70vh`                                                            | same                           |
+| `--cms-list-pad`    | `12px`                                                            | same                           |
+| `--cms-list-line`   | `thin dashed var(--cms-accent)`                                   | same                           |
+| `--cms-list-tint`   | `color-mix(in srgb, var(--cms-accent) 7%, transparent)`           | same                           |
 
-Stable class names, all prefixed `cms-`: `cms-root`, `cms-bar`, `cms-bar__state`, `cms-bar__actions`, `cms-enter`,
-`cms-field`, `cms-field--editing`, `cms-field--locked`, `cms-field--saving`, `cms-field--saved`,
-`cms-field--failed`, `cms-bar__schedule`, `cms-bar__scheduled`, `cms-diff`, `cms-field-label`, `cms-badge`, `cms-panel`, `cms-sheet`, `cms-popover`, `cms-toast`, `cms-btn`,
-`cms-btn--primary`, `cms-btn--danger`, `cms-btn--ghost`, `cms-input`, `cms-chip`, `cms-list`. A field's save state is
-also on `data-cms-state`, and the toast's kind on `data-kind`.
+`--cms-font-mono` is used for the document paths in a diff. `--cms-list-pad`, `--cms-list-line` and `--cms-list-tint`
+dress lists, groups and the media field: the room between a frame and its content, the line between items, and the
+tint behind a hovered item or an empty media field. The italic toolbar button follows `--cms-font`.
+
+### Classes
+
+All prefixed `cms-`. A field's save state is also on `data-cms-state`, and the toast's kind on `data-kind`.
+
+### Stable classes
+
+Surfaces: `cms-badge`, `cms-bar`, `cms-bar__actions`, `cms-bar__actor`, `cms-bar__changes`, `cms-bar__schedule`, `cms-bar__scheduled`, `cms-bar__state`, `cms-btn`, `cms-chip`, `cms-chips`, `cms-diff`, `cms-enter`, `cms-error`, `cms-field`, `cms-field-label`, `cms-group`, `cms-group__frame`, `cms-input`, `cms-item`, `cms-item__chip`, `cms-item__grip`, `cms-item__remove`, `cms-item__tools`, `cms-list`, `cms-list__add`, `cms-list__add-button`, `cms-list__empty`, `cms-list__frame`, `cms-list__reason`, `cms-list__tag`, `cms-list__undo`, `cms-media`, `cms-media-veil`, `cms-media-veil__text`, `cms-media__drop`, `cms-media__drop-hint`, `cms-media__file`, `cms-media__meta`, `cms-media__name`, `cms-media__preview`, `cms-media__status`, `cms-media__thumb`, `cms-muted`, `cms-panel`, `cms-popover`, `cms-popover__actions`, `cms-popover__title`, `cms-progress`, `cms-revisions`, `cms-richtext`, `cms-root`, `cms-sheet`, `cms-sheet__actions`, `cms-sheet__body`, `cms-sheet__header`, `cms-sheet__title`, `cms-switch`, `cms-tags`, `cms-toast`, `cms-toast__actions`, `cms-toast__message`, `cms-toggle`, `cms-toolbar`, `cms-toolbar__actions`, `cms-toolbar__btn`, `cms-toolbar__group`, `cms-toolbar__italic`, `cms-toolbar__link`, `cms-toolbar__link-row`, `cms-toolbar__paste`, `cms-toolbar__sep`, `cms-tooltip`.
+
+States and variants: `cms-badge--locked`, `cms-badge--ready`, `cms-badge--warning`, `cms-btn--danger`, `cms-btn--ghost`, `cms-btn--primary`, `cms-field--drop`, `cms-field--editing`, `cms-field--failed`, `cms-field--locked`, `cms-field--saved`, `cms-field--saving`, `cms-group--locked`, `cms-item--dragging`, `cms-media__status--warn`, `cms-popover--note`.
+
+### Internal classes, may change
+
+Layout helpers the chrome positions from the boxes on the page. Don't style them: they change when the geometry does.
+`cms-item__band*` (the hover band behind a list item), `cms-item__sep*` and `cms-group__sep*` (the lines between
+items and between fields), `cms-item__chip-open` and `cms-item__chip-closed` (the chip's two texts),
+`cms-list--row` and `cms-list--grid` (a list's axis), `cms-list__add-line` (the row holding the Add button),
+`cms-visually-hidden` and `cms-live` (screen-reader-only text and the live region).
 
 ## Accessibility
 

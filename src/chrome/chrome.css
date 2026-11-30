@@ -13,6 +13,7 @@
 
 :where(.cms-root, .cms-field) {
   --cms-font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --cms-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --cms-size-sm: 0.8125rem;
   --cms-size-md: 0.9375rem;
   --cms-line: 1.4;
@@ -181,6 +182,12 @@
   background: var(--cms-bg);
   color: var(--cms-fg);
   font: inherit;
+}
+
+/* Without a rule the browser paints a placeholder in its own grey, which no token reaches. */
+:where(.cms-root .cms-input)::placeholder {
+  color: var(--cms-muted);
+  opacity: 1;
 }
 
 /* WebKit ignores min-height on a native select but honours height. */
@@ -381,6 +388,10 @@
   margin: 0;
 }
 
+:where(.cms-root .cms-diff code) {
+  font-family: var(--cms-font-mono);
+}
+
 :where(.cms-field-label) {
   display: grid;
   gap: var(--cms-space-1);
@@ -525,8 +536,7 @@
   block-size: 1.15em;
 }
 
-:where(.cms-toolbar__italic) {
-  font-family: Georgia, serif;
+:where(.cms-root .cms-toolbar__italic) {
   font-style: italic;
 }
 

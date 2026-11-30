@@ -35,6 +35,14 @@ editor's drop guard must leave alone (each writes what it got into `#host-result
 `img-src blob:` for the widget's local preview. Visitors
 see the published versions and no `data-edit-*` attributes, script or stylesheet; editors see drafts.
 
+## Host theme
+
+`&theme=editorial` (`/?edit=1&theme=editorial`) links `/themes/editorial.css`, the example host theme from
+`examples/themes/editorial.css` (shown in `docs/chrome.md` → Theming), right after `chrome.css`, and only while editing.
+It is the only value accepted: anything else is ignored, and the value is never put into the page. `/themes/` serves the
+files of `examples/themes/`. The link is a same-origin stylesheet, so the CSP (`style-src 'self'`) needs no change.
+`e2e/theme.spec.ts` runs axe on it across the chrome's states.
+
 ## Tenants
 
 Each `demo-tenant` cookie value gets its own in-memory database, created with the default seed on first use. Without

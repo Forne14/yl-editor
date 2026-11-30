@@ -41,10 +41,31 @@ test("every documented token has a default", () => {
     "z",
     "control-h",
     "sheet-max-h",
+    "font-mono",
+    "list-pad",
+    "list-line",
+    "list-tint",
   ];
   const defaults = (css.match(tokenBlock) ?? [])[0] ?? "";
   for (const token of tokens) expect(defaults).toContain(`--cms-${token}:`);
   expect(defaults).toContain("--cms-control-h: 44px");
+});
+
+test("no font or font-family outside the token blocks is anything but a --cms-font token or inherit", () => {
+  const rest = css.replace(tokenBlock, "");
+  const declared = [...rest.matchAll(/(?<![-\w])font(?:-family)?:\s*([^;}]+)/g)].map((match) =>
+    (match[1] ?? "").trim(),
+  );
+  expect(declared.length).toBeGreaterThan(0);
+  expect(declared.filter((value) => value !== "inherit" && !/^var\(--cms-font(-mono)?\)$/.test(value))).toEqual([]);
+});
+
+test("diff paths use the mono token, and an input's placeholder follows --cms-muted at full opacity", () => {
+  const code = rules.find((rule) => rule.selector === ":where(.cms-root .cms-diff code)");
+  expect(code?.body).toContain("font-family: var(--cms-font-mono)");
+  const placeholder = rules.find((rule) => rule.selector === ":where(.cms-root .cms-input)::placeholder");
+  expect(placeholder?.body).toMatch(/color: var\(--cms-muted\)/);
+  expect(placeholder?.body).toMatch(/opacity: 1/);
 });
 
 test("every class the stylesheet styles is prefixed cms-", () => {
