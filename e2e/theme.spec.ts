@@ -246,7 +246,10 @@ function sweep(states: readonly ChromeState[], suffix = ""): void {
       guard,
       browserName,
     }) => {
-      test.fixme(browserName === "firefox" && state.fixmeOnFirefox === true, FIREFOX_AXE_SEGFAULT);
+      // Yassine, 2026-11-30 (#61): the whole themed sweep is fixme on Firefox. Its extra axe runs kept landing the
+      // Firefox axe "Page crashed" segfault on random states in CI. Chromium and WebKit carry the theme check; #59
+      // lifts this with the other Firefox fixmes.
+      test.fixme(browserName === "firefox", FIREFOX_AXE_SEGFAULT);
       await state.setup({ page, demo, guard, theme: THEME });
       await expectThemedAndAccessible(page, browserName, state);
     });
