@@ -654,6 +654,24 @@ test.describe("drop and paste on media fields", () => {
     await expect(veil).toHaveCount(0);
   });
 
+  test("a busy store that cancels its body mid-upload: the editor sees the busy line, then the upload goes through", async ({
+    page,
+    guard,
+  }) => {
+    // The 503 shows in the console as a failed request.
+    guard.allowFailedRequests();
+    // The store refuses at once, cancelling a body the browser is still sending (the throttle keeps it sending).
+    await setMedia(page, { busy: 1, retryAfterMs: 1000, throttleMs: 20 });
+    await openMedia(page);
+    await hero(page).click();
+    const popover = popoverOf(page);
+    await choose(page, () => button(popover, "Replace").click(), png("big.png", 4_000_000));
+    await expect(popover).toContainText("The server is busy. Trying again in", { timeout: 30_000 });
+    await expect(popover).not.toContainText("couldn’t reach the server");
+    await setMedia(page, { throttleMs: 0 });
+    await expect(popover.locator(".cms-media__preview img")).toHaveAttribute("src", "/media/m3", { timeout: 30_000 });
+  });
+
   test("an early 413 reaches the browser: the handler drains the body first", async ({ page, guard }) => {
     // The 413 shows in the console as a failed request.
     guard.allowFailedRequests();

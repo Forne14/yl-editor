@@ -866,7 +866,7 @@ describe("an early answer drains the body first", () => {
     expect(seen.bytes).toBe(1000);
   });
 
-  test("a store that answers without reading the body owns it: nothing is drained (a known limit for the browser)", async () => {
+  test("a store that answers without reading or cancelling the body may still pull: nothing is drained (a known limit)", async () => {
     const lazy = spyStore({
       upload: async () => ({
         status: "ready",
@@ -878,20 +878,104 @@ describe("an early answer drains the body first", () => {
     expect(metered.seen.read).toBe(0);
   });
 
-  test("a store that cancels the body and answers: the cancel reaches the request body, nothing is drained", async () => {
-    const cancelling = spyStore({
+  // Yassine's ruling (round 4): the store's cancel only says it stopped consuming; the handler drains the rest, and the
+  // answer goes after that drain.
+  test("the test store's busy path cancels its body: still a 503 with Retry-After, sent after the drain", async () => {
+    media.mode.busy = 1;
+    media.mode.retryAfterMs = 3000;
+    const metered = meteredStream(1000, 100);
+    const { status, response } = await call(upload(metered.stream, { length: 1000 }));
+    expect(status).toBe(503);
+    expect(response.headers.get("Retry-After")).toBe("3");
+    expect(metered.seen.read).toBe(1000);
+    expect(metered.seen.cancelled).toBe(false);
+  });
+
+  test("a store that cancels then refuses the type: 415, after the drain", async () => {
+    const refusing = spyStore({
       upload: async (body) => {
         await body.cancel();
-        return { status: "processing", job: "j2" };
+        throw new MediaRefusal("unsupported", "No PDFs");
       },
     });
     const metered = meteredStream(1000, 100);
-    expect((await call(upload(metered.stream, { length: 1000 }), handlersWith(cancelling.store))).status).toBe(202);
-    expect(metered.seen.read).toBe(0);
-    expect(metered.seen.cancelled).toBe(true);
+    expect((await call(upload(metered.stream, { length: 1000 }), handlersWith(refusing.store))).status).toBe(415);
+    expect(metered.seen.read).toBe(1000);
+    expect(metered.seen.cancelled).toBe(false);
   });
 
-  test("the handler failing after a ready answer (a bad render) drains nothing: the body was the store's", async () => {
+  test("a store that cancels on an aborted signal and rejects: the rest is drained, never cancelled by the store", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const aborting = spyStore({
+      upload: async (body) => {
+        await body.cancel();
+        throw new DOMException("The client went away", "AbortError");
+      },
+    });
+    const metered = meteredStream(1000, 100);
+    await call(upload(metered.stream, { length: 1000 }), handlersWith(aborting.store));
+    expect(metered.seen.read).toBe(1000);
+    expect(metered.seen.cancelled).toBe(false);
+  });
+
+  test.each([
+    ["processing", 202],
+    ["ready", 201],
+  ] as const)("a store that cancels and answers %s: the %i goes out after the drain", async (answer, code) => {
+    const cancelling = spyStore({
+      upload: async (body) => {
+        await body.cancel();
+        return answer === "processing"
+          ? { status: "processing", job: "j2" }
+          : {
+              status: "ready",
+              media: { id: "m_c", render: { kind: "image", src: "/m/c", width: 1, height: 1 }, variants: null },
+            };
+      },
+    });
+    const metered = meteredStream(1000, 100);
+    expect((await call(upload(metered.stream, { length: 1000 }), handlersWith(cancelling.store))).status).toBe(code);
+    expect(metered.seen.read).toBe(1000);
+    expect(metered.seen.cancelled).toBe(false);
+  });
+
+  test("the counter refusing after the store answered: its background read fails, the rest is drained, nothing hangs", async () => {
+    let piped: Promise<unknown> | undefined;
+    const background = spyStore({
+      upload: async (body) => {
+        piped = body.pipeTo(new WritableStream()).then(
+          () => "ended",
+          (error: unknown) => error,
+        );
+        return { status: "processing", job: "j4" };
+      },
+    });
+    const total = MAX_BYTES * 4;
+    const metered = meteredStream(total, 100);
+    expect((await call(upload(metered.stream, { length: null }), handlersWith(background.store))).status).toBe(202);
+    expect(await piped).toMatchObject({ code: "too_large" });
+    await expect.poll(() => metered.seen.read).toBe(total);
+  });
+
+  test("a store that cancels after it answered: the rest is drained then", async () => {
+    let cancelled: Promise<void> | undefined;
+    const later = spyStore({
+      upload: async (body) => {
+        cancelled = (async () => {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          await body.cancel();
+        })();
+        return { status: "processing", job: "j5" };
+      },
+    });
+    const metered = meteredStream(1000, 100);
+    expect((await call(upload(metered.stream, { length: 1000 }), handlersWith(later.store))).status).toBe(202);
+    await cancelled;
+    await expect.poll(() => metered.seen.read).toBe(1000);
+    expect(metered.seen.cancelled).toBe(false);
+  });
+
+  test("the handler failing after a ready answer (a bad render) drains nothing: the store may still pull", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const broken = spyStore({
       upload: async () => ({

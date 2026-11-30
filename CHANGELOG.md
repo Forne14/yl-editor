@@ -68,12 +68,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   document root) and every `cms:change`. New
   `chrome.css` rules: `.cms-field--drop`, `.cms-media-veil`, `.cms-media-veil__text`. See `docs/chrome.md` → Media
   fields → Drop and paste on the field, and the drop guard.
-- HTTP: for a caller who passed the `canEdit` gate, `POST media` reads and discards what is left of the body before
-  it answers when it refused before calling `store.upload`, or when `store.upload` rejected or the counter refused
-  (the store's stream errors first, so its reads stop). Once `store.upload` resolves, the body is the store's and is
-  never drained: a store must read it or cancel it, and may keep reading after it answers (`MediaStore.upload`,
-  `docs/store.md`; the contract checks it; one that does neither leaves the browser waiting, a known limit). Draining
-  is bounded:
+- HTTP: for a caller who passed the `canEdit` gate, `POST media` reads and discards what is left of the body
+  whenever the store isn't consuming it: before calling `store.upload`, after it rejects, after the store cancels its
+  stream (a store's cancel never cancels the request: a busy `503` or a `415` reaches the browser), and when the
+  counter refuses, even after the answer. An answer goes after its drain. The store may answer first and keep reading
+  (`MediaStore.upload`, `docs/store.md`; the contract checks it reads to the end or cancels; one that does neither
+  leaves the browser waiting, a known limit). Draining is bounded:
   64 MiB in all and for at most 10 s (#3). Chromium, Firefox and WebKit all lost an early `413` while still sending;
   now they show it. A body declared past 64 MiB, or still coming after 10 s, is cancelled, and that browser sees a
   network error. A failed gate or a bad query answers at once.
