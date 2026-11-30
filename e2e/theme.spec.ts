@@ -3,7 +3,8 @@
 //
 // - every `.cms-root, .cms-field` has the theme's `--cms-accent`;
 // - every chrome element (a `cms-` class) has square corners and no colour of the default accent;
-// - every element inside `.cms-root` draws in the theme's font stack, but a diff's `code`, which draws in the mono token
+// - every element inside `.cms-root` that shows text draws in the theme's font stack (a checkbox or a file input shows
+//   none, and the browser's own font stays on it), but a diff's `code`, which draws in the mono token
 //   (its declared stack is asserted: a Linux CI box has no Georgia, so nothing here reads what was painted).
 //
 // Then axe runs as in a11y.spec.ts, on `.cms-root` and `.cms-field`: the states of that spec, plus the surfaces it lacks
@@ -79,7 +80,11 @@ async function themeProblems(page: Page, scheme: "light" | "dark"): Promise<stri
 
       const skip = new Set(["PROGRESS", "SVG", "PATH", "IMG", "OPTION", "OPTGROUP", "PICTURE", "SOURCE"]);
       for (const node of document.querySelectorAll(".cms-root, .cms-root *")) {
-        if (skip.has(node.tagName.toUpperCase())) continue;
+        if (
+          skip.has(node.tagName.toUpperCase()) ||
+          node.matches("input[type=checkbox], input[type=radio], input[type=file]")
+        )
+          continue;
         const expected = node.matches(".cms-diff code") ? mono : font;
         const got = getComputedStyle(node).fontFamily;
         if (stack(got) !== stack(expected)) problems.push(`${name(node)}: font-family is ${got}, not ${expected}`);
@@ -159,10 +164,18 @@ const MORE_STATES: ChromeState[] = [
   },
   {
     name: "a group nothing in is editable, and a locked member hovered",
-    async setup({ page, demo, guard, theme }) {
-      // The server doesn't know pages/home, so every member of both groups is locked.
-      guard.allowFailedRequests();
-      await demo.deleteDocs("pages/home");
+    async setup({ page, demo, theme }) {
+      // The server says pages/home can't be edited, so every member of both groups is locked, the page's text still drawn.
+      await page.route(
+        (url) => url.pathname === "/api/content/documents",
+        async (route) => {
+          const response = await route.fetch();
+          const body = (await response.json()) as { documents: Record<string, { access: unknown }> };
+          const home = body.documents["pages/home"];
+          if (home) home.access = { edit: false, publish: false };
+          await route.fulfill({ response, json: body });
+        },
+      );
       await demo.openEditor({ groups: true, theme });
       await expect(page.locator(".hero")).toHaveClass(/\bcms-group--locked\b/);
       const locked = page.locator("#home-title");
