@@ -150,17 +150,46 @@ export interface Demo {
    * Opens `/?edit=1` (with `scheduling=1` when asked) and waits until the chrome has mounted and its first load has
    * finished. On a new page of `context` when one is given.
    */
-  openEditor(options?: {
-    page?: Page;
-    context?: BrowserContext;
-    scheduling?: boolean;
-    /** Leave `richtext` to the plain-text fallback instead of the rich text widget. */
-    richtext?: "fallback";
-    /** Render the `pages/team` keyed list (`lists=1`). */
-    lists?: boolean;
-    /** Render the `pages/crew` keyed list, a row that wraps into a grid (`rowlist=1`). */
-    rowlist?: boolean;
-  }): Promise<Page>;
+  openEditor(
+    options?: EditorUrlOptions & {
+      page?: Page;
+      context?: BrowserContext;
+    },
+  ): Promise<Page>;
+}
+
+/** The host themes the demo can link after chrome.css (`&theme=`); `examples/themes/<name>.css`. */
+export type HostTheme = "editorial";
+
+export interface EditorUrlOptions {
+  scheduling?: boolean;
+  /** Leave `richtext` to the plain-text fallback instead of the rich text widget. */
+  richtext?: "fallback";
+  /** Render the `pages/team` keyed list (`lists=1`). */
+  lists?: boolean;
+  /** Render the `pages/crew` keyed list, a row that wraps into a grid (`rowlist=1`). */
+  rowlist?: boolean;
+  /** Wrap the hero and the facts in field groups (`groups=1`). */
+  groups?: boolean;
+  /** Render the `pages/gallery` media fields (`media=1`). */
+  media?: boolean;
+  /** Link the example host theme after chrome.css (`theme=`). */
+  theme?: HostTheme | undefined;
+  /** Raw query text appended as it is, e.g. `&mediaJobTimeout=1500`. */
+  extra?: string;
+}
+
+/** The one place a spec's options become the demo's editing URL. */
+export function editorUrl(options: EditorUrlOptions = {}): string {
+  const query = new URLSearchParams({ edit: "1" });
+  if (options.scheduling) query.set("scheduling", "1");
+  if (options.richtext) query.set("richtext", options.richtext);
+  if (options.lists) query.set("lists", "1");
+  if (options.rowlist) query.set("rowlist", "1");
+  if (options.groups) query.set("groups", "1");
+  if (options.media) query.set("media", "1");
+  if (options.theme) query.set("theme", options.theme);
+  return `/?${query}${options.extra ?? ""}`;
 }
 
 /** Waits for the island's `ready` (it sets `data-editor-ready` on <html>) and the bar. */
@@ -288,12 +317,7 @@ async function createDemo(
     },
     async openEditor(options = {}) {
       const target = options.page ?? (options.context ? await options.context.newPage() : page);
-      const query = new URLSearchParams({ edit: "1" });
-      if (options.scheduling) query.set("scheduling", "1");
-      if (options.richtext) query.set("richtext", options.richtext);
-      if (options.lists) query.set("lists", "1");
-      if (options.rowlist) query.set("rowlist", "1");
-      await target.goto(`/?${query}`);
+      await target.goto(editorUrl(options));
       await waitForEditor(target);
       return target;
     },

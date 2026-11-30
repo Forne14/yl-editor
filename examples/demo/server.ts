@@ -168,6 +168,7 @@ async function serveMedia(tenant: Tenant, id: string): Promise<Response> {
 
 const publicDirectory = fileURLToPath(new URL("./public/", import.meta.url));
 const distDirectory = fileURLToPath(new URL("../../dist/", import.meta.url));
+const themesDirectory = fileURLToPath(new URL("../themes/", import.meta.url));
 
 const CONTENT_TYPES: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",
@@ -237,6 +238,8 @@ async function renderHome(request: Request, tenant: Tenant): Promise<Response> {
   const rowlist = url.searchParams.get("rowlist") === "1";
   const groups = url.searchParams.get("groups") === "1";
   const media = url.searchParams.get("media") === "1";
+  // The only accepted value; it picks a stylesheet from a fixed list and is never put into the page as given.
+  const theme = url.searchParams.get("theme") === "editorial" ? ("editorial" as const) : undefined;
   const [home, about, settings, team, crew, gallery] = await Promise.all([
     read("pages/home"),
     read("pages/about"),
@@ -270,6 +273,7 @@ async function renderHome(request: Request, tenant: Tenant): Promise<Response> {
         rowlist,
         groups,
         media,
+        ...(theme ? { theme } : {}),
         renders,
         ...(Number.isFinite(timeout) && timeout > 0 ? { mediaJobTimeoutMs: timeout } : {}),
         ...(Number.isSafeInteger(heroMaxBytes) && heroMaxBytes > 0 ? { heroMaxBytes } : {}),
@@ -315,6 +319,9 @@ async function route(request: Request): Promise<Response> {
   }
   if (pathname.startsWith("/pkg/")) {
     return (await staticFile(distDirectory, decodeURIComponent(pathname.slice("/pkg/".length)))) ?? notFound();
+  }
+  if (pathname.startsWith("/themes/")) {
+    return (await staticFile(themesDirectory, decodeURIComponent(pathname.slice("/themes/".length)))) ?? notFound();
   }
   return (await staticFile(publicDirectory, decodeURIComponent(pathname.slice(1)))) ?? notFound();
 }
