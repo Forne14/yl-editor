@@ -1,5 +1,5 @@
 {
-  // Type checks the demo site, the Playwright specs and their config. At runtime the demo's `@yl/editor/*` self-imports
+  // Type checks the demo site, the Playwright specs and their config, and the scripts. At runtime the demo's `@yl/editor/*` self-imports
   // resolve to dist/; for type checking they map to src/, so `npm run check` needs no build. Nothing here emits.
   "extends": "./tsconfig.json",
   "compilerOptions": {
@@ -14,5 +14,5 @@
       "@yl/editor/richtext": ["./src/richtext/index.ts"]
     }
   },
-  "include": ["examples/**/*.ts", "e2e/**/*.ts", "playwright.config.ts"]
+  "include": ["examples/**/*.ts", "e2e/**/*.ts", "scripts/**/*.ts", "playwright.config.ts"]
 }

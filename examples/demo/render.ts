@@ -57,6 +57,8 @@ export interface RenderOptions {
   groups?: boolean;
   /** Leave `richtext` to the default widget, the plain-text fallback, instead of `@yl/editor/richtext`. */
   richtextFallback?: boolean;
+  /** Link `examples/themes/<theme>.css` right after chrome.css, only when editing (`?theme=editorial`). */
+  theme?: "editorial";
   /** Render the `pages/gallery` media fields and the footer logo (`?media=1`). */
   media?: boolean;
   /** The renders of the media ids on the page, resolved by the store at page render. */
@@ -178,7 +180,11 @@ export function renderPage(documents: PageDocuments, options: RenderOptions): st
     `<link rel="icon" href="/favicon.svg" type="image/svg+xml">`,
     `<link rel="stylesheet" href="/site.css">`,
     ...(editing
-      ? [`<link rel="stylesheet" href="/pkg/chrome/chrome.css">`, `<script type="module" src="/editor.js"></script>`]
+      ? [
+          `<link rel="stylesheet" href="/pkg/chrome/chrome.css">`,
+          ...(options.theme === "editorial" ? [`<link rel="stylesheet" href="/themes/editorial.css">`] : []),
+          `<script type="module" src="/editor.js"></script>`,
+        ]
       : []),
     ...(options.media ? [`<script type="module" src="/host-tools.js"></script>`] : []),
   ].join("\n    ");

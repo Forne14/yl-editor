@@ -1,0 +1,89 @@
+/*
+ * Example host theme for @yl/editor ("Editorial").
+ *
+ * Load it after the chrome's stylesheet:
+ *   <link rel="stylesheet" href="/pkg/chrome/chrome.css">
+ *   <link rel="stylesheet" href="/editorial.css">
+ *
+ * It only sets --cms-* tokens. It targets no chrome class but the two the tokens live on, so it keeps working when
+ * the chrome's markup changes, and every surface (bar, badges, popovers, panels, sheets, toasts, lists, groups,
+ * rich text, media) follows it. Every text pair passes WCAG 2.2 AA (4.5:1) in both schemes.
+ *
+ * Dark mode follows the visitor's system setting (prefers-color-scheme), as the chrome's own defaults do.
+ */
+
+.cms-root,
+.cms-field {
+  --cms-font: Georgia, "Times New Roman", serif;
+  --cms-size-sm: 0.8125rem;
+  --cms-size-md: 0.9375rem;
+  --cms-line: 1.45;
+  --cms-bg: #fbf7f1;
+  --cms-fg: #241c15;
+  --cms-muted: #6b5d50;
+  --cms-border: #d9cdbf;
+  --cms-accent: #a3360f;
+  --cms-accent-fg: #fffaf3;
+  --cms-danger: #9f1d2b;
+  --cms-success: #2f6b3a;
+  --cms-warning: #8a5300;
+  --cms-outline: 2px dotted #a3360f;
+  --cms-radius: 0;
+  --cms-shadow: 4px 4px 0 rgb(36 28 21 / 18%);
+  --cms-list-line: thin dotted var(--cms-accent);
+  --cms-list-tint: color-mix(in srgb, var(--cms-accent) 6%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  .cms-root,
+  .cms-field {
+    --cms-bg: #1e1915;
+    --cms-fg: #f3ebe1;
+    --cms-muted: #b9a998;
+    --cms-border: #4a3f35;
+    --cms-accent: #f08a5d;
+    --cms-accent-fg: #1e1915;
+    --cms-danger: #ff9b8f;
+    --cms-success: #8fd19e;
+    --cms-warning: #e8b04a;
+    --cms-outline: 2px dotted #f08a5d;
+    --cms-shadow: 4px 4px 0 rgb(0 0 0 / 50%);
+  }
+}
+
+/*
+ * Hosts with their own dark toggle: put `data-theme="light"` or `data-theme="dark"` on <html>, delete the
+ * @media block above, and use these two rules instead. They REPLACE the @media block; keeping both would apply the
+ * dark colours twice. The first follows the system setting unless the host has chosen light, the second applies
+ * when the host has chosen dark.
+ *
+ * @media (prefers-color-scheme: dark) {
+ *   :root:not([data-theme="light"]) :is(.cms-root, .cms-field) {
+ *     --cms-bg: #1e1915;
+ *     --cms-fg: #f3ebe1;
+ *     --cms-muted: #b9a998;
+ *     --cms-border: #4a3f35;
+ *     --cms-accent: #f08a5d;
+ *     --cms-accent-fg: #1e1915;
+ *     --cms-danger: #ff9b8f;
+ *     --cms-success: #8fd19e;
+ *     --cms-warning: #e8b04a;
+ *     --cms-outline: 2px dotted #f08a5d;
+ *     --cms-shadow: 4px 4px 0 rgb(0 0 0 / 50%);
+ *   }
+ * }
+ *
+ * :root[data-theme="dark"] :is(.cms-root, .cms-field) {
+ *   --cms-bg: #1e1915;
+ *   --cms-fg: #f3ebe1;
+ *   --cms-muted: #b9a998;
+ *   --cms-border: #4a3f35;
+ *   --cms-accent: #f08a5d;
+ *   --cms-accent-fg: #1e1915;
+ *   --cms-danger: #ff9b8f;
+ *   --cms-success: #8fd19e;
+ *   --cms-warning: #e8b04a;
+ *   --cms-outline: 2px dotted #f08a5d;
+ *   --cms-shadow: 4px 4px 0 rgb(0 0 0 / 50%);
+ * }
+ */

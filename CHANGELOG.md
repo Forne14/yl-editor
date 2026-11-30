@@ -35,6 +35,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   constructor argument. A `413`, `415` or `503` without the error envelope now maps to `too_large`, `unsupported` or
   `busy` by its status instead of `internal`.
 - The router takes several methods per route name; a wrong method's `405` lists all of them in `Allow`.
+- Chrome: the paths in a diff (the Publish, Discard and Revisions sheets) use the new `--cms-font-mono` token instead
+  of the browser's monospace default, and the italic toolbar button follows `--cms-font` instead of a fixed Georgia, so
+  the default look changes: the "I" is now sans-serif like the other buttons (#8, Chrome: example host theme
+  stylesheet).
 
 ### Added
 
@@ -202,6 +206,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `heading`, `subheading`, `linkAddress`, `applyLink`, `removeLink`, `linkRefused`, `pasteOptions`, `pastedFormatted`,
   `pastedPlain`, `keepFormatting`, `plainText`, `pasteAnnounce`, `headingGlyph`, `linkPlaceholder`, `keyControl`,
   `keyShift`, `keyAlt`, `keyEnter` and `keyEscape`.
+- Chrome: an example host theme, `examples/themes/editorial.css` ("Editorial": Georgia, paper and ink, a terracotta
+  accent, square corners), shown in full in `docs/chrome.md` → Theming with a commented `[data-theme]` block for hosts
+  with their own dark toggle (#8, Chrome: example host theme stylesheet). It only sets `--cms-*` tokens, and a test checks
+  every text pair the chrome draws against it at 4.5:1 in light and dark. It is an example to copy, not a package
+  export. New token `--cms-font-mono` (default `ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`). Theming now
+  lists `--cms-list-pad`, `--cms-list-line` and `--cms-list-tint`, and every `cms-` class, split into stable and
+  internal ones. The demo takes `&theme=editorial` and serves `/themes/`.
 
 ### Fixed
 
@@ -220,6 +231,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   replaced HTML until a reload. A value that isn't a string empties it, as it does plain text. Take theirs closes a widget reopened on the field first,
   so its content doesn't come back over theirs. See `docs/chrome.md` →
   Behaviour.
+- Chrome: an input's placeholder has the colour `--cms-muted` at full opacity (#8, Chrome: example host theme
+  stylesheet); it used to be the browser's own grey, which no token reached.
 
 ## [0.5.0] - 2026-11-11
 
