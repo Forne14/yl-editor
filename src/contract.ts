@@ -1144,8 +1144,8 @@ export function runMediaStoreContract<V>(
         expect(media.id.length).toBeGreaterThan(0);
       });
 
-      // Once upload resolves, the body is the store's: the handlers never drain it, so a store that leaves it unread
-      // and uncancelled leaves the browser waiting for its answer. It may finish reading after it answers.
+      // A store that answers may still pull, so the handlers leave its body alone until it reads to the end or cancels
+      // (they then drain the rest). One that does neither leaves the browser waiting. It may read on after answering.
       test("reads the body to its end or cancels it, by a second after it answers", async () => {
         const seen = { ended: false, cancelled: false };
         let sent = false;

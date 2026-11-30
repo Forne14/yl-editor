@@ -27,7 +27,9 @@
 // - Started here (`fromHere`, a claim): set only by a dragstart nobody cancelled, which also writes the STARTED_HERE
 //   type into its own drag store when that already has data (never into an empty one, which Firefox would then
 //   drag; an empty store can't carry Files, so the backstop never needs it there); data a host adds in its own
-//   dragstart gets it in the bubble phase, after the host. Released by its `dragend`, any drop (capture phase), a host cancelling the dragstart,
+//   dragstart gets it in the bubble phase, after the host. Known limit: a host whose dragstart calls stopPropagation
+//   (and had no data at capture time) never reaches that bubble listener, so its drag carries no marker; a WebKit
+//   page-image drag of that host would then count as a file drop once its started-here flag goes stale. Released by its `dragend`, any drop (capture phase), a host cancelling the dragstart,
 //   `set(false)`, and the backstop: a file drag entering whose types lack STARTED_HERE came from outside the window.
 //   Bound: it outlives its drag only until the next drop or outside file drag, whichever comes first.
 // - Takes. The field's class and badge follow `takes()` as it is now: checked at every dragenter and again at every

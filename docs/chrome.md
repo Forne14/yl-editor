@@ -552,7 +552,9 @@ folder is unreadable). A clipboard image is ignored when the clipboard also hold
   (an image, a link, a selection, or a host's own `setData`) gets one more type, `application/x-yl-editor-drag` (an
   empty value), so a host drop zone sees it among `dataTransfer.types` during editing. A drag with no data gets
   nothing written (Firefox would otherwise start a drag the host never had); data a host puts in its own
-  `dragstart` gets the type after it, once the event has bubbled to the document. The mark ends at that drag's `dragend` or
+  `dragstart` gets the type after it, once the event has bubbled to the document. Known limit: a host whose
+  `dragstart` calls `stopPropagation()` and had no data before it never lets that happen, so its drag carries no
+  type. The mark ends at that drag's `dragend` or
   any drop; a host that cancels its own `dragstart` ends it too, and a file drag entering without the type (one from
   the desktop, after a drag here whose `dragend` never came) ends a stale one. Known limit: a host whose own
   `dragstart` calls `clearData()` removes the type, so in WebKit (which hands a page image over as a file) a drop of
