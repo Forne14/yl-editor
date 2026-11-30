@@ -63,6 +63,8 @@ export interface RenderOptions {
   renders?: ReadonlyMap<string, MediaRender>;
   /** `mountEditor({ media: { jobTimeoutMs } })` (`?mediaJobTimeout=`), so a spec can reach the give-up. */
   mediaJobTimeoutMs?: number;
+  /** The hero's maxBytes hint instead of HERO_MAX_BYTES (`?heroMaxBytes=`, for specs that need a large body). */
+  heroMaxBytes?: number;
 }
 
 /** The accept list and limit the hero field gives, as hints for an early refusal. The server decides. */
@@ -144,7 +146,11 @@ export function renderPage(documents: PageDocuments, options: RenderOptions): st
   const logo = mediaOf(settings["logo"], options.renders);
   // A wrapper, so the hero can be emptied: Remove empties it, and an empty one shows data-cms-empty while editing.
   const heroHtml = `<figure class="gallery__hero"><div class="gallery__frame" id="gallery-hero"${attributes(
-    galleryField("hero", "media", { label: "Hero image", accept: HERO_ACCEPT, maxBytes: HERO_MAX_BYTES }),
+    galleryField("hero", "media", {
+      label: "Hero image",
+      accept: HERO_ACCEPT,
+      maxBytes: options.heroMaxBytes ?? HERO_MAX_BYTES,
+    }),
   )}>${hero ? `<img${attributes(imageAttributes(hero))}>` : ""}</div></figure>`;
   // The <img> itself: it can't be emptied, so it has no Remove.
   const cardHtml = `<img class="gallery__card" id="gallery-card"${attributes({

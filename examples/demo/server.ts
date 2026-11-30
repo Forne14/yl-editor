@@ -7,7 +7,8 @@
 // `media` option; uploads stream in, everything else is buffered as before. Stored files are served at /media/<id>.
 // POST /__test/media (test hooks only) flips the store's switches: { process: "sync" | "async", readyAfterPolls, fail,
 // busy, retryAfterMs }, plus the demo's own throttleMs (each chunk of an upload body waits that long, so a spec sees
-// progress), any subset; it answers the mode now in force. A new store first holds two seeded images (m1, m2), which
+// progress) and holdAfterBytes (an upload body is read up to that many bytes, then held until it is set back to null,
+// so a spec sees a mid-upload state whatever the socket buffers swallow), any subset; it answers the mode now in force. A new store first holds two seeded images (m1, m2), which
 // pages/gallery's seed names; `?media=1` renders that page, resolving its ids through the store at page render.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -37,6 +38,13 @@ interface TenantMedia {
   handlers: ContentHandlers;
   /** Demo switch (`POST /__test/media { throttleMs }`): each chunk of an upload body waits this long, so a spec sees progress. */
   throttleMs: number;
+  /**
+   * Demo switch (`POST /__test/media { holdAfterBytes }`): an upload body is read up to this many bytes, then waits
+   * until it is set back to null. Bound: every held read wakes at that release, or when its request ends.
+   */
+  holdAfterBytes: number | null;
+  /** The reads held now, woken by the release. */
+  held: Set<() => void>;
 }
 
 // Keyed by the tenant object, so a dropped or reset tenant starts with a fresh media store too.
@@ -69,7 +77,7 @@ function mediaFor(tenant: Tenant): Promise<TenantMedia> {
       actor: (locals) => (locals as Session).actor,
       media: { store, maxBytes: MEDIA_MAX_BYTES },
     });
-    media = seedMedia(store).then(() => ({ store, handlers, throttleMs: 0 }));
+    media = seedMedia(store).then(() => ({ store, handlers, throttleMs: 0, holdAfterBytes: null, held: new Set() }));
     tenantMedia.set(tenant, media);
   }
   return media;
@@ -82,12 +90,27 @@ function throttled(body: IncomingMessage, tenantId: string): ReadableStream<Uint
   // Pulled, not pushed: Readable.toWeb keeps enqueueing after a cancel (a browser's aborted upload) and throws
   // "Controller is already closed" out of the server.
   const chunks = body[Symbol.asyncIterator]() as AsyncIterator<Buffer>;
+  let read = 0;
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {
+        const settings = media ? await media : undefined;
+        // Held: nothing more is read until the spec releases it (or the request goes away).
+        while (settings && settings.holdAfterBytes !== null && read >= settings.holdAfterBytes && !body.destroyed) {
+          await new Promise<void>((resolve) => {
+            const wake = () => {
+              settings.held.delete(wake);
+              body.off("close", wake);
+              resolve();
+            };
+            settings.held.add(wake);
+            body.once("close", wake);
+          });
+        }
         const { value, done } = await chunks.next();
         if (done) return controller.close();
-        const throttleMs = media ? (await media).throttleMs : 0;
+        read += value.length;
+        const throttleMs = settings?.throttleMs ?? 0;
         if (throttleMs > 0) await new Promise((resolve) => setTimeout(resolve, throttleMs));
         controller.enqueue(new Uint8Array(value));
       } catch (error) {
@@ -119,14 +142,22 @@ const isMediaUpload = (method: string, url: string) =>
 async function setMediaMode(request: Request, tenant: Tenant): Promise<Response> {
   const media = await mediaFor(tenant);
   const { store } = media;
-  const body = (await request.json().catch(() => ({}))) as Partial<TestMediaMode> & { throttleMs?: unknown };
+  const body = (await request.json().catch(() => ({}))) as Partial<TestMediaMode> & {
+    throttleMs?: unknown;
+    holdAfterBytes?: unknown;
+  };
   if (typeof body.throttleMs === "number" && body.throttleMs >= 0) media.throttleMs = body.throttleMs;
+  if (typeof body.holdAfterBytes === "number" && body.holdAfterBytes >= 0) media.holdAfterBytes = body.holdAfterBytes;
+  if (body.holdAfterBytes === null) {
+    media.holdAfterBytes = null;
+    for (const wake of [...media.held]) wake();
+  }
   if (body.process === "sync" || body.process === "async") store.mode.process = body.process;
   if (typeof body.readyAfterPolls === "number") store.mode.readyAfterPolls = body.readyAfterPolls;
   if (typeof body.fail === "string" || body.fail === null) store.mode.fail = body.fail;
   if (typeof body.busy === "number") store.mode.busy = body.busy;
   if (typeof body.retryAfterMs === "number") store.mode.retryAfterMs = body.retryAfterMs;
-  return json({ ...store.mode, throttleMs: media.throttleMs });
+  return json({ ...store.mode, throttleMs: media.throttleMs, holdAfterBytes: media.holdAfterBytes });
 }
 
 async function serveMedia(tenant: Tenant, id: string): Promise<Response> {
@@ -225,6 +256,8 @@ async function renderHome(request: Request, tenant: Tenant): Promise<Response> {
     ? await resolveMedia(tenant, [field(gallery, "hero"), field(gallery, "card"), field(settings, "logo")])
     : new Map<string, MediaRender>();
   const timeout = Number(url.searchParams.get("mediaJobTimeout"));
+  // Test-only: the hero's maxBytes hint, so a spec can upload a body larger than any socket buffer.
+  const heroMaxBytes = Number(url.searchParams.get("heroMaxBytes"));
   return html(
     renderPage(
       { home, about, settings, team, crew, gallery },
@@ -239,6 +272,7 @@ async function renderHome(request: Request, tenant: Tenant): Promise<Response> {
         media,
         renders,
         ...(Number.isFinite(timeout) && timeout > 0 ? { mediaJobTimeoutMs: timeout } : {}),
+        ...(Number.isSafeInteger(heroMaxBytes) && heroMaxBytes > 0 ? { heroMaxBytes } : {}),
       },
     ),
   );

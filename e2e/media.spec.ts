@@ -6,6 +6,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { buns, makePng } from "../examples/demo/media-images.ts";
 import { expect, test, waitForEditor, type Demo } from "./fixtures.ts";
+import { LARGE_HERO, largePng } from "./large-upload.ts";
 
 const tabKey = (browserName: string): string => (browserName === "webkit" ? "Alt+Tab" : "Tab");
 
@@ -19,13 +20,25 @@ async function setMedia(page: Page, mode: Record<string, unknown>): Promise<void
   expect(response.ok()).toBe(true);
 }
 
+// Held by the demo server after its first megabyte (`holdAfterBytes`) until `releaseUpload`: with a body larger than
+// any socket buffer (large-upload.ts), the browser reports partial progress for as long as the spec needs.
+const holdUpload = (page: Page) => setMedia(page, { holdAfterBytes: 1_000_000 });
+const releaseUpload = (page: Page) => setMedia(page, { holdAfterBytes: null });
+
 const png = (name = "buns.png", size = 0) => ({ name, mimeType: "image/png", buffer: makePng(200, 120, buns, size) });
 
-/** Presses `trigger` (a click, or a key on the focused control) and hands `file` to the file chooser it opens. */
-async function choose(page: Page, press: () => Promise<void>, file: string | ReturnType<typeof png>): Promise<void> {
+/**
+ * Presses `trigger` (a click, or a key on the focused control) and hands `file` to the file chooser it opens: a name
+ * (a small PNG of that name), a file built here, or `{ path }` of one on disk.
+ */
+async function choose(
+  page: Page,
+  press: () => Promise<void>,
+  file: string | ReturnType<typeof png> | { path: string },
+): Promise<void> {
   const chooser = page.waitForEvent("filechooser");
   await press();
-  await (await chooser).setFiles(typeof file === "string" ? png(file) : file);
+  await (await chooser).setFiles(typeof file === "string" ? png(file) : "path" in file ? file.path : file);
 }
 
 const popoverOf = (page: Page) => page.locator(".cms-popover.cms-media");
@@ -57,22 +70,23 @@ test.describe("the media widget", () => {
       draft: { title: "Gallery", hero: null },
       published: { title: "Gallery", hero: null },
     });
-    await setMedia(page, { throttleMs: 40 });
-    await openMedia(page);
+    await holdUpload(page);
+    await openMedia(page, LARGE_HERO);
     await hero(page).click();
     const popover = popoverOf(page);
     const choose_ = button(popover, "Choose file");
     await expect(choose_).toBeFocused();
     await expect(popover).toContainText("JPEG, PNG, WebP, AVIF");
-    await choose(page, () => choose_.click(), png("cardamom-buns.png", 3_000_000));
+    await choose(page, () => choose_.click(), { path: largePng("cardamom-buns.png") });
     await expect(popover.locator(".cms-media__name")).toHaveText("cardamom-buns.png");
-    // The row's total is the file's size, and a percentage shows while it sends.
-    await expect(rowMeta(popover)).toHaveText(/^3 MB · ([1-9]|[1-9]\d)%$/);
+    // The row's total is the file's size, and a percentage shows while it sends (held: it can't finish yet).
+    await expect(rowMeta(popover)).toHaveText(/^32 MB · ([1-9]|[1-9]\d)%$/);
     await expect(popover.getByRole("progressbar", { name: "Uploading cardamom-buns.png" })).toBeVisible();
     await expect(button(popover, "Done")).toHaveAttribute("aria-disabled", "true");
     const alt = popover.getByLabel("Alt text");
     await expect(alt).toBeFocused();
     await alt.fill("Cardamom buns cooling on a rack");
+    await releaseUpload(page);
     await expect(popover.locator(".cms-media__preview img")).toHaveAttribute("src", /^\/media\/m\d+$/, {
       timeout: 15_000,
     });
@@ -623,12 +637,12 @@ test.describe("drop and paste on media fields", () => {
   });
 
   test("leaving mid-upload: the veil shows the progress over the field and follows it on scroll", async ({ page }) => {
-    await setMedia(page, { throttleMs: 150 });
-    await openMedia(page);
+    await holdUpload(page);
+    await openMedia(page, LARGE_HERO);
     await hero(page).click();
     const popover = popoverOf(page);
-    await choose(page, () => button(popover, "Replace").click(), png("big.png", 4_000_000));
-    await expect(rowMeta(popover)).toHaveText(/^4 MB · \d+%$/);
+    await choose(page, () => button(popover, "Replace").click(), { path: largePng("big.png") });
+    await expect(rowMeta(popover)).toHaveText(/^32 MB · \d+%$/);
     await page.mouse.click(4, 4);
     await expect(popover).toBeHidden();
     const veil = page.locator(".cms-media-veil");
@@ -650,8 +664,10 @@ test.describe("drop and paste on media fields", () => {
     await expect(same).toPass();
     // Opening the field again shows the popover in the same state, and the veil goes while it is open.
     await hero(page).click();
-    await expect(rowMeta(popover)).toHaveText(/^4 MB · /);
+    await expect(rowMeta(popover)).toHaveText(/^32 MB · \d+%$/);
     await expect(veil).toHaveCount(0);
+    await releaseUpload(page);
+    await expect(popover.locator(".cms-media__preview img")).toHaveAttribute("src", "/media/m3", { timeout: 30_000 });
   });
 
   test("a busy store that cancels its body mid-upload: the editor sees the busy line, then the upload goes through", async ({

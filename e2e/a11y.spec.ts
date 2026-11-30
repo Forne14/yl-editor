@@ -10,6 +10,7 @@
 // tripped one. It runs in legacy mode, so it never opens a second page in the context while a widget holds focus.
 import AxeBuilder from "@axe-core/playwright";
 import { buns, makePng } from "../examples/demo/media-images.ts";
+import { LARGE_HERO, largePng } from "./large-upload.ts";
 import { expect, test, waitForEditor, type Demo, type Guard } from "./fixtures.ts";
 import type { FileChooser, Locator, Page } from "@playwright/test";
 
@@ -153,10 +154,11 @@ const MEDIA_STATES: ChromeState[] = [
     await expect(popover.getByLabel("Alt text")).toBeDisabled();
   }),
   mediaState("uploading, determinate", async ({ page }) => {
-    await setMedia(page, { throttleMs: 300 });
-    await openMedia(page);
-    const popover = await openHero(page, { ...MEDIA_PNG(), buffer: makePng(200, 120, buns, 3_000_000) });
-    await expect(popover.locator(".cms-media__file .cms-media__meta")).toHaveText(/^3 MB · /);
+    // Held by the demo server after 1 MB of a body larger than any socket buffer: it stays mid-upload, with a percent.
+    await setMedia(page, { holdAfterBytes: 1_000_000 });
+    await openMedia(page, LARGE_HERO);
+    const popover = await openHero(page, largePng("buns.png"));
+    await expect(popover.locator(".cms-media__file .cms-media__meta")).toHaveText(/^32 MB · \d+%$/);
   }),
   mediaState("processing, the alt text kept and asked about", async ({ page }) => {
     await setMedia(page, { process: "async", readyAfterPolls: 50 });
