@@ -1,0 +1,464 @@
+<title>Example host theme</title>
+<meta name="claude:viewport-fit-sides" content="cover" />
+<style>
+  /* VOICE work: a design review Yassine rules on
+   IDEA a contact sheet: every chrome surface, default beside themed, from the real demo in Chromium
+   PICTURE the sheet itself, switchable light/dark
+   COLOUR white/near-black ground, ink, the theme's terracotta as the one accent
+   TYPE system sans for the review, Georgia only where the theme is shown
+   LAYOUT title + verdict, questions, then the sheet in two columns; one column on a phone */
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#ffffff, #141210);
+    --ink: light-dark(#1b1916, #efe9e1);
+    --mute: light-dark(#5d5750, #b3aaa0);
+    --line: light-dark(#e4dfd8, #34302b);
+    --panel: light-dark(#f6f3ef, #1d1a17);
+    --acc: light-dark(#a3360f, #f08a5d);
+    --ok: light-dark(#2f6b3a, #8fd19e);
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+  }
+  * {
+    box-sizing: border-box;
+    min-width: 0;
+  }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font:
+      16px/1.55 ui-sans-serif,
+      system-ui,
+      -apple-system,
+      "Segoe UI",
+      sans-serif;
+    margin: 0;
+    overflow-x: clip;
+  }
+  .band {
+    padding-block: clamp(24px, 4vw, 48px);
+    padding-left: max(5vw, 16px, env(safe-area-inset-left, 0px));
+    padding-right: max(5vw, 16px, env(safe-area-inset-right, 0px));
+  }
+  .wrap {
+    max-width: 1240px;
+    margin: 0 auto;
+  }
+  h1 {
+    font-size: clamp(32px, 4.4vw, 46px);
+    line-height: 1.05;
+    letter-spacing: -0.02em;
+    margin: 0 0 12px;
+  }
+  h2 {
+    font-size: 24px;
+    line-height: 1.2;
+    margin: 0 0 12px;
+  }
+  h3 {
+    font-size: 17px;
+    margin: 0 0 4px;
+  }
+  p {
+    margin: 0 0 12px;
+    max-width: 70ch;
+  }
+  .lede {
+    font-size: 18px;
+    color: var(--mute);
+    max-width: 62ch;
+  }
+  .figs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 40px;
+    margin: 20px 0 0;
+  }
+  .figs b {
+    display: block;
+    font-size: 34px;
+    line-height: 1;
+    color: var(--acc);
+    font-variant-numeric: tabular-nums;
+  }
+  .figs span {
+    font-size: 14px;
+    color: var(--mute);
+  }
+  .top {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    gap: 40px;
+    align-items: start;
+  }
+  .qs {
+    display: grid;
+    gap: 10px;
+  }
+  .q {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 14px 16px;
+  }
+  .q p {
+    font-size: 15px;
+    margin: 4px 0 0;
+  }
+  .rec {
+    color: var(--ok);
+    font-weight: 600;
+  }
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    margin: 0 0 18px;
+    position: sticky;
+    top: env(safe-area-inset-top, 0px);
+    background: var(--bg);
+    padding-block: 10px;
+    z-index: 2;
+    border-bottom: 1px solid var(--line);
+  }
+  .bar button {
+    font: inherit;
+    font-size: 15px;
+    min-height: 40px;
+    padding: 0 14px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--ink);
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .bar button[aria-pressed="true"] {
+    background: var(--ink);
+    color: var(--bg);
+    border-color: var(--ink);
+  }
+  .bar button:focus-visible {
+    outline: 2px solid var(--acc);
+    outline-offset: 2px;
+  }
+  .bar .lab {
+    font-size: 14px;
+    color: var(--mute);
+    margin-right: 4px;
+  }
+  .row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 16px;
+    padding: 18px 0;
+    border-top: 1px solid var(--line);
+  }
+  .row header {
+    grid-column: 1/-1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    align-items: baseline;
+  }
+  .row header small {
+    color: var(--mute);
+    font-size: 14px;
+  }
+  figure {
+    margin: 0;
+  }
+  figure img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: var(--panel);
+  }
+  figcaption {
+    font-size: 13px;
+    color: var(--mute);
+    margin-top: 4px;
+  }
+  .mob {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  pre {
+    overflow-x: auto;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 14px;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    font-size: 15px;
+  }
+  th,
+  td {
+    text-align: left;
+    vertical-align: top;
+    padding: 8px 10px;
+    border-top: 1px solid var(--line);
+  }
+  th {
+    font-weight: 600;
+    width: 26%;
+  }
+  .scroll {
+    overflow-x: auto;
+  }
+  code {
+    font-size: 0.92em;
+  }
+  @media (max-width: 820px) {
+    .top {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (max-width: 600px) {
+    .row,
+    .mob {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .mob {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+</style>
+
+<section class="band">
+  <div class="wrap top">
+    <div>
+      <h1>Example host theme, #8</h1>
+      <p class="lede">
+        A host restyles the whole chrome by setting the <code>--cms-*</code> tokens in one file. This proposal,
+        "Editorial", does it with tokens only and no chrome class selectors. Every surface below follows it, in both
+        schemes.
+      </p>
+      <div class="figs">
+        <div><b>25</b><span>surfaces shot in the real demo</span></div>
+        <div><b>0</b><span>axe violations, themed, light and dark</span></div>
+        <div><b>2</b><span>token gaps found (Q5)</span></div>
+      </div>
+      <p style="margin-top: 18px; font-size: 14px; color: var(--mute)">
+        Captured in Chromium from <code>examples/demo</code>, with the theme appended to <code>chrome.css</code>.
+        Script: <code>scripts/capture-theme.ts</code>. Some clips are cut at the viewport edge.
+      </p>
+    </div>
+    <div class="qs" id="qs"></div>
+  </div>
+</section>
+
+<section class="band" style="padding-top: 0">
+  <div class="wrap">
+    <div class="bar" role="group" aria-label="Scheme">
+      <span class="lab">Scheme</span>
+      <button type="button" data-s="light">Light</button>
+      <button type="button" data-s="dark">Dark</button>
+      <span class="lab" style="margin-left: 12px">Left: chrome default · Right: Editorial theme</span>
+    </div>
+    <div id="sheet"></div>
+    <h3 style="margin-top: 24px">At 390×844 (bottom sheet and popover)</h3>
+    <div class="row mob" id="mob"></div>
+  </div>
+</section>
+
+<section class="band" style="background: var(--panel)">
+  <div class="wrap top">
+    <div>
+      <h2>The whole theme</h2>
+      <p>
+        Loaded after <code>chrome.css</code>. Its specificity, one class, beats the defaults'
+        <code>:where()</code> without <code>!important</code>. Contrast, every text pair: light 5.9–15.7:1, dark
+        7.0–14.8:1. Against a white or #121212 host page, outlines and badges are at least 6.3:1.
+      </p>
+      <pre>
+.cms-root,
+.cms-field {
+  --cms-font: Georgia, "Times New Roman", serif;
+  --cms-line: 1.45;
+  --cms-bg: #fbf7f1;      --cms-fg: #241c15;
+  --cms-muted: #6b5d50;   --cms-border: #d9cdbf;
+  --cms-accent: #a3360f;  --cms-accent-fg: #fffaf3;
+  --cms-danger: #9f1d2b;  --cms-success: #2f6b3a;
+  --cms-warning: #8a5300;
+  --cms-outline: 2px dotted #a3360f;
+  --cms-radius: 0;
+  --cms-shadow: 4px 4px 0 rgb(36 28 21 / 18%);
+  --cms-list-line: thin dotted var(--cms-accent);
+  --cms-list-tint: color-mix(in srgb, var(--cms-accent) 6%, transparent);
+}
+@media (prefers-color-scheme: dark) {
+  .cms-root,
+  .cms-field {
+    --cms-bg: #1e1915;      --cms-fg: #f3ebe1;
+    --cms-muted: #b9a998;   --cms-border: #4a3f35;
+    --cms-accent: #f08a5d;  --cms-accent-fg: #1e1915;
+    --cms-danger: #ff9b8f;  --cms-success: #8fd19e;
+    --cms-warning: #e8b04a;
+    --cms-outline: 2px dotted #f08a5d;
+    --cms-shadow: 4px 4px 0 rgb(0 0 0 / 50%);
+  }
+}</pre>
+    </div>
+    <div>
+      <h2>Host contract</h2>
+      <div class="scroll">
+        <table>
+          <tr>
+            <th>Source of truth</th>
+            <td>Not applicable. It's CSS only and doesn't change what the chrome dresses.</td>
+          </tr>
+          <tr>
+            <th>Adds to host markup</th>
+            <td>
+              Nothing. The only change on the page is one <code>&lt;link&gt;</code> the host adds after
+              <code>chrome.css</code>.
+            </td>
+          </tr>
+          <tr>
+            <th>Host CSS</th>
+            <td>
+              Tokens set on <code>.cms-root, .cms-field</code> reach every surface, list and group frames included,
+              because they carry <code>cms-root</code>. Tokens set on a host wrapper (<code>.cms-list</code>, a group)
+              don't reach them: this is documented, with no warning.
+            </td>
+          </tr>
+          <tr>
+            <th>Interactions / lifecycle</th>
+            <td>
+              None. No script and no state, so Edit, Done, <code>destroy()</code>, swaps and saves are unaffected.
+            </td>
+          </tr>
+          <tr>
+            <th>Warnings</th>
+            <td>None.</td>
+          </tr>
+          <tr>
+            <th>Known limits</th>
+            <td>
+              Native date and select pickers stay OS-drawn. Outline contrast against the host's own page colour is the
+              host's job. The defaults and this theme follow <code>prefers-color-scheme</code>, not a site's own dark
+              toggle (Q4).
+            </td>
+          </tr>
+          <tr>
+            <th>Finishes later / shared?</th>
+            <td>No. A light plan review is enough.</td>
+          </tr>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+  {
+    const S = [
+      ["bar-rest", "Bar at rest", "Edit this page"],
+      ["bar-editing", "Bar while editing", ""],
+      ["fields", "Plain fields while editing", "Title being edited in place with its badge; price hovered."],
+      ["badge-locked", "Locked field's badge and reason toast", ""],
+      ["popover-select", "Select popover", ""],
+      ["popover-number", "Number popover", ""],
+      ["popover-date", "Date popover", ""],
+      ["popover-tags", "Tags popover", ""],
+      ["richtext-toolbar", "Rich text toolbar", "With a tooltip. The italic button keeps a hard-coded Georgia (Q5)."],
+      ["list", "Keyed list", "Frame, item tools, drag handle, Add."],
+      ["list-grid", "Row / grid list", ""],
+      ["group", "Group frame", ""],
+      ["media-popover", "Media popover", "Filled, with alt text."],
+      ["media-uploading", "Media upload in progress", "Held at 1 MB of 32 MB."],
+      ["media-ready", "Media ready badge", ""],
+      ["media-no-alt", "“No alt text” chip", ""],
+      ["revisions", "Revisions drawer", ""],
+      ["publish-diff", "Diff before Publish", "Paths stay in the browser’s default monospace (Q5)."],
+      ["schedule", "Schedule control", "Past time typed: the reason line shows and Schedule is disabled."],
+      ["toast-saved", "Toast: saved", ""],
+      ["toast-info", "Toast: info with Undo", ""],
+      ["toast-error", "Toast: error with Retry", ""],
+      ["conflict", "Conflict toast", "Keep mine / Take theirs."],
+    ];
+    const M = [
+      ["sheet-mobile", "Publish sheet"],
+      ["popover-mobile", "Select popover"],
+    ];
+    const Q = [
+      [
+        "Q1 · The look",
+        "Editorial: the host's Georgia, paper and ink, a terracotta accent, square corners, a dotted field outline, a hard offset shadow.",
+        "Approve as shown, or name what to change.",
+      ],
+      [
+        "Q2 · Where it ships",
+        "A: <code>examples/themes/editorial.css</code>, shown in full in <code>docs/chrome.md</code> → Theming. Not in the package: an example to copy, not a public surface. B: a package export <code>@yl/editor/chrome/themes/editorial.css</code>, which is public after 1.0.",
+        "A",
+      ],
+      [
+        "Q3 · Tokens only",
+        "The theme sets tokens and no chrome classes, so it can't break when markup changes, and it proves the token set is complete. Class selectors stay documented for hosts who want more.",
+        "Tokens only",
+      ],
+      [
+        "Q4 · A site's own dark toggle",
+        "Sites that switch with <code>html[data-theme=dark]</code> get a chrome that follows the OS instead. A: the example also shows a commented <code>[data-theme]</code> block, a pattern the host copies. B: the defaults in <code>chrome.css</code> learn a host attribute, a chrome change for its own ticket.",
+        "A now, B filed for after 1.0 if a site asks",
+      ],
+      [
+        "Q5 · Two token gaps",
+        "(1) Diff paths (<code>&lt;code&gt;</code>) have no rule, so they render in the browser's monospace. Fix: a new <code>--cms-font-mono</code> token (<code>ui-monospace, SFMono-Regular, Menlo, monospace</code>), added without a break. (2) The italic toolbar button hard-codes <code>Georgia, serif</code>. Fix: use <code>--cms-font</code> with <code>font-style: italic</code>.",
+        "Fix both in this ticket",
+      ],
+      [
+        "Q6 · Demo and test",
+        "<code>&amp;theme=editorial</code> links the file on the demo. A new e2e spec runs the existing axe sweep on the themed page in both schemes, on the 3 engines. The docs also gain the missing list tokens (<code>--cms-list-pad</code>, <code>-line</code>, <code>-tint</code>) and the list, group, media and rich text class names.",
+        "As described",
+      ],
+    ];
+    document.getElementById("qs").innerHTML =
+      "<h2>Your rulings</h2>" +
+      Q.map(
+        (q) => `<div class="q"><h3>${q[0]}</h3><p>${q[1]}</p><p><span class="rec">Recommend:</span> ${q[2]}</p></div>`,
+      ).join("");
+    const sheet = document.getElementById("sheet"),
+      mob = document.getElementById("mob");
+    const img = (id, v, s, alt) =>
+      `<img loading="lazy" src="shots/${id}--${v}--${s}.jpg" alt="${alt}, ${v === "theme" ? "Editorial theme" : "chrome default"}, ${s}">`;
+    let scheme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    const t = document.documentElement.dataset.theme;
+    if (t === "dark" || t === "light") scheme = t;
+    const draw = () => {
+      sheet.innerHTML = S.map(
+        ([id, title, note]) =>
+          `<div class="row"><header><h3>${title}</h3>${note ? `<small>${note}</small>` : ""}</header><figure>${img(id, "default", scheme, title)}<figcaption>Default</figcaption></figure><figure>${img(id, "theme", scheme, title)}<figcaption>Editorial</figcaption></figure></div>`,
+      ).join("");
+      mob.innerHTML = M.map(([id, title]) =>
+        ["default", "theme"]
+          .map(
+            (v) =>
+              `<figure>${img(id, v, scheme, title)}<figcaption>${title} · ${v === "theme" ? "Editorial" : "Default"}</figcaption></figure>`,
+          )
+          .join(""),
+      ).join("");
+      document
+        .querySelectorAll(".bar button")
+        .forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.s === scheme)));
+    };
+    document.querySelectorAll(".bar button").forEach((b) =>
+      b.addEventListener("click", () => {
+        scheme = b.dataset.s;
+        draw();
+      }),
+    );
+    draw();
+  }
+</script>
