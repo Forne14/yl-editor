@@ -1114,6 +1114,8 @@ elements being edited, which sit outside `.cms-root`. A host restyles the chrome
 stylesheet, loaded after `chrome.css`, on both selectors.
 
 Every default rule is wrapped in `:where()`, so it has no specificity and your selectors win without `!important`.
+The one exception is `.cms-root [hidden] { display: none; }`, so a hidden chrome node stays hidden whatever `display` you
+give it.
 Outside the token block the stylesheet has no raw colours, pixel sizes or radii. A theme needs no chrome class
 selector: it sets tokens and every surface (bar, badges, popovers, panels, sheets, toasts, lists, groups, rich text,
 media) follows.

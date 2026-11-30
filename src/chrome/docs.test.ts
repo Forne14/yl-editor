@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 
 // docs/chrome.md → Theming must keep telling the truth: its token table is chrome.css's first token block, the theme it
@@ -81,7 +82,7 @@ const walk = (directory: string): string[] =>
 function usedClasses(): Set<string> {
   const found = new Set<string>();
   for (const match of chromeCss.matchAll(/\.(cms-[a-z][\w-]*)/g)) found.add(match[1] ?? "");
-  const root = new URL("../", import.meta.url).pathname;
+  const root = fileURLToPath(new URL("../", import.meta.url));
   for (const file of walk(root).filter((path) => path.endsWith(".ts") && !path.endsWith(".test.ts"))) {
     const text = readFileSync(file, "utf8").replace(/(?:uniqueId|Symbol)\("[^"]*"\)/g, "");
     for (const match of text.matchAll(/\.(cms-[a-z][\w-]*)/g)) found.add(match[1] ?? "");

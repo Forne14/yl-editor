@@ -536,7 +536,7 @@
   block-size: 1.15em;
 }
 
-:where(.cms-toolbar__italic) {
+:where(.cms-root .cms-toolbar__italic) {
   font-style: italic;
 }
 
