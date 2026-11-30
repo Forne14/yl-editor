@@ -286,7 +286,8 @@ function declaredLength(header: string | null): number | null {
 //   counted stream the store reads pulls through it, and so does the drain. Nothing else locks the request body.
 // - Counted. The counted stream errors past `limit` (`too_large`), past a declared length, or short of one
 //   (`invalid`); `onRefuse` hears it first. It pulls one chunk per read of the store (high water mark 0), so nothing
-//   is read ahead.
+//   is read ahead. A chunk that lands after the store stopped or the body was taken back is never counted: it is
+//   thrown away, so it can't turn the store's own answer into a counter refusal.
 // - The store's cancel never cancels the request body: it only marks that the store stopped consuming. So does the
 //   counter's refusal, whenever it comes.
 // - Who reads. The store may pull while `store.upload` runs, and once it resolved (with no counter refusal) until it
@@ -402,16 +403,17 @@ class UploadBody {
           this.controller = controller;
         },
         pull: async (controller) => {
-          if (this.revoked) return;
+          if (this.revoked || this.stopped) return;
           let chunk: Uint8Array | undefined;
           try {
             chunk = await this.next();
           } catch (error) {
-            if (!this.revoked) controller.error(error);
+            if (!this.revoked && !this.stopped) controller.error(error);
             return;
           }
-          // Taken back while this read was on its way: the chunk is the drain's to throw away.
-          if (this.revoked) return;
+          // Taken back, or the store stopped (cancelled, or the counter refused), while this read was on its way: the
+          // chunk is the drain's to throw away, and it never counts (a late chunk can't refuse the store's answer).
+          if (this.revoked || this.stopped) return;
           if (!chunk) {
             if (declared !== null && count < declared)
               return refuse(controller, new MediaRefusal("invalid", "The body is shorter than its Content-Length"));

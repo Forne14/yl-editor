@@ -660,12 +660,14 @@ test.describe("drop and paste on media fields", () => {
   }) => {
     // The 503 shows in the console as a failed request.
     guard.allowFailedRequests();
-    // The store refuses at once, cancelling a body the browser is still sending (the throttle keeps it sending).
-    await setMedia(page, { busy: 1, retryAfterMs: 1000, throttleMs: 20 });
+    // The store refuses at once, cancelling a body the browser is still sending (the throttle keeps it sending). Small
+    // enough that the drain, through the same throttle, ends well inside its 10 s deadline even in 16 KB chunks
+    // (2 MB / 16 KB × 10 ms ≈ 1.3 s).
+    await setMedia(page, { busy: 1, retryAfterMs: 1000, throttleMs: 10 });
     await openMedia(page);
     await hero(page).click();
     const popover = popoverOf(page);
-    await choose(page, () => button(popover, "Replace").click(), png("big.png", 4_000_000));
+    await choose(page, () => button(popover, "Replace").click(), png("big.png", 2_000_000));
     await expect(popover).toContainText("The server is busy. Trying again in", { timeout: 30_000 });
     await expect(popover).not.toContainText("couldn’t reach the server");
     await setMedia(page, { throttleMs: 0 });

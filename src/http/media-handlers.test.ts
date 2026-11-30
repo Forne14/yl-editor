@@ -957,6 +957,36 @@ describe("an early answer drains the body first", () => {
     await expect.poll(() => metered.seen.read).toBe(total);
   });
 
+  test.each([
+    ["ready", 201],
+    ["busy", 503],
+  ] as const)(
+    "a store that cancels with a read pending and answers %s keeps its own answer: the late chunk counts for nothing",
+    async (answer, code) => {
+      const cancelling = spyStore({
+        upload: async (body) => {
+          const reader = body.getReader();
+          await reader.read();
+          // Let that pull settle, so the next read starts a pull of its own.
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          // A read on its way when the store cancels: its chunk, past maxBytes, lands after the cancel.
+          void reader.read().catch(() => {});
+          await reader.cancel();
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          if (answer === "busy") throw new MediaRefusal("busy", "Later", { retryAfterMs: 1000 });
+          return {
+            status: "ready",
+            media: { id: "m_k", render: { kind: "image", src: "/m/k", width: 1, height: 1 }, variants: null },
+          };
+        },
+      });
+      const metered = meteredStream(MAX_BYTES * 3, 600);
+      const { status } = await call(upload(metered.stream, { length: null }), handlersWith(cancelling.store));
+      expect(status).toBe(code);
+      expect(metered.seen.read).toBe(MAX_BYTES * 3);
+    },
+  );
+
   test("a store that cancels after it answered: the rest is drained then", async () => {
     let cancelled: Promise<void> | undefined;
     const later = spyStore({
