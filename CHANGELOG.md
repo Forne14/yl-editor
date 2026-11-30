@@ -38,6 +38,45 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Chrome: the default `media` widget (#3, Media: reshape MediaStore and ship a default media widget), replacing "No
+  editor registered for media". A popover (a bottom sheet under 40em) with Choose file, the file's row (name, then
+  `{size} · 42%`), a native progress bar, a preview, Alt text and Decorative; Replace keeps the alt text and asks
+  "Is it still right?"; Remove image on wrapper fields only. A wrong type, a file over `maxBytes` and an unreadable
+  file are refused before a byte is sent; server refusals, failures with Retry, a job given up with Keep waiting, and
+  a saved image the store no longer knows each have their state. Leaving mid-upload hands it to the background
+  (ready to save, as below); reopening the field shows it again. A file dropped or an image pasted inside the popover
+  uploads too. At rest, an empty wrapper shows "Add image" (`data-cms-empty` now carries `mediaAdd`), the field's
+  description says empty, uploading, upload failed or no alt text, and a loaded value with no alt text gets a "No
+  alt text" chip beside its badge (after it, else before it, else under it, never over it). New strings `mediaFieldMessage` ("{label}: {message}", for failures told outside
+  the popover) and `mediaProcessingLabel` ("Processing {name}"). New `chrome.css` rules (`.cms-media`,
+  `.cms-media__*`, `.cms-progress`, `.cms-field[data-cms-empty]`, `.cms-badge--warning`). The local preview needs
+  `img-src blob:` in the host's CSP, else it shows a tile. See `docs/chrome.md` → Media fields → The default media
+  widget.
+- Chrome: drop and paste on media fields, the drop guard and the veil (#3, Media: reshape MediaStore and ship a
+  default media widget), with the default media widget only. A file dragged over an editable media field gives it
+  `cms-field--drop` and the badge "Drop to upload to {label}" (`mediaDropHere`); dropping it, or pasting an image with
+  the field focused, opens the popover and uploads it (several files take the first, `mediaManyFiles`; a folder is
+  unreadable; a running upload is replaced). A locked field says `notEditable`, a busy list `listBusy`. While editing,
+  a page-wide guard refuses file drops outside media fields (`dropEffect = "none"`), so a missed drop never navigates
+  away; it acts only in the bubble phase on events nobody handled, so a host's drop zones and file inputs keep
+  working. A drag started in the page is never a file drop: while editing, a page drag that carries data gets the
+  extra type `application/x-yl-editor-drag` (visible to host drop zones), never written into an empty one; a host
+  cancelling its `dragstart` or a file drag entering without the type ends the mark (a host's `clearData()` removes
+  it: a known limit). `dragstart` inside a media field is cancelled, and a link dragged over a media field says
+  `mediaUrlDrop`. An upload left running shows a veil (`.cms-media-veil`, with progress and `{name} · {status}`) over
+  every copy of the field, `aria-hidden`, following scroll, resize, the layout (a `ResizeObserver` on the image and the
+  document root) and every `cms:change`. New
+  `chrome.css` rules: `.cms-field--drop`, `.cms-media-veil`, `.cms-media-veil__text`. See `docs/chrome.md` → Media
+  fields → Drop and paste on the field, and the drop guard.
+- HTTP: for a caller who passed the `canEdit` gate, `POST media` reads and discards what is left of the body
+  whenever the store isn't consuming it: before calling `store.upload`, after it rejects, after the store cancels its
+  stream (a store's cancel never cancels the request: a busy `503` or a `415` reaches the browser), and when the
+  counter refuses, even after the answer. An answer goes after its drain. The store may answer first and keep reading
+  (`MediaStore.upload`, `docs/store.md`; the contract checks it reads to the end or cancels; one that does neither
+  leaves the browser waiting, a known limit). Draining is bounded:
+  64 MiB in all and for at most 10 s (#3). Chromium, Firefox and WebKit all lost an early `413` while still sending;
+  now they show it. A body declared past 64 MiB, or still coming after 10 s, is cancelled, and that browser sees a
+  network error. A failed gate or a bad query answers at once.
 - `mediaValue()` from `@yl/editor` (#3): the zod schema of a `media` field's value, `{ id, alt }` or
   `{ id, alt: "", decorative: true }` (`mediaValue().nullable()` for an optional image). It refuses `decorative` with
   alt text and any other key, so URLs and variants never get into content.
@@ -46,8 +85,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   resolve, jobs scoped to their field).
 - HTTP: `createContentHandlers({ media: { store, maxBytes } })` adds `POST media`, `GET media`, `GET media-job` and
   `DELETE media-job` (#3), gated by `canEdit` on the field's document, with the usual guard and envelope. Uploads
-  stream through a byte counter; a declared length past `maxBytes` and a refusal from `accept` answer before the body
-  is read. `201 { media: { id, render } }` or `202 { job, retryAfterMs? }`; `busy` carries `Retry-After`; variants
+  stream through a byte counter; a declared length past `maxBytes` and a refusal from `accept` answer before the store
+  reads the body (which is then drained, below). `201 { media: { id, render } }` or `202 { job, retryAfterMs? }`; `busy` carries `Retry-After`; variants
   never leave the server, and neither does a render that breaks its shape (positive integer `width` and `height`, a
   string `src`): `GET media` leaves it out, a ready answer becomes `500`, with one `console.warn`. Without the option
   the routes are `404` with one `console.warn`. See `docs/http.md` → Media.

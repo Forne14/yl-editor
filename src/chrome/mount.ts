@@ -4,9 +4,10 @@ import { renderRichText } from "../richtext/render.ts";
 import { ContentRequestError, createContentClient } from "../http/client.ts";
 import type { WireArrayOp } from "../http/wire-types.ts";
 import { Disposer, button, element, isItemKey, uniqueId, valueAtPath } from "./dom.ts";
-import { Badge, attach, groupByDocument, scanFields, showState, type FieldRecord } from "./fields.ts";
+import { Badge, attach, badgeText, groupByDocument, scanFields, showState, type FieldRecord } from "./fields.ts";
 import {
   attachList,
+  computedPixels,
   itemKeyOf,
   itemName,
   newItemKey,
@@ -35,7 +36,10 @@ import {
   type TaskEntry,
   type TaskOutcome,
 } from "./media-lifecycle.ts";
-import { checkMediaField, createMediaRenderer, createMediaWarnings, markEmpty } from "./media-render.ts";
+import { checkMediaField, createMediaRenderer, createMediaWarnings, findTarget, markEmpty } from "./media-render.ts";
+import { DropGuard, Veils, type DroppedFile, type VeilSpec } from "./media-drop.ts";
+import { backgroundUploadStatus, provideDroppedFile, provideMediaServices } from "./media-widget.ts";
+import type { WireMedia } from "../http/wire-types.ts";
 import {
   describeMediaChange,
   foldMediaDiff,
@@ -206,6 +210,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   const toast = new Toast(live, strings);
   const sheet = new Sheet(strings);
   const badge = new Badge();
+  /** "No alt text": a second chip after the badge, for a media value this session loaded (§2.1, §8.2 ruling 6). */
+  // Not a `.cms-badge`: the field's badge stays the one element of that class, for hosts and specs that look it up.
+  const altChip = element("div", { class: "cms-badge--warning", "aria-hidden": "true", hidden: true }, [
+    strings.mediaAltMissing,
+  ]);
   const stateLine = element("b", { class: "cms-bar__actor" }, [
     [options.actorLabel, strings.draftsSaveAsYouGo].filter(Boolean).join(" · "),
   ]);
@@ -225,6 +234,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     sheet.node,
     toast.node,
     badge.node,
+    altChip,
     enterButton,
     live,
     descriptions,
@@ -408,6 +418,42 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   function showField(record: FieldRecord, base: SaveState): void {
     const entry = tasks.get(record.id);
     showState(record, shownFieldState(base, entry ? entryPhase(entry) : undefined));
+    describeMedia(record);
+    if (isMedia(record)) queueVeils();
+  }
+
+  /**
+   * A dressed, editable media field's state in words (§8.7), and whether its value, loaded this session, has no alt
+   * text and isn't decorative (ruling 6: a value never loaded claims nothing).
+   */
+  function mediaNote(record: FieldRecord): { said?: string; altMissing: boolean } {
+    if (!isMedia(record) || !record.editable || record.detach === undefined) return { altMissing: false };
+    const label = record.info.label ?? record.info.path;
+    const entry = tasks.get(record.id);
+    const phase = entry ? entryPhase(entry) : undefined;
+    if (phase === "running") return { said: format(strings.mediaBadgeUploading, { label }), altMissing: false };
+    if (phase === "failed") return { said: format(strings.mediaBadgeFailed, { label }), altMissing: false };
+    if (findTarget(record.element).kind === "empty") return { said: strings.mediaEmpty, altMissing: false };
+    const payload = session.documents.get(record.info.key)?.payload;
+    if (payload === undefined) return { altMissing: false };
+    const committed = session.committedValue(record.info.key, record.info.path);
+    const read = readMediaValue(committed ? committed.value : valueAtPath(payload, record.info.path));
+    return { altMissing: read.status === "media" && isAltMissing(read.media) };
+  }
+
+  /** The media field's aria description says empty, uploading, failed or missing alt (§8.7). */
+  function describeMedia(record: FieldRecord): void {
+    if (!isMedia(record) || !record.editable || record.detach === undefined) return;
+    const note = mediaNote(record);
+    const base = badgeText(record);
+    record.description.textContent =
+      note.said === strings.mediaEmpty
+        ? `${base} · ${strings.mediaEmpty}`
+        : note.said !== undefined
+          ? `${note.said} · ${strings.pressEnterToEdit}`
+          : note.altMissing
+            ? `${base} · ${strings.mediaAltMissing} · ${strings.pressEnterToEdit}`
+            : `${base} · ${strings.pressEnterToEdit}`;
   }
 
   /** The floating badge; a ready entry's field says it is ready to save (rule 2). */
@@ -417,6 +463,114 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const entry = tasks.get(record.id);
     badge.node.classList.toggle("cms-badge--ready", entry?.ready !== undefined);
     if (entry?.ready) badge.node.textContent = format(strings.mediaReadyBadge, { label: entry.label });
+    // A file dragged over a field that takes it: the badge says where it will go (§2.1).
+    if (dragOver === record && takesDrop(record))
+      badge.node.textContent = format(strings.mediaDropHere, { label: record.info.label ?? record.info.path });
+    describeMedia(record);
+    const missing = !entry && mediaNote(record).altMissing;
+    altChip.hidden = !missing;
+    if (missing) {
+      placeAltChip(badge.node.getBoundingClientRect());
+    }
+  }
+
+  /**
+   * The chip beside the badge's rendered box, never over it: after it on its line, else before it, else on the next
+   * line under it. Its gap is its physical `margin-left` (the same in RTL), read from its computed style; its width
+   * from its own rendered box. Custom properties set the left edge before that margin.
+   */
+  function placeAltChip(box: DOMRect): void {
+    const gap = computedPixels(getComputedStyle(altChip), "margin-left", 4);
+    const viewport = document.documentElement.clientWidth || window.innerWidth;
+    const put = (left: number, top: number) => {
+      altChip.style.setProperty("--cms-badge-left", `${left - gap}px`);
+      altChip.style.setProperty("--cms-badge-top", `${top}px`);
+    };
+    put(box.right + gap, box.top);
+    const width = altChip.getBoundingClientRect().width;
+    if (box.right + gap + width <= viewport) return;
+    if (box.left - gap - width >= 0) return put(box.left - gap - width, box.top);
+    put(Math.max(0, Math.min(box.left, viewport - width)), box.bottom + gap);
+  }
+
+  function hideBadge(): void {
+    badge.hide();
+    altChip.hidden = true;
+  }
+
+  // ---------- Drop, paste and the veil (§8.7): the default media widget's only (ruling 5) ----------
+
+  /** The media field a file drag is over now, as the drop guard last said: the badge follows it. */
+  let dragOver: FieldRecord | undefined;
+  /** A file dropped on `record` would upload now: editable, and not inside a list waiting for the page. */
+  const takesDrop = (record: FieldRecord) => record.editable && !isBusy(record.element);
+  const dropGuard = renderer
+    ? new DropGuard({
+        fieldAt(node) {
+          if (!editing || destroyed || node.closest(".cms-root")) return undefined;
+          const target = node.closest<HTMLElement>("[data-edit-field]");
+          const record = target ? byElement.get(target) : undefined;
+          return record && isMedia(record) && record.detach !== undefined ? record : undefined;
+        },
+        takes: takesDrop,
+        over(record) {
+          dragOver = record;
+          if (record) showBadge(record);
+          else hideBadge();
+        },
+        // A locked field says why and a busy list says listBusy, as a click does; a running task is replaced.
+        open: (record, dropped) => void openField(record, dropped),
+        urlDrop: () => toast.show(strings.mediaUrlDrop, "info"),
+      })
+    : undefined;
+  const veils = renderer ? new Veils(chrome) : undefined;
+  let veilsQueued = false;
+
+  /** The guard is on only while editing with a dressed media field; the veils follow the tasks. */
+  function syncMediaChrome(): void {
+    dropGuard?.set(editing && !destroyed && fields.some((record) => isMedia(record) && record.detach !== undefined));
+    queueVeils();
+  }
+
+  /** One veil sync per microtask, however many fields and tasks changed in it. */
+  function queueVeils(): void {
+    if (!veils || veilsQueued) return;
+    veilsQueued = true;
+    queueMicrotask(() => {
+      veilsQueued = false;
+      syncVeils();
+    });
+  }
+
+  /**
+   * A veil over every connected copy of a media field whose slot's task runs with its popover closed (option B: a
+   * ready entry shows its badge and outline, a failed one its outline). Worked out from the slot and the markup now.
+   */
+  function syncVeils(): void {
+    if (!veils) return;
+    if (destroyed || !editing) return veils.sync([]);
+    const specs: VeilSpec[] = [];
+    for (const record of fields) {
+      if (!isMedia(record) || record.detach === undefined || !record.element.isConnected) continue;
+      const entry = tasks.get(record.id);
+      if (!entry || entryPhase(entry) !== "running" || popoverOn(record.id)) continue;
+      const said = backgroundUploadStatus(entry.task, strings);
+      const state = entryState(entry);
+      const target = findTarget(record.element);
+      const box =
+        target.kind === "img" || target.kind === "picture"
+          ? target.img
+          : target.kind === "video"
+            ? target.video
+            : record.element;
+      specs.push({
+        element: record.element,
+        box,
+        text: said?.text ?? format(strings.mediaBadgeUploading, { label: entry.label }),
+        percent: said ? said.percent : state.phase === "running" ? state.percent : null,
+      });
+    }
+    veils.sync(specs);
   }
 
   /** Whether a popover is open, or opening, on the slot: a task ready then is the popover's (rule 1). */
@@ -434,7 +588,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       if (badgeShown.element.isConnected) showBadge(badgeShown);
       else {
         // Its field left the page (a swap, a removal): nothing is left to point at.
-        badge.hide();
+        hideBadge();
         badgeShown = undefined;
       }
     }
@@ -785,12 +939,15 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     current.handle?.destroy();
     current.record.element.classList.remove("cms-field--editing");
     if (returnFocus && !destroyed) current.record.element.focus();
+    // A task the popover left running shows its veil now.
+    queueVeils();
     queueRecheck();
     // What the popover kept back is told once its own settling (commit, cancel, hand-over) has run.
     queueMicrotask(offerPending);
   }
 
-  async function openField(record: FieldRecord): Promise<void> {
+  /** Opens the field's widget. `dropped`: a file dropped or pasted on a media field, which its popover uploads. */
+  async function openField(record: FieldRecord, dropped?: DroppedFile): Promise<void> {
     // Its markup is about to be replaced by the page's.
     if (refuseBusy(record.element)) return;
     if (!record.editable) {
@@ -963,6 +1120,17 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       },
     };
     provideMediaOptions(context, mediaOptions);
+    // The default media widget uploads through this editor's client, and reads and fills its render cache.
+    provideMediaServices(context, {
+      client,
+      ...(renderer
+        ? {
+            resolve: (ids: readonly string[]) => renderer.resolve(info.key, ids),
+            remember: (media: WireMedia) => renderer.remember(info.key, media),
+          }
+        : {}),
+    });
+    if (dropped && isMedia(record)) provideDroppedFile(context, dropped);
     // Discard upload (rule 3): the slot's task goes, a ready value unsaved. The widget stays open.
     provideDiscardBackground(context, () => {
       const entry = tasks.get(slot.id);
@@ -978,6 +1146,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       else toast.show(message, "info");
     });
     active = opened;
+    // The popover shows the slot's task: its veil goes while it is open.
+    queueVeils();
     // The popover takes a ready entry over: the toast offering it goes.
     if (readyToast?.entry.slotId === slot.id) toast.hideIf(readyToast.token);
     editedIn.set(slot, record.element);
@@ -1000,6 +1170,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       for (const list of lists) attachListRecord(list);
       attachGroups();
       enterButton.blur();
+      syncMediaChrome();
     } else {
       openTicket += 1;
       editEpoch += 1;
@@ -1009,7 +1180,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       // Nothing uploads or waits while not editing: Done drops what is left (failed tasks; ready values the editor
       // chose not to save), and their toasts.
       tasks.dropWhere(() => true);
-      badge.hide();
+      hideBadge();
+      // Not editing: no guard, no veil (§8.7).
+      syncMediaChrome();
       for (const record of fields) record.detach?.();
       for (const list of lists) list.detach?.();
       for (const group of groups) group.detach?.();
@@ -1041,7 +1214,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     if (isMedia(record)) {
       checkMediaField(record.element, mediaWarnings);
       // data-cms-empty goes on with the field's dressing and comes off with it, whichever part lets go first.
-      const giveBack = markEmpty(record.element);
+      const giveBack = markEmpty(record.element, strings.mediaAdd);
       const undress = record.detach;
       record.detach = () => {
         giveBack();
@@ -1471,6 +1644,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     if (editing) attachGroups();
     else outlines.schedule();
     updateBar();
+    syncMediaChrome();
   }
 
   /** Whether `node` is inside a list whose document's markup is about to be swapped. */
@@ -2227,12 +2401,19 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const record = fieldFrom(event);
     if (record) showBadge(record);
   });
-  disposer.listen(scanRoot, "mouseout", () => badge.hide());
-  disposer.listen(scanRoot, "focusout", () => badge.hide());
+  // A media render writes right after its cms:change (unless prevented): the description follows it once it has.
+  disposer.listen(scanRoot, "cms:change", (event) => {
+    const record = event.target instanceof HTMLElement ? byElement.get(event.target) : undefined;
+    if (record && isMedia(record)) queueMicrotask(() => describeMedia(record));
+    // Any field's render may move the page under a veil without a scroll or a resize (the frame runs after the write).
+    veils?.remeasure();
+  });
+  disposer.listen(scanRoot, "mouseout", () => hideBadge());
+  disposer.listen(scanRoot, "focusout", () => hideBadge());
   disposer.listen(document, "keydown", (event) => {
     if ((event as KeyboardEvent).key === "Escape" && sheet.isOpen) sheet.close();
   });
-  disposer.listen(window, "scroll", () => badge.hide(), { passive: true });
+  disposer.listen(window, "scroll", () => hideBadge(), { passive: true });
 
   /** Every sheet goes through here: it cancels a slow popover, and an open edit lands before the sheet reads anything. */
   function openSheet(title: string, build: (body: HTMLElement) => (() => void) | void, opener: HTMLElement): void {
@@ -3325,6 +3506,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       attachGroups();
     }
     updateBar();
+    syncMediaChrome();
   }
 
   function dressRecord(record: FieldRecord): void {
@@ -3405,6 +3587,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       closeActive(false, true);
       tasks.destroy();
       renderer?.destroy();
+      dropGuard?.set(false);
+      veils?.destroy();
       sheet.close(false);
       toast.clearTimer();
       toast.cancelAnnounce();

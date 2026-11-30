@@ -1144,6 +1144,34 @@ export function runMediaStoreContract<V>(
         expect(media.id.length).toBeGreaterThan(0);
       });
 
+      // A store that answers may still pull, so the handlers leave its body alone until it reads to the end or cancels
+      // (they then drain the rest). One that does neither leaves the browser waiting. It may read on after answering.
+      test("reads the body to its end or cancels it, by a second after it answers", async () => {
+        const seen = { ended: false, cancelled: false };
+        let sent = false;
+        const body = new ReadableStream<Uint8Array>(
+          {
+            pull(controller) {
+              if (sent) {
+                seen.ended = true;
+                controller.close();
+                return;
+              }
+              sent = true;
+              controller.enqueue(sample.bytes);
+            },
+            cancel() {
+              seen.cancelled = true;
+            },
+          },
+          { highWaterMark: 0 },
+        );
+        await store.upload(body, info(), contractField, live());
+        const until = Date.now() + 1000;
+        while (!seen.ended && !seen.cancelled && Date.now() < until) await new Promise((r) => setTimeout(r, 10));
+        expect(seen.ended || seen.cancelled).toBe(true);
+      });
+
       test("rejects when the body stream errors, and stores nothing", async () => {
         const before = await options.count?.();
         await expect(store.upload(erroringStream(sample.bytes), info(), contractField, live())).rejects.toBeInstanceOf(

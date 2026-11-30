@@ -110,6 +110,7 @@ export function attach(record: FieldRecord, hint: string): void {
       "cms-field--saving",
       "cms-field--saved",
       "cms-field--failed",
+      "cms-field--drop",
     );
     delete target.dataset.cmsState;
     if (previousTabindex === null) target.removeAttribute("tabindex");

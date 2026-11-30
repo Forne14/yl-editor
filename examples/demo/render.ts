@@ -1,6 +1,6 @@
 // Server-side rendering of the demo page. Visitors get the published view and no editor markup; editors get the
 // draft view, `editable()` attributes on every field and the island.
-import { editable, type StoredDocument } from "@yl/editor";
+import { editable, type MediaRender, type StoredDocument } from "@yl/editor";
 import { ROLE_LABELS, STATUS_OPTIONS, type Session } from "./content.ts";
 
 export const escapeHtml = (value: string): string =>
@@ -39,6 +39,8 @@ export interface PageDocuments {
   team?: StoredDocument | null;
   /** Rendered only with `rowlist`. */
   crew?: StoredDocument | null;
+  /** Rendered only with `media`. */
+  gallery?: StoredDocument | null;
   settings: StoredDocument | null;
 }
 
@@ -55,6 +57,38 @@ export interface RenderOptions {
   groups?: boolean;
   /** Leave `richtext` to the default widget, the plain-text fallback, instead of `@yl/editor/richtext`. */
   richtextFallback?: boolean;
+  /** Render the `pages/gallery` media fields and the footer logo (`?media=1`). */
+  media?: boolean;
+  /** The renders of the media ids on the page, resolved by the store at page render. */
+  renders?: ReadonlyMap<string, MediaRender>;
+  /** `mountEditor({ media: { jobTimeoutMs } })` (`?mediaJobTimeout=`), so a spec can reach the give-up. */
+  mediaJobTimeoutMs?: number;
+  /** The hero's maxBytes hint instead of HERO_MAX_BYTES (`?heroMaxBytes=`, for specs that need a large body). */
+  heroMaxBytes?: number;
+}
+
+/** The accept list and limit the hero field gives, as hints for an early refusal. The server decides. */
+export const HERO_ACCEPT = ["image/jpeg", "image/png", "image/webp", "image/avif", "image/heic"];
+export const HERO_MAX_BYTES = 8_000_000;
+
+/** A stored media value's render, or undefined when it has none (no value, or an id the store doesn't know). */
+function mediaOf(value: unknown, renders: ReadonlyMap<string, MediaRender> | undefined) {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { id, alt } = value as { id?: unknown; alt?: unknown };
+  const render = typeof id === "string" ? renders?.get(id) : undefined;
+  return render ? { render, alt: typeof alt === "string" ? alt : "" } : undefined;
+}
+
+/** `src`, `srcset`, `alt`, `width` and `height` for an `<img>`, from a render. */
+function imageAttributes(media: { render: MediaRender; alt: string }): Record<string, string> {
+  const { render, alt } = media;
+  return {
+    src: render.src,
+    ...(render.srcset ? { srcset: render.srcset } : {}),
+    alt,
+    width: String(render.width),
+    height: String(render.height),
+  };
 }
 
 export function renderPage(documents: PageDocuments, options: RenderOptions): string {
@@ -105,6 +139,38 @@ export function renderPage(documents: PageDocuments, options: RenderOptions): st
     itemLabel: "name",
   });
 
+  const galleryField = editable(editing ? "pages/gallery" : undefined);
+  const gallery = payloadOf(documents.gallery ?? null);
+  const hero = mediaOf(gallery["hero"], options.renders);
+  const card = mediaOf(gallery["card"], options.renders);
+  const logo = mediaOf(settings["logo"], options.renders);
+  // A wrapper, so the hero can be emptied: Remove empties it, and an empty one shows data-cms-empty while editing.
+  const heroHtml = `<figure class="gallery__hero"><div class="gallery__frame" id="gallery-hero"${attributes(
+    galleryField("hero", "media", {
+      label: "Hero image",
+      accept: HERO_ACCEPT,
+      maxBytes: options.heroMaxBytes ?? HERO_MAX_BYTES,
+    }),
+  )}>${hero ? `<img${attributes(imageAttributes(hero))}>` : ""}</div></figure>`;
+  // The <img> itself: it can't be emptied, so it has no Remove.
+  const cardHtml = `<img class="gallery__card" id="gallery-card"${attributes({
+    ...galleryField("card", "media", { label: "Card image" }),
+    ...(card ? imageAttributes(card) : { alt: "" }),
+  })}>`;
+  const logoHtml = `<div class="footer__logo" id="site-logo"${attributes(
+    settingsField("logo", "media", { label: "Logo" }),
+  )}>${logo ? `<img${attributes(imageAttributes(logo))}>` : ""}</div>`;
+
+  // The host's own drop zone, file input and a page image outside any field (host-tools.js): the editor's drop guard
+  // must leave the first two working, and a drag of the image onto a field must do nothing.
+  const hostToolsHtml = `<div class="host-tools" aria-label="Host tools" role="group">
+          <img class="host-tools__thumb" id="host-thumb" src="/favicon.svg" alt="Demo Bakery logo" width="48" height="48">
+          <div class="host-tools__zone" id="host-drop">Host drop zone</div>
+          <div class="host-tools__zone" id="host-draggable" draggable="true">Host draggable, no data</div>
+          <label class="host-tools__file">Host file <input type="file" id="host-file"></label>
+          <output id="host-result"></output>
+        </div>`;
+
   const head = [
     `<meta charset="utf-8">`,
     `<meta name="viewport" content="width=device-width, initial-scale=1">`,
@@ -114,6 +180,7 @@ export function renderPage(documents: PageDocuments, options: RenderOptions): st
     ...(editing
       ? [`<link rel="stylesheet" href="/pkg/chrome/chrome.css">`, `<script type="module" src="/editor.js"></script>`]
       : []),
+    ...(options.media ? [`<script type="module" src="/host-tools.js"></script>`] : []),
   ].join("\n    ");
 
   const bodyAttributes = editing
@@ -121,6 +188,9 @@ export function renderPage(documents: PageDocuments, options: RenderOptions): st
         "data-actor-label": `Editing as ${ROLE_LABELS[options.session.role]}`,
         ...(options.scheduling ? { "data-scheduling": "1" } : {}),
         ...(options.richtextFallback ? { "data-richtext": "fallback" } : {}),
+        ...(options.mediaJobTimeoutMs !== undefined
+          ? { "data-media-job-timeout": String(options.mediaJobTimeoutMs) }
+          : {}),
       })
     : "";
 
@@ -166,9 +236,19 @@ export function renderPage(documents: PageDocuments, options: RenderOptions): st
         <ul class="crew" id="crew-list"${attributes(crewList)}>${crewItems}</ul>
       </section>`
           : ""
+      }${
+        options.media
+          ? `
+      <section class="gallery" aria-labelledby="gallery-title">
+        <h2 id="gallery-title"${attributes(galleryField("title", "text", { label: "Gallery heading" }))}>${escapeHtml(text(gallery["title"]))}</h2>
+        ${heroHtml}
+        ${cardHtml}
+        ${hostToolsHtml}
+      </section>`
+          : ""
       }
     </main>
-    <footer class="footer">
+    <footer class="footer">${options.media ? `\n      ${logoHtml}` : ""}
       <p id="site-footer"${attributes(settingsField("footer", "text", { label: "Footer" }))}>${escapeHtml(text(settings["footer"]))}</p>
     </footer>
   </body>

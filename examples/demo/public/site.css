@@ -108,3 +108,60 @@ body {
 .team__name {
   font-weight: bold;
 }
+
+/* `?media=1`: a hero in a wrapper (so it can be emptied) and a card that is the <img> itself. */
+.gallery {
+  display: grid;
+  gap: 1.5rem;
+  margin: 2rem 0;
+}
+
+.gallery__hero {
+  margin: 0;
+}
+
+/* The wrapper keeps a box when empty, so there is something to click. */
+.gallery__frame {
+  display: block;
+  min-block-size: 6rem;
+}
+
+.gallery__frame img,
+.gallery__card {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+}
+
+.gallery__card {
+  max-inline-size: 16rem;
+  aspect-ratio: 4 / 3;
+}
+
+.footer__logo {
+  display: block;
+  min-block-size: 3rem;
+  max-inline-size: 8rem;
+}
+
+.footer__logo img {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+}
+
+/* The host's own drop zone and file input beside the media fields (host-tools.js). */
+.host-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: center;
+}
+
+.host-tools__zone {
+  padding: 1rem 1.5rem;
+  border: 2px dashed #8a8f9c;
+  border-radius: 6px;
+}

@@ -247,7 +247,13 @@ type MediaJobState<V> =
 - **Streaming.** `upload` gets the request body as a stream, already passed through the handlers' byte counter, so it
   never holds a whole file it doesn't want to. Spool it to disk, pipe it to object storage, or buffer it. When the
   stream errors (the counter cut it off, the connection dropped) or `signal` aborts, `upload` rejects and stores
-  nothing.
+  nothing. `upload` must read the stream to its end or cancel it. Cancelling is fine: it never cancels the request,
+  it only tells the handlers the store stopped, and they read and throw away the rest (up to 64 MiB and 10 s) before
+  the answer goes, so the browser sees the status (a busy `503`, a `415`). The store may answer first and go on reading
+  (`processing`, with the body piped to a background job), getting every byte: the handlers never read while it may
+  still pull. When `upload` rejects, or the byte counter refuses (even after the answer), the stream errors (a read
+  still pending fails) and the rest is drained. Known limit: a store that answers and neither reads nor cancels leaves
+  the browser waiting for the answer.
 - **Processing later.** A store that processes synchronously answers `ready`. One that needs time (a video, a large
   HEIC) answers `processing` with a job id, and must then implement `job`. `job` answers `null` for an unknown job and
   for a job that belongs to another field (another key or path), and keeps answering a settled job the same for a
