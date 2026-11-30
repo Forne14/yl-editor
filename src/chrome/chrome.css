@@ -388,7 +388,7 @@
   margin: 0;
 }
 
-:where(.cms-diff code) {
+:where(.cms-root .cms-diff code) {
   font-family: var(--cms-font-mono);
 }
 

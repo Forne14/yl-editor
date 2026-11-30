@@ -61,7 +61,7 @@ test("no font or font-family outside the token blocks is anything but a --cms-fo
 });
 
 test("diff paths use the mono token, and an input's placeholder follows --cms-muted at full opacity", () => {
-  const code = rules.find((rule) => rule.selector === ":where(.cms-diff code)");
+  const code = rules.find((rule) => rule.selector === ":where(.cms-root .cms-diff code)");
   expect(code?.body).toContain("font-family: var(--cms-font-mono)");
   const placeholder = rules.find((rule) => rule.selector === ":where(.cms-root .cms-input)::placeholder");
   expect(placeholder?.body).toMatch(/color: var\(--cms-muted\)/);

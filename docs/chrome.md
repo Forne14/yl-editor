@@ -1121,7 +1121,8 @@ media) follows.
 The example host theme below, "Editorial" (Georgia, paper and ink, a terracotta accent, square corners, a dotted
 outline and a hard offset shadow), is `examples/themes/editorial.css` in this repo. It is an example to copy, not a
 package export. Every text pair the chrome draws passes WCAG 2.2 AA (4.5:1) in it, in both schemes (a test checks
-it). The demo shows it with `&theme=editorial` (see `examples/demo/README.md`).
+it). The list tint is checked over `--cms-bg`; it is drawn over your page, so text on it keeps that contrast only
+when your page background is close to `--cms-bg`. The demo shows it with `&theme=editorial` (see `examples/demo/README.md`).
 
 ```css
 /*
@@ -1153,7 +1154,7 @@ it). The demo shows it with `&theme=editorial` (see `examples/demo/README.md`).
   --cms-danger: #9f1d2b;
   --cms-success: #2f6b3a;
   --cms-warning: #8a5300;
-  --cms-outline: 2px dotted #a3360f;
+  --cms-outline: 2px dotted var(--cms-accent);
   --cms-radius: 0;
   --cms-shadow: 4px 4px 0 rgb(36 28 21 / 18%);
   --cms-list-line: thin dotted var(--cms-accent);
@@ -1172,15 +1173,15 @@ it). The demo shows it with `&theme=editorial` (see `examples/demo/README.md`).
     --cms-danger: #ff9b8f;
     --cms-success: #8fd19e;
     --cms-warning: #e8b04a;
-    --cms-outline: 2px dotted #f08a5d;
+    --cms-outline: 2px dotted var(--cms-accent);
     --cms-shadow: 4px 4px 0 rgb(0 0 0 / 50%);
   }
 }
 
 /*
  * Hosts with their own dark toggle: put `data-theme="light"` or `data-theme="dark"` on <html>, delete the
- * @media block above, and use these two rules instead. They REPLACE the @media block; keeping both would apply the
- * dark colours twice. The first follows the system setting unless the host has chosen light, the second applies
+ * @media block above, and use these two rules instead. They REPLACE the @media block; keeping both makes
+ * data-theme="light" do nothing on a dark system. The first follows the system setting unless the host has chosen light, the second applies
  * when the host has chosen dark.
  *
  * @media (prefers-color-scheme: dark) {
@@ -1194,7 +1195,7 @@ it). The demo shows it with `&theme=editorial` (see `examples/demo/README.md`).
  *     --cms-danger: #ff9b8f;
  *     --cms-success: #8fd19e;
  *     --cms-warning: #e8b04a;
- *     --cms-outline: 2px dotted #f08a5d;
+ *     --cms-outline: 2px dotted var(--cms-accent);
  *     --cms-shadow: 4px 4px 0 rgb(0 0 0 / 50%);
  *   }
  * }
@@ -1209,7 +1210,7 @@ it). The demo shows it with `&theme=editorial` (see `examples/demo/README.md`).
  *   --cms-danger: #ff9b8f;
  *   --cms-success: #8fd19e;
  *   --cms-warning: #e8b04a;
- *   --cms-outline: 2px dotted #f08a5d;
+ *   --cms-outline: 2px dotted var(--cms-accent);
  *   --cms-shadow: 4px 4px 0 rgb(0 0 0 / 50%);
  * }
  */
@@ -1219,8 +1220,8 @@ it). The demo shows it with `&theme=editorial` (see `examples/demo/README.md`).
 
 By default dark follows the system setting. A host that lets the visitor choose sets an attribute on `<html>`
 (`data-theme="light"` or `data-theme="dark"`); the chrome itself never reads it. The commented block at the end of the
-theme replaces the `@media` block: delete the `@media` block and uncomment these two rules. Keeping both applies the dark
-colours twice.
+theme replaces the `@media` block: delete the `@media` block and uncomment these two rules. Keeping both makes
+`data-theme="light"` do nothing on a dark system.
 
 ### Tokens
 
