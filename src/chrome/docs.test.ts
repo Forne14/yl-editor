@@ -74,20 +74,20 @@ const walk = (directory: string): string[] =>
   });
 
 /**
- * Every class the chrome uses: each `.cms-x` in chrome.css, and in the sources each `.cms-x` selector and each cms- word on
- * a line that sets a class, minus the ids `uniqueId("cms-…")` builds and the prefixes of a name built from a template.
+ * Every class the chrome uses: each `.cms-x` in chrome.css, and in the sources each `.cms-x` selector and each string
+ * literal made only of cms- words (a class list), minus the ids `uniqueId("cms-…")` and the keys `Symbol("cms-…")` build
+ * and the prefixes of a name built from a template.
  */
 function usedClasses(): Set<string> {
   const found = new Set<string>();
   for (const match of chromeCss.matchAll(/\.(cms-[a-z][\w-]*)/g)) found.add(match[1] ?? "");
   const root = new URL("../", import.meta.url).pathname;
   for (const file of walk(root).filter((path) => path.endsWith(".ts") && !path.endsWith(".test.ts"))) {
-    for (const line of readFileSync(file, "utf8").split("\n")) {
-      const text = line.replace(/uniqueId\("[^"]*"\)/g, "");
-      for (const match of text.matchAll(/\.(cms-[a-z][\w-]*)/g)) found.add(match[1] ?? "");
-      if (/class:|className|classList|HostClass/.test(text)) {
-        for (const match of text.matchAll(/\bcms-[a-z][\w-]*/g)) found.add(match[0]);
-      }
+    const text = readFileSync(file, "utf8").replace(/(?:uniqueId|Symbol)\("[^"]*"\)/g, "");
+    for (const match of text.matchAll(/\.(cms-[a-z][\w-]*)/g)) found.add(match[1] ?? "");
+    for (const literal of text.matchAll(/(["`])([^"`\n]*)\1/g)) {
+      const words = (literal[2] ?? "").replace(/\$\{[^}]*\}/g, "").split(/\s+/).filter(Boolean);
+      if (words.length > 0 && words.every((word) => /^cms-[a-z][\w-]*$/.test(word))) for (const word of words) found.add(word);
     }
   }
   // `cms-btn--${variant}` and the like leave a name that ends in a dash: a prefix, not a class.
