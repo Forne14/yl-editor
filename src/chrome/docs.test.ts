@@ -86,8 +86,12 @@ function usedClasses(): Set<string> {
     const text = readFileSync(file, "utf8").replace(/(?:uniqueId|Symbol)\("[^"]*"\)/g, "");
     for (const match of text.matchAll(/\.(cms-[a-z][\w-]*)/g)) found.add(match[1] ?? "");
     for (const literal of text.matchAll(/(["`])([^"`\n]*)\1/g)) {
-      const words = (literal[2] ?? "").replace(/\$\{[^}]*\}/g, "").split(/\s+/).filter(Boolean);
-      if (words.length > 0 && words.every((word) => /^cms-[a-z][\w-]*$/.test(word))) for (const word of words) found.add(word);
+      const words = (literal[2] ?? "")
+        .replace(/\$\{[^}]*\}/g, "")
+        .split(/\s+/)
+        .filter(Boolean);
+      if (words.length > 0 && words.every((word) => /^cms-[a-z][\w-]*$/.test(word)))
+        for (const word of words) found.add(word);
     }
   }
   // `cms-btn--${variant}` and the like leave a name that ends in a dash: a prefix, not a class.
