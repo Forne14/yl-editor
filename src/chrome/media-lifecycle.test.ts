@@ -1871,3 +1871,86 @@ describe("PR #67 review: the shell carries out a step's effects after the step r
     expect(fieldPosts().map((call) => call.body?.value)).toEqual([{ id: "m2", alt: "Old" }]);
   });
 });
+
+describe("PR #67 review, round 2: the core decides from facts the shell reads fresh at each event", () => {
+  const description = (node: Element) =>
+    document.getElementById(node.getAttribute("aria-describedby") ?? "")?.textContent ?? "";
+
+  /** A host task with a `state` getter and no `subscribe`: nothing tells the chrome its state changed. */
+  function unsubscribedTask() {
+    let state: BackgroundTaskState = { phase: "running", percent: 10 };
+    const task: BackgroundTask = {
+      done: new Promise(() => {}),
+      abort: vi.fn(),
+      get state() {
+        return state;
+      },
+    };
+    return { task, fail: () => (state = { phase: "failed", message: "Hero image: the upload stopped." }) };
+  }
+
+  test("a task with no subscribe whose state turns failed counts as failed: Done goes ahead", async () => {
+    const onExit = vi.fn();
+    await mount({ onExit });
+    const host = unsubscribedTask();
+    field("hero").click();
+    await settle();
+    lastContext().continueInBackground(host.task);
+    await settle();
+    host.fail();
+    buttonNamed("Done").click();
+    await settle();
+    expect(sheet().hidden).toBe(true);
+    expect(onExit).toHaveBeenCalledTimes(1);
+  });
+
+  test("a task with no subscribe whose state turns failed: the field says upload failed", async () => {
+    await mount();
+    const host = unsubscribedTask();
+    field("hero").click();
+    await settle();
+    lastContext().continueInBackground(host.task);
+    await settle();
+    expect(description(field("hero"))).toContain("Hero image · uploading");
+    host.fail();
+    field("hero").dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    expect(description(field("hero"))).toContain("Hero image · upload failed");
+  });
+
+  test("toast Save with the popover open, whose widget hands its task over in destroy(): no abort, the value saved", async () => {
+    /** What `ctx.background` read while the popover closed. */
+    const seen: (BackgroundTask | undefined)[] = [];
+    const widget = markDefaultMediaWidget({
+      mount(ctx) {
+        contexts.push(ctx);
+        const held = ctx.background;
+        return {
+          destroy() {
+            seen.push(ctx.background);
+            // A host widget that hands back whatever it holds as it goes.
+            if (held) ctx.continueInBackground(held);
+          },
+          commit() {
+            if (ctx.background) ctx.continueInBackground(ctx.background);
+            else ctx.cancel();
+          },
+        };
+      },
+    });
+    await mount({}, widget);
+    const task = await uploadInBackground("hero");
+    task.resolve({ id: "m2", alt: "Old" });
+    await settle();
+    const save = buttonNamed(defaultStrings.mediaSave, toastNode());
+    // The editor opens the field from the page, then presses the Save the toast offered.
+    field("hero").click();
+    await settle();
+    expect(lastContext().background).toBe(task.task);
+    seen.length = 0;
+    save.click();
+    await settle();
+    expect(seen).toEqual([task.task]);
+    expect(task.abort).not.toHaveBeenCalled();
+    expect(fieldPosts().map((call) => call.body?.value)).toEqual([{ id: "m2", alt: "Old" }]);
+  });
+});
