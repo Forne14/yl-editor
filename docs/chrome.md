@@ -1122,8 +1122,8 @@ media) follows.
 
 The example host theme below, "Editorial" (Georgia, paper and ink, a terracotta accent, square corners, a dotted
 outline and a hard offset shadow), is `examples/themes/editorial.css` in this repo. It is an example to copy, not a
-package export. Every text pair the chrome draws passes WCAG 2.2 AA (4.5:1) in it, in both schemes (a test checks
-it). The list tint is checked over `--cms-bg`; it is drawn over your page, so text on it keeps that contrast only
+package export. Every text pair the chrome draws passes WCAG 2.2 AA (4.5:1) in it, and the input border reaches 3:1 on
+`--cms-bg`, in both schemes (a test checks both). The list tint is checked over `--cms-bg`; it is drawn over your page, so text on it keeps that contrast only
 when your page background is close to `--cms-bg`. The demo shows it with `&theme=editorial` (see `examples/demo/README.md`).
 
 ```css
@@ -1136,7 +1136,8 @@ when your page background is close to `--cms-bg`. The demo shows it with `&theme
  *
  * It only sets --cms-* tokens. It targets no chrome class but the two the tokens live on, so it keeps working when
  * the chrome's markup changes, and every surface (bar, badges, popovers, panels, sheets, toasts, lists, groups,
- * rich text, media) follows it. Every text pair passes WCAG 2.2 AA (4.5:1) in both schemes.
+ * rich text, media) follows it. Every text pair passes WCAG 2.2 AA (4.5:1), and the input border
+ * reaches 3:1 on --cms-bg (WCAG 1.4.11), in both schemes.
  *
  * Dark mode follows the visitor's system setting (prefers-color-scheme), as the chrome's own defaults do.
  */
@@ -1265,7 +1266,9 @@ theme replaces the `@media` block: delete the `@media` block and uncomment these
 
 `--cms-input-border` is the edge of a text input or select, the only thing that shows where an empty field is, so it
 must reach 3:1 on `--cms-bg` (WCAG 1.4.11). A host that sets its own `--cms-bg` should set it too. `--cms-border` draws
-the edges of buttons, chips, separators and the drop zone, which carry their own labels, and is not held to 3:1. `--cms-font-mono` is used for the document paths in a diff. `--cms-list-pad`, `--cms-list-line` and `--cms-list-tint`
+the edges of buttons, chips, separators and the drop zone, which carry their own labels, and is not held to 3:1.
+
+`--cms-font-mono` is used for the document paths in a diff. `--cms-list-pad`, `--cms-list-line` and `--cms-list-tint`
 dress lists, groups and the media field: the room between a frame and its content, the line between items, and the
 tint behind a hovered item or an empty media field. The italic toolbar button follows `--cms-font`.
 
