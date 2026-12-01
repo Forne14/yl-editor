@@ -12,6 +12,12 @@
 // - One step at a time owns the state: `dispatch` stores the step's state before it carries out any effect, so an
 //   effect that dispatches again (a commit closing a popover, an open committing the one before) steps from the
 //   newest state.
+// - Effects never read the state after their step: the same step may have released their entry. `dispatch` resolves
+//   what the mount needs from each effect itself before it carries out any of them (`tellFailed`: the failure the
+//   entry as told shows; `remember`: the media its task stored), while every task the step names is still held.
+// - Commits belong to their dispatch: `dispatch` returns the settling of the `commit` effects it carried out itself,
+//   never those of a dispatch an effect started (Save and finish waits for its own saves only). Nothing of them is
+//   kept once it returns.
 // - Claims and releases: a task object keeps one id for life (`taskIds`, weak). `tasks` holds a task while an entry
 //   claims it, plus the one task a hand-over or orphan check is deciding about; it is let go at `release`, or right
 //   after that dispatch when nothing claimed it. One subscription per claimed entry, ended at `unsubscribe` or
@@ -247,8 +253,23 @@ export type TaskEntry = CoreEntry;
 /** A core event, as the shell hands it over: the registry adds the world. */
 export type LifecycleInput = CoreEvent extends infer E ? (E extends unknown ? Omit<E, "world"> : never) : never;
 
-/** The effects the mount carries out: every effect but the registry's own. */
-export type MountEffect = Exclude<CoreEffect, { kind: "claim" | "release" | "unsubscribe" | "abort" | "guard" }>;
+/** The registry's own effects: subscriptions, aborts and the unload listener. */
+type RegistryEffect = Extract<CoreEffect, { kind: "claim" | "release" | "unsubscribe" | "abort" | "guard" }>;
+
+/**
+ * The effects the mount carries out: every effect but the registry's own, with what the mount needs resolved by the
+ * registry before the step's effects are carried out (the same step may release their entry).
+ */
+export type MountEffect =
+  | Exclude<CoreEffect, RegistryEffect | { kind: "tellFailed" | "remember" }>
+  | { kind: "tellFailed"; id: number; state: Extract<BackgroundTaskState, { phase: "failed" }> }
+  | { kind: "remember"; key: string; media: WireMedia };
+
+/** One dispatch: the core's effects, and the settling of the commits it carried out itself. */
+export interface Dispatched {
+  effects: CoreEffect[];
+  commits: Promise<void>[];
+}
 
 /** The fields of a hand-over the mount knows; the registry adds the task's id, state and ready value. */
 export interface HandOver {
@@ -264,8 +285,8 @@ export interface HandOver {
 export interface TaskRegistryHooks {
   /** The facts outside the lifecycle at this moment. `claiming` is a slot a hand-over is about to claim. */
   world(entries: readonly TaskEntry[], claiming?: { slotId: string; key: string; path: string }): World;
-  /** A lifecycle effect for the mount to carry out, in order. */
-  effect(effect: MountEffect): void;
+  /** A lifecycle effect for the mount to carry out, in order; a `commit` returns its settling. */
+  effect(effect: MountEffect): Promise<void> | void;
 }
 
 /** Whether `done` rejected because the task was aborted: an `AbortError`, or a media task whose state is aborted. */
@@ -307,10 +328,6 @@ export class TaskRegistry {
 
   get(slotId: string): TaskEntry | undefined {
     return this.state.entries.find((entry) => entry.slotId === slotId);
-  }
-
-  byId(id: number): TaskEntry | undefined {
-    return this.state.entries.find((entry) => entry.id === id);
   }
 
   all(): TaskEntry[] {
@@ -358,7 +375,7 @@ export class TaskRegistry {
   }
 
   /** `continueInBackground`: claims the slot for `task` (rule 1), or keeps its entry when it is the same task. */
-  handOver(task: BackgroundTask, fields: HandOver): CoreEffect[] {
+  handOver(task: BackgroundTask, fields: HandOver): Dispatched {
     const taskId = this.hold(task);
     const known = readyValue(task);
     return this.dispatch(
@@ -368,18 +385,25 @@ export class TaskRegistry {
   }
 
   /** A task handed over to a popover already closed (or a destroyed mount): aborted unless it is the slot's own. */
-  orphan(slotId: string, task: BackgroundTask): CoreEffect[] {
+  orphan(slotId: string, task: BackgroundTask): Dispatched {
     return this.dispatch({ type: "orphan", slotId, taskId: this.hold(task) });
   }
 
   /** Steps the core with the world as it is now, then carries out the effects in order. */
-  dispatch(input: LifecycleInput, claiming?: { slotId: string; key: string; path: string }): CoreEffect[] {
+  dispatch(input: LifecycleInput, claiming?: { slotId: string; key: string; path: string }): Dispatched {
     const world = this.hooks.world(this.state.entries, claiming);
     const { state, effects } = step(this.state, { ...input, world } as CoreEvent);
     this.state = state;
+    // Resolved before any is carried out: every task the step names is still held.
+    const resolved = effects.map((effect) => this.resolve(effect));
+    const commits: Promise<void>[] = [];
     this.depth += 1;
     try {
-      for (const effect of effects) this.carryOut(effect);
+      for (const effect of resolved) {
+        if (!effect) continue;
+        const settled = this.carryOut(effect);
+        if (effect.kind === "commit") commits.push(settled ?? Promise.resolve());
+      }
     } finally {
       this.depth -= 1;
     }
@@ -389,7 +413,24 @@ export class TaskRegistry {
         if (!this.state.entries.some((entry) => entry.taskId === taskId)) this.tasks.delete(taskId);
       }
     }
-    return effects;
+    return { effects, commits };
+  }
+
+  /** What the mount needs from an effect, from the effect itself; undefined when there is nothing to carry out. */
+  private resolve(effect: CoreEffect): RegistryEffect | MountEffect | undefined {
+    switch (effect.kind) {
+      case "tellFailed": {
+        const state = this.stateOf(effect.entry);
+        return state.phase === "failed" ? { kind: "tellFailed", id: effect.id, state } : undefined;
+      }
+      case "remember": {
+        const task = this.tasks.get(effect.taskId);
+        const media = task ? readyMedia(task) : undefined;
+        return media ? { kind: "remember", key: effect.key, media } : undefined;
+      }
+      default:
+        return effect;
+    }
   }
 
   private hold(task: BackgroundTask): number {
@@ -403,7 +444,7 @@ export class TaskRegistry {
     return taskId;
   }
 
-  private carryOut(effect: CoreEffect): void {
+  private carryOut(effect: RegistryEffect | MountEffect): Promise<void> | void {
     switch (effect.kind) {
       case "claim": {
         const task = this.tasks.get(effect.taskId);
@@ -441,7 +482,7 @@ export class TaskRegistry {
         else this.view.removeEventListener("beforeunload", this.onUnload);
         return;
       default:
-        this.hooks.effect(effect);
+        return this.hooks.effect(effect);
     }
   }
 }

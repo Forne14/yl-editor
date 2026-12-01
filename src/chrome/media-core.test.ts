@@ -636,7 +636,9 @@ describe("telling (rule 2)", () => {
     const newer = entry({ id: 2, taskId: 2, slotId: "b", ready: { value: 2 }, readySeq: 2 });
     const state: CoreState = { ...initialCore, entries: [newer, older], nextId: 3, readySeq: 2, guard: true };
     const { state: after, effects } = step(state, { type: "offer", world: world() });
-    expect(effects.filter((effect) => effect.kind === "tellReady")).toEqual([{ kind: "tellReady", id: 2, show: true }]);
+    expect(effects.filter((effect) => effect.kind === "tellReady")).toEqual([
+      { kind: "tellReady", id: 2, label: "Photo", show: true },
+    ]);
     expect(after.entries.map((one) => one.told)).toEqual(["ready", "ready"]);
     expect(after.readyToast).toBe(2);
   });

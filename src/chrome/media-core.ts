@@ -151,6 +151,9 @@
 //   way kept from saving stays untold until that write settles. No ready toast is offered or announced while a
 //   Publish sheet is open; one showing when it opens is hidden and told again after.
 // - Continuation tokens: entry ids are never reused; a task callback for an id no longer registered does nothing.
+// - Effects stand alone: one step can claim, tell, remember, commit and release the same entry (E3, a leaving entry's
+//   `done`), so every effect carries what carrying it out needs (the task's id, the entry as told, its label, the
+//   value). The shell never looks an effect's entry up in the state after the step.
 // - Counters only go up (`nextId`, `readySeq`: an order, never compared to a bound). `leaving` is cleared at the first
 //   ready, by the shell's next microtask (E11), or by a sheet opening (E26/E27). `readyToast` names a registered ready
 //   entry or nothing.
@@ -283,8 +286,9 @@ export type CoreEffect =
   | { kind: "changed"; id: number; slotId: string }
   | { kind: "hideFailure"; id: number }
   | { kind: "hideReady"; clear: boolean }
-  | { kind: "tellFailed"; id: number }
-  | { kind: "tellReady"; id: number; show: boolean }
+  /** `entry` as it was told: the same step may release it, so the shell never looks it up by id. */
+  | { kind: "tellFailed"; id: number; entry: CoreEntry }
+  | { kind: "tellReady"; id: number; label: string; show: boolean }
   | { kind: "remember"; id: number; taskId: number; key: string }
   | {
       kind: "commit";
@@ -444,7 +448,7 @@ class Run {
   tellFailed(entry: Entry): void {
     if (phaseOf(entry) !== "failed" || entry.told === "failed") return;
     entry.told = "failed";
-    this.emit({ kind: "tellFailed", id: entry.id });
+    this.emit({ kind: "tellFailed", id: entry.id, entry: { ...entry } });
     this.errorShown = true;
   }
 
@@ -452,7 +456,7 @@ class Run {
   tellReady(entry: Entry): void {
     entry.told = "ready";
     const show = !this.world.errorShowing && !this.errorShown;
-    this.emit({ kind: "tellReady", id: entry.id, show });
+    this.emit({ kind: "tellReady", id: entry.id, label: entry.label, show });
     if (show) this.s.readyToast = entry.id;
   }
 
