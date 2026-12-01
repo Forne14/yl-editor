@@ -26,6 +26,8 @@ describe("scopeE2e", () => {
     "examples/demo/server.ts",
     "mystery.config.ts",
     "src/chrome/x.test.ts.bak",
+    "examples/demo/content.md",
+    "e2e/notes.md",
   ])("runs e2e for %s", (file) => {
     const result = scopeE2e([file]);
     expect(result.e2e).toBe(true);
