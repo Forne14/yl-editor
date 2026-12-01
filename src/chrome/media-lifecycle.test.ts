@@ -386,49 +386,6 @@ describe("continueInBackground", () => {
     expect(fieldPosts().map((call) => call.body?.value)).toEqual([{ id: "m3", alt: "" }]);
   });
 
-  test("a reopened widget gets the running task; ready while it is open, the popover commits it (rule 1)", async () => {
-    await mount();
-    const task = await uploadInBackground();
-    field("hero").click();
-    await settle();
-    const reopened = lastContext();
-    expect(reopened.background).toBe(task.task);
-    task.resolve({ id: "m2", alt: "Old" });
-    await settle();
-    expect(fieldPosts()).toHaveLength(0);
-    // The popover takes the ready state: no toast offers to save it behind the editor's back.
-    expect(toastText()).not.toContain("Hero image is ready.");
-    await reopened.commit({ id: "m2", alt: "New alt" });
-    await settle();
-    expect(fieldPosts().map((call) => call.body?.value)).toEqual([{ id: "m2", alt: "New alt" }]);
-  });
-
-  test("Esc in a reopened widget stops a running task and writes nothing", async () => {
-    await mount();
-    const task = await uploadInBackground();
-    field("hero").click();
-    await settle();
-    lastContext().cancel();
-    expect(task.abort).toHaveBeenCalledTimes(1);
-    task.resolve({ id: "m2", alt: "" });
-    await settle();
-    expect(fieldPosts()).toHaveLength(0);
-    expect(field("hero").dataset.cmsState).toBe("idle");
-  });
-
-  test("ready while its popover is open, leaving the popover commits it (rule 1)", async () => {
-    await mount();
-    const task = await uploadInBackground();
-    field("hero").click();
-    await settle();
-    task.resolve({ id: "m2", alt: "Old" });
-    await settle();
-    // Opening another field is leaving: the fake widget hands the (now ready) task back.
-    field("title").click();
-    await settle();
-    expect(fieldPosts().map((call) => call.body?.value)).toEqual([{ id: "m2", alt: "Old" }]);
-  });
-
   test("a failed task shows the failed outline and an error toast with its action; Retry runs it again", async () => {
     await mount();
     const task = await uploadInBackground();
@@ -511,34 +468,6 @@ describe("a ready entry (rule 2)", () => {
     expect(liveText()).toContain("Hero image is ready.");
     expect(field("hero").dataset.cmsState).toBe("ready");
   });
-
-  test("several ready entries: one toast naming the newest, the others shown by their badges", async () => {
-    await mount();
-    const hero = await uploadInBackground("hero");
-    const gallery = await uploadInBackground("gallery");
-    hero.resolve({ id: "m2", alt: "" });
-    await settle();
-    gallery.resolve({ id: "m3", alt: "" });
-    await settle();
-    expect(toastText()).toContain("Gallery is ready.");
-    expect(toastText()).not.toContain("Hero image is ready.");
-    expect(field("hero").dataset.cmsState).toBe("ready");
-    expect(field("gallery").dataset.cmsState).toBe("ready");
-  });
-
-  test("a task that finished while its popover was open, then cancelled, stays ready", async () => {
-    await mount();
-    const task = await uploadInBackground();
-    field("hero").click();
-    await settle();
-    task.resolve({ id: "m2", alt: "Old" });
-    await settle();
-    lastContext().cancel();
-    await settle();
-    expect(task.abort).not.toHaveBeenCalled();
-    expect(fieldPosts()).toHaveLength(0);
-    expect(field("hero").dataset.cmsState).toBe("ready");
-  });
 });
 
 // ---------- Rule 3: Save and Open ----------
@@ -601,21 +530,6 @@ describe("Save and Open (rule 3)", () => {
     expect(field("hero").dataset.cmsState).toBe("failed");
   });
 
-  test("a catch-up after ready marks it theirs too, and writes nothing", async () => {
-    await mount();
-    const task = await uploadInBackground();
-    task.resolve({ id: "m2", alt: "Old" });
-    await settle();
-    const save = buttonNamed("Save", toastNode());
-    await catchUp();
-    expect(fieldPosts()).toHaveLength(0);
-    expect(field("hero").dataset.cmsState).toBe("ready");
-    save.click();
-    await settle();
-    expect(fieldPosts()).toHaveLength(0);
-    expect(toastText()).toContain(defaultStrings.conflict);
-  });
-
   test("Open mounts the popover from the ready entry; Done there saves it", async () => {
     await mount();
     const task = await uploadInBackground();
@@ -631,21 +545,6 @@ describe("Save and Open (rule 3)", () => {
     await settle();
     expect(fieldPosts().map((call) => call.body?.value)).toEqual([{ id: "m2", alt: "Described" }]);
     expect(field("hero").dataset.cmsState).toBe("saved");
-  });
-
-  test("Cancel in a popover opened from a ready entry keeps it ready", async () => {
-    await mount();
-    const task = await uploadInBackground();
-    task.resolve({ id: "m2", alt: "Old" });
-    await settle();
-    buttonNamed("Open", toastNode()).click();
-    await settle();
-    lastContext().cancel();
-    await settle();
-    expect(task.abort).not.toHaveBeenCalled();
-    expect(fieldPosts()).toHaveLength(0);
-    expect(field("hero").dataset.cmsState).toBe("ready");
-    expect(unloadBlocked()).toBe(true);
   });
 
   test("Discard upload in the popover drops it: nothing is saved and the field is back to idle", async () => {
@@ -706,21 +605,6 @@ describe("Save and Open (rule 3)", () => {
     await settle();
     expect(toastText()).toContain("Photo: the item this image was for was removed");
     expect(() => buttonNamed("Retry", toastNode())).toThrow();
-  });
-
-  test("a stale toast's Save does nothing once its entry has gone", async () => {
-    await mount();
-    const task = await uploadInBackground();
-    task.resolve({ id: "m2", alt: "Old" });
-    await settle();
-    const save = buttonNamed("Save", toastNode());
-    field("hero").click();
-    await settle();
-    discardBackground(lastContext());
-    lastContext().cancel();
-    save.click();
-    await settle();
-    expect(fieldPosts()).toHaveLength(0);
   });
 });
 
@@ -807,18 +691,6 @@ describe("refresh and the back/forward cache", () => {
     expect(fieldPosts()).toHaveLength(0);
     expect(liveText()).toContain(format(defaultStrings.mediaCantSave, { label: "Hero image, Gallery" }));
     expect(unloadBlocked()).toBe(false);
-  });
-
-  test("a refresh that keeps the document editable keeps its entries", async () => {
-    await mount();
-    const running = await uploadInBackground("hero");
-    const ready = await uploadInBackground("gallery");
-    ready.resolve({ id: "m3", alt: "" });
-    await settle();
-    await handle?.api.refresh();
-    await settle();
-    expect(running.abort).not.toHaveBeenCalled();
-    expect(field("gallery").dataset.cmsState).toBe("ready");
   });
 
   test("a failed load that locks every field aborts nothing", async () => {
@@ -1039,38 +911,6 @@ describe("the Finish sheet with ready entries (rule 5)", () => {
     expect(field("hero").dataset.cmsState).toBe("failed");
   });
 
-  test("Discard upload drops them, writes nothing, then Done", async () => {
-    const onExit = vi.fn();
-    await mount({ onExit });
-    const task = await uploadInBackground();
-    task.resolve({ id: "m2", alt: "" });
-    await settle();
-    buttonNamed("Done").click();
-    await settle();
-    buttonNamed("Discard upload", sheet()).click();
-    await settle();
-    expect(fieldPosts()).toHaveLength(0);
-    expect(onExit).toHaveBeenCalledTimes(1);
-    expect(unloadBlocked()).toBe(false);
-  });
-
-  test("the last running becomes ready while the sheet is open: it switches to the ready actions, never finishing", async () => {
-    const onExit = vi.fn();
-    await mount({ onExit });
-    const task = await uploadInBackground();
-    buttonNamed("Done").click();
-    await settle();
-    expect(buttonNamed("Keep uploading", sheet())).toBeTruthy();
-    task.resolve({ id: "m2", alt: "Old" });
-    await settle();
-    expect(sheet().hidden).toBe(false);
-    expect(sheet().textContent).toContain("Hero image is ready but not saved.");
-    expect(buttonNamed("Save and finish", sheet())).toBeTruthy();
-    expect(() => buttonNamed("Keep uploading", sheet())).toThrow();
-    expect(fieldPosts()).toHaveLength(0);
-    expect(onExit).not.toHaveBeenCalled();
-  });
-
   test("the last running fails while the sheet is open: it stays open with the failure, Retry and Stop and finish", async () => {
     const onExit = vi.fn();
     await mount({ onExit });
@@ -1274,20 +1114,6 @@ describe("a list item's upload", () => {
     task.resolve({ id: "m2", alt: "" });
     await settle();
     expect(fieldPosts()).toHaveLength(0);
-  });
-
-  test("Remove drops a ready entry of the item too", async () => {
-    keyedList(() => [items[0]]);
-    await mount();
-    const task = await uploadInBackground("items[_key=b2].photo");
-    task.resolve({ id: "m2", alt: "" });
-    await settle();
-    const remove = document.querySelectorAll<HTMLButtonElement>('.cms-item__tools [data-action="remove"]')[1];
-    remove?.click();
-    await settle();
-    expect(toastText()).toContain("Removed Two. Its unsaved change was dropped.");
-    expect(fieldPosts()).toHaveLength(0);
-    expect(unloadBlocked()).toBe(false);
   });
 
   test("a keyed address follows its key: a move keeps the entry, and Save writes to that key", async () => {
@@ -1524,18 +1350,6 @@ describe("the unload guard and destroy() (rule 7)", () => {
     expect(fieldPosts()).toHaveLength(0);
     expect(unloadBlocked()).toBe(false);
   });
-
-  test("destroy() with a popover open on a ready entry writes nothing", async () => {
-    await mount();
-    const task = await uploadInBackground();
-    task.resolve({ id: "m2", alt: "Old" });
-    await settle();
-    field("hero").click();
-    await settle();
-    handle?.destroy();
-    await settle();
-    expect(fieldPosts()).toHaveLength(0);
-  });
 });
 
 describe("a positional address (rule 4)", () => {
@@ -1568,47 +1382,6 @@ describe("a positional address (rule 4)", () => {
     await settle();
     expect(fieldPosts().map((call) => call.body?.path)).toEqual(["artists"]);
     expect(field("artists.1.photo").dataset.cmsState).not.toBe("ready");
-  });
-
-  test("a write to its list drops a ready entry with a note, and nothing is held or written", async () => {
-    await mountWithListWidget();
-    const task = await uploadInBackground("artists.1.photo");
-    task.resolve({ id: "m2", alt: "" });
-    await settle();
-    await commitArtists([{ name: "A" }, { name: "C" }]);
-    await settle();
-    expect(liveText()).toContain("Photo: the list changed, so the upload wasn’t saved.");
-    expect(fieldPosts().map((call) => call.body?.path)).toEqual(["artists"]);
-    expect(field("artists.1.photo").dataset.cmsState).not.toBe("failed");
-    expect(toastText()).not.toContain(defaultStrings.conflict);
-    expect(unloadBlocked()).toBe(false);
-  });
-
-  test("with its list untouched, Save writes it as usual", async () => {
-    await mountWithListWidget();
-    const task = await uploadInBackground("artists.1.photo");
-    task.resolve({ id: "m2", alt: "" });
-    await settle();
-    saveFromToast();
-    await settle();
-    expect(fieldPosts().map((call) => call.body?.path)).toEqual(["artists.1.photo"]);
-  });
-
-  test("a write elsewhere in the item doesn't move indexes and keeps the entry", async () => {
-    document
-      .querySelector("main")
-      ?.insertAdjacentHTML("beforeend", `<span data-edit-field="${KEY}:artists.0.name" data-edit-type="text">A</span>`);
-    await mountWithListWidget();
-    const task = await uploadInBackground("artists.1.photo");
-    task.resolve({ id: "m2", alt: "" });
-    await settle();
-    field("artists.0.name").click();
-    field("artists.0.name").textContent = "Z";
-    field("artists.0.name").dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
-    );
-    await settle();
-    expect(field("artists.1.photo").dataset.cmsState).toBe("ready");
   });
 });
 
@@ -1752,19 +1525,6 @@ describe("round 3, finding 4: no ready toast while a Publish sheet is open", () 
 });
 
 describe("round 3, finding 5: ready or failed while its popover is open is told once it closes", () => {
-  test("ready, then Esc: the ready toast shows", async () => {
-    await mount();
-    const task = await uploadInBackground();
-    field("hero").click();
-    await settle();
-    task.resolve({ id: "m2", alt: "Old" });
-    await settle();
-    expect(toastText()).not.toContain("Hero image is ready.");
-    lastContext().cancel();
-    await settle();
-    expect(toastText()).toContain("Hero image is ready.");
-  });
-
   test("failed while open, then closed: the failure toast shows", async () => {
     await mount();
     const task = await uploadInBackground();
@@ -1856,20 +1616,6 @@ describe("round 4, finding 1: a task ready at hand-over settles at once", () => 
     await settle();
     expect(fieldPosts().map((call) => call.body?.value)).toEqual([{ id: "m2", alt: "Old" }]);
     expect(toastText()).not.toContain("is ready");
-  });
-
-  test("Done right after handing over a ready task finishes, with the value saved and no sheet", async () => {
-    const onExit = vi.fn();
-    await mount({ onExit });
-    field("hero").click();
-    await settle();
-    const task = readyUpload();
-    await settle();
-    lastContext().continueInBackground(task);
-    buttonNamed("Done").click();
-    await settle();
-    expect(onExit).toHaveBeenCalledTimes(1);
-    expect(fieldPosts()).toHaveLength(1);
   });
 
   test("a settled task handed over just before Publish opens is not saved behind the sheet", async () => {

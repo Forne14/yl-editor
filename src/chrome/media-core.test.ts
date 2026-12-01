@@ -652,6 +652,15 @@ describe("telling (rule 2)", () => {
     expect(state.readyToast).toBeUndefined();
   });
 
+  test("a failure told in the same step leaves an error toast showing: the ready toast after it only announces", () => {
+    const failed = entry({ id: 1, slotId: "a", taskPhase: "failed", inSet: false });
+    const ready = entry({ id: 2, taskId: 2, slotId: "b", ready: { value: 1 }, readySeq: 1 });
+    const state: CoreState = { ...initialCore, entries: [failed, ready], nextId: 3, readySeq: 1, guard: true };
+    const { state: after, effects } = step(state, { type: "offer", world: world() });
+    expect(summary(effects)).toBe("tellFailed announceReady");
+    expect(after.readyToast).toBeUndefined();
+  });
+
   test("a leaving task ready behind a Publish sheet is neither saved nor told", () => {
     const publishing = { ...ROWS.leaving, publishing: true };
     const { effects } = step(publishing, { type: "taskDone", id: 1, value: "v", world: world({ sheetOpen: true }) });
@@ -850,8 +859,10 @@ function checkInvariants(before: CoreState, event: CoreEvent, after: CoreState, 
     if (effect.kind !== "tellReady" && effect.kind !== "tellFailed") continue;
     const was = before.entries.find((one) => one.id === effect.id);
     const now = after.entries.find((one) => one.id === effect.id);
-    expect(now).toBeDefined();
-    expect(event.world.popovers).not.toContain(now?.slotId);
+    // An entry claimed and committed in one step (a hand-over) is in neither: its slot is the event's.
+    const slotId = now?.slotId ?? was?.slotId ?? ("slotId" in event ? event.slotId : undefined);
+    expect(slotId).toBeDefined();
+    expect(event.world.popovers).not.toContain(slotId);
     if (effect.kind === "tellReady") {
       expect(before.publishing || after.publishing).toBe(false);
       expect(was?.told).not.toBe("ready");
