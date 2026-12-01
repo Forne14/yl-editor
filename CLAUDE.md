@@ -10,7 +10,9 @@ In-place editing core: draft/publish `ContentStore`, schema registry, path ops, 
 - `npx vitest run <file>` runs one test file.
 - `npm run test:e2e` builds, then runs the Playwright specs in `e2e/` on Chromium, Firefox and WebKit against the demo
   site in `examples/demo/` (see its README). Install browsers once with `npx playwright install`. `verify` stays
-  browser-free.
+  browser-free. The full run belongs to CI; locally, run only the specs a change touches.
+- CI (GitHub Actions, billed by the minute) runs `verify` and `build` on every PR and on `main`, and e2e only when
+  `scripts/ci-scope.ts` finds a changed file that can affect it. A new push cancels the PR's running checks.
 - Node >=24.
 
 ## Design changes need a prototype first
