@@ -28,9 +28,9 @@ import {
   provideDiscardBackground,
   provideMediaOptions,
   readMediaOptions,
-  readyMedia,
   shownFieldState,
   TaskRegistry,
+  type Dispatched,
   type LifecycleInput,
   type MountEffect,
   type TaskEntry,
@@ -178,7 +178,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   // - every repaint of a media field goes through `renders.show` (the renderer, its tickets, restore), and a media
   //   field never takes the text write, whichever widget is registered.
   // Shell state: `readyToastToken` (the one ready toast's token, cleared by the core's `hideReady`), `failureToasts`
-  // (one token per entry id at most, deleted by `hideFailure`), `collecting` (the commits of the step in progress).
+  // (one token per entry id at most, deleted by `hideFailure`). Effects are carried out from what they carry, never by
+  // looking their entry up in the registry: the same step may have released it. A step's commits come back from the
+  // registry with it (`lifecycleStep`), so the mount keeps none.
   const mediaOptions = readMediaOptions(options.media);
   const mediaWarnings = createMediaWarnings();
   const renderer = isDefaultMediaWidget(widgets.media)
@@ -198,8 +200,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   let readyToastToken: number | undefined;
   /** Per entry id, the failure toast shown for it, while it may be showing. */
   const failureToasts = new Map<number, number>();
-  /** The commits of the lifecycle step being carried out: Save and finish waits for them. */
-  let collecting: Promise<void>[] = [];
   /**
    * Per `key:path`, the list writes (`listWrite`) queued and not yet settled: a positional ready value doesn't save
    * over one (rule 4). Incremented when a list write is queued, decremented in its `finally`; deleted at 0.
@@ -401,16 +401,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     action: { label: strings.mediaOpen, run: () => lifecycleStep({ type: "toastOpen", id: entry.id }) },
   }));
 
-  /** One lifecycle event: the core decides, the registry and `carryOutLifecycle` carry out. */
-  function lifecycleStep(input: LifecycleInput): { effects: CoreEffect[]; commits: Promise<void>[] } {
-    const outer = collecting;
-    collecting = [];
-    try {
-      const effects = tasks.dispatch(input);
-      return { effects, commits: collecting };
-    } finally {
-      collecting = outer;
-    }
+  /**
+   * One lifecycle event: the core decides, the registry and `carryOutLifecycle` carry out. `commits` are the settling
+   * of this step's own commits, never those of a step one of its effects started.
+   */
+  function lifecycleStep(input: LifecycleInput): Dispatched {
+    return tasks.dispatch(input);
   }
 
   /** What the step said comes next (the Finish sheet, Done). */
@@ -451,8 +447,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     return !state || (state.payload !== undefined && !addressExists(state.payload, entry.path, valueAtPath));
   }
 
-  /** Carries out what the core decided, in order (rules 1-8). */
-  function carryOutLifecycle(effect: MountEffect): void {
+  /** Carries out what the core decided, in order (rules 1-8), from what each effect carries. A commit returns its settling. */
+  function carryOutLifecycle(effect: MountEffect): Promise<void> | undefined {
     switch (effect.kind) {
       case "changed":
         onTaskChanged(effect.slotId);
@@ -468,18 +464,14 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         if (effect.clear) readyToastToken = undefined;
         return;
       case "tellFailed": {
-        const entry = tasks.byId(effect.id);
-        const state = entry ? tasks.stateOf(entry) : undefined;
-        if (state?.phase !== "failed") return;
+        const { state } = effect;
         const token = backgroundError(state.message, state.action ? [state.action] : []);
         if (token === undefined) failureToasts.delete(effect.id);
         else failureToasts.set(effect.id, token);
         return;
       }
       case "tellReady": {
-        const entry = tasks.byId(effect.id);
-        if (!entry) return;
-        const message = format(strings.mediaReadyToast, { label: entry.label });
+        const message = format(strings.mediaReadyToast, { label: effect.label });
         if (!effect.show) {
           toast.announce(message);
           return;
@@ -491,20 +483,15 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         ]);
         return;
       }
-      case "remember": {
-        const entry = tasks.byId(effect.id);
-        const task = entry ? tasks.task(entry) : undefined;
-        const media = task ? readyMedia(task) : undefined;
-        if (media) renderer?.remember(effect.key, media);
+      case "remember":
+        renderer?.remember(effect.key, effect.media);
         return;
-      }
       case "commit": {
         const slot = session.slot(effect.key, effect.path);
         const settled = settleValue(slot, effect.fieldType, effect.initial, effect.theirs, effect.value, (theirs) =>
           showTheirsAll(slot, theirs),
         );
-        collecting.push(settled ?? Promise.resolve());
-        return;
+        return settled ?? Promise.resolve();
       }
       case "closePopover":
         // A popover on the slot would put its own value back when it closes: it goes first, settling nothing.

@@ -636,7 +636,9 @@ describe("telling (rule 2)", () => {
     const newer = entry({ id: 2, taskId: 2, slotId: "b", ready: { value: 2 }, readySeq: 2 });
     const state: CoreState = { ...initialCore, entries: [newer, older], nextId: 3, readySeq: 2, guard: true };
     const { state: after, effects } = step(state, { type: "offer", world: world() });
-    expect(effects.filter((effect) => effect.kind === "tellReady")).toEqual([{ kind: "tellReady", id: 2, show: true }]);
+    expect(effects.filter((effect) => effect.kind === "tellReady")).toEqual([
+      { kind: "tellReady", id: 2, label: "Photo", show: true },
+    ]);
     expect(after.entries.map((one) => one.told)).toEqual(["ready", "ready"]);
     expect(after.readyToast).toBe(2);
   });
@@ -698,6 +700,23 @@ describe("the registry", () => {
     const { state, effects } = step(ROWS.none, { ...handOver(1), taskPhase: "failed", world: world() } as CoreEvent);
     expect(summary(effects)).toBe("claim tellFailed expireLeaving");
     expect(state.guard).toBe(false);
+  });
+
+  test("effects carry what the shell needs: an entry the same step released is not looked up (E3, failed)", () => {
+    const failedReady = { ...handOver(1, { value: { id: "known" } }), taskPhase: "failed" } as Input;
+    const { state, effects } = step(ROWS.none, { ...failedReady, world: world() } as CoreEvent);
+    expect(summary(effects)).toBe("claim tellFailed remember commit release hideFailure");
+    expect(state.entries).toEqual([]);
+    expect(effects).toContainEqual(
+      expect.objectContaining({
+        kind: "tellFailed",
+        id: 1,
+        entry: expect.objectContaining({ id: 1, taskId: 1, broken: false, label: "Photo" }),
+      }),
+    );
+    expect(effects).toContainEqual({ kind: "remember", id: 1, taskId: 1, key: KEY });
+    const told = step(ROWS.running, { type: "taskDone", id: 1, value: "v", world: world() });
+    expect(told.effects).toContainEqual({ kind: "tellReady", id: 1, label: "Photo", show: true });
   });
 
   test("a page event names only the pending entries it dropped", () => {
