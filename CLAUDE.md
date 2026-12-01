@@ -13,6 +13,7 @@ In-place editing core: draft/publish `ContentStore`, schema registry, path ops, 
   browser-free. The full run belongs to CI; locally, run only the specs a change touches.
 - CI (GitHub Actions, billed by the minute) runs `verify` and `build` on every PR and on `main`, and e2e only when
   `scripts/ci-scope.ts` finds a changed file that can affect it. A new push cancels the PR's running checks.
+  A branch with no PR gets no CI; run it by hand with `gh workflow run verify --ref <branch>`.
 - Node >=24.
 
 ## Design changes need a prototype first

@@ -45,7 +45,7 @@ jobs:
             base="$PUSH_BEFORE"
           fi
           if [ -n "$base" ] && ! echo "$base" | grep -qE '^0+$' && git cat-file -e "$base^{commit}" 2>/dev/null; then
-            git diff --name-only --no-renames "$base" HEAD > changed.txt
+            git -c core.quotePath=false diff --name-only --no-renames "$base" HEAD > changed.txt
           else
             echo full > changed.txt
           fi
@@ -60,8 +60,9 @@ jobs:
             echo "Changed files:"
             echo
             echo '```'
-            cat changed.txt
+            head -n 200 changed.txt
             echo '```'
+            echo "$(wc -l < changed.txt | tr -d ' ') files in all."
           } >> "$GITHUB_STEP_SUMMARY"
 
   e2e:
