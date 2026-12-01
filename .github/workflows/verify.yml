@@ -1,8 +1,16 @@
 name: verify
 
 on:
-  push:
   pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One run per PR: a new push to a PR cancels the older run. Other runs get a group of their own (run_id), because a
+# shared group keeps only one pending run and would drop a main push whose files no later run diffs.
+concurrency:
+  group: verify-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -10,8 +18,12 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    outputs:
+      e2e: ${{ steps.scope.outputs.e2e }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -19,8 +31,43 @@ jobs:
       - run: npm ci
       - run: npm run verify
       - run: npm run build
+      # Decides whether the e2e job runs (--no-renames: a moved file lists its old path too). Fail-safe: anything but a known-safe change (see scripts/ci-scope.ts) runs it.
+      - id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          base=""
+          if [ "$EVENT" = "pull_request" ]; then
+            # HEAD is the merge commit; its first parent is the base tip it was built on.
+            base="$(git rev-parse HEAD^1)"
+          elif [ "$EVENT" = "push" ]; then
+            base="$PUSH_BEFORE"
+          fi
+          if [ -n "$base" ] && ! echo "$base" | grep -qE '^0+$' && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            git -c core.quotePath=false diff --name-only --no-renames "$base" HEAD > changed.txt
+          else
+            echo full > changed.txt
+          fi
+          node scripts/ci-scope.ts < changed.txt > scope.txt
+          cat scope.txt
+          grep '^e2e=' scope.txt >> "$GITHUB_OUTPUT"
+          {
+            echo "### e2e scope"
+            echo
+            echo "Decision: \`$(grep '^e2e=' scope.txt)\`. $(grep '^reason=' scope.txt | cut -d= -f2-)"
+            echo
+            echo "Changed files:"
+            echo
+            echo '```'
+            head -n 200 changed.txt
+            echo '```'
+            echo "$(wc -l < changed.txt | tr -d ' ') files in all."
+          } >> "$GITHUB_STEP_SUMMARY"
 
   e2e:
+    needs: verify
+    if: needs.verify.outputs.e2e == 'true'
     runs-on: ubuntu-latest
     # The suite takes about 8 minutes; a hang outside any one test must not run to GitHub's 6-hour default.
     timeout-minutes: 30
