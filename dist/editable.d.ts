@@ -1,0 +1,63 @@
+/** The one place the field-type union lives. */
+export type EditFieldType = "text" | "richtext" | "media" | "select" | "number" | "url" | "date" | "tags" | "toggle";
+/**
+ * Optional extras the chrome reads: the choices for a `select`, a human label for the badge, and the heading levels a
+ * `richtext` field allows (`data-edit-headings`; none by default).
+ */
+export interface EditableAttrs {
+    options?: readonly string[];
+    label?: string;
+    headings?: readonly (2 | 3)[];
+    /** `media` only: the types the field takes (`image/*`, `image/png`, `.heic`), for an early refusal. */
+    accept?: readonly string[];
+    /** `media` only: the largest file in bytes, for an early refusal. The server decides. */
+    maxBytes?: number;
+}
+/**
+ * The path of one item of the array at `base`: `base[_key=<id>]` when `item` is an object with an own string
+ * `_key` that is a valid id (`[A-Za-z0-9_-]+`, not a forbidden name), else `base.<index>`. Prefer it when
+ * rendering list items so a save still lands on the right item after a concurrent reorder (docs/paths.md).
+ */
+export declare function itemPath(base: string, item: unknown, index: number): string;
+/**
+ * What a list's chrome reads (see docs/chrome.md, "Lists"). `label` names the list in its tag, `noun` and `plural`
+ * fill the button text and messages ("Add artist", "No artists yet"). `min` and `max` bound Add and Remove. `order`
+ * is `"manual"` (Move up and Move down) or `"data"` (the host sorts, e.g. by date: no move buttons). `duplicate`
+ * turns Duplicate on. `itemLabel` is the field name, relative to an item, whose text names the item in messages.
+ */
+export interface EditableListAttrs {
+    label?: string;
+    noun?: string;
+    plural?: string;
+    min?: number;
+    max?: number;
+    order?: "manual" | "data";
+    duplicate?: boolean;
+    itemLabel?: string;
+}
+/** The attribute functions `editable` returns: one per field, plus `list` and `item` for keyed lists. */
+export interface Editable {
+    (path: string, type: EditFieldType, attrs?: EditableAttrs): Record<string, string>;
+    /** The list element's attributes. Its items are the elements carrying `item(...)`. */
+    list(path: string, attrs?: EditableListAttrs): Record<string, string>;
+    /**
+     * The attributes of a wrapper whose plain fields the chrome draws as one dashed outline, with thin dashed lines
+     * between the fields (docs/chrome.md, "Groups"). Nothing outside edit mode.
+     */
+    group(): Record<string, string>;
+    /** One item's attributes, addressed with `itemPath` so a keyed item survives a concurrent reorder. */
+    item(listPath: string, item: unknown, index: number): Record<string, string>;
+    /**
+     * The field attributes for one item's fields, addressed through the item (`artists[_key=i3].name`), so an edit stays
+     * with its item after an add, remove or move. A keyed item's field addressed by position leaves the list without
+     * list actions.
+     */
+    itemFields(listPath: string, item: unknown, index: number): (name: string, type: EditFieldType, attrs?: EditableAttrs) => Record<string, string>;
+}
+/**
+ * Addressing: `data-edit-field="<docKey>:<json.path>"`, where the path may use
+ * stable-key segments (`items[_key=abc].title`, see docs/paths.md). Pass `undefined` outside edit mode so anonymous HTML
+ * carries no editor attributes at all (spec §3.4).
+ */
+export declare function editable(docKey: string | undefined): Editable;
+//# sourceMappingURL=editable.d.ts.map

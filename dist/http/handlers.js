@@ -1,0 +1,763 @@
+import { ConflictError, ContentValidationError, DocumentNotFoundError, DocumentStateError, MediaRefusal, PathError, SlugError, } from "../types.js";
+import { ArrayRequestSchema, CreateRequestSchema, DEFAULT_BASE, DiscardRequestSchema, DocumentQuerySchema, DocumentsQuerySchema, ERROR_STATUS, FieldRequestSchema, KeyRequestSchema, MAX_MEDIA_IDS, MediaFieldQuerySchema, MediaJobQuerySchema, mediaFilename, MediaQuerySchema, PublishDueRequestSchema, PublishRequestSchema, RenameRequestSchema, REQUESTED_WITH_HEADER, REQUESTED_WITH_VALUE, RestoreRevisionRequestSchema, RevisionsQuerySchema, UnpublishRequestSchema, UPLOAD_FILENAME_HEADER, } from "./wire.js";
+/** Thrown inside a handler to produce an error envelope. */
+class HttpError extends Error {
+    code;
+    extra;
+    constructor(code, message, extra = {}) {
+        super(message);
+        this.code = code;
+        this.extra = extra;
+    }
+}
+/** The view an editor works on: the draft when there is one, retired documents included. */
+const DRAFT_VIEW = { draft: true, includeRetired: true };
+/** Most keys one `documents` request may name, after deduping. */
+const MAX_DOCUMENT_KEYS = 100;
+/** The wait a `busy` refusal advertises when the store names none. */
+const DEFAULT_BUSY_RETRY_MS = 5000;
+/** The route names that exist only with the `media` option. */
+const MEDIA_ROUTES = new Set(["media", "media-job"]);
+const json = (status, body, headers = {}) => new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...headers },
+});
+const errorResponse = (code, message, extra = {}, headers = {}) => json(ERROR_STATUS[code], { error: { code, message, ...extra } }, headers);
+const methodNotAllowed = (method, allowed) => json(405, { error: { code: "bad_request", message: `Method ${method} not allowed` } }, {
+    Allow: allowed,
+});
+const trimTrailingSlash = (path) => (path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path);
+/** True when the request plainly comes from another site. */
+function isCrossSite(request, url) {
+    const fetchSite = request.headers.get("Sec-Fetch-Site");
+    if (fetchSite === "cross-site")
+        return true;
+    const origin = request.headers.get("Origin");
+    if (origin !== null && origin !== url.origin)
+        return true;
+    return false;
+}
+const REFUSAL_CODES = {
+    too_large: "too_large",
+    unsupported: "unsupported",
+    invalid: "bad_request",
+    busy: "busy",
+};
+/**
+ * A number a store provides (a wait, a limit) that may go on the wire: finite and positive. Anything else (NaN,
+ * Infinity, zero, negative, a non-number from a JS store) is treated as absent.
+ */
+const isUsableNumber = (value) => typeof value === "number" && Number.isFinite(value) && value > 0;
+const MAX_RETRY_AFTER_S = 86_400;
+/** The code and message a thrown error has on the wire. Unexpected errors are logged and never leak their message. */
+function describeError(error) {
+    if (error instanceof HttpError)
+        return { code: error.code, message: error.message, extra: error.extra };
+    if (error instanceof MediaRefusal) {
+        const code = REFUSAL_CODES[error.code];
+        const described = { code, message: error.message };
+        if (code === "too_large" && isUsableNumber(error.detail.limit))
+            described.extra = { limit: error.detail.limit };
+        if (code === "busy") {
+            const wait = isUsableNumber(error.detail.retryAfterMs) ? error.detail.retryAfterMs : DEFAULT_BUSY_RETRY_MS;
+            // Capped at a day: a larger number would print in exponent form, which no Retry-After reader takes.
+            const seconds = Math.min(MAX_RETRY_AFTER_S, Math.max(1, Math.ceil(wait / 1000)));
+            described.headers = { "Retry-After": String(seconds) };
+        }
+        return described;
+    }
+    if (error instanceof DocumentNotFoundError)
+        return { code: "not_found", message: error.message };
+    if (error instanceof ConflictError)
+        return { code: "conflict", message: error.message };
+    if (error instanceof ContentValidationError)
+        return { code: "validation", message: error.message, extra: { issues: error.issues } };
+    if (error instanceof PathError)
+        return { code: "path", message: error.message };
+    if (error instanceof DocumentStateError)
+        return { code: "state", message: error.message };
+    if (error instanceof SlugError)
+        return { code: "slug", message: error.message };
+    console.error("[@yl/editor/http] unexpected error", error);
+    return { code: "internal", message: "Internal error" };
+}
+const tooLarge = (limit) => new MediaRefusal("too_large", `The file is over ${limit} bytes`, { limit });
+const isPositiveInteger = (value) => typeof value === "number" && Number.isInteger(value) && value > 0;
+const isOptionalString = (value) => value === undefined || typeof value === "string";
+/**
+ * Only the render's own keys, so nothing else a store puts there (variants, storage keys) reaches the wire. Undefined
+ * when the store's render breaks its shape (a store in plain JS, or a cast): a kind other than image or video, a
+ * `src` that is not a string or is blank, a width or height that is not a positive integer, or a wrong optional key. The client
+ * checks the same rules, so such a render is never sent.
+ */
+function wireRender(render) {
+    const { kind, src, width, height, srcset, sources, poster, filename } = render;
+    if (kind !== "image" && kind !== "video")
+        return undefined;
+    if (typeof src !== "string" || src.trim() === "" || !isPositiveInteger(width) || !isPositiveInteger(height))
+        return undefined;
+    if (!isOptionalString(srcset) || !isOptionalString(poster) || !isOptionalString(filename))
+        return undefined;
+    const wire = { kind, src, width: width, height: height };
+    if (typeof srcset === "string")
+        wire.srcset = srcset;
+    if (sources !== undefined) {
+        if (!Array.isArray(sources))
+            return undefined;
+        const wireSources = [];
+        for (const source of sources) {
+            const entry = (typeof source === "object" && source !== null ? source : {});
+            if (typeof entry.type !== "string" || typeof entry.srcset !== "string")
+                return undefined;
+            // An entry with an empty type or srcset can't be a <source>: it is dropped, the others kept.
+            if (entry.type.trim() === "" || entry.srcset.trim() === "")
+                continue;
+            wireSources.push({ type: entry.type, srcset: entry.srcset });
+        }
+        wire.sources = wireSources;
+    }
+    if (typeof poster === "string")
+        wire.poster = poster;
+    if (typeof filename === "string")
+        wire.filename = filename;
+    return wire;
+}
+/** The media type without parameters, lower-cased: `Image/PNG; charset=x` is `image/png`. */
+const bareType = (header) => (header ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+/** A Content-Length that is a plain non-negative integer, else null (undeclared). */
+function declaredLength(header) {
+    if (header === null || !/^\d+$/.test(header.trim()))
+        return null;
+    const length = Number(header.trim());
+    return Number.isSafeInteger(length) ? length : null;
+}
+// The upload body (§8.8). Invariants (one rule for the stream, ruled by Yassine, round 4 on #60):
+// - One reader. The request body is only ever read through `UploadBody`'s one reader, taken at the first read: the
+//   counted stream the store reads pulls through it, and so does the drain. Nothing else locks the request body.
+// - Counted. The counted stream errors past `limit` (`too_large`), past a declared length, or short of one
+//   (`invalid`); `onRefuse` hears it first. It pulls one chunk per read of the store (high water mark 0), so nothing
+//   is read ahead. A chunk that lands after the store stopped or the body was taken back is never counted: it is
+//   thrown away, so it can't turn the store's own answer into a counter refusal.
+// - The store's cancel never cancels the request body: it only marks that the store stopped consuming. So does the
+//   counter's refusal, whenever it comes.
+// - Who reads. The store may pull while `store.upload` runs, and once it resolved (with no counter refusal) until it
+//   cancels or the counter refuses: the handler never reads then, even when it fails afterwards (a bad render). In every other case the store isn't consuming, and the
+//   handler drains the rest:
+//   - before `store.upload` is called (accept, the declared length, a bad filename refused);
+//   - after it rejects (revoked first: the counted stream errors, so its pending and later pulls fail);
+//   - after the store cancels the counted stream, whether it then answers or rejects;
+//   - when the counter refuses, at any time, also after the store answered (revoked first, then drained).
+//   Only for a caller allowed to edit: a failed gate or a bad query answers at once and reads nothing.
+// - Once. One drain per request (`drainOnce` memoises it). Before the answer, the route awaits it, so the answer goes
+//   after it. After the answer (a store that answered, then cancelled, or the counter refused its background read),
+//   it runs then, with nobody waiting on it.
+// - Known limit: a store that answers and neither reads to the end nor cancels may still pull, so nothing drains, and
+//   the browser waits for its answer until the store reads (documented in `MediaStore.upload`).
+// - Bounds: the drain reads at most UPLOAD_DRAIN_CAP_BYTES in all (counted bytes included) and runs at most
+//   UPLOAD_DRAIN_DEADLINE_MS, with one timer, cleared when it ends; past either, or for a body declared past the cap,
+//   the source is cancelled. A client that goes away ends it (its read rejects). The drain never rejects.
+/**
+ * An early answer reaches a browser only once it has sent its body: Chromium, Firefox and WebKit all stall, and never
+ * see the status, when the server answers and stops reading (§8.8, checked against the demo server). So before a POST
+ * media answer, up to this many bytes left unread are read and thrown away. A longer body (declared past it, or found
+ * past it) is cancelled instead, and that browser sees a network error.
+ */
+const UPLOAD_DRAIN_CAP_BYTES = 64 * 1024 * 1024;
+/** The drain's own time bound: a body that trickles or stalls is cancelled after this, and the answer goes. */
+const UPLOAD_DRAIN_DEADLINE_MS = 10_000;
+class UploadBody {
+    body;
+    reader;
+    read = 0;
+    finished = false;
+    declared;
+    /** The counted stream's controller, and whether the handler took the body back from the store (`revoke`). */
+    controller;
+    revoked = false;
+    /** The store stopped consuming: it cancelled the counted stream, or the counter refused. */
+    stopped = false;
+    /** The route has answered or thrown, for a caller allowed to edit: a later stop drains at once. */
+    settled = false;
+    draining;
+    storeResolved = false;
+    constructor(body, declared) {
+        this.body = body;
+        this.declared = declaredLength(declared);
+        if (body === null)
+            this.finished = true;
+    }
+    /** Whether the store may still pull (see the invariants): the route then leaves the body alone. */
+    get storeConsuming() {
+        return this.storeResolved && !this.stopped && !this.revoked;
+    }
+    /** `store.upload` resolved with no refusal. Before that (refused early, rejected) the store isn't consuming. */
+    resolved() {
+        this.storeResolved = true;
+    }
+    source() {
+        if (this.finished)
+            return undefined;
+        if (!this.reader) {
+            if (!this.body || this.body.locked) {
+                this.finished = true;
+                return undefined;
+            }
+            this.reader = this.body.getReader();
+        }
+        return this.reader;
+    }
+    /** The next chunk, or undefined at the end. */
+    async next() {
+        const reader = this.source();
+        if (!reader)
+            return undefined;
+        const { done, value } = await reader.read();
+        if (done) {
+            this.finished = true;
+            return undefined;
+        }
+        this.read += value.byteLength;
+        return value;
+    }
+    /** Only the drain's bounds cancel the request body. */
+    async cancelSource() {
+        this.finished = true;
+        const reader = this.reader ?? (this.body && !this.body.locked ? this.body.getReader() : undefined);
+        await reader?.cancel().catch(() => { });
+    }
+    /** The store stopped consuming. Once the route has settled, nobody else will drain: drain now. */
+    stop() {
+        this.stopped = true;
+        if (this.settled)
+            void this.drainOnce();
+    }
+    /** The body for the store, counted against `limit` and the declared length. */
+    counted(limit, onRefuse) {
+        let count = 0;
+        const declared = this.declared;
+        const refuse = (controller, refusal) => {
+            onRefuse(refusal);
+            controller.error(refusal);
+            this.stop();
+        };
+        return new ReadableStream({
+            start: (controller) => {
+                this.controller = controller;
+            },
+            pull: async (controller) => {
+                if (this.revoked || this.stopped)
+                    return;
+                let chunk;
+                try {
+                    chunk = await this.next();
+                }
+                catch (error) {
+                    if (!this.revoked && !this.stopped)
+                        controller.error(error);
+                    return;
+                }
+                // Taken back, or the store stopped (cancelled, or the counter refused), while this read was on its way: the
+                // chunk is the drain's to throw away, and it never counts (a late chunk can't refuse the store's answer).
+                if (this.revoked || this.stopped)
+                    return;
+                if (!chunk) {
+                    if (declared !== null && count < declared)
+                        return refuse(controller, new MediaRefusal("invalid", "The body is shorter than its Content-Length"));
+                    controller.close();
+                    return;
+                }
+                count += chunk.byteLength;
+                if (count > limit)
+                    return refuse(controller, tooLarge(limit));
+                if (declared !== null && count > declared)
+                    return refuse(controller, new MediaRefusal("invalid", "The body is longer than its Content-Length"));
+                controller.enqueue(chunk);
+            },
+            // The store doesn't want the rest. The request body is never cancelled for it: the handler drains it.
+            cancel: () => this.stop(),
+        }, { highWaterMark: 0 });
+    }
+    /**
+     * The route has answered or thrown. A store that isn't consuming has its body drained now, awaited, so the answer
+     * goes after it; one that still may pull is left alone, and drained if it stops later.
+     */
+    async settle() {
+        if (!this.storeConsuming)
+            await this.drainOnce();
+        this.settled = true;
+    }
+    /** Takes the body back from the store (it rejected, or it stopped), then drains the rest. At most once. */
+    drainOnce() {
+        this.draining ??= this.revokeAndDrain();
+        return this.draining;
+    }
+    async revokeAndDrain() {
+        if (!this.revoked) {
+            this.revoked = true;
+            try {
+                this.controller?.error(new Error("The upload body was taken back: the store stopped or the upload failed"));
+            }
+            catch {
+                // Already errored or closed (the counter refused, or the store read it all).
+            }
+        }
+        await this.drain();
+    }
+    /** Reads and discards what is left, within the cap and the deadline; past either, cancels. Never rejects. */
+    async drain() {
+        if (this.finished)
+            return;
+        if (this.declared !== null && this.declared > UPLOAD_DRAIN_CAP_BYTES)
+            return this.cancelSource();
+        let timer;
+        const late = new Promise((resolve) => {
+            timer = setTimeout(() => resolve("late"), UPLOAD_DRAIN_DEADLINE_MS);
+        });
+        try {
+            for (;;) {
+                const chunk = await Promise.race([this.next(), late]);
+                if (chunk === undefined)
+                    return;
+                if (chunk === "late" || this.read > UPLOAD_DRAIN_CAP_BYTES)
+                    return await this.cancelSource();
+            }
+        }
+        catch {
+            // The client went away: nobody is left to answer.
+            this.finished = true;
+        }
+        finally {
+            clearTimeout(timer);
+        }
+    }
+}
+/** `media` (GET, POST) and `media-job` (GET, DELETE), each gated by `canEdit` on the field's document. */
+function mediaRoutes({ store, maxBytes }, gate, parseQuery) {
+    // One warning per handlers instance, however many bad renders the store answers: it is the host developer's bug.
+    let warnedRender = false;
+    const badRender = (id) => {
+        if (warnedRender)
+            return;
+        warnedRender = true;
+        console.warn(`[@yl/editor/http] the media store answered an unusable render for ${id} (it needs kind "image" or "video", ` +
+            "a string src and positive integer width and height); it was not sent. Further ones are not reported.");
+    };
+    /** A ready answer's media for the wire. A bad render is a server error: the editor can't show it. */
+    const wireMedia = (media) => {
+        const render = wireRender(media.render);
+        if (!render) {
+            badRender(media.id);
+            throw new HttpError("internal", "Internal error");
+        }
+        return { id: media.id, render };
+    };
+    return {
+        media: {
+            GET: async (context) => {
+                const { key } = parseQuery(context.url, MediaQuerySchema);
+                const ids = [...new Set(context.url.searchParams.getAll("id"))].filter((id) => id.length > 0);
+                if (ids.length > MAX_MEDIA_IDS)
+                    throw new HttpError("bad_request", `Too many ids: at most ${MAX_MEDIA_IDS} per request`);
+                await gate(context, key, "canEdit");
+                if (ids.length === 0)
+                    return { body: { media: {} } };
+                const found = await store.resolve(ids);
+                // fromEntries defines own properties, so an id such as `__proto__` stays an ordinary key. A bad render is left
+                // out like an unknown id, so one broken item never hides the others.
+                const media = Object.fromEntries(ids.flatMap((id) => {
+                    const entry = found.get(id);
+                    if (!entry)
+                        return [];
+                    const render = wireRender(entry.render);
+                    if (!render) {
+                        badRender(id);
+                        return [];
+                    }
+                    return [[id, render]];
+                }));
+                return { body: { media } };
+            },
+            POST: async (context) => {
+                const { request } = context;
+                const upload = new UploadBody(request.body, request.headers.get("Content-Length"));
+                let allowed = false;
+                try {
+                    const field = parseQuery(context.url, MediaFieldQuerySchema);
+                    await gate(context, field.key, "canEdit");
+                    allowed = true;
+                    const header = request.headers.get(UPLOAD_FILENAME_HEADER) ?? "";
+                    let decoded;
+                    try {
+                        decoded = decodeURIComponent(header);
+                    }
+                    catch {
+                        throw new HttpError("bad_request", `${UPLOAD_FILENAME_HEADER} is not URI-encoded`);
+                    }
+                    const type = bareType(request.headers.get("Content-Type"));
+                    // An empty name (a pasted image has none) is named from the type, a long one is cut. Still untrusted.
+                    const filename = mediaFilename(decoded, type);
+                    const size = declaredLength(request.headers.get("Content-Length"));
+                    if (size !== null && size > maxBytes)
+                        throw tooLarge(maxBytes);
+                    const file = { filename, type, size };
+                    const write = context.writeContext();
+                    await store.accept?.(field, file, write);
+                    const abort = new AbortController();
+                    const onRequestAbort = () => abort.abort(request.signal.reason);
+                    request.signal.addEventListener("abort", onRequestAbort);
+                    // A listener added after the abort never fires: pass an abort that already happened on now.
+                    if (request.signal.aborted)
+                        abort.abort(request.signal.reason);
+                    let refusal;
+                    const body = upload.counted(maxBytes, (refused) => {
+                        refusal = refused;
+                        abort.abort(refused);
+                    });
+                    try {
+                        const answer = await store.upload(body, file, field, { ...write, signal: abort.signal });
+                        // The counter's verdict wins: a store that swallowed the stream error must not answer as if it stored.
+                        if (refusal)
+                            throw refusal;
+                        // Resolved: the store may go on pulling, until it cancels or the counter refuses.
+                        upload.resolved();
+                        if (answer.status === "ready")
+                            return { status: 201, body: { media: wireMedia(answer.media) } };
+                        const processing = { job: answer.job };
+                        if (isUsableNumber(answer.retryAfterMs))
+                            processing.retryAfterMs = answer.retryAfterMs;
+                        return { status: 202, body: processing };
+                    }
+                    catch (error) {
+                        throw refusal ?? error;
+                    }
+                    finally {
+                        request.signal.removeEventListener("abort", onRequestAbort);
+                    }
+                }
+                finally {
+                    // For a caller allowed to edit: drained now unless the store may still pull (UploadBody's invariants).
+                    if (allowed)
+                        await upload.settle();
+                }
+            },
+        },
+        "media-job": {
+            GET: async (context) => {
+                const { key, path, job } = parseQuery(context.url, MediaJobQuerySchema);
+                await gate(context, key, "canEdit");
+                const state = store.job ? await store.job(job, { key, path }) : null;
+                if (!state)
+                    throw new HttpError("job_not_found", `No job ${job} for this field`);
+                let body;
+                if (state.status === "ready")
+                    body = { status: "ready", media: wireMedia(state.media) };
+                else if (state.status === "failed") {
+                    body = { status: "failed", reason: state.reason };
+                    if (state.message !== undefined)
+                        body.message = state.message;
+                }
+                else {
+                    body = { status: "processing" };
+                    // Progress is 0..1: a finite value is clamped into it, anything else is left out.
+                    if (typeof state.progress === "number" && Number.isFinite(state.progress))
+                        body.progress = Math.min(1, Math.max(0, state.progress));
+                    if (isUsableNumber(state.retryAfterMs))
+                        body.retryAfterMs = state.retryAfterMs;
+                }
+                return { body };
+            },
+            DELETE: async (context) => {
+                const { key, path, job } = parseQuery(context.url, MediaJobQuerySchema);
+                await gate(context, key, "canEdit");
+                // A store without cancelJob has nothing to cancel: that is still a success.
+                await store.cancelJob?.(job, { key, path });
+                return { status: 204 };
+            },
+        },
+    };
+}
+export function createContentHandlers(options) {
+    const { store, registry, access } = options;
+    const base = trimTrailingSlash(options.base ?? DEFAULT_BASE);
+    const sameOrigin = options.sameOrigin ?? true;
+    const deny = (verdict) => {
+        if (!verdict.allowed)
+            throw new HttpError("forbidden", verdict.reason);
+    };
+    /**
+     * The stored row that gates a request; 404 when absent. Read unvalidated, so access checks and the document's
+     * identity never depend on its payload: a document that fails its schema must stay repairable.
+     */
+    const existing = async (key) => {
+        const document = await store.get(key, { ...DRAFT_VIEW, unvalidated: true });
+        if (!document)
+            throw new HttpError("not_found", `No document ${key}`);
+        return document;
+    };
+    const gate = async (context, key, check) => {
+        const document = await existing(key);
+        deny(await access[check](context.locals, { type: document.type, key: document.key }));
+        return document;
+    };
+    const parseBody = async (request, schema) => {
+        let body;
+        try {
+            body = await request.json();
+        }
+        catch {
+            throw new HttpError("bad_request", "Request body is not valid JSON");
+        }
+        const result = schema.safeParse(body);
+        if (!result.success)
+            throw new HttpError("bad_request", "Request body is malformed", { issues: result.error.issues });
+        return result.data;
+    };
+    const parseQuery = (url, schema) => {
+        const result = schema.safeParse(Object.fromEntries(url.searchParams));
+        if (!result.success)
+            throw new HttpError("bad_request", "Query is malformed", { issues: result.error.issues });
+        return result.data;
+    };
+    /** A lifecycle write gated by `check` on the stored row. */
+    const keyedWrite = (action, check, write) => async (context) => {
+        const { key } = await parseBody(context.request, KeyRequestSchema);
+        await gate(context, key, check);
+        const document = await write(key, context.writeContext());
+        return { body: { document }, change: { action, key, document } };
+    };
+    const routeTable = {
+        documents: {
+            GET: async (context) => {
+                const { keys } = parseQuery(context.url, DocumentsQuerySchema);
+                const unique = [...new Set(keys.split(",").map((part) => part.trim()))].filter((part) => part.length > 0);
+                if (unique.length > MAX_DOCUMENT_KEYS)
+                    throw new HttpError("bad_request", `Too many keys: at most ${MAX_DOCUMENT_KEYS} per request`);
+                const documents = {};
+                const summaries = await Promise.all(unique.map(async (key) => {
+                    // Unvalidated: one document with a bad payload must not hide the page the editor would repair it from.
+                    const document = await store.get(key, { ...DRAFT_VIEW, unvalidated: true });
+                    if (!document)
+                        return null;
+                    const ref = { type: document.type, key: document.key };
+                    const [edit, publish] = await Promise.all([
+                        access.canEdit(context.locals, ref),
+                        access.canPublish(context.locals, ref),
+                    ]);
+                    return [
+                        key,
+                        {
+                            key: document.key,
+                            type: document.type,
+                            version: document.version,
+                            isDraft: document.isDraft,
+                            draftUpdatedAt: document.draftUpdatedAt,
+                            publishedAt: document.publishedAt,
+                            access: { edit: edit.allowed, publish: publish.allowed },
+                        },
+                    ];
+                }));
+                for (const entry of summaries)
+                    if (entry)
+                        documents[entry[0]] = entry[1];
+                return { body: { documents } };
+            },
+        },
+        document: {
+            GET: async (context) => {
+                const { key } = parseQuery(context.url, DocumentQuerySchema);
+                const stored = await gate(context, key, "canEdit");
+                // A draft failing its schema is reported, not served. Anything else that stops the validated read is a payload
+                // to show as stored, such as a `migrate` that throws. The unvalidated read does not run into those, so if it
+                // fails too then the store is failing, and that stays `internal`.
+                const document = await store.get(key, DRAFT_VIEW).catch((error) => {
+                    if (stored.isDraft && error instanceof ContentValidationError)
+                        throw error;
+                    return store.get(key, { ...DRAFT_VIEW, unvalidated: true });
+                });
+                if (!document)
+                    throw new HttpError("not_found", `No document ${key}`);
+                // `includeRetired`: retiring hides a document from visitors but keeps its published payload.
+                const view = { draft: false, includeRetired: true };
+                const published = await store.get(key, view).catch(() => store.get(key, { ...view, unvalidated: true }));
+                // `null` means nothing is published, so a stored JSON `null` goes out as its text, like any unparseable column.
+                const publishedPayload = published ? (published.payload ?? "null") : null;
+                return { body: { document, publishedPayload } };
+            },
+        },
+        revisions: {
+            GET: async (context) => {
+                const { key } = parseQuery(context.url, RevisionsQuerySchema);
+                await gate(context, key, "canEdit");
+                const revisions = await store.revisions(key);
+                return { body: { revisions } };
+            },
+        },
+        field: {
+            POST: async (context) => {
+                const body = await parseBody(context.request, FieldRequestSchema);
+                await gate(context, body.key, "canEdit");
+                const document = await store.writeField(body.key, body.path, body.value, context.writeContext(body.expectedVersion));
+                return { body: { document }, change: { action: "field", key: body.key, document } };
+            },
+        },
+        array: {
+            POST: async (context) => {
+                const body = await parseBody(context.request, ArrayRequestSchema);
+                await gate(context, body.key, "canEdit");
+                const document = await store.arrayOp(body.key, body.path, body.op, context.writeContext(body.expectedVersion));
+                return { body: { document }, change: { action: "array", key: body.key, document } };
+            },
+        },
+        publish: {
+            POST: async (context) => {
+                const body = await parseBody(context.request, PublishRequestSchema);
+                await gate(context, body.key, "canPublish");
+                const write = context.writeContext(body.expectedVersion);
+                const document = await store.publish(body.key, body.at !== undefined ? { ...write, at: body.at } : write);
+                return { body: { document }, change: { action: "publish", key: body.key, document } };
+            },
+        },
+        unpublish: {
+            POST: async (context) => {
+                const body = await parseBody(context.request, UnpublishRequestSchema);
+                await gate(context, body.key, "canPublish");
+                const document = await store.unpublish(body.key, context.writeContext(body.expectedVersion));
+                return { body: { document }, change: { action: "unpublish", key: body.key, document } };
+            },
+        },
+        "restore-revision": {
+            POST: async (context) => {
+                const body = await parseBody(context.request, RestoreRevisionRequestSchema);
+                await gate(context, body.key, "canEdit");
+                const document = await store.restoreRevision(body.key, body.revisionId, context.writeContext(body.expectedVersion));
+                return { body: { document }, change: { action: "restore_revision", key: body.key, document } };
+            },
+        },
+        "publish-due": {
+            POST: async (context) => {
+                if (!options.publishDue)
+                    throw new HttpError("forbidden", "publish-due is not enabled");
+                const body = await parseBody(context.request, PublishDueRequestSchema);
+                deny(await options.publishDue.authorize(context.locals));
+                const failed = [];
+                const documents = await store.publishDue(body.now, {
+                    ...context.writeContext(),
+                    onFailure: (key, error) => {
+                        const { code, message } = describeError(error);
+                        failed.push({ key, code, message });
+                    },
+                });
+                return {
+                    body: { documents, failed },
+                    changes: documents.map((document) => ({ action: "publish", key: document.key, document })),
+                };
+            },
+        },
+        discard: {
+            POST: async (context) => {
+                const body = await parseBody(context.request, DiscardRequestSchema);
+                await gate(context, body.key, "canEdit");
+                const document = await store.discardDraft(body.key, context.writeContext(body.expectedVersion));
+                return { body: { document }, change: { action: "discard", key: body.key, document } };
+            },
+        },
+        retire: { POST: keyedWrite("retire", "canPublish", (key, write) => store.retire(key, write)) },
+        restore: { POST: keyedWrite("restore", "canPublish", (key, write) => store.restore(key, write)) },
+        rename: {
+            POST: async (context) => {
+                const body = await parseBody(context.request, RenameRequestSchema);
+                await gate(context, body.key, "canPublish");
+                const document = await store.rename(body.key, body.slug, context.writeContext());
+                return { body: { document }, change: { action: "rename", key: body.key, document } };
+            },
+        },
+        create: {
+            POST: async (context) => {
+                const body = await parseBody(context.request, CreateRequestSchema);
+                const entry = registry.entry(body.type);
+                if (!entry)
+                    throw new HttpError("validation", "Unknown document type", {
+                        issues: [{ code: "custom", path: ["type"], message: `Unknown document type ${body.type}` }],
+                    });
+                const key = `${entry.collection}/${body.slug}`;
+                deny(await access.canEdit(context.locals, { type: entry.type, key }));
+                const document = await store.create(entry.type, body.slug, body.payload, context.writeContext());
+                return { status: 201, body: { document }, change: { action: "create", key: document.key, document } };
+            },
+        },
+    };
+    if (options.media)
+        Object.assign(routeTable, mediaRoutes(options.media, gate, parseQuery));
+    const routes = Object.entries(routeTable).flatMap(([name, route]) => Object.keys(route).map((method) => `${method} ${name}`));
+    let warnedMediaOff = false;
+    /** Maps a thrown error onto the wire. Unexpected errors are logged and never leak their message. */
+    const toResponse = async (error) => {
+        const { code, message, extra, headers } = describeError(error);
+        if (error instanceof ConflictError) {
+            // The document may fail its schema: a conflict during a repair still shows what is stored.
+            const current = await store
+                .get(error.key, DRAFT_VIEW)
+                .catch(() => store.get(error.key, { ...DRAFT_VIEW, unvalidated: true }))
+                .catch(() => null);
+            return errorResponse(code, message, current ? { current } : {});
+        }
+        return errorResponse(code, message, extra, headers);
+    };
+    /** Fire-and-forget: never rejects, so callers may leave it unawaited. */
+    const notify = async (event) => {
+        if (!options.onChange)
+            return;
+        try {
+            await options.onChange(event);
+        }
+        catch (error) {
+            console.error("[@yl/editor/http] onChange failed", error);
+        }
+    };
+    async function handle(request) {
+        try {
+            const url = new URL(request.url);
+            const pathname = url.pathname;
+            const name = pathname.startsWith(`${base}/`) ? pathname.slice(base.length + 1) : undefined;
+            const route = name !== undefined && Object.hasOwn(routeTable, name) ? routeTable[name] : undefined;
+            if (!route) {
+                if (name !== undefined && MEDIA_ROUTES.has(name) && !warnedMediaOff) {
+                    warnedMediaOff = true;
+                    console.warn(`[@yl/editor/http] ${request.method} ${name} answered 404: the media routes are off. ` +
+                        "Pass createContentHandlers({ media: { store, maxBytes } }) to turn them on.");
+                }
+                return errorResponse("route_not_found", "Unknown route");
+            }
+            const run = Object.hasOwn(route, request.method) ? route[request.method] : undefined;
+            if (!run)
+                return methodNotAllowed(request.method, Object.keys(route).join(", "));
+            if (request.headers.get(REQUESTED_WITH_HEADER) !== REQUESTED_WITH_VALUE)
+                return errorResponse("forbidden", `Missing ${REQUESTED_WITH_HEADER} header`);
+            if (sameOrigin && isCrossSite(request, url))
+                return errorResponse("forbidden", "Cross-site request refused");
+            const locals = await options.locals(request);
+            const actor = options.actor?.(locals);
+            const context = {
+                request,
+                url,
+                locals,
+                writeContext: (expectedVersion) => ({
+                    ...(actor !== undefined ? { actor } : {}),
+                    ...(expectedVersion !== undefined ? { expectedVersion } : {}),
+                }),
+            };
+            const result = await run(context);
+            const response = result.status === 204
+                ? new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } })
+                : json(result.status ?? 200, result.body);
+            for (const change of [...(result.change ? [result.change] : []), ...(result.changes ?? [])])
+                void notify({ ...change, ...(actor !== undefined ? { actor } : {}) });
+            return response;
+        }
+        catch (error) {
+            return toResponse(error);
+        }
+    }
+    return { handle, routes };
+}
+//# sourceMappingURL=handlers.js.map
