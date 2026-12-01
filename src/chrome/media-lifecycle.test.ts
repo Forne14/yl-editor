@@ -1825,3 +1825,49 @@ describe("round 5, finding 4: the live badge lets go of a field that left the pa
     expect(badgeNode().hidden).toBe(true);
   });
 });
+
+describe("PR #67 review: the shell carries out a step's effects after the step released their entry", () => {
+  test("handed over ready, its render is remembered: the commit's repaint makes no GET media", async () => {
+    await mount();
+    field("hero").click();
+    await settle();
+    // A ready answer that carries its render, as the server's does: remembered, it needs no lookup.
+    const task = startBackgroundMedia({
+      client: {
+        uploadMedia: async () => ({ status: "ready", media: { id: "m2", render: render("m2") } }) as never,
+        mediaJob: () => new Promise(() => {}),
+        cancelMediaJob: async () => {},
+      },
+      field: { key: KEY, path: "hero" },
+      file: Object.assign(new Blob(["x"]), { name: "m2.jpg" }),
+      toValue: (media) => ({ id: media.id, alt: "Old" }),
+      failure: () => ({ message: "Hero image: the upload stopped.", action: "Retry" }),
+    });
+    await settle();
+    const before = calls.length;
+    // remember, commit and release come in one step: the entry is gone when the shell carries them out.
+    lastContext().continueInBackground(task);
+    await settle();
+    expect(fieldPosts().map((call) => call.body?.value)).toEqual([{ id: "m2", alt: "Old" }]);
+    expect(calls.slice(before).some((call) => call.route === "GET /api/content/media")).toBe(false);
+    expect(heroImg().getAttribute("src")).toBe("/m2.jpg");
+  });
+
+  test("a task failed with its value known at hand-over (E3) is told failed, then saved", async () => {
+    await mount();
+    field("hero").click();
+    await settle();
+    const ready = readyUpload();
+    await settle();
+    // Its value is known while its state says failed: claimed, told failed and saved in the same step.
+    const task = Object.create(ready, {
+      state: { value: { phase: "failed", message: "Hero image: the server broke." } },
+    }) as BackgroundTask;
+    const shown = vi.spyOn(Toast.prototype, "show");
+    lastContext().continueInBackground(task);
+    // The save's own toast follows at once: the failure toast is proven by its showing.
+    expect(shown).toHaveBeenCalledWith("Hero image: the server broke.", "error", []);
+    await settle();
+    expect(fieldPosts().map((call) => call.body?.value)).toEqual([{ id: "m2", alt: "Old" }]);
+  });
+});
