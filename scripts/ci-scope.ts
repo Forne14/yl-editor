@@ -6,7 +6,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const SAFE: RegExp[] = [
-  /\.md$/,
+  // Markdown anywhere but where the demo and the specs live.
+  /^(?!examples\/|e2e\/).*\.md$/,
   /^docs\//,
   /^LICENSE$/,
   /^\.gitignore$/,

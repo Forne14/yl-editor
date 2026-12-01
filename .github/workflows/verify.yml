@@ -6,9 +6,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# One run per PR (or ref); a new push to a PR cancels the older run. Runs on main and manual runs are never cancelled.
+# One run per PR: a new push to a PR cancels the older run. Other runs get a group of their own (run_id), because a
+# shared group keeps only one pending run and would drop a main push whose files no later run diffs.
 concurrency:
-  group: verify-${{ github.event.pull_request.number || github.ref }}
+  group: verify-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -30,21 +31,21 @@ jobs:
       - run: npm ci
       - run: npm run verify
       - run: npm run build
-      # Decides whether the e2e job runs. Fail-safe: anything but a known-safe change (see scripts/ci-scope.ts) runs it.
+      # Decides whether the e2e job runs (--no-renames: a moved file lists its old path too). Fail-safe: anything but a known-safe change (see scripts/ci-scope.ts) runs it.
       - id: scope
         env:
           EVENT: ${{ github.event_name }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
           base=""
           if [ "$EVENT" = "pull_request" ]; then
-            base="$PR_BASE"
+            # HEAD is the merge commit; its first parent is the base tip it was built on.
+            base="$(git rev-parse HEAD^1)"
           elif [ "$EVENT" = "push" ]; then
             base="$PUSH_BEFORE"
           fi
           if [ -n "$base" ] && ! echo "$base" | grep -qE '^0+$' && git cat-file -e "$base^{commit}" 2>/dev/null; then
-            git diff --name-only "$base" HEAD > changed.txt
+            git diff --name-only --no-renames "$base" HEAD > changed.txt
           else
             echo full > changed.txt
           fi
