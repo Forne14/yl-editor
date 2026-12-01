@@ -1263,8 +1263,9 @@ theme replaces the `@media` block: delete the `@media` block and uncomment these
 | `--cms-list-line`    | `thin dashed var(--cms-accent)`                                   | same                           |
 | `--cms-list-tint`    | `color-mix(in srgb, var(--cms-accent) 7%, transparent)`           | same                           |
 
-`--cms-input-border` is the edge of a text input or select. It must reach 3:1 on `--cms-bg` (WCAG 1.4.11); `--cms-border` stays
-for decoration and is not held to that. `--cms-font-mono` is used for the document paths in a diff. `--cms-list-pad`, `--cms-list-line` and `--cms-list-tint`
+`--cms-input-border` is the edge of a text input or select, the only thing that shows where an empty field is, so it
+must reach 3:1 on `--cms-bg` (WCAG 1.4.11). A host that sets its own `--cms-bg` should set it too. `--cms-border` draws
+the edges of buttons, chips, separators and the drop zone, which carry their own labels, and is not held to 3:1. `--cms-font-mono` is used for the document paths in a diff. `--cms-list-pad`, `--cms-list-line` and `--cms-list-tint`
 dress lists, groups and the media field: the room between a frame and its content, the line between items, and the
 tint behind a hovered item or an empty media field. The italic toolbar button follows `--cms-font`.
 
