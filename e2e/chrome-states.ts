@@ -26,16 +26,17 @@ export async function axeChrome(page: Page, disabledRules: string[] = []): Promi
 export type AxeRun = (page: Page) => Promise<string[]>;
 
 /**
- * axe without `aria-prohibited-attr`, on Firefox only, for the "media fields at rest" state. Without it Firefox's content
- * process segfaulted there once (EXC_BAD_ACCESS, a null read in XUL called from JIT code, in the macOS crash report),
- * while that rule walked `<section aria-labelledby>` whose labelling heading is a field carrying the chrome's
- * `aria-describedby`; with it, it has passed. The DOM is the same as in states that pass, so it is the browser, not our
- * markup (#3 PR 3 diagnosis). Chromium and WebKit run the full rule set there, and Firefox on every other state.
+ * axe on a media state: on Firefox without `target-size` and `aria-prohibited-attr`, either of which crashes Firefox's
+ * content process on these states (see FIREFOX_AXE_SEGFAULT). `aria-prohibited-attr` first crashed it on "media fields
+ * at rest", walking `<section aria-labelledby>` whose labelling heading is a field carrying the chrome's
+ * `aria-describedby` (#3 PR 3); with only `target-size` off, "job failed" and "gave up waiting" still crashed. Both rules
+ * still run on Chromium and WebKit, and target size is also checked by a11y.spec's own per-Tab-stop check (2.5.8). Ruled
+ * by Yassine on 2026-12-01 (#62), replacing the Firefox fixmes; #59 lifts it.
  */
-export const axeWithoutProhibitedAttrOnFirefox =
+export const axeMediaOnFirefox =
   (browserName: string): AxeRun =>
   (page) =>
-    axeChrome(page, browserName === "firefox" ? ["aria-prohibited-attr"] : []);
+    axeChrome(page, browserName === "firefox" ? ["target-size", "aria-prohibited-attr"] : []);
 
 export async function editText(page: Page, field: Locator, text: string): Promise<void> {
   await field.click();
@@ -63,18 +64,16 @@ export interface ChromeState {
   setup(context: StateContext): Promise<void>;
   /** How axe runs on it, per engine. Default: the full rule set. */
   axe?: (browserName: string) => AxeRun;
-  /** The axe check is `test.fixme` on Firefox, at every width (see FIREFOX_AXE_SEGFAULT). */
-  fixmeOnFirefox?: true;
 }
 
 /**
- * Firefox's content process segfaults during the axe walk of these media states, at desktop width and at 375px:
- * EXC_BAD_ACCESS, a null read in XUL called from JIT code, in the macOS crash report, whichever rule set runs. The DOM
- * matches states that pass, so it is the browser, not our markup (#3 PR 3 diagnosis). Chromium and WebKit run the full
- * check on them. Narrowed on 2026-12-01 (#62): axe's `target-size` rule alone crashes it, on the visible popover buttons,
+ * Firefox's content process segfaults during the axe walk of the media states in flight (a job processing, failed,
+ * given up, a server-busy retry, the veil), at desktop width and at 375px: EXC_BAD_ACCESS, a null read in XUL called
+ * from JIT code, in the macOS crash report. It is the browser, not our markup (#3 PR 3 diagnosis). Narrowed on 2026-12-01 (#62): axe's `target-size` rule alone crashes it, on the visible popover buttons,
  * in Playwright's Firefox 159 and in stock Firefox 161 (`channel: "moz-firefox"`). Idle, colour-scheme switches, a
  * getComputedStyle/getBoundingClientRect walk, an elementsFromPoint sweep and the other rules don't. A static copy of the
- * same DOM doesn't crash either.
+ * same DOM doesn't crash either. With it and `aria-prohibited-attr` off (axeMediaOnFirefox) every media state
+ * passed on Firefox, 90 of 90 runs. The themed sweep in theme.spec.ts is still fixme on Firefox.
  */
 export const FIREFOX_AXE_SEGFAULT =
   "Firefox content process segfaults (EXC_BAD_ACCESS in XUL from JIT code) during axe here";
@@ -125,7 +124,7 @@ export const mediaState = (name: string, setup: (context: StateContext) => Promi
   setup,
 });
 
-export const MEDIA_STATES: ChromeState[] = [
+const MEDIA_STATES_AS_WRITTEN: ChromeState[] = [
   mediaState("picker on an empty field", async ({ page, demo, theme }) => {
     await demo.seed({ key: "pages/gallery", draft: { title: "Gallery", hero: null } });
     await openMedia(page, "", theme);
@@ -186,7 +185,6 @@ export const MEDIA_STATES: ChromeState[] = [
       const popover = await openHero(page, MEDIA_PNG());
       await expect(popover.getByRole("button", { name: "Retry" })).toBeFocused({ timeout: 15_000 });
     }),
-    fixmeOnFirefox: true,
   },
   {
     ...mediaState("gave up waiting, with Keep waiting", async ({ page, theme }) => {
@@ -195,7 +193,6 @@ export const MEDIA_STATES: ChromeState[] = [
       const popover = await openHero(page, MEDIA_PNG());
       await expect(popover.getByRole("button", { name: "Keep waiting" })).toBeFocused({ timeout: 15_000 });
     }),
-    fixmeOnFirefox: true,
   },
   mediaState("saved image no longer found", async ({ page, demo, theme }) => {
     await demo.seed({ key: "pages/gallery", draft: { title: "Gallery", hero: { id: "m99", alt: "Gone" } } });
@@ -205,7 +202,6 @@ export const MEDIA_STATES: ChromeState[] = [
   }),
   {
     name: "media fields at rest: an empty wrapper, and the No alt text chip on a focused field",
-    axe: axeWithoutProhibitedAttrOnFirefox,
     async setup({ page, demo, theme }) {
       await demo.seed({
         key: "pages/gallery",
@@ -272,10 +268,13 @@ export const MEDIA_STATES: ChromeState[] = [
       await expect(page.locator(".cms-media-veil")).toBeVisible();
       await expect(page.locator(".cms-media-veil")).toHaveText("buns.png · Processing…");
     },
-    // Yassine, 2026-12-01 (#62): crashed on Firefox in CI twice running on #66 and once on #63. Lifted under #59.
-    fixmeOnFirefox: true,
   },
 ];
+
+export const MEDIA_STATES: ChromeState[] = MEDIA_STATES_AS_WRITTEN.map((state) => ({
+  axe: axeMediaOnFirefox,
+  ...state,
+}));
 
 export const STATES: ChromeState[] = [
   ...MEDIA_STATES,
