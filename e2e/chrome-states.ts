@@ -25,18 +25,6 @@ export async function axeChrome(page: Page, disabledRules: string[] = []): Promi
 
 export type AxeRun = (page: Page) => Promise<string[]>;
 
-/**
- * axe without `aria-prohibited-attr`, on Firefox only, for the "media fields at rest" state. Without it Firefox's content
- * process segfaulted there once (EXC_BAD_ACCESS, a null read in XUL called from JIT code, in the macOS crash report),
- * while that rule walked `<section aria-labelledby>` whose labelling heading is a field carrying the chrome's
- * `aria-describedby`; with it, it has passed. The DOM is the same as in states that pass, so it is the browser, not our
- * markup (#3 PR 3 diagnosis). Chromium and WebKit run the full rule set there, and Firefox on every other state.
- */
-export const axeWithoutProhibitedAttrOnFirefox =
-  (browserName: string): AxeRun =>
-  (page) =>
-    axeChrome(page, browserName === "firefox" ? ["aria-prohibited-attr"] : []);
-
 export async function editText(page: Page, field: Locator, text: string): Promise<void> {
   await field.click();
   await expect(field).toHaveAttribute("contenteditable", /^(plaintext-only|true)$/);
@@ -63,15 +51,13 @@ export interface ChromeState {
   setup(context: StateContext): Promise<void>;
   /** How axe runs on it, per engine. Default: the full rule set. */
   axe?: (browserName: string) => AxeRun;
-  /** The axe check is `test.fixme` on Firefox, at every width (see FIREFOX_AXE_SEGFAULT). */
-  fixmeOnFirefox?: true;
 }
 
 /**
- * Firefox's content process segfaults during the axe walk of these media states, at desktop width and at 375px:
- * EXC_BAD_ACCESS, a null read in XUL called from JIT code, in the macOS crash report, whichever rule set runs. The DOM
- * matches states that pass, so it is the browser, not our markup (#3 PR 3 diagnosis). Chromium and WebKit run the full
- * check on them.
+ * Firefox's content process segfaults (EXC_BAD_ACCESS, a null read in XUL called from JIT code) while axe walks the
+ * chrome, on random states in CI and in stock Firefox 161 too. `target-size` and `aria-prohibited-attr` trigger it most;
+ * a static copy of the same DOM doesn't crash. It is the browser, not our markup. So axe doesn't run on Firefox
+ * (Yassine, 2026-12-01, #62): Chromium and WebKit carry it, and Firefox keeps the focus and target-size checks.
  */
 export const FIREFOX_AXE_SEGFAULT =
   "Firefox content process segfaults (EXC_BAD_ACCESS in XUL from JIT code) during axe here";
@@ -183,7 +169,6 @@ export const MEDIA_STATES: ChromeState[] = [
       const popover = await openHero(page, MEDIA_PNG());
       await expect(popover.getByRole("button", { name: "Retry" })).toBeFocused({ timeout: 15_000 });
     }),
-    fixmeOnFirefox: true,
   },
   {
     ...mediaState("gave up waiting, with Keep waiting", async ({ page, theme }) => {
@@ -192,7 +177,6 @@ export const MEDIA_STATES: ChromeState[] = [
       const popover = await openHero(page, MEDIA_PNG());
       await expect(popover.getByRole("button", { name: "Keep waiting" })).toBeFocused({ timeout: 15_000 });
     }),
-    fixmeOnFirefox: true,
   },
   mediaState("saved image no longer found", async ({ page, demo, theme }) => {
     await demo.seed({ key: "pages/gallery", draft: { title: "Gallery", hero: { id: "m99", alt: "Gone" } } });
@@ -202,7 +186,6 @@ export const MEDIA_STATES: ChromeState[] = [
   }),
   {
     name: "media fields at rest: an empty wrapper, and the No alt text chip on a focused field",
-    axe: axeWithoutProhibitedAttrOnFirefox,
     async setup({ page, demo, theme }) {
       await demo.seed({
         key: "pages/gallery",

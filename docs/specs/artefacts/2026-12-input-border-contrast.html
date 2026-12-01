@@ -1,0 +1,437 @@
+<title>Input border contrast</title>
+<meta name="claude:viewport-fit-sides" content="cover" />
+<style>
+  /* VOICE work: a design review Yassine rules on (#62, WCAG 1.4.11)
+   IDEA a swatch card: the same popover in four themes, one row per option, ratio printed under each
+   PICTURE the grid of popovers itself, today's row first so the change reads at a glance
+   COLOUR white/near-black review ground; each tile carries its theme's real tokens
+   TYPE system sans for the review; Georgia only inside the Editorial tiles
+   LAYOUT title + ask, then option rows of four tiles; two tiles a row at 720px, one on a phone */
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#ffffff, #121318);
+    --ink: light-dark(#16181d, #eceef3);
+    --mute: light-dark(#5b6170, #a9afbd);
+    --line: light-dark(#e3e5ea, #2c2f38);
+    --pass: light-dark(#1f7a45, #5fd394);
+    --fail: light-dark(#b42318, #ff8a7a);
+    --acc: light-dark(#2557d6, #6b9bff);
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+  }
+  * {
+    box-sizing: border-box;
+    min-width: 0;
+  }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font:
+      16px/1.55 ui-sans-serif,
+      system-ui,
+      -apple-system,
+      "Segoe UI",
+      sans-serif;
+    margin: 0;
+    overflow-x: clip;
+  }
+  .band {
+    padding-block: clamp(24px, 4vw, 48px);
+    padding-left: max(5vw, 16px, env(safe-area-inset-left, 0px));
+    padding-right: max(5vw, 16px, env(safe-area-inset-right, 0px));
+  }
+  .wrap {
+    max-width: 1240px;
+    margin: 0 auto;
+  }
+  h1 {
+    font-size: clamp(32px, 4.4vw, 44px);
+    line-height: 1.05;
+    letter-spacing: -0.02em;
+    margin: 0 0 12px;
+  }
+  h2 {
+    font-size: 22px;
+    line-height: 1.2;
+    margin: 0 0 6px;
+  }
+  p {
+    margin: 0 0 12px;
+    max-width: 70ch;
+  }
+  .lede {
+    font-size: 17px;
+  }
+  .muted {
+    color: var(--mute);
+  }
+  .opt {
+    border-top: 1px solid var(--line);
+    padding-top: 24px;
+    margin-top: 28px;
+  }
+  .opt.rec h2::after {
+    content: "Recommended";
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--pass);
+    border: 1px solid currentColor;
+    border-radius: 99px;
+    padding: 1px 10px;
+    margin-left: 10px;
+    vertical-align: 3px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+    margin-top: 14px;
+  }
+  @media (max-width: 1000px) {
+    .grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 560px) {
+    .grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  figure {
+    margin: 0;
+  }
+  figcaption {
+    font-size: 14px;
+    margin-top: 8px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+  .r {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .r.ok {
+    color: var(--pass);
+  }
+  .r.no {
+    color: var(--fail);
+  }
+  table {
+    border-collapse: collapse;
+    font-size: 15px;
+    width: 100%;
+  }
+  th,
+  td {
+    text-align: left;
+    padding: 8px 10px 8px 0;
+    border-bottom: 1px solid var(--line);
+    vertical-align: top;
+  }
+  .scroll {
+    overflow-x: auto;
+  }
+  code {
+    font:
+      14px ui-monospace,
+      SFMono-Regular,
+      Menlo,
+      monospace;
+    overflow-wrap: anywhere;
+  }
+  ol li {
+    margin-bottom: 8px;
+    max-width: 75ch;
+  }
+
+  /* ---- A tile: a chrome popover drawn with the real chrome.css rules for .cms-input, .cms-btn, .cms-chip ---- */
+  .tile {
+    --cms-font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --cms-radius: 6px;
+    --cms-shadow: 0 8px 28px rgb(15 18 30 / 18%);
+    background: var(--cms-bg);
+    color: var(--cms-fg);
+    font: 15px/1.4 var(--cms-font);
+    border: thin solid var(--cms-border);
+    border-radius: var(--cms-radius);
+    box-shadow: var(--cms-shadow);
+    padding: 16px;
+    display: grid;
+    gap: 10px;
+  }
+  .tile .name {
+    font-size: 13px;
+    color: var(--cms-muted);
+    margin: 0;
+  }
+  .tile label {
+    font-size: 13px;
+    font-weight: 600;
+    display: grid;
+    gap: 4px;
+  }
+  .tile .cms-input {
+    min-height: 44px;
+    width: 100%;
+    padding: 0 8px;
+    border: thin solid var(--cms-input-border, var(--cms-border));
+    border-radius: var(--cms-radius);
+    background: var(--cms-bg);
+    color: var(--cms-fg);
+    font: inherit;
+    font-weight: 400;
+  }
+  .tile .cms-input::placeholder {
+    color: var(--cms-muted);
+    opacity: 1;
+  }
+  .tile .cms-input:focus-visible {
+    outline: medium solid var(--cms-accent);
+    outline-offset: 4px;
+  }
+  .tile select.cms-input {
+    height: 44px;
+  }
+  .tile .row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+  .tile .cms-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border: thin solid var(--cms-border);
+    border-radius: var(--cms-radius);
+    font-size: 13px;
+  }
+  .tile .cms-btn {
+    min-height: 44px;
+    padding: 0 12px;
+    border: thin solid var(--cms-border);
+    border-radius: var(--cms-radius);
+    background: var(--cms-bg);
+    color: var(--cms-fg);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .tile .cms-btn--primary {
+    border-color: var(--cms-accent);
+    background: var(--cms-accent);
+    color: var(--cms-accent-fg);
+  }
+  .tile .acts {
+    justify-content: flex-end;
+  }
+  .t-def {
+    --cms-bg: #ffffff;
+    --cms-fg: #16181d;
+    --cms-muted: #5b6170;
+    --cms-border: #d5d8e0;
+    --cms-accent: #2557d6;
+    --cms-accent-fg: #ffffff;
+  }
+  .t-def-d {
+    --cms-bg: #1b1d24;
+    --cms-fg: #f3f4f8;
+    --cms-muted: #aab0bf;
+    --cms-border: #3a3e4a;
+    --cms-accent: #6b9bff;
+    --cms-accent-fg: #0b1020;
+    --cms-shadow: 0 10px 30px rgb(0 0 0 / 45%);
+  }
+  .t-ed {
+    --cms-font: Georgia, "Times New Roman", serif;
+    --cms-bg: #fbf7f1;
+    --cms-fg: #241c15;
+    --cms-muted: #6b5d50;
+    --cms-border: #d9cdbf;
+    --cms-accent: #a3360f;
+    --cms-accent-fg: #fffaf3;
+    --cms-radius: 0;
+    --cms-shadow: 4px 4px 0 rgb(36 28 21 / 18%);
+  }
+  .t-ed-d {
+    --cms-font: Georgia, "Times New Roman", serif;
+    --cms-bg: #1e1915;
+    --cms-fg: #f3ebe1;
+    --cms-muted: #b9a998;
+    --cms-border: #4a3f35;
+    --cms-accent: #f08a5d;
+    --cms-accent-fg: #1e1915;
+    --cms-radius: 0;
+    --cms-shadow: 4px 4px 0 rgb(0 0 0 / 50%);
+  }
+</style>
+
+<div class="band">
+  <div class="wrap">
+    <h1>Input borders that reach 3:1</h1>
+    <p class="lede">
+      #62 (input borders below 3:1 non-text contrast). A <code>.cms-input</code> has the same background as the surface
+      it sits on, so its border is the only thing that shows where the field is. WCAG 1.4.11 asks 3:1 for it. Today it
+      is 1.43 to 1.70. <strong>Pick an option below;</strong> I recommend B.
+    </p>
+    <p class="muted">
+      Each tile is a chrome popover drawn with the real rules for inputs, buttons and chips, in that theme's real
+      tokens. Ratios are worked out on the page from the colours shown. Tab into a tile to see the focus ring, which
+      doesn't change.
+    </p>
+    <div id="opts"></div>
+
+    <section class="opt">
+      <h2>What the build would be (option B)</h2>
+      <div class="scroll">
+        <table>
+          <tr>
+            <th>Where</th>
+            <th>Change</th>
+          </tr>
+          <tr>
+            <td><code>chrome.css</code> tokens</td>
+            <td>
+              New <code>--cms-input-border</code>: <code>#878c98</code> light, <code>#6e7383</code> dark.
+              <code>.cms-input</code> draws its border with it. Every other <code>--cms-border</code> use stays.
+            </td>
+          </tr>
+          <tr>
+            <td><code>examples/themes/editorial.css</code></td>
+            <td>
+              Sets it: <code>#93877a</code> light, <code>#7a6c5f</code> dark (and in the commented
+              <code>data-theme</code> block).
+            </td>
+          </tr>
+          <tr>
+            <td><code>theme.test.ts</code></td>
+            <td>
+              Checks <code>--cms-input-border</code> on <code>--cms-bg</code> ≥ 3:1 in the defaults and the theme, both
+              schemes, and that the theme sets the token in both.
+            </td>
+          </tr>
+          <tr>
+            <td><code>docs/chrome.md</code>, changelog</td>
+            <td>
+              Token table row; an <code>[Unreleased]</code> entry: inputs get a darker border, hosts with their own
+              palette should set the new token. Not breaking.
+            </td>
+          </tr>
+        </table>
+      </div>
+    </section>
+
+    <section class="opt">
+      <h2>Host contract</h2>
+      <ol>
+        <li>
+          <strong>Source of truth / markup:</strong> none changes. No class, attribute or node is added to host markup;
+          this is one token and one rule inside <code>.cms-root</code>.
+        </li>
+        <li>
+          <strong>Host CSS:</strong> a host that already restyles <code>--cms-border</code> keeps its value everywhere
+          but inputs, which use the chrome default until it sets <code>--cms-input-border</code>. On a host palette far
+          from the defaults that default may miss 3:1; the docs say to set it. With option C this can't happen as long
+          as the host's <code>--cms-muted</code> passes 4.5:1.
+        </li>
+        <li>
+          <strong>Interactions and lifecycle:</strong> none. Hover, focus (accent ring), invalid and disabled states are
+          untouched.
+        </li>
+        <li><strong>Warnings:</strong> none.</li>
+        <li>
+          <strong>Known limits, not in this ticket:</strong> buttons, chips and the media drop zone keep
+          <code>--cms-border</code>: each carries a text label, which identifies it, so 1.4.11 doesn't ask for the edge.
+          The native checkbox switch is drawn by the browser. The progress track is out of scope.
+        </li>
+      </ol>
+    </section>
+
+    <section class="opt">
+      <h2>Your rulings</h2>
+      <ol>
+        <li>Option A, B or C? (recommend B)</li>
+        <li>
+          If B: are the four colours right, or lighter/darker? Each is the lightest round shade that clears 3:1 with a
+          little margin.
+        </li>
+        <li>Buttons, chips and the drop zone stay as they are (known limits above)? (recommend yes)</li>
+      </ol>
+    </section>
+  </div>
+</div>
+
+<script>
+  {
+    const themes = [
+      { cls: "t-def", name: "Defaults, light", bg: "#ffffff", muted: "#5b6170", border: "#d5d8e0", pick: "#878c98" },
+      { cls: "t-def-d", name: "Defaults, dark", bg: "#1b1d24", muted: "#aab0bf", border: "#3a3e4a", pick: "#6e7383" },
+      { cls: "t-ed", name: "Editorial, light", bg: "#fbf7f1", muted: "#6b5d50", border: "#d9cdbf", pick: "#93877a" },
+      { cls: "t-ed-d", name: "Editorial, dark", bg: "#1e1915", muted: "#b9a998", border: "#4a3f35", pick: "#7a6c5f" },
+    ];
+    const options = [
+      {
+        key: "today",
+        title: "Today",
+        text: "Inputs share --cms-border with buttons, chips and separators. Every theme fails.",
+        input: (t) => t.border,
+        border: (t) => t.border,
+      },
+      {
+        key: "A",
+        title: "A · Darken --cms-border",
+        text: "One token, darker everywhere it is used: inputs, buttons, chips, toolbar separators, list chips, the drop zone, the progress track. Simplest change, but the whole chrome gets heavier, not only the fields that need it.",
+        input: (t) => t.pick,
+        border: (t) => t.pick,
+      },
+      {
+        key: "B",
+        rec: true,
+        title: "B · New --cms-input-border token",
+        text: "Inputs get their own border token with a colour picked per scheme; everything else keeps the light --cms-border. Only the edge that has to be found gets darker. A host with its own palette sets one more token.",
+        input: (t) => t.pick,
+        border: (t) => t.border,
+      },
+      {
+        key: "C",
+        title: "C · New token, default var(--cms-muted)",
+        text: "Same token as B, but it defaults to the muted text colour, so any host whose muted text passes 4.5:1 passes 3:1 here with no extra work. Darkest of the three: inputs read close to outlined text.",
+        input: (t) => t.muted,
+        border: (t) => t.border,
+      },
+    ];
+    const hex = (s) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16));
+    const ch = (v) => {
+      v /= 255;
+      return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    };
+    const lum = ([r, g, b]) => 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b);
+    const ratio = (a, b) => {
+      const [x, y] = [lum(hex(a)), lum(hex(b))].sort((p, q) => q - p);
+      return (x + 0.05) / (y + 0.05);
+    };
+    const tile = (o, t, i) => {
+      const r = ratio(o.input(t), t.bg);
+      return `<figure><div class="tile ${t.cls}" style="--cms-input-border:${o.input(t)};--cms-border:${o.border(t)}">
+      <p class="name">${t.name}</p>
+      <label for="${o.key}-${i}-a">Title<input class="cms-input" id="${o.key}-${i}-a" value="Spring menu"></label>
+      <label for="${o.key}-${i}-b">Subtitle<input class="cms-input" id="${o.key}-${i}-b" placeholder="Optional"></label>
+      <label for="${o.key}-${i}-c">Section<select class="cms-input" id="${o.key}-${i}-c"><option>Starters</option><option>Mains</option></select></label>
+      <div class="row"><span class="cms-chip">seasonal ×</span><span class="cms-chip">vegan ×</span></div>
+      <div class="row acts"><button class="cms-btn" type="button">Cancel</button><button class="cms-btn cms-btn--primary" type="button">Save</button></div>
+    </div><figcaption><span class="r ${r >= 3 ? "ok" : "no"}">input ${r.toFixed(2)}:1 ${r >= 3 ? "pass" : "fail"}</span><code>${o.input(t)}</code></figcaption></figure>`;
+    };
+    document.getElementById("opts").innerHTML = options
+      .map(
+        (o) => `<section class="opt${o.rec ? " rec" : ""}"><h2>${o.title}</h2><p>${o.text}</p>
+    <div class="grid">${themes.map((t, i) => tile(o, t, i)).join("")}</div></section>`,
+      )
+      .join("");
+  }
+</script>

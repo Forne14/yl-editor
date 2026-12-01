@@ -1122,8 +1122,8 @@ media) follows.
 
 The example host theme below, "Editorial" (Georgia, paper and ink, a terracotta accent, square corners, a dotted
 outline and a hard offset shadow), is `examples/themes/editorial.css` in this repo. It is an example to copy, not a
-package export. Every text pair the chrome draws passes WCAG 2.2 AA (4.5:1) in it, in both schemes (a test checks
-it). The list tint is checked over `--cms-bg`; it is drawn over your page, so text on it keeps that contrast only
+package export. Every text pair the chrome draws passes WCAG 2.2 AA (4.5:1) in it, and the input border reaches 3:1 on
+`--cms-bg`, in both schemes (a test checks both). The list tint is checked over `--cms-bg`; it is drawn over your page, so text on it keeps that contrast only
 when your page background is close to `--cms-bg`. The demo shows it with `&theme=editorial` (see `examples/demo/README.md`).
 
 ```css
@@ -1136,7 +1136,8 @@ when your page background is close to `--cms-bg`. The demo shows it with `&theme
  *
  * It only sets --cms-* tokens. It targets no chrome class but the two the tokens live on, so it keeps working when
  * the chrome's markup changes, and every surface (bar, badges, popovers, panels, sheets, toasts, lists, groups,
- * rich text, media) follows it. Every text pair passes WCAG 2.2 AA (4.5:1) in both schemes.
+ * rich text, media) follows it. Every text pair passes WCAG 2.2 AA (4.5:1), and the input border
+ * reaches 3:1 on --cms-bg (WCAG 1.4.11), in both schemes.
  *
  * Dark mode follows the visitor's system setting (prefers-color-scheme), as the chrome's own defaults do.
  */
@@ -1151,6 +1152,7 @@ when your page background is close to `--cms-bg`. The demo shows it with `&theme
   --cms-fg: #241c15;
   --cms-muted: #6b5d50;
   --cms-border: #d9cdbf;
+  --cms-input-border: #93877a;
   --cms-accent: #a3360f;
   --cms-accent-fg: #fffaf3;
   --cms-danger: #9f1d2b;
@@ -1170,6 +1172,7 @@ when your page background is close to `--cms-bg`. The demo shows it with `&theme
     --cms-fg: #f3ebe1;
     --cms-muted: #b9a998;
     --cms-border: #4a3f35;
+    --cms-input-border: #7a6c5f;
     --cms-accent: #f08a5d;
     --cms-accent-fg: #1e1915;
     --cms-danger: #ff9b8f;
@@ -1192,6 +1195,7 @@ when your page background is close to `--cms-bg`. The demo shows it with `&theme
  *     --cms-fg: #f3ebe1;
  *     --cms-muted: #b9a998;
  *     --cms-border: #4a3f35;
+ *     --cms-input-border: #7a6c5f;
  *     --cms-accent: #f08a5d;
  *     --cms-accent-fg: #1e1915;
  *     --cms-danger: #ff9b8f;
@@ -1207,6 +1211,7 @@ when your page background is close to `--cms-bg`. The demo shows it with `&theme
  *   --cms-fg: #f3ebe1;
  *   --cms-muted: #b9a998;
  *   --cms-border: #4a3f35;
+ *   --cms-input-border: #7a6c5f;
  *   --cms-accent: #f08a5d;
  *   --cms-accent-fg: #1e1915;
  *   --cms-danger: #ff9b8f;
@@ -1227,36 +1232,41 @@ theme replaces the `@media` block: delete the `@media` block and uncomment these
 
 ### Tokens
 
-| Token               | Light default                                                     | Dark default                   |
-| ------------------- | ----------------------------------------------------------------- | ------------------------------ |
-| `--cms-font`        | `ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif` | same                           |
-| `--cms-font-mono`   | `ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`        | same                           |
-| `--cms-size-sm`     | `0.8125rem`                                                       | same                           |
-| `--cms-size-md`     | `0.9375rem`                                                       | same                           |
-| `--cms-line`        | `1.4` (line height)                                               | same                           |
-| `--cms-bg`          | `#ffffff`                                                         | `#1b1d24`                      |
-| `--cms-fg`          | `#16181d`                                                         | `#f3f4f8`                      |
-| `--cms-muted`       | `#5b6170`                                                         | `#aab0bf`                      |
-| `--cms-border`      | `#d5d8e0`                                                         | `#3a3e4a`                      |
-| `--cms-accent`      | `#2557d6`                                                         | `#6b9bff`                      |
-| `--cms-accent-fg`   | `#ffffff`                                                         | `#0b1020`                      |
-| `--cms-danger`      | `#b42318`                                                         | `#ff8a7a`                      |
-| `--cms-success`     | `#1f7a45`                                                         | `#5fd394`                      |
-| `--cms-warning`     | `#a15c07`                                                         | `#f0b429`                      |
-| `--cms-outline`     | `2px dashed #2557d6` (the field highlight)                        | `2px dashed #6b9bff`           |
-| `--cms-radius`      | `6px`                                                             | same                           |
-| `--cms-space-1`     | `4px`                                                             | same                           |
-| `--cms-space-2`     | `8px`                                                             | same                           |
-| `--cms-space-3`     | `12px`                                                            | same                           |
-| `--cms-space-4`     | `16px`                                                            | same                           |
-| `--cms-space-5`     | `24px`                                                            | same                           |
-| `--cms-shadow`      | `0 8px 28px rgb(15 18 30 / 18%)`                                  | `0 10px 30px rgb(0 0 0 / 45%)` |
-| `--cms-z`           | `1000`                                                            | same                           |
-| `--cms-control-h`   | `44px` (minimum touch target; the fixed height of a `select`)     | same                           |
-| `--cms-sheet-max-h` | `70vh`                                                            | same                           |
-| `--cms-list-pad`    | `12px`                                                            | same                           |
-| `--cms-list-line`   | `thin dashed var(--cms-accent)`                                   | same                           |
-| `--cms-list-tint`   | `color-mix(in srgb, var(--cms-accent) 7%, transparent)`           | same                           |
+| Token                | Light default                                                     | Dark default                   |
+| -------------------- | ----------------------------------------------------------------- | ------------------------------ |
+| `--cms-font`         | `ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif` | same                           |
+| `--cms-font-mono`    | `ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`        | same                           |
+| `--cms-size-sm`      | `0.8125rem`                                                       | same                           |
+| `--cms-size-md`      | `0.9375rem`                                                       | same                           |
+| `--cms-line`         | `1.4` (line height)                                               | same                           |
+| `--cms-bg`           | `#ffffff`                                                         | `#1b1d24`                      |
+| `--cms-fg`           | `#16181d`                                                         | `#f3f4f8`                      |
+| `--cms-muted`        | `#5b6170`                                                         | `#aab0bf`                      |
+| `--cms-border`       | `#d5d8e0`                                                         | `#3a3e4a`                      |
+| `--cms-input-border` | `#878c98` (the input edge)                                        | `#6e7383`                      |
+| `--cms-accent`       | `#2557d6`                                                         | `#6b9bff`                      |
+| `--cms-accent-fg`    | `#ffffff`                                                         | `#0b1020`                      |
+| `--cms-danger`       | `#b42318`                                                         | `#ff8a7a`                      |
+| `--cms-success`      | `#1f7a45`                                                         | `#5fd394`                      |
+| `--cms-warning`      | `#a15c07`                                                         | `#f0b429`                      |
+| `--cms-outline`      | `2px dashed #2557d6` (the field highlight)                        | `2px dashed #6b9bff`           |
+| `--cms-radius`       | `6px`                                                             | same                           |
+| `--cms-space-1`      | `4px`                                                             | same                           |
+| `--cms-space-2`      | `8px`                                                             | same                           |
+| `--cms-space-3`      | `12px`                                                            | same                           |
+| `--cms-space-4`      | `16px`                                                            | same                           |
+| `--cms-space-5`      | `24px`                                                            | same                           |
+| `--cms-shadow`       | `0 8px 28px rgb(15 18 30 / 18%)`                                  | `0 10px 30px rgb(0 0 0 / 45%)` |
+| `--cms-z`            | `1000`                                                            | same                           |
+| `--cms-control-h`    | `44px` (minimum touch target; the fixed height of a `select`)     | same                           |
+| `--cms-sheet-max-h`  | `70vh`                                                            | same                           |
+| `--cms-list-pad`     | `12px`                                                            | same                           |
+| `--cms-list-line`    | `thin dashed var(--cms-accent)`                                   | same                           |
+| `--cms-list-tint`    | `color-mix(in srgb, var(--cms-accent) 7%, transparent)`           | same                           |
+
+`--cms-input-border` is the edge of a text input or select, the only thing that shows where an empty field is, so it
+must reach 3:1 on `--cms-bg` (WCAG 1.4.11). A host that sets its own `--cms-bg` should set it too. `--cms-border` draws
+the edges of buttons, chips, separators and the drop zone, which carry their own labels, and is not held to 3:1.
 
 `--cms-font-mono` is used for the document paths in a diff. `--cms-list-pad`, `--cms-list-line` and `--cms-list-tint`
 dress lists, groups and the media field: the room between a frame and its content, the line between items, and the

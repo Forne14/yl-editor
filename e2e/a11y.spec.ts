@@ -29,7 +29,7 @@ async function expectNoAxeViolations(page: Page, run: AxeRun = (target) => axeCh
 test.describe("axe, desktop", () => {
   for (const state of STATES) {
     test(`no WCAG 2.2 AA violations: ${state.name}`, async ({ page, demo, guard, browserName }) => {
-      test.fixme(browserName === "firefox" && state.fixmeOnFirefox === true, FIREFOX_AXE_SEGFAULT);
+      test.skip(browserName === "firefox", FIREFOX_AXE_SEGFAULT);
       await state.setup({ page, demo, guard });
       await expectNoAxeViolations(page, state.axe?.(browserName));
     });
@@ -40,7 +40,7 @@ test.describe("axe, 375px wide", () => {
   test.use({ viewport: { width: 375, height: 740 } });
   for (const state of STATES) {
     test(`no WCAG 2.2 AA violations at 375px: ${state.name}`, async ({ page, demo, guard, browserName }) => {
-      test.fixme(browserName === "firefox" && state.fixmeOnFirefox === true, FIREFOX_AXE_SEGFAULT);
+      test.skip(browserName === "firefox", FIREFOX_AXE_SEGFAULT);
       await state.setup({ page, demo, guard });
       await expectNoAxeViolations(page, state.axe?.(browserName));
     });

@@ -7,7 +7,8 @@
  *
  * It only sets --cms-* tokens. It targets no chrome class but the two the tokens live on, so it keeps working when
  * the chrome's markup changes, and every surface (bar, badges, popovers, panels, sheets, toasts, lists, groups,
- * rich text, media) follows it. Every text pair passes WCAG 2.2 AA (4.5:1) in both schemes.
+ * rich text, media) follows it. Every text pair passes WCAG 2.2 AA (4.5:1), and the input border
+ * reaches 3:1 on --cms-bg (WCAG 1.4.11), in both schemes.
  *
  * Dark mode follows the visitor's system setting (prefers-color-scheme), as the chrome's own defaults do.
  */
@@ -22,6 +23,7 @@
   --cms-fg: #241c15;
   --cms-muted: #6b5d50;
   --cms-border: #d9cdbf;
+  --cms-input-border: #93877a;
   --cms-accent: #a3360f;
   --cms-accent-fg: #fffaf3;
   --cms-danger: #9f1d2b;
@@ -41,6 +43,7 @@
     --cms-fg: #f3ebe1;
     --cms-muted: #b9a998;
     --cms-border: #4a3f35;
+    --cms-input-border: #7a6c5f;
     --cms-accent: #f08a5d;
     --cms-accent-fg: #1e1915;
     --cms-danger: #ff9b8f;
@@ -63,6 +66,7 @@
  *     --cms-fg: #f3ebe1;
  *     --cms-muted: #b9a998;
  *     --cms-border: #4a3f35;
+ *     --cms-input-border: #7a6c5f;
  *     --cms-accent: #f08a5d;
  *     --cms-accent-fg: #1e1915;
  *     --cms-danger: #ff9b8f;
@@ -78,6 +82,7 @@
  *   --cms-fg: #f3ebe1;
  *   --cms-muted: #b9a998;
  *   --cms-border: #4a3f35;
+ *   --cms-input-border: #7a6c5f;
  *   --cms-accent: #f08a5d;
  *   --cms-accent-fg: #1e1915;
  *   --cms-danger: #ff9b8f;

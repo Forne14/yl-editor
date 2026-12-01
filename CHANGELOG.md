@@ -7,6 +7,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Text inputs and selects draw their border with a new token, `--cms-input-border`, which reaches 3:1 on `--cms-bg`
+  (WCAG 1.4.11) in light and dark: `#878c98` and `#6e7383` by default, `#93877a` and `#7a6c5f` in the Editorial example
+  theme (#62, input borders below 3:1 contrast). Inputs look darker; buttons, chips and separators keep `--cms-border`.
+  A host that sets its own `--cms-bg` or `--cms-border` should set `--cms-input-border` too: inputs no longer follow
+  `--cms-border`.
+
 ## [0.6.0] - 2026-12-01
 
 ### Changed

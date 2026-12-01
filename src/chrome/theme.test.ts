@@ -76,7 +76,18 @@ describe("examples/themes/editorial.css", () => {
   });
 
   test("it sets every colour token in the light scheme, and each of them again in the dark one", () => {
-    const colours = ["bg", "fg", "muted", "border", "accent", "accent-fg", "danger", "success", "warning"];
+    const colours = [
+      "bg",
+      "fg",
+      "muted",
+      "border",
+      "input-border",
+      "accent",
+      "accent-fg",
+      "danger",
+      "success",
+      "warning",
+    ];
     for (const name of colours) {
       expect(themeLight.has(`--cms-${name}`), `light --cms-${name}`).toBe(true);
       expect(themeDark.has(`--cms-${name}`), `dark --cms-${name}`).toBe(true);
@@ -210,4 +221,28 @@ describe("every text pair the chrome draws passes 4.5:1 in the theme", () => {
       expect(contrast(drawn, back)).toBeGreaterThanOrEqual(4.5);
     });
   }
+});
+
+describe("--cms-input-border draws the input edge at 3:1 non-text contrast on --cms-bg (WCAG 1.4.11)", () => {
+  const cases = [
+    [
+      "chrome defaults",
+      (scheme: "light" | "dark") => new Map([...chromeLight, ...(scheme === "dark" ? chromeDark : [])]),
+    ],
+    ["Editorial theme", effective],
+  ] as const;
+  for (const [name, tokens] of cases) {
+    for (const scheme of ["light", "dark"] as const) {
+      test(`${name}, ${scheme}`, () => {
+        const set = tokens(scheme);
+        expect(set.has("--cms-input-border")).toBe(true);
+        expect(contrast(colour("input-border", set), colour("bg", set))).toBeGreaterThanOrEqual(3);
+      });
+    }
+  }
+
+  test("the input rule draws its border with it", () => {
+    const input = chromeBlocks.find((block) => block.selector === ":where(.cms-input)");
+    expect(input?.body).toMatch(/border:\s*thin solid var\(--cms-input-border\)/);
+  });
 });
