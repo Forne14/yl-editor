@@ -8,16 +8,27 @@
 // is its shell's half: `TaskRegistry` turns task callbacks into core events and carries out the registry's effects
 // (subscribe, unsubscribe, abort, the unload listener), handing every other effect to the mount.
 //
+// The one rule between core and shell (media-core.ts says it too): the core decides only from facts the shell hands it
+// with the event, and those facts are read fresh at dispatch time; the shell never re-decides an effect from its own
+// read. `dispatch` reads the world at every call, what each entry's task's state says included (`World.failed`: a host
+// task may have no `subscribe`); everything else that asks where an entry is (`phase`, `running`, `pending`, ...) reads
+// the task's state fresh too, never a copy.
+//
 // Invariants of the shell
 // - One step at a time owns the state: `dispatch` stores the step's state before it carries out any effect, so an
 //   effect that dispatches again (a commit closing a popover, an open committing the one before) steps from the
 //   newest state.
 // - Effects never read the state after their step: the same step may have released their entry. `dispatch` resolves
-//   what the mount needs from each effect itself before it carries out any of them (`tellFailed`: the failure the
-//   entry as told shows; `remember`: the media its task stored), while every task the step names is still held.
+//   what the mount needs from each effect itself before it carries out any of them (`remember`: the media its task
+//   stored), while every task the step names is still held. `tellFailed` carries the failure the core decided from (a
+//   broken entry's is `broken(entry)`): it is never re-read or dropped.
+// - Host code runs before the registry changes under it: a `closePopover` is carried out while its entry is still
+//   registered (the widget's `destroy()` may read `ctx.background` or hand the same task back, an orphan check that
+//   finds it the slot's), and only then does `dispatch` step `saveAfterClose` for it. Bound: one per `closePopover`;
+//   `saveAfterClose` never emits another.
 // - Commits belong to their dispatch: `dispatch` returns the settling of the `commit` effects it carried out itself,
-//   never those of a dispatch an effect started (Save and finish waits for its own saves only). Nothing of them is
-//   kept once it returns.
+//   plus those of the `saveAfterClose` a `closePopover` of its own continued, never those of a dispatch any other
+//   effect started (Save and finish waits for its own saves only). Nothing of them is kept once it returns.
 // - Claims and releases: a task object keeps one id for life (`taskIds`, weak). `tasks` holds a task while an entry
 //   claims it, plus the one task a hand-over or orphan check is deciding about; it is let go at `release`, or right
 //   after that dispatch when nothing claimed it. One subscription per claimed entry, ended at `unsubscribe` or
@@ -37,13 +48,13 @@ import type { ContentClient } from "../http/client.ts";
 import type { WireMedia } from "../http/wire-types.ts";
 import {
   initialCore,
-  isPending,
   phaseOf,
   step,
   type CoreEffect,
   type CoreEntry,
   type CoreEvent,
   type CoreState,
+  type FailedState,
   type TaskPhase,
   type World,
 } from "./media-core.ts";
@@ -64,7 +75,7 @@ import type { BackgroundTask, BackgroundTaskState, Widget, WidgetContext, WireDo
 /** What a field's `data-cms-state` says. `uploading` covers uploading and processing; `ready` waits for the editor. */
 export type ShownState = SaveState | "uploading" | "ready";
 
-export { phaseOf, positionalLists, type TaskPhase } from "./media-core.ts";
+export { positionalLists, type TaskPhase } from "./media-core.ts";
 
 /** A task's state, read defensively: a task without one is running until it settles. */
 export function taskState(task: BackgroundTask): BackgroundTaskState {
@@ -283,8 +294,11 @@ export interface HandOver {
 }
 
 export interface TaskRegistryHooks {
-  /** The facts outside the lifecycle at this moment. `claiming` is a slot a hand-over is about to claim. */
-  world(entries: readonly TaskEntry[], claiming?: { slotId: string; key: string; path: string }): World;
+  /**
+   * The mount's facts outside the lifecycle at this moment (the registry adds what each task's state says).
+   * `claiming` is a slot a hand-over is about to claim.
+   */
+  world(entries: readonly TaskEntry[], claiming?: { slotId: string; key: string; path: string }): Omit<World, "failed">;
   /** A lifecycle effect for the mount to carry out, in order; a `commit` returns its settling. */
   effect(effect: MountEffect): Promise<void> | void;
 }
@@ -295,9 +309,10 @@ function isAbort(error: unknown, task: BackgroundTask): boolean {
   return MEDIA in task && (task as MediaBackgroundTask).media.state.phase === "aborted";
 }
 
-/** What a task's state says, as the core reads it: ready is running until its value is known. */
-function corePhase(task: BackgroundTask): "running" | "failed" {
-  return taskState(task).phase === "failed" ? "failed" : "running";
+/** What a task's state says now, when it says failed. */
+function failureOf(task: BackgroundTask): FailedState | undefined {
+  const state = taskState(task);
+  return state.phase === "failed" ? state : undefined;
 }
 
 export class TaskRegistry {
@@ -334,28 +349,40 @@ export class TaskRegistry {
     return [...this.state.entries];
   }
 
+  /** Where an entry is now: its task's state is read fresh, never from a copy the core kept. */
+  phase(entry: TaskEntry): TaskPhase {
+    return phaseOf(entry, this.failure(entry) !== undefined);
+  }
+
   /** Entries whose task runs (uploading or processing). */
   running(): TaskEntry[] {
-    return this.all().filter((entry) => phaseOf(entry) === "running");
+    return this.all().filter((entry) => this.phase(entry) === "running");
   }
 
   /** Ready entries: a value waiting for the editor's word. */
   holding(): TaskEntry[] {
-    return this.all().filter((entry) => phaseOf(entry) === "ready");
+    return this.all().filter((entry) => this.phase(entry) === "ready");
   }
 
   /** The pending set: running and ready entries. */
   pending(): TaskEntry[] {
-    return this.all().filter(isPending);
+    return this.all().filter((entry) => this.phase(entry) !== "failed");
   }
 
   failed(): TaskEntry[] {
-    return this.all().filter((entry) => phaseOf(entry) === "failed");
+    return this.all().filter((entry) => this.phase(entry) === "failed");
   }
 
   /** The task an entry claims. */
   task(entry: TaskEntry): BackgroundTask | undefined {
     return this.tasks.get(entry.taskId);
+  }
+
+  /** What an entry's task's state says now, when it says failed; undefined for a broken entry (failed by itself). */
+  private failure(entry: TaskEntry): FailedState | undefined {
+    if (entry.broken) return undefined;
+    const task = this.task(entry);
+    return task ? failureOf(task) : undefined;
   }
 
   /** What an entry's task shows: a broken entry shows its failure, whatever its task says. */
@@ -378,8 +405,9 @@ export class TaskRegistry {
   handOver(task: BackgroundTask, fields: HandOver): Dispatched {
     const taskId = this.hold(task);
     const known = readyValue(task);
+    const failed = failureOf(task);
     return this.dispatch(
-      { type: "handOver", ...fields, taskId, taskPhase: corePhase(task), ...(known ? { known } : {}) },
+      { type: "handOver", ...fields, taskId, ...(failed ? { failed } : {}), ...(known ? { known } : {}) },
       fields,
     );
   }
@@ -389,9 +417,17 @@ export class TaskRegistry {
     return this.dispatch({ type: "orphan", slotId, taskId: this.hold(task) });
   }
 
-  /** Steps the core with the world as it is now, then carries out the effects in order. */
+  /**
+   * Steps the core with the world as it is now (the mount's facts, and what every entry's task's state says, read
+   * here), then carries out the effects in order.
+   */
   dispatch(input: LifecycleInput, claiming?: { slotId: string; key: string; path: string }): Dispatched {
-    const world = this.hooks.world(this.state.entries, claiming);
+    const failed = new Map<number, FailedState>();
+    for (const entry of this.state.entries) {
+      const failure = this.failure(entry);
+      if (failure) failed.set(entry.id, failure);
+    }
+    const world: World = { ...this.hooks.world(this.state.entries, claiming), failed };
     const { state, effects } = step(this.state, { ...input, world } as CoreEvent);
     this.state = state;
     // Resolved before any is carried out: every task the step names is still held.
@@ -403,6 +439,11 @@ export class TaskRegistry {
         if (!effect) continue;
         const settled = this.carryOut(effect);
         if (effect.kind === "commit") commits.push(settled ?? Promise.resolve());
+        // The Save that closed the popover goes on from the facts after the close, as part of this dispatch. Bound:
+        // once per `closePopover`, and `saveAfterClose` never closes a popover again.
+        if (effect.kind === "closePopover") {
+          commits.push(...this.dispatch({ type: "saveAfterClose", id: effect.id }).commits);
+        }
       }
     } finally {
       this.depth -= 1;
@@ -419,10 +460,9 @@ export class TaskRegistry {
   /** What the mount needs from an effect, from the effect itself; undefined when there is nothing to carry out. */
   private resolve(effect: CoreEffect): RegistryEffect | MountEffect | undefined {
     switch (effect.kind) {
-      case "tellFailed": {
-        const state = this.stateOf(effect.entry);
-        return state.phase === "failed" ? { kind: "tellFailed", id: effect.id, state } : undefined;
-      }
+      case "tellFailed":
+        // The failure the core decided from; a broken entry's is what a broken task shows. Never re-read or dropped.
+        return { kind: "tellFailed", id: effect.id, state: effect.state ?? this.broken(effect.entry) };
       case "remember": {
         const task = this.tasks.get(effect.taskId);
         const media = task ? readyMedia(task) : undefined;
@@ -452,7 +492,7 @@ export class TaskRegistry {
         const { id } = effect;
         this.subscriptions.set(
           effect.taskId,
-          task.subscribe?.(() => this.dispatch({ type: "taskState", id, phase: corePhase(task) })) ?? (() => {}),
+          task.subscribe?.(() => this.dispatch({ type: "taskState", id })) ?? (() => {}),
         );
         void Promise.resolve(task.done).then(
           (value) => this.dispatch({ type: "taskDone", id, value }),

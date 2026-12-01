@@ -23,7 +23,6 @@ import {
   addressExists,
   isDefaultMediaWidget,
   MediaRenders,
-  phaseOf,
   positionalLists,
   provideDiscardBackground,
   provideMediaOptions,
@@ -421,11 +420,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     return found?.kind === "note" ? found.entries : [];
   }
 
-  /** The facts the core can't know, read at each event. */
+  /** The facts the core can't know, read fresh at each event (the registry adds what each task's state says). */
   function lifecycleWorld(
     entries: readonly TaskEntry[],
     claiming?: { slotId: string; key: string; path: string },
-  ): World {
+  ): Omit<World, "failed"> {
     const slots: { slotId: string; key: string; path: string }[] = claiming ? [...entries, claiming] : [...entries];
     const popovers: string[] = [];
     if (active && !active.closed) popovers.push(active.slot.id);
@@ -494,7 +493,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         return settled ?? Promise.resolve();
       }
       case "closePopover":
-        // A popover on the slot would put its own value back when it closes: it goes first, settling nothing.
+        // A popover on the slot would put its own value back when it closes: it goes first, settling nothing, while
+        // its entry is still registered (its widget may read `ctx.background` or hand the task back). The registry
+        // then steps `saveAfterClose`, which saves from the facts after the close.
         openTicket += 1;
         closeActive(false);
         return;
@@ -548,7 +549,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   /** The one writer of a field's state: `base` is what its save slot would show; the slot's task may say more. */
   function showField(record: FieldRecord, base: SaveState): void {
     const entry = tasks.get(record.id);
-    showState(record, shownFieldState(base, entry ? phaseOf(entry) : undefined));
+    showState(record, shownFieldState(base, entry ? tasks.phase(entry) : undefined));
     describeMedia(record);
     if (isMedia(record)) queueVeils();
   }
@@ -561,7 +562,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     if (!isMedia(record) || !record.editable || record.detach === undefined) return { altMissing: false };
     const label = record.info.label ?? record.info.path;
     const entry = tasks.get(record.id);
-    const phase = entry ? phaseOf(entry) : undefined;
+    const phase = entry ? tasks.phase(entry) : undefined;
     if (phase === "running") return { said: format(strings.mediaBadgeUploading, { label }), altMissing: false };
     if (phase === "failed") return { said: format(strings.mediaBadgeFailed, { label }), altMissing: false };
     if (findTarget(record.element).kind === "empty") return { said: strings.mediaEmpty, altMissing: false };
@@ -685,7 +686,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       if (!isMedia(record) || record.detach === undefined || !record.element.isConnected) continue;
       const entry = tasks.get(record.id);
       const task = entry ? tasks.task(entry) : undefined;
-      if (!entry || !task || phaseOf(entry) !== "running" || popoverOn(record.id)) continue;
+      if (!entry || !task || tasks.phase(entry) !== "running" || popoverOn(record.id)) continue;
       const said = backgroundUploadStatus(task, strings);
       const state = tasks.stateOf(entry);
       const target = findTarget(record.element);
@@ -2501,7 +2502,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         const discardNote = (entry: TaskEntry) =>
           entry.ready
             ? strings.mediaDiscardDropsReady
-            : phaseOf(entry) === "failed"
+            : tasks.phase(entry) === "failed"
               ? strings.mediaDiscardDropsFailed
               : strings.mediaDiscardStops;
         const syncUploads = () => {
@@ -3132,7 +3133,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           const running = tasks.running();
           const ready = tasks.holding();
           const failed = tasks.failed().filter((entry) => listed.has(entry.id));
-          const next = finishView(tasks.all(), listed);
+          const next = finishView(tasks.all(), listed, (entry) => tasks.phase(entry));
           if (next === undefined) {
             // Everything it listed went another way (saved from its toast, dropped by a page event): nothing is left
             // to decide, and Done is the editor's to press again.

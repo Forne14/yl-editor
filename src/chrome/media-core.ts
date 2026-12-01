@@ -3,9 +3,17 @@
 // them. No DOM, timers, fetch or Promise: effects are plain data. Its shell is `TaskRegistry` in media-lifecycle.ts
 // (task callbacks in, subscribe/abort/unload listener out) and `mountEditor` in mount.ts (browser events in, toasts,
 // renders, commits and sheets out). The shell reads the facts the core can't know at each event (`World`: popovers,
-// sheets, an error toast, list writes on their way, addresses gone) and holds no lifecycle rule. Spec:
-// docs/specs/artefacts/2026-11-media-widget.html §6.5, §8.3-8.6, §8.9, §8.10, §8.13 (§8.13 wins over §8, which wins
-// over §6), and option B of docs/specs/artefacts/2026-11-media-background-save.html.
+// sheets, an error toast, list writes on their way, addresses gone, what each task's state says) and holds no
+// lifecycle rule. Spec: docs/specs/artefacts/2026-11-media-widget.html §6.5, §8.3-8.6, §8.9, §8.10, §8.13 (§8.13 wins
+// over §8, which wins over §6), and option B of docs/specs/artefacts/2026-11-media-background-save.html.
+//
+// The one rule between core and shell: the core decides only from facts the shell hands it with the event, and those
+// facts are read fresh at dispatch time; the shell never re-decides an effect from its own read. So the core keeps no
+// copy of a fact someone else owns (what a task's state says is `World.failed`, read at every dispatch, since
+// `subscribe` is optional on a host task), an effect carries the facts it was decided from (`tellFailed`'s state), and
+// an effect whose carrying out runs host code that reads the registry (a popover closing: its widget's `destroy()` may
+// read `ctx.background` or hand the task back) is its own step, before the step that changes the registry
+// (`closePopover`, then `saveAfterClose`).
 //
 // Policy: a background upload finishes in the background but never saves by itself; it waits for the editor's word
 // (option B of docs/specs/artefacts/2026-11-media-background-save.html, ruled 2026-11-29).
@@ -41,7 +49,8 @@
 // The lifecycle table
 // Rows are the states of the one entry on a slot: - (none), run (running), lv (running, handed over by its popover
 // this tick: `leaving`), rdy (ready, untold), tld (ready, told), F (failed, told), Fu (failed, untold), B (broken:
-// `done` rejected on its own, rule 8; failed for good). A catch-up's mark (`theirs`) is orthogonal: it rides along
+// `done` rejected on its own, rule 8; failed for good). F and Fu are failed because the world says their task's state
+// does at that event; on E4 it says running. A catch-up's mark (`theirs`) is orthogonal: it rides along
 // and is read only by a commit. Columns are the events (E1-E46, named below, as `media-core.test.ts` names them).
 // A cell is `next state:effects`; the state is left out when it stays, `·` is nothing at all. `changed` (the field,
 // badge and sheets redraw) and `guard` (the unload listener) are left out: every sync emits them.
@@ -50,8 +59,8 @@
 // through the mount's `settleValue`) · m remember (render cached, ready order) · t ready toast (t' announced over an
 // error toast) · f failure toast · u unsubscribe · h hide the failure toast · x hide the ready toast (x' hide it,
 // keep it recorded) · o abort the handed task (an orphan) · O open the field · ! announce listBusy · g mediaItemGone
-// · p close the popover first · Nk note naming k entries · >D Done goes ahead · >S the Finish sheet · >Y redraw the
-// sheet · >C close the sheet.
+// · p close the popover, the entry kept (the shell then steps E47) · Nk note naming k entries · >D Done goes ahead ·
+// >S the Finish sheet · >Y redraw the sheet · >C close the sheet.
 //
 //  state  E1       E2       E3       E4       E5       E6       E7       E8       E9       E10      E11
 //  -      lv:ce    lv:ce    cmSd     ·        ·        ·        ·        ·        ·        ·        ·
@@ -67,8 +76,8 @@
 //  -      ·        ·        ·        ·        o        o        ·        ·        ·        ·        ·
 //  run    ·        -:A      -:A      -:A      o        ·        ·        ·        ·        ·        O
 //  lv     ·        -:A      -:A      -:A      o        ·        ·        ·        ·        ·        O
-//  rdy    ·        -:d      ·        -:d      o        ·        -:Sd     !        -:dg     -:pSd    O
-//  tld    x'       -:dx     ·        -:dx     o        ·        -:Sdx    !        -:dxg    -:pSdx   x'O
+//  rdy    ·        -:d      ·        -:d      o        ·        -:Sd     !        -:dg     p        O
+//  tld    x'       -:dx     ·        -:dx     o        ·        -:Sdx    !        -:dxg    p        x'O
 //  F      ·        -:Ah     -:Ah     -:Ah     o        ·        ·        ·        ·        ·        O
 //  Fu     ·        -:A      -:A      -:A      o        ·        ·        ·        ·        ·        O
 //  B      -:Ah     -:Ah     -:Ah     -:Ah     o        ·        ·        ·        ·        ·        O
@@ -93,16 +102,20 @@
 //  Fu     -:A      -:A      -:AN0    -:AN0    -:AN0    -:A      ·        ·        ·        ·        -:A
 //  B      -:Ah     -:Ah     -:AhN0   -:AhN0   -:AhN0   -:Ah     ·        ·        ·        ·        -:Ah
 //
-//  state  E45      E46
-//  -      ·        ·
-//  run    ·        ·
-//  lv     ·        ·
-//  rdy    ·        ·
+//  state  E45      E46      E47      E48      E49
+//  -      ·        ·        ·        ·        ·
+//  run    ·        ·        ·        ·        ·
+//  lv     ·        ·        ·        ·        ·
+//  rdy    ·        ·        -:Sd     -:Sd     -:dg
+//  tld    rdy:x    ·        -:Sdx    -:Sdx    -:dxg
+//  F      ·        ·        ·        ·        ·
+//  Fu     ·        ·        ·        ·        ·
+//  B      ·        ·        ·        ·        ·
 //
 // Events:
 //   E1  handOver (another task) · E2  handOver (the same task) · E3  handOver (ready at hand-over) · E4  taskState
-//   running · E5  taskState failed · E6  taskDone · E7  taskDone (popover open) · E8  taskDone (sheet open) · E9
-//   taskFailed (abort) · E10  taskFailed (broken) · E11  leavingExpired · E12  popoverOpened · E13  popoverCommit ·
+//   (its state says running) · E5  taskState (its state says failed) · E6  taskDone · E7  taskDone (popover open) ·
+//   E8  taskDone (sheet open) · E9  taskFailed (abort) · E10  taskFailed (broken) · E11  leavingExpired · E12  popoverOpened · E13  popoverCommit ·
 //   E14  popoverCancel · E15  discardUpload · E16  orphan (another task) · E17  orphan (the slot's task) · E18
 //   toastSave · E19  toastSave (list write on its way) · E20  toastSave (address gone) · E21  toastSave (popover open)
 //   · E22  toastOpen · E23  offer · E24  offer (popover open) · E25  offer (Publish open) · E26  settleLeaving (value
@@ -110,7 +123,8 @@
 //   finishDiscard · E32  finishSettled · E33  finishSettled (a save failed) · E34  done · E35  destroy · E36  Discard
 //   (success) · E37  Restore (success) · E38  itemRemoved · E39  listLanded (its list) · E40  listLanded (elsewhere) ·
 //   E41  catchUp · E42  catchUp (a save on its way) · E43  refreshed (still editable) · E44  refreshed (gone or not
-//   editable) · E45  publishOpened · E46  publishClosed
+//   editable) · E45  publishOpened · E46  publishClosed · E47  saveAfterClose · E48  saveAfterClose (a popover still
+//   listed) · E49  saveAfterClose (address gone)
 //
 // Cells worth a word (every cell has a named test in media-core.test.ts; none is left empty):
 // - Unreachable, and the core ignores them: rdy/tld × E6-E10 (`done` settles once, and it resolved); B × E4-E10 (a
@@ -126,14 +140,21 @@
 //   then holds it as a conflict in the session (rule 3). "Access lost" is E44 (a refresh that finds the document
 //   gone or no longer editable); "Edit" has no cell: no entry exists outside editing (Done, E34, drops them all).
 //
+// - E21/E47: Save over an open popover only closes it (`p`): the entry stays registered and ready while the widget
+//   goes, as main's order had it, and E47 saves it from the facts after the close (gone or not). E48: E47 starts with
+//   every popover closed, so it never closes one again.
+// - Fresh facts: an entry is failed exactly while the world says its task's state is (or it is broken), with no
+//   `taskState` event needed: Done goes ahead past it, the field says failed, a page event's note leaves it out.
+//
 // Invariants that keep it (property-tested over random event sequences in media-core.test.ts)
 // - One owner, one entry per slot: at most one entry per slot id (`key:path`), never per field record, since a scan
 //   makes new records and a task follows its address. A different task on the slot aborts the old one first; the same
 //   task again keeps its entry (and the value it started from).
-// - An entry's phase (`phaseOf`) is running, ready (it holds `ready`, set once) or failed (its task's state says so,
-//   or it is broken). The pending set is running ∪ ready: the Finish sheet, the Publish notes and the unload guard read
-//   it. `inSet` is the pending set as last synced, and the guard is on exactly while one entry is in it, never after
-//   destroy().
+// - An entry's phase (`phaseOf`) is running, ready (it holds `ready`, set once) or failed (its task's state says so
+//   in this event's world, or it is broken). The core keeps no copy of what a task's state says. The pending set is
+//   running ∪ ready: the Finish sheet, the Publish notes and the unload guard read it. `inSet` is the pending set as
+//   last synced (an entry synced in a step is in it exactly while pending by that step's facts), and the guard is on
+//   exactly while one entry is in it, never after destroy().
 // - Only the editor writes a ready value: a `commit` effect comes only from the editor's word (the toast's Save, the
 //   popover handing a ready task back or one that finishes as it is handed back, `leaving`, the Finish sheet's Save
 //   and finish, a sheet settling a leaving entry whose value is known), never from a page event, and the entry leaves
@@ -152,8 +173,12 @@
 //   Publish sheet is open; one showing when it opens is hidden and told again after.
 // - Continuation tokens: entry ids are never reused; a task callback for an id no longer registered does nothing.
 // - Effects stand alone: one step can claim, tell, remember, commit and release the same entry (E3, a leaving entry's
-//   `done`), so every effect carries what carrying it out needs (the task's id, the entry as told, its label, the
-//   value). The shell never looks an effect's entry up in the state after the step.
+//   `done`), so every effect carries what carrying it out needs (the task's id, the entry as told, the failure it was
+//   told for, its label, the value). The shell never looks an effect's entry up in the state after the step, and
+//   never drops one on a read of its own.
+// - Host code before registry changes: a popover closes in its own step (`closePopover`, the entry still registered)
+//   before `saveAfterClose` commits and releases it. Bound: one `saveAfterClose` per `closePopover`, and it never
+//   emits `closePopover`.
 // - Counters only go up (`nextId`, `readySeq`: an order, never compared to a bound). `leaving` is cleared at the first
 //   ready, by the shell's next microtask (E11), or by a sheet opening (E26/E27). `readyToast` names a registered ready
 //   entry or nothing.
@@ -183,8 +208,6 @@ export interface CoreEntry {
   readonly initial: unknown;
   /** Marked by a catch-up: the newest document taken from another editor while it ran or waited. */
   readonly theirs?: WireDocument;
-  /** What its task's state says: a task whose state says ready is running here until its value is known. */
-  readonly taskPhase: "running" | "failed";
   /** `done` rejected on its own (rule 8): failed for good. */
   readonly broken: boolean;
   /** The value `done` resolved with. Set once. */
@@ -215,7 +238,14 @@ export interface CoreState {
   readonly readyToast?: number;
 }
 
-/** What the shell knows at the moment of an event, outside the lifecycle: read, never kept. */
+/** What a task's state says once it failed: its message, and the action that recovers it (Retry, Keep waiting). */
+export interface FailedState {
+  readonly phase: "failed";
+  readonly message: string;
+  readonly action?: { label: string; run(): void };
+}
+
+/** What the shell knows at the moment of an event, outside the lifecycle: read fresh at each dispatch, never kept. */
 export interface World {
   /** The mount was destroyed: nothing is shown, told or saved. */
   readonly destroyed: boolean;
@@ -230,6 +260,11 @@ export interface World {
   readonly busy: readonly string[];
   /** Slots whose address no longer exists in their document (or whose document is gone). */
   readonly gone: readonly string[];
+  /**
+   * The registered entries whose task's state says failed right now, by entry id, with that state. A task needs no
+   * `subscribe` for this: the core never keeps a copy of what a task's state says (a broken entry is failed by itself).
+   */
+  readonly failed: ReadonlyMap<number, FailedState>;
 }
 
 export type CoreEvent = { readonly world: World } & (
@@ -244,12 +279,14 @@ export type CoreEvent = { readonly world: World } & (
       label: string;
       initial: unknown;
       theirs?: WireDocument;
-      taskPhase: "running" | "failed";
+      /** The task's state, read as it is handed over, when it says failed: it has no entry id in the world yet. */
+      failed?: FailedState;
       /** The task's value, known synchronously (`readyValue`). */
       known?: { value: unknown };
     }
   | { type: "orphan"; slotId: string; taskId: number }
-  | { type: "taskState"; id: number; phase: "running" | "failed" }
+  /** A task's state changed (`subscribe`): the world says what it says now. */
+  | { type: "taskState"; id: number }
   | { type: "taskDone"; id: number; value: unknown }
   | { type: "taskFailed"; id: number; abort: boolean }
   | { type: "leavingExpired"; id: number }
@@ -258,6 +295,8 @@ export type CoreEvent = { readonly world: World } & (
   | { type: "popoverCancel"; slotId: string }
   | { type: "discardUpload"; slotId: string }
   | { type: "toastSave"; id: number }
+  /** The popover a Save closed (a `closePopover` effect) has closed: the Save goes on, from the facts after it. */
+  | { type: "saveAfterClose"; id: number }
   | { type: "toastOpen"; id: number }
   | { type: "offer" }
   | { type: "settleLeaving"; known: readonly { id: number; value: unknown }[] }
@@ -286,8 +325,11 @@ export type CoreEffect =
   | { kind: "changed"; id: number; slotId: string }
   | { kind: "hideFailure"; id: number }
   | { kind: "hideReady"; clear: boolean }
-  /** `entry` as it was told: the same step may release it, so the shell never looks it up by id. */
-  | { kind: "tellFailed"; id: number; entry: CoreEntry }
+  /**
+   * `entry` as it was told: the same step may release it, so the shell never looks it up by id. `state` is the failure
+   * it was decided from (the world's, or the hand-over's); a broken entry has none: the shell says what one shows.
+   */
+  | { kind: "tellFailed"; id: number; entry: CoreEntry; state?: FailedState }
   | { kind: "tellReady"; id: number; label: string; show: boolean }
   | { kind: "remember"; id: number; taskId: number; key: string }
   | {
@@ -300,7 +342,11 @@ export type CoreEffect =
       theirs?: WireDocument;
       value: unknown;
     }
-  | { kind: "closePopover" }
+  /**
+   * Close the popover on the entry's slot, settling nothing, then step `saveAfterClose` for it: the entry stays
+   * registered while the popover closes (its widget may read `ctx.background` or hand the same task back).
+   */
+  | { kind: "closePopover"; id: number }
   | { kind: "itemGone"; label: string }
   | { kind: "open"; slotId: string }
   | { kind: "note"; reason: "discard" | "restore" | "remove" | "list" | "refresh"; entries: readonly CoreEntry[] }
@@ -322,15 +368,18 @@ export const initialCore: CoreState = {
   guard: false,
 };
 
-/** Where an entry is: holding a ready value, else what its task shows (a broken one is failed). */
-export function phaseOf(entry: CoreEntry): TaskPhase {
+/**
+ * Where an entry is: holding a ready value, else what its task shows (a broken one is failed). `taskFailed` is what its
+ * task's state says now, read fresh by whoever asks: a task whose state says ready is running until its value is known.
+ */
+export function phaseOf(entry: CoreEntry, taskFailed: boolean): TaskPhase {
   if (entry.ready) return "ready";
-  return entry.broken || entry.taskPhase === "failed" ? "failed" : "running";
+  return entry.broken || taskFailed ? "failed" : "running";
 }
 
 /** The pending set: running and ready entries. The Finish sheet, the Publish notes and the unload guard read it. */
-export function isPending(entry: CoreEntry): boolean {
-  return phaseOf(entry) !== "failed";
+export function isPending(entry: CoreEntry, taskFailed: boolean): boolean {
+  return phaseOf(entry, taskFailed) !== "failed";
 }
 
 /**
@@ -352,10 +401,11 @@ export function positionalLists(path: string): string[] {
 export function finishView(
   entries: readonly CoreEntry[],
   listed: ReadonlySet<number>,
+  phase: (entry: CoreEntry) => TaskPhase,
 ): "running" | "failed" | "ready" | undefined {
-  if (entries.some((entry) => phaseOf(entry) === "running")) return "running";
-  if (entries.some((entry) => phaseOf(entry) === "failed" && listed.has(entry.id))) return "failed";
-  if (entries.some((entry) => phaseOf(entry) === "ready")) return "ready";
+  if (entries.some((entry) => phase(entry) === "running")) return "running";
+  if (entries.some((entry) => phase(entry) === "failed" && listed.has(entry.id))) return "failed";
+  if (entries.some((entry) => phase(entry) === "ready")) return "ready";
   return undefined;
 }
 
@@ -368,8 +418,10 @@ type Draft = Omit<Mutable<CoreState>, "entries"> & { entries: Entry[] };
 /** One step's working copy: the state is copied once, changed in place, and handed back. */
 class Run {
   readonly effects: CoreEffect[] = [];
-  /** A popover this step closed (Save over it): it no longer counts as open. */
-  private popoverClosed = false;
+  /**
+   * What each entry's task's state says now: the world's, plus a hand-over's own task. Never carried to the next step.
+   */
+  private readonly failures: Map<number, FailedState>;
   /**
    * An error toast is showing from this step on: a background error (a failure, mediaItemGone, a note) either showed
    * one or was announced over one.
@@ -379,7 +431,32 @@ class Run {
   constructor(
     readonly s: Draft,
     readonly world: World,
-  ) {}
+    /**
+     * A popover a Save closed (`closePopover`) no longer counts as open: set when this step closes one, and from the
+     * start of a `saveAfterClose`, so a Save closes a popover at most once.
+     */
+    private popoverClosed = false,
+  ) {
+    this.failures = new Map(world.failed);
+  }
+
+  /** What the entry's task's state says at this event, when it says failed. */
+  failure(entry: Entry): FailedState | undefined {
+    return this.failures.get(entry.id);
+  }
+
+  /** A hand-over's own task: its state is read with the event, before the entry has an id. */
+  failedAtHandOver(entry: Entry, state: FailedState): void {
+    this.failures.set(entry.id, state);
+  }
+
+  phase(entry: Entry): TaskPhase {
+    return phaseOf(entry, this.failure(entry) !== undefined);
+  }
+
+  pending(entry: Entry): boolean {
+    return this.phase(entry) !== "failed";
+  }
 
   byId(id: number): Entry | undefined {
     return this.s.entries.find((entry) => entry.id === id);
@@ -408,13 +485,13 @@ class Run {
   sync(entry: Entry, outcome: TaskOutcome): void {
     const registered = this.registered(entry);
     const was = entry.inSet;
-    const now = registered && isPending(entry);
+    const now = registered && this.pending(entry);
     entry.inSet = now;
     this.syncGuard();
     if (!this.world.destroyed) {
       this.emit({ kind: "changed", id: entry.id, slotId: entry.slotId });
       // The failure toast goes once the task runs again (Retry, Keep waiting) or is no longer the slot's.
-      if (!registered || phaseOf(entry) === "running") {
+      if (!registered || this.phase(entry) === "running") {
         if (entry.told === "failed") this.emit({ kind: "hideFailure", id: entry.id });
         entry.told = undefined;
       }
@@ -446,9 +523,11 @@ class Run {
   }
 
   tellFailed(entry: Entry): void {
-    if (phaseOf(entry) !== "failed" || entry.told === "failed") return;
+    if (this.phase(entry) !== "failed" || entry.told === "failed") return;
     entry.told = "failed";
-    this.emit({ kind: "tellFailed", id: entry.id, entry: { ...entry } });
+    // Decided from the facts at this event: the effect carries them, and the shell never re-reads the task to drop it.
+    const state = entry.broken ? undefined : this.failure(entry);
+    this.emit({ kind: "tellFailed", id: entry.id, entry: { ...entry }, ...(state ? { state } : {}) });
     this.errorShown = true;
   }
 
@@ -491,7 +570,7 @@ class Run {
   /** Drops every entry `which` accepts; returns those that were pending (running or ready), for the note. */
   dropWhere(which: (entry: Entry) => boolean): CoreEntry[] {
     const gone = this.s.entries.filter(which);
-    const named = gone.filter(isPending).map((entry) => ({ ...entry }));
+    const named = gone.filter((entry) => this.pending(entry)).map((entry) => ({ ...entry }));
     for (const entry of gone) this.drop(entry);
     return named;
   }
@@ -512,14 +591,18 @@ class Run {
 
   /**
    * The editor's word on a ready value (rule 3). Over a list write on its way nothing is written (rule 4): it stays
-   * ready and untold. A popover on the slot goes first; the address gone gives mediaItemGone; else the commit rule.
+   * ready and untold. A popover on the slot goes first, while the entry is still registered: this step only closes it,
+   * and `saveAfterClose` saves from the facts after the close. The address gone gives mediaItemGone; else the commit
+   * rule.
    */
   saveReady(entry: Entry | undefined): void {
     if (!entry || this.world.destroyed || !entry.ready || !this.registered(entry)) return;
     if (this.world.busy.includes(entry.slotId)) return;
     if (this.popoverOn(entry.slotId)) {
-      this.emit({ kind: "closePopover" });
+      // Bound: `saveAfterClose` starts with every popover closed, so it never closes one again.
+      this.emit({ kind: "closePopover", id: entry.id });
       this.popoverClosed = true;
+      return;
     }
     if (this.world.gone.includes(entry.slotId)) {
       this.leave(entry, "gone");
@@ -567,7 +650,7 @@ class Run {
 
 export function step(state: CoreState, event: CoreEvent): Step {
   const draft: Draft = { ...state, entries: state.entries.map((entry) => ({ ...entry })) };
-  const run = new Run(draft, event.world);
+  const run = new Run(draft, event.world, event.type === "saveAfterClose");
   apply(run, event);
   return { state: draft, effects: run.effects };
 }
@@ -595,7 +678,6 @@ function apply(run: Run, event: CoreEvent): void {
           type: event.fieldType,
           label: event.label,
           initial: event.initial,
-          taskPhase: event.taskPhase,
           broken: false,
           leaving: false,
           // Handed over as work still to do: one already failed leaves the set at once, through the one exit.
@@ -603,6 +685,7 @@ function apply(run: Run, event: CoreEvent): void {
         };
         s.nextId += 1;
         s.entries = [...s.entries, entry];
+        if (event.failed) run.failedAtHandOver(entry, event.failed);
         run.emit({ kind: "claim", id: entry.id, taskId: entry.taskId });
         run.sync(entry, "failed");
       }
@@ -627,7 +710,6 @@ function apply(run: Run, event: CoreEvent): void {
     case "taskState": {
       const entry = run.byId(event.id);
       if (!entry || entry.broken) return;
-      entry.taskPhase = event.phase;
       run.sync(entry, "failed");
       return;
     }
@@ -709,6 +791,9 @@ function apply(run: Run, event: CoreEvent): void {
       run.saveReady(entry);
       return;
     }
+    case "saveAfterClose":
+      run.saveReady(run.byId(event.id));
+      return;
     case "toastOpen": {
       if (s.readyToast === event.id) run.emit({ kind: "hideReady", clear: false });
       const entry = run.byId(event.id);
@@ -718,11 +803,11 @@ function apply(run: Run, event: CoreEvent): void {
     case "offer": {
       if (run.world.destroyed || !run.world.editing) return;
       for (const entry of s.entries) {
-        if (phaseOf(entry) === "failed" && !run.popoverOn(entry.slotId)) run.tellFailed(entry);
+        if (run.phase(entry) === "failed" && !run.popoverOn(entry.slotId)) run.tellFailed(entry);
       }
       if (s.publishing) return;
       const untold = s.entries.filter(
-        (entry) => phaseOf(entry) === "ready" && entry.told !== "ready" && !run.popoverOn(entry.slotId),
+        (entry) => run.phase(entry) === "ready" && entry.told !== "ready" && !run.popoverOn(entry.slotId),
       );
       const newest = untold.reduce<Entry | undefined>(
         (best, entry) => (best === undefined || (entry.readySeq ?? 0) > (best.readySeq ?? 0) ? entry : best),
@@ -737,10 +822,10 @@ function apply(run: Run, event: CoreEvent): void {
       return;
     case "doneRequested":
       run.settleLeaving(event.known);
-      run.next(s.entries.some(isPending) ? "sheet" : "done");
+      run.next(s.entries.some((entry) => run.pending(entry)) ? "sheet" : "done");
       return;
     case "saveAll": {
-      const holding = s.entries.filter((entry) => phaseOf(entry) === "ready");
+      const holding = s.entries.filter((entry) => run.phase(entry) === "ready");
       // A list write on its way: nothing is written over it, and the editor is told why (as the toast's Save).
       if (holding.some((entry) => run.world.busy.includes(entry.slotId))) {
         run.emit({ kind: "announce", what: "listBusy" });
@@ -753,7 +838,7 @@ function apply(run: Run, event: CoreEvent): void {
       // Ruling (2026-11-29): Stop and finish stops the running and failed uploads only; ready ones left switch the
       // sheet to the ready actions, and with none Done goes ahead.
       run.dropWhere((entry) => entry.ready === undefined);
-      run.next(s.entries.some((entry) => phaseOf(entry) === "ready") ? "sync" : "done");
+      run.next(s.entries.some((entry) => run.phase(entry) === "ready") ? "sync" : "done");
       return;
     case "finishDiscard":
     case "done":
@@ -762,7 +847,7 @@ function apply(run: Run, event: CoreEvent): void {
       return;
     case "finishSettled":
       // A save that didn't land is the editor's to decide: Done waits for it.
-      run.next(event.failed ? "close" : s.entries.some(isPending) ? "sync" : "done");
+      run.next(event.failed ? "close" : s.entries.some((entry) => run.pending(entry)) ? "sync" : "done");
       return;
     case "destroy":
       s.closed = true;
