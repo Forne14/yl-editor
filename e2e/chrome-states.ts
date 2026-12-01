@@ -25,19 +25,6 @@ export async function axeChrome(page: Page, disabledRules: string[] = []): Promi
 
 export type AxeRun = (page: Page) => Promise<string[]>;
 
-/**
- * axe on a media state: on Firefox without `target-size` and `aria-prohibited-attr`, either of which crashes Firefox's
- * content process on these states (see FIREFOX_AXE_SEGFAULT). `aria-prohibited-attr` first crashed it on "media fields
- * at rest", walking `<section aria-labelledby>` whose labelling heading is a field carrying the chrome's
- * `aria-describedby` (#3 PR 3); with only `target-size` off, "job failed" and "gave up waiting" still crashed. Both rules
- * still run on Chromium and WebKit, and target size is also checked by a11y.spec's own per-Tab-stop check (2.5.8). Ruled
- * by Yassine on 2026-12-01 (#62), replacing the Firefox fixmes; #59 lifts it.
- */
-export const axeMediaOnFirefox =
-  (browserName: string): AxeRun =>
-  (page) =>
-    axeChrome(page, browserName === "firefox" ? ["target-size", "aria-prohibited-attr"] : []);
-
 export async function editText(page: Page, field: Locator, text: string): Promise<void> {
   await field.click();
   await expect(field).toHaveAttribute("contenteditable", /^(plaintext-only|true)$/);
@@ -67,13 +54,10 @@ export interface ChromeState {
 }
 
 /**
- * Firefox's content process segfaults during the axe walk of the media states in flight (a job processing, failed,
- * given up, a server-busy retry, the veil), at desktop width and at 375px: EXC_BAD_ACCESS, a null read in XUL called
- * from JIT code, in the macOS crash report. It is the browser, not our markup (#3 PR 3 diagnosis). Narrowed on 2026-12-01 (#62): axe's `target-size` rule alone crashes it, on the visible popover buttons,
- * in Playwright's Firefox 159 and in stock Firefox 161 (`channel: "moz-firefox"`). Idle, colour-scheme switches, a
- * getComputedStyle/getBoundingClientRect walk, an elementsFromPoint sweep and the other rules don't. A static copy of the
- * same DOM doesn't crash either. With it and `aria-prohibited-attr` off (axeMediaOnFirefox) every media state
- * passed on Firefox, 90 of 90 runs. The themed sweep in theme.spec.ts is still fixme on Firefox.
+ * Firefox's content process segfaults (EXC_BAD_ACCESS, a null read in XUL called from JIT code) while axe walks the
+ * chrome, on random states in CI and in stock Firefox 161 too. `target-size` and `aria-prohibited-attr` trigger it most;
+ * a static copy of the same DOM doesn't crash. It is the browser, not our markup. So axe doesn't run on Firefox
+ * (Yassine, 2026-12-01, #62): Chromium and WebKit carry it, and Firefox keeps the focus and target-size checks.
  */
 export const FIREFOX_AXE_SEGFAULT =
   "Firefox content process segfaults (EXC_BAD_ACCESS in XUL from JIT code) during axe here";
@@ -124,7 +108,7 @@ export const mediaState = (name: string, setup: (context: StateContext) => Promi
   setup,
 });
 
-const MEDIA_STATES_AS_WRITTEN: ChromeState[] = [
+export const MEDIA_STATES: ChromeState[] = [
   mediaState("picker on an empty field", async ({ page, demo, theme }) => {
     await demo.seed({ key: "pages/gallery", draft: { title: "Gallery", hero: null } });
     await openMedia(page, "", theme);
@@ -270,11 +254,6 @@ const MEDIA_STATES_AS_WRITTEN: ChromeState[] = [
     },
   },
 ];
-
-export const MEDIA_STATES: ChromeState[] = MEDIA_STATES_AS_WRITTEN.map((state) => ({
-  axe: axeMediaOnFirefox,
-  ...state,
-}));
 
 export const STATES: ChromeState[] = [
   ...MEDIA_STATES,

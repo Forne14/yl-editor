@@ -9,7 +9,7 @@
 //
 // axe is injected with `page.evaluate`, which no CSP governs, and the guard (fixtures.ts) would fail any test where it
 // tripped one. It runs in legacy mode, so it never opens a second page in the context while a widget holds focus.
-import { axeChrome, barButton, editText, SCHEMES, STATES, type AxeRun } from "./chrome-states.ts";
+import { axeChrome, barButton, editText, FIREFOX_AXE_SEGFAULT, SCHEMES, STATES, type AxeRun } from "./chrome-states.ts";
 import { expect, test } from "./fixtures.ts";
 import type { Locator, Page } from "@playwright/test";
 
@@ -29,6 +29,7 @@ async function expectNoAxeViolations(page: Page, run: AxeRun = (target) => axeCh
 test.describe("axe, desktop", () => {
   for (const state of STATES) {
     test(`no WCAG 2.2 AA violations: ${state.name}`, async ({ page, demo, guard, browserName }) => {
+      test.skip(browserName === "firefox", FIREFOX_AXE_SEGFAULT);
       await state.setup({ page, demo, guard });
       await expectNoAxeViolations(page, state.axe?.(browserName));
     });
@@ -39,6 +40,7 @@ test.describe("axe, 375px wide", () => {
   test.use({ viewport: { width: 375, height: 740 } });
   for (const state of STATES) {
     test(`no WCAG 2.2 AA violations at 375px: ${state.name}`, async ({ page, demo, guard, browserName }) => {
+      test.skip(browserName === "firefox", FIREFOX_AXE_SEGFAULT);
       await state.setup({ page, demo, guard });
       await expectNoAxeViolations(page, state.axe?.(browserName));
     });
