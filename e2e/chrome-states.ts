@@ -71,7 +71,10 @@ export interface ChromeState {
  * Firefox's content process segfaults during the axe walk of these media states, at desktop width and at 375px:
  * EXC_BAD_ACCESS, a null read in XUL called from JIT code, in the macOS crash report, whichever rule set runs. The DOM
  * matches states that pass, so it is the browser, not our markup (#3 PR 3 diagnosis). Chromium and WebKit run the full
- * check on them.
+ * check on them. Narrowed on 2026-12-01 (#62): axe's `target-size` rule alone crashes it, on the visible popover buttons,
+ * in Playwright's Firefox 159 and in stock Firefox 161 (`channel: "moz-firefox"`). Idle, colour-scheme switches, a
+ * getComputedStyle/getBoundingClientRect walk, an elementsFromPoint sweep and the other rules don't. A static copy of the
+ * same DOM doesn't crash either.
  */
 export const FIREFOX_AXE_SEGFAULT =
   "Firefox content process segfaults (EXC_BAD_ACCESS in XUL from JIT code) during axe here";
@@ -269,6 +272,8 @@ export const MEDIA_STATES: ChromeState[] = [
       await expect(page.locator(".cms-media-veil")).toBeVisible();
       await expect(page.locator(".cms-media-veil")).toHaveText("buns.png · Processing…");
     },
+    // Yassine, 2026-12-01 (#62): crashed on Firefox in CI twice running on #66 and once on #63. Lifted under #59.
+    fixmeOnFirefox: true,
   },
 ];
 
