@@ -21,6 +21,7 @@
   --cms-fg: #16181d;
   --cms-muted: #5b6170;
   --cms-border: #d5d8e0;
+  --cms-input-border: #878c98;
   --cms-accent: #2557d6;
   --cms-accent-fg: #ffffff;
   --cms-danger: #b42318;
@@ -48,6 +49,7 @@
     --cms-fg: #f3f4f8;
     --cms-muted: #aab0bf;
     --cms-border: #3a3e4a;
+    --cms-input-border: #6e7383;
     --cms-accent: #6b9bff;
     --cms-accent-fg: #0b1020;
     --cms-danger: #ff8a7a;
@@ -177,7 +179,7 @@
   min-height: var(--cms-control-h);
   width: 100%;
   padding: 0 var(--cms-space-2);
-  border: thin solid var(--cms-border);
+  border: thin solid var(--cms-input-border);
   border-radius: var(--cms-radius);
   background: var(--cms-bg);
   color: var(--cms-fg);

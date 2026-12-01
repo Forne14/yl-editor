@@ -22,6 +22,7 @@
   --cms-fg: #241c15;
   --cms-muted: #6b5d50;
   --cms-border: #d9cdbf;
+  --cms-input-border: #93877a;
   --cms-accent: #a3360f;
   --cms-accent-fg: #fffaf3;
   --cms-danger: #9f1d2b;
@@ -41,6 +42,7 @@
     --cms-fg: #f3ebe1;
     --cms-muted: #b9a998;
     --cms-border: #4a3f35;
+    --cms-input-border: #7a6c5f;
     --cms-accent: #f08a5d;
     --cms-accent-fg: #1e1915;
     --cms-danger: #ff9b8f;
@@ -63,6 +65,7 @@
  *     --cms-fg: #f3ebe1;
  *     --cms-muted: #b9a998;
  *     --cms-border: #4a3f35;
+ *     --cms-input-border: #7a6c5f;
  *     --cms-accent: #f08a5d;
  *     --cms-accent-fg: #1e1915;
  *     --cms-danger: #ff9b8f;
@@ -78,6 +81,7 @@
  *   --cms-fg: #f3ebe1;
  *   --cms-muted: #b9a998;
  *   --cms-border: #4a3f35;
+ *   --cms-input-border: #7a6c5f;
  *   --cms-accent: #f08a5d;
  *   --cms-accent-fg: #1e1915;
  *   --cms-danger: #ff9b8f;

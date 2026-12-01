@@ -1151,6 +1151,7 @@ when your page background is close to `--cms-bg`. The demo shows it with `&theme
   --cms-fg: #241c15;
   --cms-muted: #6b5d50;
   --cms-border: #d9cdbf;
+  --cms-input-border: #93877a;
   --cms-accent: #a3360f;
   --cms-accent-fg: #fffaf3;
   --cms-danger: #9f1d2b;
@@ -1170,6 +1171,7 @@ when your page background is close to `--cms-bg`. The demo shows it with `&theme
     --cms-fg: #f3ebe1;
     --cms-muted: #b9a998;
     --cms-border: #4a3f35;
+    --cms-input-border: #7a6c5f;
     --cms-accent: #f08a5d;
     --cms-accent-fg: #1e1915;
     --cms-danger: #ff9b8f;
@@ -1192,6 +1194,7 @@ when your page background is close to `--cms-bg`. The demo shows it with `&theme
  *     --cms-fg: #f3ebe1;
  *     --cms-muted: #b9a998;
  *     --cms-border: #4a3f35;
+ *     --cms-input-border: #7a6c5f;
  *     --cms-accent: #f08a5d;
  *     --cms-accent-fg: #1e1915;
  *     --cms-danger: #ff9b8f;
@@ -1207,6 +1210,7 @@ when your page background is close to `--cms-bg`. The demo shows it with `&theme
  *   --cms-fg: #f3ebe1;
  *   --cms-muted: #b9a998;
  *   --cms-border: #4a3f35;
+ *   --cms-input-border: #7a6c5f;
  *   --cms-accent: #f08a5d;
  *   --cms-accent-fg: #1e1915;
  *   --cms-danger: #ff9b8f;
@@ -1227,38 +1231,40 @@ theme replaces the `@media` block: delete the `@media` block and uncomment these
 
 ### Tokens
 
-| Token               | Light default                                                     | Dark default                   |
-| ------------------- | ----------------------------------------------------------------- | ------------------------------ |
-| `--cms-font`        | `ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif` | same                           |
-| `--cms-font-mono`   | `ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`        | same                           |
-| `--cms-size-sm`     | `0.8125rem`                                                       | same                           |
-| `--cms-size-md`     | `0.9375rem`                                                       | same                           |
-| `--cms-line`        | `1.4` (line height)                                               | same                           |
-| `--cms-bg`          | `#ffffff`                                                         | `#1b1d24`                      |
-| `--cms-fg`          | `#16181d`                                                         | `#f3f4f8`                      |
-| `--cms-muted`       | `#5b6170`                                                         | `#aab0bf`                      |
-| `--cms-border`      | `#d5d8e0`                                                         | `#3a3e4a`                      |
-| `--cms-accent`      | `#2557d6`                                                         | `#6b9bff`                      |
-| `--cms-accent-fg`   | `#ffffff`                                                         | `#0b1020`                      |
-| `--cms-danger`      | `#b42318`                                                         | `#ff8a7a`                      |
-| `--cms-success`     | `#1f7a45`                                                         | `#5fd394`                      |
-| `--cms-warning`     | `#a15c07`                                                         | `#f0b429`                      |
-| `--cms-outline`     | `2px dashed #2557d6` (the field highlight)                        | `2px dashed #6b9bff`           |
-| `--cms-radius`      | `6px`                                                             | same                           |
-| `--cms-space-1`     | `4px`                                                             | same                           |
-| `--cms-space-2`     | `8px`                                                             | same                           |
-| `--cms-space-3`     | `12px`                                                            | same                           |
-| `--cms-space-4`     | `16px`                                                            | same                           |
-| `--cms-space-5`     | `24px`                                                            | same                           |
-| `--cms-shadow`      | `0 8px 28px rgb(15 18 30 / 18%)`                                  | `0 10px 30px rgb(0 0 0 / 45%)` |
-| `--cms-z`           | `1000`                                                            | same                           |
-| `--cms-control-h`   | `44px` (minimum touch target; the fixed height of a `select`)     | same                           |
-| `--cms-sheet-max-h` | `70vh`                                                            | same                           |
-| `--cms-list-pad`    | `12px`                                                            | same                           |
-| `--cms-list-line`   | `thin dashed var(--cms-accent)`                                   | same                           |
-| `--cms-list-tint`   | `color-mix(in srgb, var(--cms-accent) 7%, transparent)`           | same                           |
+| Token                | Light default                                                     | Dark default                   |
+| -------------------- | ----------------------------------------------------------------- | ------------------------------ |
+| `--cms-font`         | `ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif` | same                           |
+| `--cms-font-mono`    | `ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`        | same                           |
+| `--cms-size-sm`      | `0.8125rem`                                                       | same                           |
+| `--cms-size-md`      | `0.9375rem`                                                       | same                           |
+| `--cms-line`         | `1.4` (line height)                                               | same                           |
+| `--cms-bg`           | `#ffffff`                                                         | `#1b1d24`                      |
+| `--cms-fg`           | `#16181d`                                                         | `#f3f4f8`                      |
+| `--cms-muted`        | `#5b6170`                                                         | `#aab0bf`                      |
+| `--cms-border`       | `#d5d8e0`                                                         | `#3a3e4a`                      |
+| `--cms-input-border` | `#878c98` (the input edge)                                        | `#6e7383`                      |
+| `--cms-accent`       | `#2557d6`                                                         | `#6b9bff`                      |
+| `--cms-accent-fg`    | `#ffffff`                                                         | `#0b1020`                      |
+| `--cms-danger`       | `#b42318`                                                         | `#ff8a7a`                      |
+| `--cms-success`      | `#1f7a45`                                                         | `#5fd394`                      |
+| `--cms-warning`      | `#a15c07`                                                         | `#f0b429`                      |
+| `--cms-outline`      | `2px dashed #2557d6` (the field highlight)                        | `2px dashed #6b9bff`           |
+| `--cms-radius`       | `6px`                                                             | same                           |
+| `--cms-space-1`      | `4px`                                                             | same                           |
+| `--cms-space-2`      | `8px`                                                             | same                           |
+| `--cms-space-3`      | `12px`                                                            | same                           |
+| `--cms-space-4`      | `16px`                                                            | same                           |
+| `--cms-space-5`      | `24px`                                                            | same                           |
+| `--cms-shadow`       | `0 8px 28px rgb(15 18 30 / 18%)`                                  | `0 10px 30px rgb(0 0 0 / 45%)` |
+| `--cms-z`            | `1000`                                                            | same                           |
+| `--cms-control-h`    | `44px` (minimum touch target; the fixed height of a `select`)     | same                           |
+| `--cms-sheet-max-h`  | `70vh`                                                            | same                           |
+| `--cms-list-pad`     | `12px`                                                            | same                           |
+| `--cms-list-line`    | `thin dashed var(--cms-accent)`                                   | same                           |
+| `--cms-list-tint`    | `color-mix(in srgb, var(--cms-accent) 7%, transparent)`           | same                           |
 
-`--cms-font-mono` is used for the document paths in a diff. `--cms-list-pad`, `--cms-list-line` and `--cms-list-tint`
+`--cms-input-border` is the edge of a text input or select. It must reach 3:1 on `--cms-bg` (WCAG 1.4.11); `--cms-border` stays
+for decoration and is not held to that. `--cms-font-mono` is used for the document paths in a diff. `--cms-list-pad`, `--cms-list-line` and `--cms-list-tint`
 dress lists, groups and the media field: the room between a frame and its content, the line between items, and the
 tint behind a hovered item or an empty media field. The italic toolbar button follows `--cms-font`.
 
