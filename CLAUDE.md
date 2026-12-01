@@ -56,6 +56,20 @@ Anything it leaves open is a question for Yassine, never a default picked during
 - Chrome tests run in happy-dom, which doesn't prove browser behaviour. Say so when reporting chrome work unless it was run in a real browser.
 - Test logic changes. Use descriptive names. Comment only a non-obvious why. Never commit secrets or `.env` files.
 
+## Testing: one layer per kind of claim
+
+Rules go in a functional core, the browser in a thin shell (pilot: #64, the media field lifecycle). Test each claim once,
+at the lowest layer that can prove it:
+
+- **Rules** (what a field, list or task does on each lifecycle event) live in pure functions,
+  `(state, event) → { state, effects }`, with no DOM, timers or `fetch`. Test them table-driven, one named row per cell
+  of the approved lifecycle table, plus a property test over random event sequences against the invariants.
+- **The shell** (DOM wiring, effects carried out, host markup restored exactly) gets happy-dom tests. Each covers a
+  kind of effect, never a lifecycle permutation.
+- **Real-browser facts** (geometry, focus, keyboard, CSP, drag and drop, axe) get e2e, a few specs per contract.
+- Every test names the rule it guards. A test that repeats a lower layer's proof is deleted. New code with a lifecycle
+  table starts as a core; existing code moves there when a ticket touches it.
+
 ## Git and release
 
 - Work is tracked in GitHub issues. Branch from `main` and PR back to `main`. Use `Closes #n` only when the issue is really finished. Commits are `type(scope): summary`.
