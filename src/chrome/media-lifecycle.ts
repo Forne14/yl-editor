@@ -29,11 +29,22 @@
 // - Commits belong to their dispatch: `dispatch` returns the settling of the `commit` effects it carried out itself,
 //   plus those of the `saveAfterClose` a `closePopover` of its own continued, never those of a dispatch any other
 //   effect started (Save and finish waits for its own saves only). Nothing of them is kept once it returns.
-// - Claims and releases: a task object keeps one id for life (`taskIds`, weak). `tasks` holds a task while an entry
-//   claims it, plus the one task a hand-over or orphan check is deciding about; it is let go at `release`, or right
-//   after that dispatch when nothing claimed it. One subscription per claimed entry, ended at `unsubscribe` or
-//   `release`, whichever comes first. A `done` continuation dispatches with the entry id it was claimed with: the
-//   core ignores an id no longer registered (the continuation token).
+// - Claims and releases are per entry, never per task: one task may be handed over on two slots, and each entry claims
+//   it on its own. A task object keeps one id for life (`taskIds`, weak). `tasks` holds a task while any registered
+//   entry claims it, plus the one task a hand-over or orphan check is deciding about; a `release` lets it go only when
+//   no other registered entry claims it, and the outermost dispatch lets go of any nothing claims. `subscriptions` is
+//   keyed by entry id: one subscription per claim, ended at that entry's `unsubscribe` or `release`, whichever comes
+//   first, and never by another entry's. A `done` continuation is one per claim and dispatches with the entry id it
+//   was claimed with: the core ignores an id no longer registered (the continuation token). Nothing else here is keyed
+//   by task id (`remember` and `abort` only read `tasks`).
+// - A release unsubscribes before it aborts: an aborted task is told nothing, even when its `abort()` notifies its
+//   listeners synchronously. Deliberate divergence from main, whose `abort` called `task.abort()` first and so heard
+//   a synchronous notification (ruled on #64, 2026-12-02).
+// - Each effect is carried out on its own: a host callback that throws (`abort()`, `subscribe`, a mount effect) never
+//   keeps a later effect of the same step from being carried out (a hand-over whose old task's `abort()` throws still
+//   claims the new entry). The first error is rethrown once every effect is carried out and the step's held tasks are
+//   swept, so the caller still sees it, as on main. A `closePopover` that throws is not followed by its
+//   `saveAfterClose`: nothing is saved behind a popover whose close failed; the entry stays ready for the editor.
 // - The unload listener is on exactly while the core's `guard` is: added and removed only by `guard` effects, never
 //   after destroy().
 // - Bounds: one subscription and one `done` continuation per claim, one listener. Nothing here sets a timer or retries.
@@ -317,10 +328,11 @@ function failureOf(task: BackgroundTask): FailedState | undefined {
 
 export class TaskRegistry {
   private state: CoreState = initialCore;
-  /** The tasks entries claim, by task id, plus the one a dispatch is deciding about. */
+  /** The tasks entries claim, by task id (one task may be claimed by several entries), plus the one a dispatch is deciding about. */
   private readonly tasks = new Map<number, BackgroundTask>();
   private readonly taskIds = new WeakMap<BackgroundTask, number>();
   private nextTaskId = 1;
+  /** Each claimed entry's subscription, by entry id: an entry's release never ends another's. */
   private readonly subscriptions = new Map<number, () => void>();
   private listening = false;
   /** Dispatches in progress: an effect may dispatch again. */
@@ -433,28 +445,43 @@ export class TaskRegistry {
     // Resolved before any is carried out: every task the step names is still held.
     const resolved = effects.map((effect) => this.resolve(effect));
     const commits: Promise<void>[] = [];
+    /** The first host error of this step's effects: rethrown once all of them are carried out. */
+    let thrown: { error: unknown } | undefined;
     this.depth += 1;
-    try {
-      for (const effect of resolved) {
-        if (!effect) continue;
+    for (const effect of resolved) {
+      if (!effect) continue;
+      // Each effect on its own: a host callback that throws never stops a later claim, release or guard.
+      try {
         const settled = this.carryOut(effect);
         if (effect.kind === "commit") commits.push(settled ?? Promise.resolve());
-        // The Save that closed the popover goes on from the facts after the close, as part of this dispatch. Bound:
-        // once per `closePopover`, and `saveAfterClose` never closes a popover again.
-        if (effect.kind === "closePopover") {
+      } catch (error) {
+        thrown ??= { error };
+        continue;
+      }
+      // The Save that closed the popover goes on from the facts after the close, as part of this dispatch. Bound:
+      // once per `closePopover` carried out, and `saveAfterClose` never closes a popover again.
+      if (effect.kind === "closePopover") {
+        try {
           commits.push(...this.dispatch({ type: "saveAfterClose", id: effect.id }).commits);
+        } catch (error) {
+          thrown ??= { error };
         }
       }
-    } finally {
-      this.depth -= 1;
     }
+    this.depth -= 1;
     // Once the outermost step is carried out, a task nothing claims is not held.
     if (this.depth === 0) {
       for (const [taskId] of this.tasks) {
-        if (!this.state.entries.some((entry) => entry.taskId === taskId)) this.tasks.delete(taskId);
+        if (!this.claimed(taskId)) this.tasks.delete(taskId);
       }
     }
+    if (thrown) throw thrown.error;
     return { effects, commits };
+  }
+
+  /** Whether a registered entry claims the task. */
+  private claimed(taskId: number): boolean {
+    return this.state.entries.some((entry) => entry.taskId === taskId);
   }
 
   /** What the mount needs from an effect, from the effect itself; undefined when there is nothing to carry out. */
@@ -490,25 +517,23 @@ export class TaskRegistry {
         const task = this.tasks.get(effect.taskId);
         if (!task) return;
         const { id } = effect;
-        this.subscriptions.set(
-          effect.taskId,
-          task.subscribe?.(() => this.dispatch({ type: "taskState", id })) ?? (() => {}),
-        );
+        // `done` is followed first: a host `subscribe` that throws can't leave the entry unfollowed.
         void Promise.resolve(task.done).then(
           (value) => this.dispatch({ type: "taskDone", id, value }),
           (error: unknown) => this.dispatch({ type: "taskFailed", id, abort: isAbort(error, task) }),
         );
+        this.subscriptions.set(id, task.subscribe?.(() => this.dispatch({ type: "taskState", id })) ?? (() => {}));
         return;
       }
       case "unsubscribe":
-        this.subscriptions.get(effect.taskId)?.();
-        this.subscriptions.delete(effect.taskId);
+        this.unsubscribe(effect.id);
         return;
       case "release": {
-        this.subscriptions.get(effect.taskId)?.();
-        this.subscriptions.delete(effect.taskId);
+        // Unsubscribed before it is aborted: an aborted task is told nothing (ruling 3, a divergence from main).
+        this.unsubscribe(effect.id);
         const task = this.tasks.get(effect.taskId);
-        this.tasks.delete(effect.taskId);
+        // Another entry may still claim the same task: it keeps it.
+        if (!this.claimed(effect.taskId)) this.tasks.delete(effect.taskId);
         if (effect.abort) task?.abort();
         return;
       }
@@ -524,6 +549,13 @@ export class TaskRegistry {
       default:
         return this.hooks.effect(effect);
     }
+  }
+
+  /** Ends one entry's subscription; another entry's on the same task is untouched. */
+  private unsubscribe(id: number): void {
+    const end = this.subscriptions.get(id);
+    this.subscriptions.delete(id);
+    end?.();
   }
 }
 
