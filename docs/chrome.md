@@ -932,7 +932,7 @@ interface BackgroundTask<Value = unknown> {
     // what the field shows; without it the task is running until `done` settles
     | { phase: "running"; percent: number | null }
     | { phase: "failed"; message: string; action?: { label: string; run(): void } };
-  subscribe?(listener: () => void): () => void; // the chrome calls it once, to hear every change of `state`
+  subscribe?(listener: () => void): () => void; // once per field it is handed to, to hear every change of `state`
 }
 interface WidgetHandle {
   destroy(): void;
@@ -956,6 +956,12 @@ the widget (which gets the task as `ctx.background`) takes the ready value and c
 aborts a running task and keeps a ready one. A failed task shows the failed outline and one error toast with its `action`; it never replaces an
 error toast already showing, which only announces it. See Media fields → Lifecycle for Done, Discard, Restore, lists
 and refresh.
+
+The chrome unsubscribes before it calls `abort()`, so it hears nothing a task sends from inside `abort()`: a stopped
+task is told nothing. An `abort()` that throws is reported to the console and doesn't stop the chrome's own work (a
+task handed over in the same step, Done, `destroy()`); `continueInBackground` still throws it to the widget that
+called it. One task may be handed over on two fields: each field follows it on its own, and aborting it stops it for
+both.
 
 The defaults: `text` (plain-text contenteditable; paste and drop are reduced to text), `number`, `url`, `date`
 (`<input type="date">`), `toggle`, `select` (a native `<select>` from `data-edit-options`) and `tags` (chips and a

@@ -17,7 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A background task (`ctx.continueInBackground`) that the editor stops is told nothing afterwards: the chrome
   unsubscribes before it calls the task's `abort()`, so a task that notifies its listeners from `abort()` no longer
   shows a failure toast. A task whose `abort()` throws no longer stops the chrome from tracking a task handed over in
-  the same step. Both come from moving the media field lifecycle into a pure core (#64, pilot a functional core for
+  the same step, and no longer breaks Done's Stop and finish, `destroy()`, `refresh()`, Discard or Restore: the error
+  goes to `console.error` (`continueInBackground` still throws it to the widget). Both come from moving the media field lifecycle into a pure core (#64, pilot a functional core for
   the media field lifecycle); everything else behaves as before.
 
 ## [0.6.0] - 2026-12-01
