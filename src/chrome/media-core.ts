@@ -215,6 +215,11 @@ export interface CoreEntry {
   readonly ready?: { value: unknown };
   /** The phase its toast was told for: told once per phase, reset when it runs again. */
   readonly told?: "ready" | "failed";
+  /**
+   * A failure toast was told for it and not hidden since. Kept apart from `told`, which a ready value told later
+   * overwrites (a host task told failed whose `done` then resolves): hidden once the entry is released or runs again.
+   */
+  readonly failureTold?: boolean;
   /** Its place in the order entries became ready. */
   readonly readySeq?: number;
   /** Handed over by its popover as it finished (rule 1): its first ready saves it. */
@@ -376,6 +381,11 @@ export const initialCore: CoreState = {
 export function phaseOf(entry: CoreEntry, taskFailed: boolean): TaskPhase {
   if (entry.ready) return "ready";
   return entry.broken || taskFailed ? "failed" : "running";
+}
+
+/** Whether an event of this type reads `World.busy` or `World.gone`: the shell computes them only for these. */
+export function readsAddresses(type: CoreEvent["type"]): boolean {
+  throw new Error(`not implemented: ${type}`);
 }
 
 /** The pending set: running and ready entries. The Finish sheet, the Publish notes and the unload guard read it. */

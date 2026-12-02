@@ -17,6 +17,7 @@ import {
   taskState,
 } from "./media-lifecycle.ts";
 import { valueAtPath } from "./dom.ts";
+import { Session } from "./session.ts";
 import { Toast } from "./ui.ts";
 import { defaultStrings, format } from "./strings.ts";
 import type {
@@ -2062,5 +2063,120 @@ describe("PR #67 review, round 3: claims are per entry, and each effect is carri
     expect(old.task.abort).toHaveBeenCalledTimes(1);
     expect(old.told()).toBe(before);
     expect(old.subscriptions()).toBe(0);
+  });
+});
+
+describe("PR #67 review, round 4: failure toasts, a throwing abort on the mount's own paths, facts read when used", () => {
+  test("finding 1: told failed, then done resolves and the value is saved: the failure toast is hidden", async () => {
+    await mount();
+    const task = await uploadInBackground();
+    task.fail("Hero image: the upload stopped.");
+    await settle();
+    expect(toastText()).toContain("the upload stopped");
+    // A host task whose state still says failed when its `done` resolves: ready, announced under the error toast.
+    task.resolve({ id: "m1", alt: "Old" });
+    await settle();
+    expect(field("hero").dataset.cmsState).toBe("ready");
+    field("hero").click();
+    await settle();
+    lastContext().continueInBackground(task.task);
+    await settle();
+    // Equal to where the widget started: nothing is sent, so no Saved toast covers what is left showing.
+    expect(fieldPosts()).toHaveLength(0);
+    expect(toastText()).not.toContain("the upload stopped");
+  });
+
+  /** A task whose `abort()` throws, as a host task may. */
+  function throwingTask(): FakeTask {
+    const task = fakeTask();
+    task.abort.mockImplementation(() => {
+      throw new Error("host abort broke");
+    });
+    return task;
+  }
+
+  test("finding 2: Stop and finish with a throwing abort() still finishes, and reports the error once", async () => {
+    const onExit = vi.fn();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await mount({ onExit });
+    const task = await uploadInBackground("hero", throwingTask());
+    buttonNamed("Done").click();
+    await settle();
+    buttonNamed("Stop and finish").click();
+    await settle();
+    expect(task.abort).toHaveBeenCalledTimes(1);
+    expect(onExit).toHaveBeenCalledTimes(1);
+    expect(field("hero").classList.contains("cms-field")).toBe(false);
+    expect(unloadBlocked()).toBe(false);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls[0]).toContainEqual(expect.objectContaining({ message: "host abort broke" }));
+  });
+
+  test("finding 2: destroy() with a throwing abort() still tears everything down", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await mount();
+    await uploadInBackground("hero", throwingTask());
+    expect(() => handle?.destroy()).not.toThrow();
+    expect(document.querySelector(".cms-root")).toBeNull();
+    expect(field("hero").classList.contains("cms-field")).toBe(false);
+    expect(unloadBlocked()).toBe(false);
+    expect(error).toHaveBeenCalledTimes(1);
+  });
+
+  test("finding 2: a refresh that stops a task whose abort() throws is not a failed load", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await mount();
+    await uploadInBackground("hero", throwingTask());
+    canEdit = false;
+    await handle?.api.refresh();
+    await settle();
+    expect(liveText() + toastText()).not.toContain(defaultStrings.loadFailed);
+    expect(liveText() + toastText()).toContain(format(defaultStrings.mediaCantSave, { label: "Hero image" }));
+  });
+
+  test("finding 3: a catch-up reads the save slots of its own document's entries only", async () => {
+    const other = "pages/other";
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        `<div data-edit-field="${other}:cover" data-edit-type="media" data-edit-label="Cover"></div>`,
+      );
+    const summaries = handlers["GET /api/content/documents"] as Handler;
+    handlers["GET /api/content/documents"] = async (body, url) => {
+      const answer = (await summaries(body, url)) as { json: { documents: Record<string, object> } };
+      const home = answer.json.documents[KEY] as object;
+      return { json: { documents: { ...answer.json.documents, [other]: { ...home, key: other } } } };
+    };
+    handlers["GET /api/content/document"] = (_, url) => ({
+      json: { document: { ...wireDocument(), key: url.searchParams.get("key") ?? KEY }, publishedPayload: published },
+    });
+    await mount();
+    await uploadInBackground("hero");
+    const cover = document.querySelector<HTMLElement>(`[data-edit-field="${other}:cover"]`) as HTMLElement;
+    cover.click();
+    await settle();
+    expect(lastContext().element).toBe(cover);
+    lastContext().continueInBackground(fakeTask().task);
+    const slot = vi.spyOn(Session.prototype, "slot");
+    await catchUp();
+    expect(slot.mock.calls.filter(([key]) => key === other)).toEqual([]);
+  });
+
+  test("finding 3: a task's state change reads no list slot of its positional address", async () => {
+    stored = { ...stored, artists: [{ name: "A" }, { name: "B" }] };
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        `<div data-edit-field="${KEY}:artists.1.photo" data-edit-type="media" data-edit-label="Photo"></div>`,
+      );
+    await mount();
+    const task = await uploadInBackground("artists.1.photo");
+    await settle();
+    const slot = vi.spyOn(Session.prototype, "slot");
+    // The field redraws from its own slot; no list write is looked for, since nothing is saved on a state change.
+    task.fail("Photo: the upload stopped.");
+    expect(slot.mock.calls.filter(([, path]) => path === "artists")).toEqual([]);
   });
 });
