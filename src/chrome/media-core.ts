@@ -49,7 +49,8 @@
 // The lifecycle table
 // Rows are the states of the one entry on a slot: - (none), run (running), lv (running, handed over by its popover
 // this tick: `leaving`), rdy (ready, untold), tld (ready, told), F (failed, told), Fu (failed, untold), B (broken:
-// `done` rejected on its own, rule 8; failed for good). F and Fu are failed because the world says their task's state
+// `done` rejected on its own, rule 8; failed for good), rdyF and tldF (rdy and tld whose failure toast was told while
+// it failed, F × E6-E8: it shows until the entry goes). F and Fu are failed because the world says their task's state
 // does at that event; on E4 it says running. A catch-up's mark (`theirs`) is orthogonal: it rides along
 // and is read only by a commit. Columns are the events (E1-E46, named below, as `media-core.test.ts` names them).
 // A cell is `next state:effects`; the state is left out when it stays, `·` is nothing at all. `changed` (the field,
@@ -68,9 +69,11 @@
 //  lv     Ace      e        -:AcmSd  ·        F:f      -:mSd    rdy:m    tld:mt   -:d      B:uf     run
 //  rdy    lv:Ace   -:Sd     -:AcmSd  ·        ·        ·        ·        ·        ·        ·        ·
 //  tld    lv:Axce  -:Sdx    -:AxcmSd ·        ·        ·        ·        ·        ·        ·        ·
-//  F      lv:Ahce  e        -:AhcmSd run:h    ·        tld:mt   rdy:m    tld:mt   -:dh     B:u      ·
+//  F      lv:Ahce  e        -:AhcmSd run:h    ·        tldF:mt  rdyF:m   tldF:mt  -:dh     B:u      ·
 //  Fu     lv:Ace   e        -:AcmSd  run      ·        tld:mt   rdy:m    tld:mt   -:d      B:u      ·
 //  B      lv:Ahce  e        -:AhcmSd ·        ·        ·        ·        ·        ·        ·        ·
+//  rdyF   lv:Ahce  -:Sdh    -:AhcmSd ·        ·        ·        ·        ·        ·        ·        ·
+//  tldF   lv:Ahxce -:Sdhx   -:AhxcmSd ·        ·        ·        ·        ·        ·        ·        ·
 //
 //  state  E12      E13      E14      E15      E16      E17      E18      E19      E20      E21      E22
 //  -      ·        ·        ·        ·        o        o        ·        ·        ·        ·        ·
@@ -81,6 +84,8 @@
 //  F      ·        -:Ah     -:Ah     -:Ah     o        ·        ·        ·        ·        ·        O
 //  Fu     ·        -:A      -:A      -:A      o        ·        ·        ·        ·        ·        O
 //  B      -:Ah     -:Ah     -:Ah     -:Ah     o        ·        ·        ·        ·        ·        O
+//  rdyF   ·        -:dh     ·        -:dh     o        ·        -:Sdh    !        -:dhg    p        O
+//  tldF   x'       -:dhx    ·        -:dhx    o        ·        -:Sdhx   !        -:dhxg   p        x'O
 //
 //  state  E23      E24      E25      E26      E27      E28      E29      E30      E31      E32      E33
 //  -      ·        ·        ·        ·        >D       ·        ·        >D       ·        >D       >C
@@ -91,6 +96,8 @@
 //  F      ·        ·        ·        ·        >D       ·        ·        -:Ah>D   -:Ah     >D       >C
 //  Fu     F:f      ·        F:f      ·        >D       ·        ·        -:A>D    -:A      >D       >C
 //  B      ·        ·        ·        ·        >D       ·        ·        -:Ah>D   -:Ah     >D       >C
+//  rdyF   tldF:t   ·        ·        ·        >S       -:Sdh    !        >Y       -:dh     >Y       >C
+//  tldF   ·        ·        ·        ·        >S       -:Sdhx   !        >Y       -:dhx    >Y       >C
 //
 //  state  E34      E35      E36      E37      E38      E39      E40      E41      E42      E43      E44
 //  -      ·        ·        N0       N0       N0       ·        ·        ·        ·        ·        ·
@@ -101,6 +108,8 @@
 //  F      -:Ah     -:Ah     -:AhN0   -:AhN0   -:AhN0   -:Ah     ·        ·        ·        ·        -:Ah
 //  Fu     -:A      -:A      -:AN0    -:AN0    -:AN0    -:A      ·        ·        ·        ·        -:A
 //  B      -:Ah     -:Ah     -:AhN0   -:AhN0   -:AhN0   -:Ah     ·        ·        ·        ·        -:Ah
+//  rdyF   -:dh     -:dh     -:dhN1   -:dhN1   -:dhN1   -:dhN1   ·        ·        ·        ·        -:dhN1
+//  tldF   -:dhx    -:dhx    -:dhxN1  -:dhxN1  -:dhxN1  -:dhxN1  ·        ·        ·        ·        -:dhxN1
 //
 //  state  E45      E46      E47      E48      E49
 //  -      ·        ·        ·        ·        ·
@@ -111,6 +120,8 @@
 //  F      ·        ·        ·        ·        ·
 //  Fu     ·        ·        ·        ·        ·
 //  B      ·        ·        ·        ·        ·
+//  rdyF   ·        ·        -:Sdh    -:Sdh    -:dhg
+//  tldF   rdyF:x   ·        -:Sdhx   -:Sdhx   -:dhxg
 //
 // Events:
 //   E1  handOver (another task) · E2  handOver (the same task) · E3  handOver (ready at hand-over) · E4  taskState
@@ -130,8 +141,9 @@
 // - Unreachable, and the core ignores them: rdy/tld × E6-E10 (`done` settles once, and it resolved); B × E4-E10 (a
 //   broken entry is unsubscribed and its `done` has rejected); B × E2 (opening a field aborts a broken entry, E12,
 //   before its widget can hand anything back).
-// - F/Fu × E6-E8: a host task whose `done` resolves while its state still says failed becomes ready and is told; its
-//   failure toast is not hidden (today's code: a ready entry isn't "running", so nothing hides it). Kept as is.
+// - F/Fu × E6-E8: a host task whose `done` resolves while its state still says failed becomes ready and is told. A
+//   failure toast told for it (F) stays while it is ready (a ready entry isn't running) and goes when the entry does,
+//   as main's `onTaskChanged` hid it (rows rdyF and tldF; PR #67 review round 4, finding 1).
 // - E3 with a task whose state says failed: claimed, told failed, then saved in the same step. Only a host task can
 //   be both (a media task's state is ready once its value is known); kept as today's code does it.
 // - E2 on F/Fu/B: the same task handed back keeps its entry and is marked leaving, though it isn't running. Harmless
@@ -169,7 +181,9 @@
 //   carry its id): one task handed over on two slots is two entries, and releasing one never touches the other.
 // - Told once: `told` is the phase an entry was told for. A popover on the slot, an opening or a Publish sheet keeps
 //   it untold, and `offer` tells it once they have gone (failures each, one ready toast for the newest by `readySeq`,
-//   the others marked told). Running again resets it and hides its failure toast. A ready value a list write on its
+//   the others marked told). Running again resets it.
+// - A failure toast goes with its entry: a released or running-again entry's failure toast is hidden (`failureTold`,
+//   kept apart from `told`, which a ready value told later overwrites). Bound: one `hideFailure` per `tellFailed`. A ready value a list write on its
 //   way kept from saving stays untold until that write settles. No ready toast is offered or announced while a
 //   Publish sheet is open; one showing when it opens is hidden and told again after.
 // - Continuation tokens: entry ids are never reused; a task callback for an id no longer registered does nothing.
@@ -180,6 +194,9 @@
 // - Host code before registry changes: a popover closes in its own step (`closePopover`, the entry still registered)
 //   before `saveAfterClose` commits and releases it. Bound: one `saveAfterClose` per `closePopover`, and it never
 //   emits `closePopover`.
+// - Facts read when used: `World.busy` and `World.gone` are read only by the events `readsAddresses` names, so the
+//   shell computes them only for those (still at dispatch time); any other event decides the same whatever they say
+//   (property-tested).
 // - Counters only go up (`nextId`, `readySeq`: an order, never compared to a bound). `leaving` is cleared at the first
 //   ready, by the shell's next microtask (E11), or by a sheet opening (E26/E27). `readyToast` names a registered ready
 //   entry or nothing.
@@ -385,8 +402,22 @@ export function phaseOf(entry: CoreEntry, taskFailed: boolean): TaskPhase {
 
 /** Whether an event of this type reads `World.busy` or `World.gone`: the shell computes them only for these. */
 export function readsAddresses(type: CoreEvent["type"]): boolean {
-  throw new Error(`not implemented: ${type}`);
+  return ADDRESS_READERS.has(type);
 }
+
+/**
+ * The events that can reach `saveReady` (or `toastSave` and `saveAll`'s own list check): the only readers of
+ * `World.busy` and `World.gone`. A new reader goes here too; the property test in media-core.test.ts fails otherwise.
+ */
+const ADDRESS_READERS: ReadonlySet<CoreEvent["type"]> = new Set([
+  "handOver",
+  "taskDone",
+  "toastSave",
+  "saveAfterClose",
+  "settleLeaving",
+  "doneRequested",
+  "saveAll",
+]);
 
 /** The pending set: running and ready entries. The Finish sheet, the Publish notes and the unload guard read it. */
 export function isPending(entry: CoreEntry, taskFailed: boolean): boolean {
@@ -501,9 +532,11 @@ class Run {
     this.syncGuard();
     if (!this.world.destroyed) {
       this.emit({ kind: "changed", id: entry.id, slotId: entry.slotId });
-      // The failure toast goes once the task runs again (Retry, Keep waiting) or is no longer the slot's.
+      // The failure toast goes once the task runs again (Retry, Keep waiting) or is no longer the slot's, whatever
+      // `told` says since: a host task told failed may resolve, and its ready value be told over it.
       if (!registered || this.phase(entry) === "running") {
-        if (entry.told === "failed") this.emit({ kind: "hideFailure", id: entry.id });
+        if (entry.failureTold) this.emit({ kind: "hideFailure", id: entry.id });
+        entry.failureTold = undefined;
         entry.told = undefined;
       }
       // The ready toast goes with its entry.
@@ -536,6 +569,7 @@ class Run {
   tellFailed(entry: Entry): void {
     if (this.phase(entry) !== "failed" || entry.told === "failed") return;
     entry.told = "failed";
+    entry.failureTold = true;
     // Decided from the facts at this event: the effect carries them, and the shell never re-reads the task to drop it.
     const state = entry.broken ? undefined : this.failure(entry);
     this.emit({ kind: "tellFailed", id: entry.id, entry: { ...entry }, ...(state ? { state } : {}) });
