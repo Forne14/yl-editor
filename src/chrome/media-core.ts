@@ -165,7 +165,8 @@
 // - One exit: an entry leaves the pending set only through `sync`, once per leave, with its outcome: committed, gone
 //   (mediaItemGone), dropped (a ready value thrown away), failed (told unless a popover is on its slot), aborted (told
 //   nothing). Releases: every claim is released exactly once (`release`, with or without `abort`); a broken entry is
-//   unsubscribed but stays registered (its Open runs on it).
+//   unsubscribed but stays registered (its Open runs on it). Claims, releases and unsubscribes are per entry (they
+//   carry its id): one task handed over on two slots is two entries, and releasing one never touches the other.
 // - Told once: `told` is the phase an entry was told for. A popover on the slot, an opening or a Publish sheet keeps
 //   it untold, and `offer` tells it once they have gone (failures each, one ready toast for the newest by `readySeq`,
 //   the others marked told). Running again resets it and hides its failure toast. A ready value a list write on its
