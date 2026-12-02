@@ -45,11 +45,21 @@
 //   claims the new entry). The first error is rethrown once every effect is carried out and the step's held tasks are
 //   swept, so the caller still sees it, as on main. A `closePopover` that throws is not followed by its
 //   `saveAfterClose`: nothing is saved behind a popover whose close failed; the entry stays ready for the editor.
+// - Each host task call on its own: an effect that calls a host task twice (`claim`: follow `done`, then `subscribe`;
+//   `release`: unsubscribe, then `abort()`) makes each call in its own guard (`hostCall`), so a throw of the first
+//   never skips the second, and the `tasks` cleanup between them always runs. A release whose unsubscribe throws
+//   still aborts: a stopped task never keeps running unowned (PR #67 review round 5, finding 1). The unsubscribe
+//   helper forgets the subscription before the host's call runs, so a throwing one is never called twice.
 // - A host task's throw never breaks the mount's own flow: a dispatch given `report` (the mount's `lifecycleStep`:
 //   Stop and finish, Done, destroy(), refresh(), Discard, Restore, the toasts) hands each throw of a host task's
-//   `subscribe`, unsubscribe or `abort()` to it, once, and returns its effects and commits as usual; only a throw of
-//   the mount's own effects is rethrown. The host-facing paths (`handOver`, `orphan`: `continueInBackground`) pass
-//   no `report` and keep the rethrow, as ruled. On main such a throw broke the mount paths (PR #67 review round 4).
+//   `done`, `subscribe`, unsubscribe or `abort()` to it, once per throw, and returns its effects and commits as
+//   usual; only a throw of the mount's own effects is rethrown. The host-facing paths (`handOver`, `orphan`:
+//   `continueInBackground`) pass no `report` and keep the rethrow of the first error once every effect is carried
+//   out, as ruled. On main such a throw broke the mount paths (PR #67 review round 4).
+// - Steps a task starts itself (`done` settling: taskDone, taskFailed; its notification: taskState) have nobody to
+//   rethrow to: they dispatch with the registry's `report` hook and hand it whatever their dispatch still throws (a
+//   mount effect, the world read) too (`fromTask`), so nothing becomes an unhandled rejection or throws into the
+//   host's notify loop (round 5, finding 2). Bound: one report per throw; nothing is retried.
 // - Facts are read only by the events that read them: `busy` and `gone` are computed only when `readsAddresses`
 //   says the event reads them, still at dispatch time (a task's progress reads no save slot).
 // - The unload listener is on exactly while the core's `guard` is: added and removed only by `guard` effects, never
@@ -286,14 +296,6 @@ export type LifecycleInput = CoreEvent extends infer E ? (E extends unknown ? Om
 /** The registry's own effects: subscriptions, aborts and the unload listener. */
 type RegistryEffect = Extract<CoreEffect, { kind: "claim" | "release" | "unsubscribe" | "abort" | "guard" }>;
 
-/** The registry effects that call a host task's code (`subscribe`, its unsubscribe, `abort()`). */
-const HOST_EFFECTS: ReadonlySet<CoreEffect["kind"]> = new Set<RegistryEffect["kind"]>([
-  "claim",
-  "release",
-  "unsubscribe",
-  "abort",
-]);
-
 /**
  * The effects the mount carries out: every effect but the registry's own, with what the mount needs resolved by the
  * registry before the step's effects are carried out (the same step may release their entry).
@@ -333,6 +335,11 @@ export interface TaskRegistryHooks {
   ): Omit<World, "failed">;
   /** A lifecycle effect for the mount to carry out, in order; a `commit` returns its settling. */
   effect(effect: MountEffect): Promise<void> | void;
+  /**
+   * Where a host task's throw goes on a step nobody waits on: the steps a task starts itself (its `done` settling, its
+   * notification). Called once per throw.
+   */
+  report(error: unknown): void;
 }
 
 /** Whether `done` rejected because the task was aborted: an `AbortError`, or a media task whose state is aborted. */
@@ -473,19 +480,23 @@ export class TaskRegistry {
     // Resolved before any is carried out: every task the step names is still held.
     const resolved = effects.map((effect) => this.resolve(effect));
     const commits: Promise<void>[] = [];
-    /** The first host error of this step's effects: rethrown once all of them are carried out. */
+    /** The first error of this step's effects: rethrown once all of them are carried out. */
     let thrown: { error: unknown } | undefined;
+    // A mount-originated step reports each host task's throw and carries on; any other caller gets the first rethrown.
+    const hostThrew = (error: unknown) => {
+      if (report) report(error);
+      else thrown ??= { error };
+    };
     this.depth += 1;
     for (const effect of resolved) {
       if (!effect) continue;
       // Each effect on its own: a host callback that throws never stops a later claim, release or guard.
       try {
-        const settled = this.carryOut(effect);
+        const settled = this.carryOut(effect, hostThrew);
         if (effect.kind === "commit") commits.push(settled ?? Promise.resolve());
       } catch (error) {
-        // A mount-originated step reports a host task's throw and carries on; any other throw is rethrown.
-        if (report && HOST_EFFECTS.has(effect.kind)) report(error);
-        else thrown ??= { error };
+        // The mount's own effects (host task calls went to `hostThrew`): always rethrown.
+        thrown ??= { error };
         continue;
       }
       // The Save that closed the popover goes on from the facts after the close, as part of this dispatch. Bound:
@@ -507,6 +518,27 @@ export class TaskRegistry {
     }
     if (thrown) throw thrown.error;
     return { effects, commits };
+  }
+
+  /**
+   * A step the task starts itself (its `done` settled, its notification): nobody waits on it, so every throw of it goes
+   * to `report`, never into a rejected promise nobody handles or into the host's notify loop.
+   */
+  private fromTask(input: LifecycleInput): void {
+    try {
+      this.dispatch(input, undefined, this.hooks.report);
+    } catch (error) {
+      this.hooks.report(error);
+    }
+  }
+
+  /** One host task call: its throw goes to `threw`, so it never keeps the next call from running. */
+  private hostCall(threw: (error: unknown) => void, call: () => void): void {
+    try {
+      call();
+    } catch (error) {
+      threw(error);
+    }
   }
 
   /** Whether a registered entry claims the task. */
@@ -541,35 +573,44 @@ export class TaskRegistry {
     return taskId;
   }
 
-  private carryOut(effect: RegistryEffect | MountEffect): Promise<void> | void {
+  /** Carries out one effect; each host task call in it hands its throw to `hostThrew`, and the next call still runs. */
+  private carryOut(effect: RegistryEffect | MountEffect, hostThrew: (error: unknown) => void): Promise<void> | void {
     switch (effect.kind) {
       case "claim": {
         const task = this.tasks.get(effect.taskId);
         if (!task) return;
         const { id } = effect;
-        // `done` is followed first: a host `subscribe` that throws can't leave the entry unfollowed.
-        void Promise.resolve(task.done).then(
-          (value) => this.dispatch({ type: "taskDone", id, value }),
-          (error: unknown) => this.dispatch({ type: "taskFailed", id, abort: isAbort(error, task) }),
-        );
-        this.subscriptions.set(id, task.subscribe?.(() => this.dispatch({ type: "taskState", id })) ?? (() => {}));
+        // `done` is followed first: a host `subscribe` that throws can't leave the entry unfollowed, and a `done` that
+        // throws can't leave it unsubscribed.
+        this.hostCall(hostThrew, () => {
+          void Promise.resolve(task.done).then(
+            (value) => this.fromTask({ type: "taskDone", id, value }),
+            (error: unknown) => this.fromTask({ type: "taskFailed", id, abort: isAbort(error, task) }),
+          );
+        });
+        this.hostCall(hostThrew, () => {
+          this.subscriptions.set(id, task.subscribe?.(() => this.fromTask({ type: "taskState", id })) ?? (() => {}));
+        });
         return;
       }
       case "unsubscribe":
-        this.unsubscribe(effect.id);
+        this.hostCall(hostThrew, () => this.unsubscribe(effect.id));
         return;
       case "release": {
-        // Unsubscribed before it is aborted: an aborted task is told nothing (ruling 3, a divergence from main).
-        this.unsubscribe(effect.id);
         const task = this.tasks.get(effect.taskId);
+        // Unsubscribed before it is aborted: an aborted task is told nothing (ruling 3, a divergence from main). An
+        // unsubscribe that throws never skips the abort: a stopped task never keeps running unowned.
+        this.hostCall(hostThrew, () => this.unsubscribe(effect.id));
         // Another entry may still claim the same task: it keeps it.
         if (!this.claimed(effect.taskId)) this.tasks.delete(effect.taskId);
-        if (effect.abort) task?.abort();
+        if (effect.abort && task) this.hostCall(hostThrew, () => task.abort());
         return;
       }
-      case "abort":
-        this.tasks.get(effect.taskId)?.abort();
+      case "abort": {
+        const task = this.tasks.get(effect.taskId);
+        if (task) this.hostCall(hostThrew, () => task.abort());
         return;
+      }
       case "guard":
         if (effect.on === this.listening || !this.view) return;
         this.listening = effect.on;
@@ -581,7 +622,7 @@ export class TaskRegistry {
     }
   }
 
-  /** Ends one entry's subscription; another entry's on the same task is untouched. */
+  /** Ends one entry's subscription, forgotten before the host's call runs; another entry's is untouched. */
   private unsubscribe(id: number): void {
     const end = this.subscriptions.get(id);
     this.subscriptions.delete(id);
