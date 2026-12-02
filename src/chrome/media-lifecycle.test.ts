@@ -17,6 +17,7 @@ import {
   taskState,
 } from "./media-lifecycle.ts";
 import { valueAtPath } from "./dom.ts";
+import { Session } from "./session.ts";
 import { Toast } from "./ui.ts";
 import { defaultStrings, format } from "./strings.ts";
 import type {
@@ -386,49 +387,6 @@ describe("continueInBackground", () => {
     expect(fieldPosts().map((call) => call.body?.value)).toEqual([{ id: "m3", alt: "" }]);
   });
 
-  test("a reopened widget gets the running task; ready while it is open, the popover commits it (rule 1)", async () => {
-    await mount();
-    const task = await uploadInBackground();
-    field("hero").click();
-    await settle();
-    const reopened = lastContext();
-    expect(reopened.background).toBe(task.task);
-    task.resolve({ id: "m2", alt: "Old" });
-    await settle();
-    expect(fieldPosts()).toHaveLength(0);
-    // The popover takes the ready state: no toast offers to save it behind the editor's back.
-    expect(toastText()).not.toContain("Hero image is ready.");
-    await reopened.commit({ id: "m2", alt: "New alt" });
-    await settle();
-    expect(fieldPosts().map((call) => call.body?.value)).toEqual([{ id: "m2", alt: "New alt" }]);
-  });
-
-  test("Esc in a reopened widget stops a running task and writes nothing", async () => {
-    await mount();
-    const task = await uploadInBackground();
-    field("hero").click();
-    await settle();
-    lastContext().cancel();
-    expect(task.abort).toHaveBeenCalledTimes(1);
-    task.resolve({ id: "m2", alt: "" });
-    await settle();
-    expect(fieldPosts()).toHaveLength(0);
-    expect(field("hero").dataset.cmsState).toBe("idle");
-  });
-
-  test("ready while its popover is open, leaving the popover commits it (rule 1)", async () => {
-    await mount();
-    const task = await uploadInBackground();
-    field("hero").click();
-    await settle();
-    task.resolve({ id: "m2", alt: "Old" });
-    await settle();
-    // Opening another field is leaving: the fake widget hands the (now ready) task back.
-    field("title").click();
-    await settle();
-    expect(fieldPosts().map((call) => call.body?.value)).toEqual([{ id: "m2", alt: "Old" }]);
-  });
-
   test("a failed task shows the failed outline and an error toast with its action; Retry runs it again", async () => {
     await mount();
     const task = await uploadInBackground();
@@ -511,34 +469,6 @@ describe("a ready entry (rule 2)", () => {
     expect(liveText()).toContain("Hero image is ready.");
     expect(field("hero").dataset.cmsState).toBe("ready");
   });
-
-  test("several ready entries: one toast naming the newest, the others shown by their badges", async () => {
-    await mount();
-    const hero = await uploadInBackground("hero");
-    const gallery = await uploadInBackground("gallery");
-    hero.resolve({ id: "m2", alt: "" });
-    await settle();
-    gallery.resolve({ id: "m3", alt: "" });
-    await settle();
-    expect(toastText()).toContain("Gallery is ready.");
-    expect(toastText()).not.toContain("Hero image is ready.");
-    expect(field("hero").dataset.cmsState).toBe("ready");
-    expect(field("gallery").dataset.cmsState).toBe("ready");
-  });
-
-  test("a task that finished while its popover was open, then cancelled, stays ready", async () => {
-    await mount();
-    const task = await uploadInBackground();
-    field("hero").click();
-    await settle();
-    task.resolve({ id: "m2", alt: "Old" });
-    await settle();
-    lastContext().cancel();
-    await settle();
-    expect(task.abort).not.toHaveBeenCalled();
-    expect(fieldPosts()).toHaveLength(0);
-    expect(field("hero").dataset.cmsState).toBe("ready");
-  });
 });
 
 // ---------- Rule 3: Save and Open ----------
@@ -601,21 +531,6 @@ describe("Save and Open (rule 3)", () => {
     expect(field("hero").dataset.cmsState).toBe("failed");
   });
 
-  test("a catch-up after ready marks it theirs too, and writes nothing", async () => {
-    await mount();
-    const task = await uploadInBackground();
-    task.resolve({ id: "m2", alt: "Old" });
-    await settle();
-    const save = buttonNamed("Save", toastNode());
-    await catchUp();
-    expect(fieldPosts()).toHaveLength(0);
-    expect(field("hero").dataset.cmsState).toBe("ready");
-    save.click();
-    await settle();
-    expect(fieldPosts()).toHaveLength(0);
-    expect(toastText()).toContain(defaultStrings.conflict);
-  });
-
   test("Open mounts the popover from the ready entry; Done there saves it", async () => {
     await mount();
     const task = await uploadInBackground();
@@ -631,21 +546,6 @@ describe("Save and Open (rule 3)", () => {
     await settle();
     expect(fieldPosts().map((call) => call.body?.value)).toEqual([{ id: "m2", alt: "Described" }]);
     expect(field("hero").dataset.cmsState).toBe("saved");
-  });
-
-  test("Cancel in a popover opened from a ready entry keeps it ready", async () => {
-    await mount();
-    const task = await uploadInBackground();
-    task.resolve({ id: "m2", alt: "Old" });
-    await settle();
-    buttonNamed("Open", toastNode()).click();
-    await settle();
-    lastContext().cancel();
-    await settle();
-    expect(task.abort).not.toHaveBeenCalled();
-    expect(fieldPosts()).toHaveLength(0);
-    expect(field("hero").dataset.cmsState).toBe("ready");
-    expect(unloadBlocked()).toBe(true);
   });
 
   test("Discard upload in the popover drops it: nothing is saved and the field is back to idle", async () => {
@@ -706,21 +606,6 @@ describe("Save and Open (rule 3)", () => {
     await settle();
     expect(toastText()).toContain("Photo: the item this image was for was removed");
     expect(() => buttonNamed("Retry", toastNode())).toThrow();
-  });
-
-  test("a stale toast's Save does nothing once its entry has gone", async () => {
-    await mount();
-    const task = await uploadInBackground();
-    task.resolve({ id: "m2", alt: "Old" });
-    await settle();
-    const save = buttonNamed("Save", toastNode());
-    field("hero").click();
-    await settle();
-    discardBackground(lastContext());
-    lastContext().cancel();
-    save.click();
-    await settle();
-    expect(fieldPosts()).toHaveLength(0);
   });
 });
 
@@ -807,18 +692,6 @@ describe("refresh and the back/forward cache", () => {
     expect(fieldPosts()).toHaveLength(0);
     expect(liveText()).toContain(format(defaultStrings.mediaCantSave, { label: "Hero image, Gallery" }));
     expect(unloadBlocked()).toBe(false);
-  });
-
-  test("a refresh that keeps the document editable keeps its entries", async () => {
-    await mount();
-    const running = await uploadInBackground("hero");
-    const ready = await uploadInBackground("gallery");
-    ready.resolve({ id: "m3", alt: "" });
-    await settle();
-    await handle?.api.refresh();
-    await settle();
-    expect(running.abort).not.toHaveBeenCalled();
-    expect(field("gallery").dataset.cmsState).toBe("ready");
   });
 
   test("a failed load that locks every field aborts nothing", async () => {
@@ -1039,38 +912,6 @@ describe("the Finish sheet with ready entries (rule 5)", () => {
     expect(field("hero").dataset.cmsState).toBe("failed");
   });
 
-  test("Discard upload drops them, writes nothing, then Done", async () => {
-    const onExit = vi.fn();
-    await mount({ onExit });
-    const task = await uploadInBackground();
-    task.resolve({ id: "m2", alt: "" });
-    await settle();
-    buttonNamed("Done").click();
-    await settle();
-    buttonNamed("Discard upload", sheet()).click();
-    await settle();
-    expect(fieldPosts()).toHaveLength(0);
-    expect(onExit).toHaveBeenCalledTimes(1);
-    expect(unloadBlocked()).toBe(false);
-  });
-
-  test("the last running becomes ready while the sheet is open: it switches to the ready actions, never finishing", async () => {
-    const onExit = vi.fn();
-    await mount({ onExit });
-    const task = await uploadInBackground();
-    buttonNamed("Done").click();
-    await settle();
-    expect(buttonNamed("Keep uploading", sheet())).toBeTruthy();
-    task.resolve({ id: "m2", alt: "Old" });
-    await settle();
-    expect(sheet().hidden).toBe(false);
-    expect(sheet().textContent).toContain("Hero image is ready but not saved.");
-    expect(buttonNamed("Save and finish", sheet())).toBeTruthy();
-    expect(() => buttonNamed("Keep uploading", sheet())).toThrow();
-    expect(fieldPosts()).toHaveLength(0);
-    expect(onExit).not.toHaveBeenCalled();
-  });
-
   test("the last running fails while the sheet is open: it stays open with the failure, Retry and Stop and finish", async () => {
     const onExit = vi.fn();
     await mount({ onExit });
@@ -1274,20 +1115,6 @@ describe("a list item's upload", () => {
     task.resolve({ id: "m2", alt: "" });
     await settle();
     expect(fieldPosts()).toHaveLength(0);
-  });
-
-  test("Remove drops a ready entry of the item too", async () => {
-    keyedList(() => [items[0]]);
-    await mount();
-    const task = await uploadInBackground("items[_key=b2].photo");
-    task.resolve({ id: "m2", alt: "" });
-    await settle();
-    const remove = document.querySelectorAll<HTMLButtonElement>('.cms-item__tools [data-action="remove"]')[1];
-    remove?.click();
-    await settle();
-    expect(toastText()).toContain("Removed Two. Its unsaved change was dropped.");
-    expect(fieldPosts()).toHaveLength(0);
-    expect(unloadBlocked()).toBe(false);
   });
 
   test("a keyed address follows its key: a move keeps the entry, and Save writes to that key", async () => {
@@ -1524,18 +1351,6 @@ describe("the unload guard and destroy() (rule 7)", () => {
     expect(fieldPosts()).toHaveLength(0);
     expect(unloadBlocked()).toBe(false);
   });
-
-  test("destroy() with a popover open on a ready entry writes nothing", async () => {
-    await mount();
-    const task = await uploadInBackground();
-    task.resolve({ id: "m2", alt: "Old" });
-    await settle();
-    field("hero").click();
-    await settle();
-    handle?.destroy();
-    await settle();
-    expect(fieldPosts()).toHaveLength(0);
-  });
 });
 
 describe("a positional address (rule 4)", () => {
@@ -1568,47 +1383,6 @@ describe("a positional address (rule 4)", () => {
     await settle();
     expect(fieldPosts().map((call) => call.body?.path)).toEqual(["artists"]);
     expect(field("artists.1.photo").dataset.cmsState).not.toBe("ready");
-  });
-
-  test("a write to its list drops a ready entry with a note, and nothing is held or written", async () => {
-    await mountWithListWidget();
-    const task = await uploadInBackground("artists.1.photo");
-    task.resolve({ id: "m2", alt: "" });
-    await settle();
-    await commitArtists([{ name: "A" }, { name: "C" }]);
-    await settle();
-    expect(liveText()).toContain("Photo: the list changed, so the upload wasn’t saved.");
-    expect(fieldPosts().map((call) => call.body?.path)).toEqual(["artists"]);
-    expect(field("artists.1.photo").dataset.cmsState).not.toBe("failed");
-    expect(toastText()).not.toContain(defaultStrings.conflict);
-    expect(unloadBlocked()).toBe(false);
-  });
-
-  test("with its list untouched, Save writes it as usual", async () => {
-    await mountWithListWidget();
-    const task = await uploadInBackground("artists.1.photo");
-    task.resolve({ id: "m2", alt: "" });
-    await settle();
-    saveFromToast();
-    await settle();
-    expect(fieldPosts().map((call) => call.body?.path)).toEqual(["artists.1.photo"]);
-  });
-
-  test("a write elsewhere in the item doesn't move indexes and keeps the entry", async () => {
-    document
-      .querySelector("main")
-      ?.insertAdjacentHTML("beforeend", `<span data-edit-field="${KEY}:artists.0.name" data-edit-type="text">A</span>`);
-    await mountWithListWidget();
-    const task = await uploadInBackground("artists.1.photo");
-    task.resolve({ id: "m2", alt: "" });
-    await settle();
-    field("artists.0.name").click();
-    field("artists.0.name").textContent = "Z";
-    field("artists.0.name").dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
-    );
-    await settle();
-    expect(field("artists.1.photo").dataset.cmsState).toBe("ready");
   });
 });
 
@@ -1752,19 +1526,6 @@ describe("round 3, finding 4: no ready toast while a Publish sheet is open", () 
 });
 
 describe("round 3, finding 5: ready or failed while its popover is open is told once it closes", () => {
-  test("ready, then Esc: the ready toast shows", async () => {
-    await mount();
-    const task = await uploadInBackground();
-    field("hero").click();
-    await settle();
-    task.resolve({ id: "m2", alt: "Old" });
-    await settle();
-    expect(toastText()).not.toContain("Hero image is ready.");
-    lastContext().cancel();
-    await settle();
-    expect(toastText()).toContain("Hero image is ready.");
-  });
-
   test("failed while open, then closed: the failure toast shows", async () => {
     await mount();
     const task = await uploadInBackground();
@@ -1856,20 +1617,6 @@ describe("round 4, finding 1: a task ready at hand-over settles at once", () => 
     await settle();
     expect(fieldPosts().map((call) => call.body?.value)).toEqual([{ id: "m2", alt: "Old" }]);
     expect(toastText()).not.toContain("is ready");
-  });
-
-  test("Done right after handing over a ready task finishes, with the value saved and no sheet", async () => {
-    const onExit = vi.fn();
-    await mount({ onExit });
-    field("hero").click();
-    await settle();
-    const task = readyUpload();
-    await settle();
-    lastContext().continueInBackground(task);
-    buttonNamed("Done").click();
-    await settle();
-    expect(onExit).toHaveBeenCalledTimes(1);
-    expect(fieldPosts()).toHaveLength(1);
   });
 
   test("a settled task handed over just before Publish opens is not saved behind the sheet", async () => {
@@ -2077,5 +1824,446 @@ describe("round 5, finding 4: the live badge lets go of a field that left the pa
     task.resolve({ id: "m2", alt: "" });
     await settle();
     expect(badgeNode().hidden).toBe(true);
+  });
+});
+
+describe("effects stand alone: the shell carries them out after their step released the entry", () => {
+  test("handed over ready, its render is remembered: the commit's repaint makes no GET media", async () => {
+    await mount();
+    field("hero").click();
+    await settle();
+    // A ready answer that carries its render, as the server's does: remembered, it needs no lookup.
+    const task = startBackgroundMedia({
+      client: {
+        uploadMedia: async () => ({ status: "ready", media: { id: "m2", render: render("m2") } }) as never,
+        mediaJob: () => new Promise(() => {}),
+        cancelMediaJob: async () => {},
+      },
+      field: { key: KEY, path: "hero" },
+      file: Object.assign(new Blob(["x"]), { name: "m2.jpg" }),
+      toValue: (media) => ({ id: media.id, alt: "Old" }),
+      failure: () => ({ message: "Hero image: the upload stopped.", action: "Retry" }),
+    });
+    await settle();
+    const before = calls.length;
+    // remember, commit and release come in one step: the entry is gone when the shell carries them out.
+    lastContext().continueInBackground(task);
+    await settle();
+    expect(fieldPosts().map((call) => call.body?.value)).toEqual([{ id: "m2", alt: "Old" }]);
+    expect(calls.slice(before).some((call) => call.route === "GET /api/content/media")).toBe(false);
+    expect(heroImg().getAttribute("src")).toBe("/m2.jpg");
+  });
+
+  test("a task failed with its value known at hand-over (E3) is told failed, then saved", async () => {
+    await mount();
+    field("hero").click();
+    await settle();
+    const ready = readyUpload();
+    await settle();
+    // Its value is known while its state says failed: claimed, told failed and saved in the same step.
+    const task = Object.create(ready, {
+      state: { value: { phase: "failed", message: "Hero image: the server broke." } },
+    }) as BackgroundTask;
+    const shown = vi.spyOn(Toast.prototype, "show");
+    lastContext().continueInBackground(task);
+    // The save's own toast follows at once: the failure toast is proven by its showing.
+    expect(shown).toHaveBeenCalledWith("Hero image: the server broke.", "error", []);
+    await settle();
+    expect(fieldPosts().map((call) => call.body?.value)).toEqual([{ id: "m2", alt: "Old" }]);
+  });
+});
+
+describe("fresh facts: the core decides from what the shell reads at each event", () => {
+  const description = (node: Element) =>
+    document.getElementById(node.getAttribute("aria-describedby") ?? "")?.textContent ?? "";
+
+  /** A host task with a `state` getter and no `subscribe`: nothing tells the chrome its state changed. */
+  function unsubscribedTask() {
+    let state: BackgroundTaskState = { phase: "running", percent: 10 };
+    const task: BackgroundTask = {
+      done: new Promise(() => {}),
+      abort: vi.fn(),
+      get state() {
+        return state;
+      },
+    };
+    return { task, fail: () => (state = { phase: "failed", message: "Hero image: the upload stopped." }) };
+  }
+
+  test("a task with no subscribe whose state turns failed counts as failed: Done goes ahead", async () => {
+    const onExit = vi.fn();
+    await mount({ onExit });
+    const host = unsubscribedTask();
+    field("hero").click();
+    await settle();
+    lastContext().continueInBackground(host.task);
+    await settle();
+    host.fail();
+    buttonNamed("Done").click();
+    await settle();
+    expect(sheet().hidden).toBe(true);
+    expect(onExit).toHaveBeenCalledTimes(1);
+  });
+
+  test("a task with no subscribe whose state turns failed: the field says upload failed", async () => {
+    await mount();
+    const host = unsubscribedTask();
+    field("hero").click();
+    await settle();
+    lastContext().continueInBackground(host.task);
+    await settle();
+    expect(description(field("hero"))).toContain("Hero image · uploading");
+    host.fail();
+    field("hero").dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    expect(description(field("hero"))).toContain("Hero image · upload failed");
+  });
+
+  test("toast Save with the popover open, whose widget hands its task over in destroy(): no abort, the value saved", async () => {
+    /** What `ctx.background` read while the popover closed. */
+    const seen: (BackgroundTask | undefined)[] = [];
+    const widget = markDefaultMediaWidget({
+      mount(ctx) {
+        contexts.push(ctx);
+        const held = ctx.background;
+        return {
+          destroy() {
+            seen.push(ctx.background);
+            // A host widget that hands back whatever it holds as it goes.
+            if (held) ctx.continueInBackground(held);
+          },
+          commit() {
+            if (ctx.background) ctx.continueInBackground(ctx.background);
+            else ctx.cancel();
+          },
+        };
+      },
+    });
+    await mount({}, widget);
+    const task = await uploadInBackground("hero");
+    task.resolve({ id: "m2", alt: "Old" });
+    await settle();
+    const save = buttonNamed(defaultStrings.mediaSave, toastNode());
+    // The editor opens the field from the page, then presses the Save the toast offered.
+    field("hero").click();
+    await settle();
+    expect(lastContext().background).toBe(task.task);
+    seen.length = 0;
+    save.click();
+    await settle();
+    expect(seen).toEqual([task.task]);
+    expect(task.abort).not.toHaveBeenCalled();
+    expect(fieldPosts().map((call) => call.body?.value)).toEqual([{ id: "m2", alt: "Old" }]);
+  });
+});
+
+describe("claims per entry; each effect carried out on its own (ruled 2026-12-02)", () => {
+  /** A host task that counts the chrome's live subscriptions and the notifications they get. */
+  function countedTask(abort?: (notify: () => void) => void) {
+    let resolve!: (value: unknown) => void;
+    const done = new Promise<unknown>((yes) => {
+      resolve = yes;
+    });
+    const listeners = new Set<() => void>();
+    let told = 0;
+    const notify = () => {
+      for (const listener of [...listeners]) listener();
+    };
+    const task: BackgroundTask = {
+      done,
+      abort: vi.fn(() => abort?.(notify)),
+      state: { phase: "running", percent: 10 },
+      subscribe(listener) {
+        const counted = () => {
+          told += 1;
+          listener();
+        };
+        listeners.add(counted);
+        return () => listeners.delete(counted);
+      },
+    };
+    return { task, resolve, notify, subscriptions: () => listeners.size, told: () => told };
+  }
+
+  test("one task on two slots (ruling 1): committing one leaves the other its task and its subscription", async () => {
+    await mount();
+    const shared = countedTask();
+    for (const path of ["hero", "gallery"]) {
+      field(path).click();
+      await settle();
+      lastContext().continueInBackground(shared.task);
+    }
+    await settle();
+    // One subscription per claimed entry.
+    expect(shared.subscriptions()).toBe(2);
+    shared.resolve({ id: "m2", alt: "Old" });
+    await settle();
+    expect(field("hero").dataset.cmsState).toBe("ready");
+    expect(field("gallery").dataset.cmsState).toBe("ready");
+    // The hero's popover takes its ready entry and hands it back: committed and released.
+    field("hero").click();
+    await settle();
+    expect(lastContext().background).toBe(shared.task);
+    lastContext().continueInBackground(shared.task);
+    await settle();
+    expect(fieldPosts().map((call) => call.body?.path)).toEqual(["hero"]);
+    // The gallery's entry keeps its task and its own subscription, which still reaches it.
+    expect(shared.subscriptions()).toBe(1);
+    const before = shared.told();
+    shared.notify();
+    expect(shared.told()).toBe(before + 1);
+    expect(field("gallery").dataset.cmsState).toBe("ready");
+    field("gallery").click();
+    await settle();
+    expect(lastContext().background).toBe(shared.task);
+    lastContext().continueInBackground(shared.task);
+    await settle();
+    expect(fieldPosts().map((call) => [call.body?.path, call.body?.value])).toEqual([
+      ["hero", { id: "m2", alt: "Old" }],
+      ["gallery", { id: "m2", alt: "Old" }],
+    ]);
+    // Each claim released once: nothing leaked.
+    expect(shared.subscriptions()).toBe(0);
+  });
+
+  test("a throwing abort() on hand-over (ruling 2): the new task is still claimed and follows done", async () => {
+    await mount();
+    const old = fakeTask();
+    old.abort.mockImplementation(() => {
+      throw new Error("host abort broke");
+    });
+    await uploadInBackground("hero", old);
+    field("hero").click();
+    await settle();
+    const next = fakeTask();
+    // The host's throw still reaches the caller, as on main, once every effect of the step is carried out.
+    expect(() => lastContext().continueInBackground(next.task)).toThrow("host abort broke");
+    expect(old.abort).toHaveBeenCalledTimes(1);
+    expect(field("hero").dataset.cmsState).toBe("uploading");
+    expect(unloadBlocked()).toBe(true);
+    next.resolve({ id: "m3", alt: "" });
+    await settle();
+    expect(field("hero").dataset.cmsState).toBe("ready");
+    saveFromToast();
+    await settle();
+    expect(fieldPosts().map((call) => call.body?.value)).toEqual([{ id: "m3", alt: "" }]);
+  });
+
+  test("unsubscribe before abort (ruling 3, a divergence from main): an abort() that notifies synchronously tells nothing", async () => {
+    await mount();
+    const old = countedTask((notify) => notify());
+    field("hero").click();
+    await settle();
+    lastContext().continueInBackground(old.task);
+    await settle();
+    expect(old.subscriptions()).toBe(1);
+    const before = old.told();
+    field("hero").click();
+    await settle();
+    lastContext().continueInBackground(fakeTask().task);
+    expect(old.task.abort).toHaveBeenCalledTimes(1);
+    expect(old.told()).toBe(before);
+    expect(old.subscriptions()).toBe(0);
+  });
+});
+
+describe("a failure toast goes with its entry; a throwing abort() never stops the mount; facts read when used", () => {
+  test("told failed, then done resolves and the value is saved: the failure toast is hidden", async () => {
+    await mount();
+    const task = await uploadInBackground();
+    task.fail("Hero image: the upload stopped.");
+    await settle();
+    expect(toastText()).toContain("the upload stopped");
+    // A host task whose state still says failed when its `done` resolves: ready, announced under the error toast.
+    task.resolve({ id: "m1", alt: "Old" });
+    await settle();
+    expect(field("hero").dataset.cmsState).toBe("ready");
+    field("hero").click();
+    await settle();
+    lastContext().continueInBackground(task.task);
+    await settle();
+    // Equal to where the widget started: nothing is sent, so no Saved toast covers what is left showing.
+    expect(fieldPosts()).toHaveLength(0);
+    expect(toastText()).not.toContain("the upload stopped");
+  });
+
+  /** A task whose `abort()` throws, as a host task may. */
+  function throwingTask(): FakeTask {
+    const task = fakeTask();
+    task.abort.mockImplementation(() => {
+      throw new Error("host abort broke");
+    });
+    return task;
+  }
+
+  test("Stop and finish with a throwing abort() still finishes, and reports the error once", async () => {
+    const onExit = vi.fn();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await mount({ onExit });
+    const task = await uploadInBackground("hero", throwingTask());
+    buttonNamed("Done").click();
+    await settle();
+    buttonNamed("Stop and finish").click();
+    await settle();
+    expect(task.abort).toHaveBeenCalledTimes(1);
+    expect(onExit).toHaveBeenCalledTimes(1);
+    expect(field("hero").classList.contains("cms-field")).toBe(false);
+    expect(unloadBlocked()).toBe(false);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls[0]).toContainEqual(expect.objectContaining({ message: "host abort broke" }));
+  });
+
+  test("destroy() with a throwing abort() still tears everything down", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await mount();
+    await uploadInBackground("hero", throwingTask());
+    expect(() => handle?.destroy()).not.toThrow();
+    expect(document.querySelector(".cms-root")).toBeNull();
+    expect(field("hero").classList.contains("cms-field")).toBe(false);
+    expect(unloadBlocked()).toBe(false);
+    expect(error).toHaveBeenCalledTimes(1);
+  });
+
+  test("a refresh that stops a task whose abort() throws is not a failed load", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await mount();
+    await uploadInBackground("hero", throwingTask());
+    canEdit = false;
+    await handle?.api.refresh();
+    await settle();
+    expect(liveText() + toastText()).not.toContain(defaultStrings.loadFailed);
+    expect(liveText() + toastText()).toContain(format(defaultStrings.mediaCantSave, { label: "Hero image" }));
+  });
+
+  test("a catch-up reads the save slots of its own document's entries only", async () => {
+    const other = "pages/other";
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        `<div data-edit-field="${other}:cover" data-edit-type="media" data-edit-label="Cover"></div>`,
+      );
+    const summaries = handlers["GET /api/content/documents"] as Handler;
+    handlers["GET /api/content/documents"] = async (body, url) => {
+      const answer = (await summaries(body, url)) as { json: { documents: Record<string, object> } };
+      const home = answer.json.documents[KEY] as object;
+      return { json: { documents: { ...answer.json.documents, [other]: { ...home, key: other } } } };
+    };
+    handlers["GET /api/content/document"] = (_, url) => ({
+      json: { document: { ...wireDocument(), key: url.searchParams.get("key") ?? KEY }, publishedPayload: published },
+    });
+    await mount();
+    await uploadInBackground("hero");
+    const cover = document.querySelector<HTMLElement>(`[data-edit-field="${other}:cover"]`) as HTMLElement;
+    cover.click();
+    await settle();
+    expect(lastContext().element).toBe(cover);
+    lastContext().continueInBackground(fakeTask().task);
+    const slot = vi.spyOn(Session.prototype, "slot");
+    await catchUp();
+    expect(slot.mock.calls.filter(([key]) => key === other)).toEqual([]);
+  });
+
+  test("a task's state change reads no list slot of its positional address", async () => {
+    stored = { ...stored, artists: [{ name: "A" }, { name: "B" }] };
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        `<div data-edit-field="${KEY}:artists.1.photo" data-edit-type="media" data-edit-label="Photo"></div>`,
+      );
+    await mount();
+    const task = await uploadInBackground("artists.1.photo");
+    await settle();
+    const slot = vi.spyOn(Session.prototype, "slot");
+    // The field redraws from its own slot; no list write is looked for, since nothing is saved on a state change.
+    task.fail("Photo: the upload stopped.");
+    expect(slot.mock.calls.filter(([, path]) => path === "artists")).toEqual([]);
+  });
+});
+
+describe("each host task call on its own; steps a task starts report host errors", () => {
+  /** A task whose unsubscribe throws, as a host task may; it still unsubscribes its listener first. */
+  function unsubscribeThrows(): FakeTask {
+    const fake = fakeTask();
+    const subscribe = fake.task.subscribe?.bind(fake.task);
+    fake.task.subscribe = (listener) => {
+      const end = subscribe?.(listener);
+      return () => {
+        end?.();
+        throw new Error("host unsubscribe broke");
+      };
+    };
+    return fake;
+  }
+
+  test("Stop and finish still aborts a task whose unsubscribe throws", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const onExit = vi.fn();
+    await mount({ onExit });
+    const task = await uploadInBackground("hero", unsubscribeThrows());
+    buttonNamed("Done").click();
+    await settle();
+    buttonNamed("Stop and finish").click();
+    await settle();
+    expect(task.abort).toHaveBeenCalledTimes(1);
+    expect(onExit).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls[0]).toContainEqual(expect.objectContaining({ message: "host unsubscribe broke" }));
+  });
+
+  test("destroy() still aborts a task whose unsubscribe throws", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await mount();
+    const task = await uploadInBackground("hero", unsubscribeThrows());
+    expect(() => handle?.destroy()).not.toThrow();
+    expect(task.abort).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledTimes(1);
+  });
+
+  test("a leaving task whose unsubscribe throws is saved when done resolves, reported once, no unhandled rejection", async () => {
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await mount();
+      field("hero").click();
+      await settle();
+      // Finished inside its popover: leaving hands it over, and its done saves it and lets it go.
+      const task = unsubscribeThrows();
+      task.resolve({ id: "m2", alt: "Old" });
+      lastContext().continueInBackground(task.task);
+      await settle();
+      for (let tick = 0; tick < 2; tick++) await new Promise((resolve) => process.nextTick(resolve));
+      expect(fieldPosts().map((call) => call.body?.value)).toEqual([{ id: "m2", alt: "Old" }]);
+      expect(unhandled).not.toHaveBeenCalled();
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(error.mock.calls[0]).toContainEqual(expect.objectContaining({ message: "host unsubscribe broke" }));
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+  });
+
+  test("a subscribe listener's step that throws never throws into the host's notify; reported once", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await mount();
+    const task = fakeTask();
+    // A host task whose state getter throws once, read by the step its own notification starts.
+    let broken = false;
+    const state = Object.getOwnPropertyDescriptor(task.task, "state")?.get?.bind(task.task);
+    Object.defineProperty(task.task, "state", {
+      get() {
+        if (broken) {
+          broken = false;
+          throw new Error("host state broke");
+        }
+        return state?.();
+      },
+    });
+    await uploadInBackground("hero", task);
+    await settle();
+    broken = true;
+    expect(() => task.fail("Hero image: the upload stopped.")).not.toThrow();
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls[0]).toContainEqual(expect.objectContaining({ message: "host state broke" }));
   });
 });

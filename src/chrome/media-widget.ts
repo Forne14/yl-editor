@@ -1,8 +1,9 @@
 // The default `media` widget: the popover that picks, uploads and describes one image (spec
 // docs/specs/artefacts/2026-11-media-widget.html §2.2-2.7, §3, §8.1, §8.10, §8.13, and option B of
 // docs/specs/artefacts/2026-11-media-background-save.html). DOM only, no zod: it ships to the browser. Upload, poll and
-// retry policy live in media-task.ts; the background registry, the ready badge and toast in media-lifecycle.ts and
-// mount.ts. Drop and paste on the field and the page, the drop guard and the veil are not this file's (part B of #3).
+// retry policy live in media-task.ts; the background lifecycle's rules (the registry, the ready badge and toast) in
+// the pure core media-core.ts, carried out by its shell in media-lifecycle.ts and mount.ts. Drop and paste on the field
+// and the page, the drop guard and the veil are not this file's (part B of #3).
 //
 // State machine (one view at a time, worked out by `view()` from the task and the value, never stored):
 // - picker: no readable value, a refusal (`notice`), or a saved id the store no longer resolves (`missing`). Drop zone
