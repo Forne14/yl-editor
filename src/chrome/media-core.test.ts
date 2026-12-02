@@ -6,6 +6,7 @@ import {
   initialCore,
   isPending,
   phaseOf,
+  readsAddresses,
   step,
   type CoreEffect,
   type CoreEntry,
@@ -65,9 +66,17 @@ const ROWS = {
   leaving: withEntry(entry({ leaving: true })),
   ready: withEntry(entry({ ready: { value: { id: "new" } }, readySeq: 1 })),
   told: withEntry(entry({ ready: { value: { id: "new" } }, readySeq: 1, told: "ready" }), { readyToast: 1 }),
-  failed: withEntry(entry({ told: "failed", inSet: false })),
+  failed: withEntry(entry({ told: "failed", failureTold: true, inSet: false })),
   untold: withEntry(entry({ inSet: false })),
-  broken: withEntry(entry({ broken: true, told: "failed", inSet: false })),
+  broken: withEntry(entry({ broken: true, told: "failed", failureTold: true, inSet: false })),
+  // A host task told failed whose `done` then resolved (F × E6-E8): its failure toast still shows.
+  readyAfterFailure: withEntry(
+    entry({ ready: { value: { id: "new" } }, readySeq: 1, told: "failed", failureTold: true }),
+  ),
+  toldAfterFailure: withEntry(
+    entry({ ready: { value: { id: "new" } }, readySeq: 1, told: "ready", failureTold: true }),
+    { readyToast: 1 },
+  ),
 } satisfies Record<string, CoreState>;
 type Row = keyof typeof ROWS;
 type After = Row;
@@ -76,6 +85,9 @@ type After = Row;
 const ROW_WORLD: Partial<Record<Row, Partial<World>>> = {
   failed: { failed: failing(1) },
   untold: { failed: failing(1) },
+  // A host task's state may still say failed once its `done` resolved: a ready value wins.
+  readyAfterFailure: { failed: failing(1) },
+  toldAfterFailure: { failed: failing(1) },
 };
 
 type Input = CoreEvent extends infer E ? (E extends unknown ? Omit<E, "world"> : never) : never;
@@ -162,6 +174,7 @@ function rowOf(state: CoreState, facts: World): After {
   const found = state.entries.find((candidate) => candidate.slotId === SLOT);
   if (!found) return "none";
   if (found.broken) return "broken";
+  if (found.ready && found.failureTold) return found.told === "ready" ? "toldAfterFailure" : "readyAfterFailure";
   if (found.ready) return found.told === "ready" ? "told" : "ready";
   if (facts.failed.has(found.id)) return found.told === "failed" ? "failed" : "untold";
   return found.leaving ? "leaving" : "running";
@@ -470,9 +483,9 @@ const TABLE: Record<Row, Record<ColumnName, Cell>> = {
     "handOver (ready at hand-over)": ["none", "stop hideFailure claim remember commit release"],
     "taskState running": ["running", "hideFailure"],
     "taskState failed": NOTHING("failed"),
-    taskDone: ["told", "remember toastReady"],
-    "taskDone (popover open)": ["ready", "remember"],
-    "taskDone (sheet open)": ["told", "remember toastReady"],
+    taskDone: ["toldAfterFailure", "remember toastReady"],
+    "taskDone (popover open)": ["readyAfterFailure", "remember"],
+    "taskDone (sheet open)": ["toldAfterFailure", "remember toastReady"],
     "taskFailed (abort)": ["none", "release hideFailure"],
     "taskFailed (broken)": ["broken", "unsubscribe"],
     leavingExpired: NOTHING("failed"),
@@ -616,6 +629,108 @@ const TABLE: Record<Row, Record<ColumnName, Cell>> = {
     "refreshed (gone or not editable)": ["none", "stop hideFailure"],
     publishOpened: NOTHING("broken"),
     publishClosed: NOTHING("broken"),
+  },
+  readyAfterFailure: {
+    "handOver (another task)": ["leaving", "stop hideFailure claim expireLeaving"],
+    "handOver (the same task)": ["none", "commit release hideFailure"],
+    "handOver (ready at hand-over)": ["none", "stop hideFailure claim remember commit release"],
+    "taskState running": NOTHING("readyAfterFailure"),
+    "taskState failed": NOTHING("readyAfterFailure"),
+    taskDone: NOTHING("readyAfterFailure"),
+    "taskDone (popover open)": NOTHING("readyAfterFailure"),
+    "taskDone (sheet open)": NOTHING("readyAfterFailure"),
+    "taskFailed (abort)": NOTHING("readyAfterFailure"),
+    "taskFailed (broken)": NOTHING("readyAfterFailure"),
+    leavingExpired: NOTHING("readyAfterFailure"),
+    popoverOpened: NOTHING("readyAfterFailure"),
+    popoverCommit: ["none", "release hideFailure"],
+    popoverCancel: NOTHING("readyAfterFailure"),
+    discardUpload: ["none", "release hideFailure"],
+    "orphan (another task)": ["readyAfterFailure", "abortOrphan"],
+    "orphan (the slot's task)": NOTHING("readyAfterFailure"),
+    toastSave: ["none", "commit release hideFailure"],
+    "toastSave (list write on its way)": ["readyAfterFailure", "listBusy"],
+    "toastSave (address gone)": ["none", "release hideFailure itemGone"],
+    "toastSave (popover open)": ["readyAfterFailure", "closePopover"],
+    saveAfterClose: ["none", "commit release hideFailure"],
+    "saveAfterClose (popover still listed)": ["none", "commit release hideFailure"],
+    "saveAfterClose (address gone)": ["none", "release hideFailure itemGone"],
+    toastOpen: ["readyAfterFailure", "open"],
+    offer: ["toldAfterFailure", "toastReady"],
+    "offer (popover open)": NOTHING("readyAfterFailure"),
+    "offer (Publish open)": NOTHING("readyAfterFailure"),
+    "settleLeaving (value known)": NOTHING("readyAfterFailure"),
+    doneRequested: ["readyAfterFailure", "next:sheet"],
+    saveAll: ["none", "commit release hideFailure"],
+    "saveAll (list write on its way)": ["readyAfterFailure", "listBusy"],
+    finishStop: ["readyAfterFailure", "next:sync"],
+    finishDiscard: ["none", "release hideFailure"],
+    finishSettled: ["readyAfterFailure", "next:sync"],
+    "finishSettled (a save failed)": ["readyAfterFailure", "next:close"],
+    done: ["none", "release hideFailure"],
+    destroy: ["none", "release hideFailure"],
+    "Discard (success)": ["none", "release hideFailure note:discard:1"],
+    "Restore (success)": ["none", "release hideFailure note:restore:1"],
+    itemRemoved: ["none", "release hideFailure note:remove:1"],
+    "listLanded (its list)": ["none", "release hideFailure note:list:1"],
+    "listLanded (elsewhere)": NOTHING("readyAfterFailure"),
+    catchUp: NOTHING("readyAfterFailure"),
+    "catchUp (a save on its way)": NOTHING("readyAfterFailure"),
+    "refreshed (still editable)": NOTHING("readyAfterFailure"),
+    "refreshed (gone or not editable)": ["none", "release hideFailure note:refresh:1"],
+    publishOpened: NOTHING("readyAfterFailure"),
+    publishClosed: NOTHING("readyAfterFailure"),
+  },
+  toldAfterFailure: {
+    "handOver (another task)": ["leaving", "stop hideFailure hideReady claim expireLeaving"],
+    "handOver (the same task)": ["none", "commit release hideFailure hideReady"],
+    "handOver (ready at hand-over)": ["none", "stop hideFailure hideReady claim remember commit release"],
+    "taskState running": NOTHING("toldAfterFailure"),
+    "taskState failed": NOTHING("toldAfterFailure"),
+    taskDone: NOTHING("toldAfterFailure"),
+    "taskDone (popover open)": NOTHING("toldAfterFailure"),
+    "taskDone (sheet open)": NOTHING("toldAfterFailure"),
+    "taskFailed (abort)": NOTHING("toldAfterFailure"),
+    "taskFailed (broken)": NOTHING("toldAfterFailure"),
+    leavingExpired: NOTHING("toldAfterFailure"),
+    popoverOpened: ["toldAfterFailure", "hideReadyKeep"],
+    popoverCommit: ["none", "release hideFailure hideReady"],
+    popoverCancel: NOTHING("toldAfterFailure"),
+    discardUpload: ["none", "release hideFailure hideReady"],
+    "orphan (another task)": ["toldAfterFailure", "abortOrphan"],
+    "orphan (the slot's task)": NOTHING("toldAfterFailure"),
+    toastSave: ["none", "commit release hideFailure hideReady"],
+    "toastSave (list write on its way)": ["toldAfterFailure", "listBusy"],
+    "toastSave (address gone)": ["none", "release hideFailure hideReady itemGone"],
+    "toastSave (popover open)": ["toldAfterFailure", "closePopover"],
+    saveAfterClose: ["none", "commit release hideFailure hideReady"],
+    "saveAfterClose (popover still listed)": ["none", "commit release hideFailure hideReady"],
+    "saveAfterClose (address gone)": ["none", "release hideFailure hideReady itemGone"],
+    toastOpen: ["toldAfterFailure", "hideReadyKeep open"],
+    offer: NOTHING("toldAfterFailure"),
+    "offer (popover open)": NOTHING("toldAfterFailure"),
+    "offer (Publish open)": NOTHING("toldAfterFailure"),
+    "settleLeaving (value known)": NOTHING("toldAfterFailure"),
+    doneRequested: ["toldAfterFailure", "next:sheet"],
+    saveAll: ["none", "commit release hideFailure hideReady"],
+    "saveAll (list write on its way)": ["toldAfterFailure", "listBusy"],
+    finishStop: ["toldAfterFailure", "next:sync"],
+    finishDiscard: ["none", "release hideFailure hideReady"],
+    finishSettled: ["toldAfterFailure", "next:sync"],
+    "finishSettled (a save failed)": ["toldAfterFailure", "next:close"],
+    done: ["none", "release hideFailure hideReady"],
+    destroy: ["none", "release hideFailure hideReady"],
+    "Discard (success)": ["none", "release hideFailure hideReady note:discard:1"],
+    "Restore (success)": ["none", "release hideFailure hideReady note:restore:1"],
+    itemRemoved: ["none", "release hideFailure hideReady note:remove:1"],
+    "listLanded (its list)": ["none", "release hideFailure hideReady note:list:1"],
+    "listLanded (elsewhere)": NOTHING("toldAfterFailure"),
+    catchUp: NOTHING("toldAfterFailure"),
+    "catchUp (a save on its way)": NOTHING("toldAfterFailure"),
+    "refreshed (still editable)": NOTHING("toldAfterFailure"),
+    "refreshed (gone or not editable)": ["none", "release hideFailure hideReady note:refresh:1"],
+    publishOpened: ["readyAfterFailure", "hideReady"],
+    publishClosed: NOTHING("toldAfterFailure"),
   },
 };
 
@@ -833,6 +948,44 @@ describe("facts read fresh at each event (PR #67 review, round 2)", () => {
   });
 });
 
+describe("a failure toast goes with its entry (PR #67 review, round 4, finding 1)", () => {
+  // Invariant: a released or running-again entry's failure toast is hidden, whatever `told` says since.
+  test("told failed, then done resolves: the ready toast doesn't take the failure's place, Save hides it", () => {
+    const failed = step(ROWS.running, { type: "taskState", id: 1, world: world({ failed: failing(1) }) });
+    expect(summary(failed.effects)).toBe("tellFailed");
+    const done = step(failed.state, {
+      type: "taskDone",
+      id: 1,
+      value: { id: "new" },
+      world: world({ failed: failing(1) }),
+    });
+    expect(summary(done.effects)).toBe("remember toastReady");
+    const saved = step(done.state, { type: "toastSave", id: 1, world: world({ failed: failing(1) }) });
+    expect(summary(saved.effects)).toBe("commit release hideFailure hideReady");
+  });
+
+  test("told failed, ready while its popover is open, then offered: Discard upload still hides the failure", () => {
+    const failed = step(ROWS.running, { type: "taskState", id: 1, world: world({ failed: failing(1) }) });
+    const open = world({ failed: failing(1), popovers: [SLOT] });
+    const done = step(failed.state, { type: "taskDone", id: 1, value: { id: "new" }, world: open });
+    const offered = step(done.state, { type: "offer", world: world({ failed: failing(1) }) });
+    expect(summary(offered.effects)).toBe("toastReady");
+    const dropped = step(offered.state, { type: "discardUpload", slotId: SLOT, world: world() });
+    expect(summary(dropped.effects)).toBe("release hideFailure hideReady");
+  });
+
+  test("an entry never told failed hides nothing when it goes", () => {
+    const done = step(ROWS.untold, {
+      type: "taskDone",
+      id: 1,
+      value: { id: "new" },
+      world: world({ failed: failing(1) }),
+    });
+    const saved = step(done.state, { type: "toastSave", id: 1, world: world() });
+    expect(summary(saved.effects)).toBe("commit release hideReady");
+  });
+});
+
 describe("the Finish sheet's view (rule 5)", () => {
   const running = entry({ id: 1, slotId: "a" });
   const ready = entry({ id: 2, slotId: "b", ready: { value: 1 } });
@@ -1037,6 +1190,60 @@ describe("invariants over random event sequences", () => {
       const result = step(before, event);
       checkInvariants(before, event, result.state, result.effects);
       state = result.state;
+    }
+  });
+
+  test("a released or running-again entry's failure toast is hidden (PR #67 review, round 4, finding 1)", () => {
+    for (let seed = 1; seed <= 40; seed += 1) {
+      const next = random(seed);
+      let state: CoreState = initialCore;
+      /** Entry ids whose failure toast was told and not hidden since. */
+      const showing = new Set<number>();
+      for (let index = 0; index < 300; index += 1) {
+        const event = randomEvent(next, state);
+        const result = step(state, event);
+        for (const effect of result.effects) {
+          if (effect.kind === "tellFailed") showing.add(effect.id);
+          else if (effect.kind === "hideFailure") showing.delete(effect.id);
+        }
+        const synced = new Set(result.effects.flatMap((effect) => (effect.kind === "changed" ? [effect.id] : [])));
+        for (const id of [...showing]) {
+          const one = result.state.entries.find((candidate) => candidate.id === id);
+          // Running again as this step synced it: a task's state is read fresh, but only a synced entry is redrawn
+          // (a host task without `subscribe` says it runs again only through the next event that syncs its entry).
+          // A hand-over's own task says what its state says with the event, before its entry has an id in the world.
+          const failedNow =
+            event.world.failed.has(id) ||
+            (event.type === "handOver" && event.failed !== undefined && !state.entries.some((was) => was.id === id));
+          const running = one !== undefined && synced.has(id) && phaseOf(one, failedNow) === "running";
+          // Nothing is shown once the mount is destroyed: its toasts go with it.
+          if (event.world.destroyed && (!one || running)) {
+            showing.delete(id);
+            continue;
+          }
+          expect({ seed, index, id, released: !one, running }).toEqual({
+            seed,
+            index,
+            id,
+            released: false,
+            running: false,
+          });
+        }
+        state = result.state;
+      }
+    }
+  });
+
+  test("an event that reads no address decides the same whatever the world says of busy or gone addresses (PR #67 review, round 4, finding 3)", () => {
+    const next = random(11);
+    let state: CoreState = initialCore;
+    for (let index = 0; index < 2000; index += 1) {
+      const event = randomEvent(next, state);
+      if (!readsAddresses(event.type)) {
+        const blind = step(state, { ...event, world: { ...event.world, busy: [], gone: [] } } as CoreEvent);
+        expect(blind).toEqual(step(state, event));
+      }
+      state = step(state, event).state;
     }
   });
 

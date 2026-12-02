@@ -45,6 +45,13 @@
 //   claims the new entry). The first error is rethrown once every effect is carried out and the step's held tasks are
 //   swept, so the caller still sees it, as on main. A `closePopover` that throws is not followed by its
 //   `saveAfterClose`: nothing is saved behind a popover whose close failed; the entry stays ready for the editor.
+// - A host task's throw never breaks the mount's own flow: a dispatch given `report` (the mount's `lifecycleStep`:
+//   Stop and finish, Done, destroy(), refresh(), Discard, Restore, the toasts) hands each throw of a host task's
+//   `subscribe`, unsubscribe or `abort()` to it, once, and returns its effects and commits as usual; only a throw of
+//   the mount's own effects is rethrown. The host-facing paths (`handOver`, `orphan`: `continueInBackground`) pass
+//   no `report` and keep the rethrow, as ruled. On main such a throw broke the mount paths (PR #67 review round 4).
+// - Facts are read only by the events that read them: `busy` and `gone` are computed only when `readsAddresses`
+//   says the event reads them, still at dispatch time (a task's progress reads no save slot).
 // - The unload listener is on exactly while the core's `guard` is: added and removed only by `guard` effects, never
 //   after destroy().
 // - Bounds: one subscription and one `done` continuation per claim, one listener. Nothing here sets a timer or retries.
@@ -60,6 +67,7 @@ import type { WireMedia } from "../http/wire-types.ts";
 import {
   initialCore,
   phaseOf,
+  readsAddresses,
   step,
   type CoreEffect,
   type CoreEntry,
@@ -278,6 +286,14 @@ export type LifecycleInput = CoreEvent extends infer E ? (E extends unknown ? Om
 /** The registry's own effects: subscriptions, aborts and the unload listener. */
 type RegistryEffect = Extract<CoreEffect, { kind: "claim" | "release" | "unsubscribe" | "abort" | "guard" }>;
 
+/** The registry effects that call a host task's code (`subscribe`, its unsubscribe, `abort()`). */
+const HOST_EFFECTS: ReadonlySet<CoreEffect["kind"]> = new Set<RegistryEffect["kind"]>([
+  "claim",
+  "release",
+  "unsubscribe",
+  "abort",
+]);
+
 /**
  * The effects the mount carries out: every effect but the registry's own, with what the mount needs resolved by the
  * registry before the step's effects are carried out (the same step may release their entry).
@@ -307,9 +323,14 @@ export interface HandOver {
 export interface TaskRegistryHooks {
   /**
    * The mount's facts outside the lifecycle at this moment (the registry adds what each task's state says).
-   * `claiming` is a slot a hand-over is about to claim.
+   * `claiming` is a slot a hand-over is about to claim. `addresses` says whether the event reads `busy` and `gone`
+   * (`readsAddresses`): when it doesn't, they are left empty, unread.
    */
-  world(entries: readonly TaskEntry[], claiming?: { slotId: string; key: string; path: string }): Omit<World, "failed">;
+  world(
+    entries: readonly TaskEntry[],
+    claiming: { slotId: string; key: string; path: string } | undefined,
+    addresses: boolean,
+  ): Omit<World, "failed">;
   /** A lifecycle effect for the mount to carry out, in order; a `commit` returns its settling. */
   effect(effect: MountEffect): Promise<void> | void;
 }
@@ -433,13 +454,20 @@ export class TaskRegistry {
    * Steps the core with the world as it is now (the mount's facts, and what every entry's task's state says, read
    * here), then carries out the effects in order.
    */
-  dispatch(input: LifecycleInput, claiming?: { slotId: string; key: string; path: string }): Dispatched {
+  dispatch(
+    input: LifecycleInput,
+    claiming?: { slotId: string; key: string; path: string },
+    report?: (error: unknown) => void,
+  ): Dispatched {
     const failed = new Map<number, FailedState>();
     for (const entry of this.state.entries) {
       const failure = this.failure(entry);
       if (failure) failed.set(entry.id, failure);
     }
-    const world: World = { ...this.hooks.world(this.state.entries, claiming), failed };
+    const world: World = {
+      ...this.hooks.world(this.state.entries, claiming, readsAddresses(input.type)),
+      failed,
+    };
     const { state, effects } = step(this.state, { ...input, world } as CoreEvent);
     this.state = state;
     // Resolved before any is carried out: every task the step names is still held.
@@ -455,14 +483,16 @@ export class TaskRegistry {
         const settled = this.carryOut(effect);
         if (effect.kind === "commit") commits.push(settled ?? Promise.resolve());
       } catch (error) {
-        thrown ??= { error };
+        // A mount-originated step reports a host task's throw and carries on; any other throw is rethrown.
+        if (report && HOST_EFFECTS.has(effect.kind)) report(error);
+        else thrown ??= { error };
         continue;
       }
       // The Save that closed the popover goes on from the facts after the close, as part of this dispatch. Bound:
       // once per `closePopover` carried out, and `saveAfterClose` never closes a popover again.
       if (effect.kind === "closePopover") {
         try {
-          commits.push(...this.dispatch({ type: "saveAfterClose", id: effect.id }).commits);
+          commits.push(...this.dispatch({ type: "saveAfterClose", id: effect.id }, undefined, report).commits);
         } catch (error) {
           thrown ??= { error };
         }

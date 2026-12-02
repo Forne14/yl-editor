@@ -378,9 +378,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         const open = active;
         if (open?.record.info.key === document.key && !open.slot.pending && !open.slot.sending) open.theirs = document;
         // A background task is marked the same way, running or ready, unless a save of its slot is on its way.
+        // The key first: another document's entries are not this catch-up's, and their slots aren't read.
         const skip = tasks.all().filter((entry) => {
+          if (entry.key !== document.key) return false;
           const slot = session.slot(entry.key, entry.path);
-          return entry.key === document.key && (slot.pending !== undefined || slot.sending !== undefined);
+          return slot.pending !== undefined || slot.sending !== undefined;
         });
         lifecycleStep({
           type: "catchUp",
@@ -405,7 +407,16 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    * of this step's own commits, never those of a step one of its effects started.
    */
   function lifecycleStep(input: LifecycleInput): Dispatched {
-    return tasks.dispatch(input);
+    // A host task whose `abort()` (or `subscribe`, or its unsubscribe) throws never breaks the mount's own flow: Stop
+    // and finish still finishes, destroy() still tears down, a refresh isn't a failed load. Reported once per throw.
+    return tasks.dispatch(input, undefined, reportHostTaskError);
+  }
+
+  function reportHostTaskError(error: unknown): void {
+    console.error(
+      "[yl-editor] A background task threw while the editor stopped or let go of it (its abort(), subscribe or unsubscribe). The editor carried on. See docs/chrome.md → Media fields.",
+      error,
+    );
   }
 
   /** What the step said comes next (the Finish sheet, Done). */
@@ -423,9 +434,13 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   /** The facts the core can't know, read fresh at each event (the registry adds what each task's state says). */
   function lifecycleWorld(
     entries: readonly TaskEntry[],
-    claiming?: { slotId: string; key: string; path: string },
+    claiming: { slotId: string; key: string; path: string } | undefined,
+    addresses: boolean,
   ): Omit<World, "failed"> {
-    const slots: { slotId: string; key: string; path: string }[] = claiming ? [...entries, claiming] : [...entries];
+    // Addresses are read only for an event that reads them (`readsAddresses`): a task's progress reads no save slot.
+    const slots: { slotId: string; key: string; path: string }[] = addresses
+      ? [...entries, ...(claiming ? [claiming] : [])]
+      : [];
     const popovers: string[] = [];
     if (active && !active.closed) popovers.push(active.slot.id);
     if (opening !== undefined && opening.ticket === openTicket) popovers.push(opening.record.id);
