@@ -2180,3 +2180,90 @@ describe("PR #67 review, round 4: failure toasts, a throwing abort on the mount'
     expect(slot.mock.calls.filter(([, path]) => path === "artists")).toEqual([]);
   });
 });
+
+describe("PR #67 review, round 5: each host call on its own, and steps the task starts report host errors", () => {
+  /** A task whose unsubscribe throws, as a host task may; it still unsubscribes its listener first. */
+  function unsubscribeThrows(): FakeTask {
+    const fake = fakeTask();
+    const subscribe = fake.task.subscribe?.bind(fake.task);
+    fake.task.subscribe = (listener) => {
+      const end = subscribe?.(listener);
+      return () => {
+        end?.();
+        throw new Error("host unsubscribe broke");
+      };
+    };
+    return fake;
+  }
+
+  test("finding 1: Stop and finish still aborts a task whose unsubscribe throws", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const onExit = vi.fn();
+    await mount({ onExit });
+    const task = await uploadInBackground("hero", unsubscribeThrows());
+    buttonNamed("Done").click();
+    await settle();
+    buttonNamed("Stop and finish").click();
+    await settle();
+    expect(task.abort).toHaveBeenCalledTimes(1);
+    expect(onExit).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls[0]).toContainEqual(expect.objectContaining({ message: "host unsubscribe broke" }));
+  });
+
+  test("finding 1: destroy() still aborts a task whose unsubscribe throws", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await mount();
+    const task = await uploadInBackground("hero", unsubscribeThrows());
+    expect(() => handle?.destroy()).not.toThrow();
+    expect(task.abort).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledTimes(1);
+  });
+
+  test("finding 2: a leaving task whose unsubscribe throws is saved when done resolves, reported once, no unhandled rejection", async () => {
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await mount();
+      field("hero").click();
+      await settle();
+      // Finished inside its popover: leaving hands it over, and its done saves it and lets it go.
+      const task = unsubscribeThrows();
+      task.resolve({ id: "m2", alt: "Old" });
+      lastContext().continueInBackground(task.task);
+      await settle();
+      for (let tick = 0; tick < 2; tick++) await new Promise((resolve) => process.nextTick(resolve));
+      expect(fieldPosts().map((call) => call.body?.value)).toEqual([{ id: "m2", alt: "Old" }]);
+      expect(unhandled).not.toHaveBeenCalled();
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(error.mock.calls[0]).toContainEqual(expect.objectContaining({ message: "host unsubscribe broke" }));
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+  });
+
+  test("finding 2: a subscribe listener's step that throws never throws into the host's notify; reported once", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await mount();
+    const task = fakeTask();
+    // A host task whose state getter throws once, read by the step its own notification starts.
+    let broken = false;
+    const state = Object.getOwnPropertyDescriptor(task.task, "state")?.get?.bind(task.task);
+    Object.defineProperty(task.task, "state", {
+      get() {
+        if (broken) {
+          broken = false;
+          throw new Error("host state broke");
+        }
+        return state?.();
+      },
+    });
+    await uploadInBackground("hero", task);
+    await settle();
+    broken = true;
+    expect(() => task.fail("Hero image: the upload stopped.")).not.toThrow();
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls[0]).toContainEqual(expect.objectContaining({ message: "host state broke" }));
+  });
+});
