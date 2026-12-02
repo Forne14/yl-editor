@@ -395,12 +395,15 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     base,
   );
 
-  const tasks = new TaskRegistry({ world: lifecycleWorld, effect: carryOutLifecycle }, (entry) => ({
-    phase: "failed",
-    message: strings.mediaServerError,
-    // A broken task has nothing left to retry: Open reopens the field, which starts afresh (finding 6).
-    action: { label: strings.mediaOpen, run: () => lifecycleStep({ type: "toastOpen", id: entry.id }) },
-  }));
+  const tasks = new TaskRegistry(
+    { world: lifecycleWorld, effect: carryOutLifecycle, report: reportHostTaskError },
+    (entry) => ({
+      phase: "failed",
+      message: strings.mediaServerError,
+      // A broken task has nothing left to retry: Open reopens the field, which starts afresh (finding 6).
+      action: { label: strings.mediaOpen, run: () => lifecycleStep({ type: "toastOpen", id: entry.id }) },
+    }),
+  );
 
   /**
    * One lifecycle event: the core decides, the registry and `carryOutLifecycle` carry out. `commits` are the settling
@@ -414,7 +417,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
 
   function reportHostTaskError(error: unknown): void {
     console.error(
-      "[yl-editor] A background task threw while the editor stopped or let go of it (its abort(), subscribe or unsubscribe). The editor carried on. See docs/chrome.md → Media fields.",
+      "[yl-editor] A background task threw while the editor followed, stopped or let go of it (its done, state, abort(), subscribe or unsubscribe). The editor carried on. See docs/chrome.md → Media fields.",
       error,
     );
   }
