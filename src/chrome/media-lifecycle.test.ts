@@ -1954,3 +1954,113 @@ describe("PR #67 review, round 2: the core decides from facts the shell reads fr
     expect(fieldPosts().map((call) => call.body?.value)).toEqual([{ id: "m2", alt: "Old" }]);
   });
 });
+
+describe("PR #67 review, round 3: claims are per entry, and each effect is carried out on its own", () => {
+  /** A host task that counts the chrome's live subscriptions and the notifications they get. */
+  function countedTask(abort?: (notify: () => void) => void) {
+    let resolve!: (value: unknown) => void;
+    const done = new Promise<unknown>((yes) => {
+      resolve = yes;
+    });
+    const listeners = new Set<() => void>();
+    let told = 0;
+    const notify = () => {
+      for (const listener of [...listeners]) listener();
+    };
+    const task: BackgroundTask = {
+      done,
+      abort: vi.fn(() => abort?.(notify)),
+      state: { phase: "running", percent: 10 },
+      subscribe(listener) {
+        const counted = () => {
+          told += 1;
+          listener();
+        };
+        listeners.add(counted);
+        return () => listeners.delete(counted);
+      },
+    };
+    return { task, resolve, notify, subscriptions: () => listeners.size, told: () => told };
+  }
+
+  test("one task on two slots (ruling 1): committing one leaves the other its task and its subscription", async () => {
+    await mount();
+    const shared = countedTask();
+    for (const path of ["hero", "gallery"]) {
+      field(path).click();
+      await settle();
+      lastContext().continueInBackground(shared.task);
+    }
+    await settle();
+    // One subscription per claimed entry.
+    expect(shared.subscriptions()).toBe(2);
+    shared.resolve({ id: "m2", alt: "Old" });
+    await settle();
+    expect(field("hero").dataset.cmsState).toBe("ready");
+    expect(field("gallery").dataset.cmsState).toBe("ready");
+    // The hero's popover takes its ready entry and hands it back: committed and released.
+    field("hero").click();
+    await settle();
+    expect(lastContext().background).toBe(shared.task);
+    lastContext().continueInBackground(shared.task);
+    await settle();
+    expect(fieldPosts().map((call) => call.body?.path)).toEqual(["hero"]);
+    // The gallery's entry keeps its task and its own subscription, which still reaches it.
+    expect(shared.subscriptions()).toBe(1);
+    const before = shared.told();
+    shared.notify();
+    expect(shared.told()).toBe(before + 1);
+    expect(field("gallery").dataset.cmsState).toBe("ready");
+    field("gallery").click();
+    await settle();
+    expect(lastContext().background).toBe(shared.task);
+    lastContext().continueInBackground(shared.task);
+    await settle();
+    expect(fieldPosts().map((call) => [call.body?.path, call.body?.value])).toEqual([
+      ["hero", { id: "m2", alt: "Old" }],
+      ["gallery", { id: "m2", alt: "Old" }],
+    ]);
+    // Each claim released once: nothing leaked.
+    expect(shared.subscriptions()).toBe(0);
+  });
+
+  test("a throwing abort() on hand-over (ruling 2): the new task is still claimed and follows done", async () => {
+    await mount();
+    const old = fakeTask();
+    old.abort.mockImplementation(() => {
+      throw new Error("host abort broke");
+    });
+    await uploadInBackground("hero", old);
+    field("hero").click();
+    await settle();
+    const next = fakeTask();
+    // The host's throw still reaches the caller, as on main, once every effect of the step is carried out.
+    expect(() => lastContext().continueInBackground(next.task)).toThrow("host abort broke");
+    expect(old.abort).toHaveBeenCalledTimes(1);
+    expect(field("hero").dataset.cmsState).toBe("uploading");
+    expect(unloadBlocked()).toBe(true);
+    next.resolve({ id: "m3", alt: "" });
+    await settle();
+    expect(field("hero").dataset.cmsState).toBe("ready");
+    saveFromToast();
+    await settle();
+    expect(fieldPosts().map((call) => call.body?.value)).toEqual([{ id: "m3", alt: "" }]);
+  });
+
+  test("unsubscribe before abort (ruling 3, a divergence from main): an abort() that notifies synchronously tells nothing", async () => {
+    await mount();
+    const old = countedTask((notify) => notify());
+    field("hero").click();
+    await settle();
+    lastContext().continueInBackground(old.task);
+    await settle();
+    expect(old.subscriptions()).toBe(1);
+    const before = old.told();
+    field("hero").click();
+    await settle();
+    lastContext().continueInBackground(fakeTask().task);
+    expect(old.task.abort).toHaveBeenCalledTimes(1);
+    expect(old.told()).toBe(before);
+    expect(old.subscriptions()).toBe(0);
+  });
+});
