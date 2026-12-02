@@ -958,8 +958,10 @@ error toast already showing, which only announces it. See Media fields → Lifec
 and refresh.
 
 The chrome unsubscribes before it calls `abort()`, so it hears nothing a task sends from inside `abort()`: a stopped
-task is told nothing. An `abort()` that throws is reported to the console and doesn't stop the chrome's own work (a
-task handed over in the same step, Done, `destroy()`); `continueInBackground` still throws it to the widget that
+task is told nothing. A task's `abort()`, `subscribe` or unsubscribe that throws is reported to the console
+(`console.error`) and doesn't stop the chrome's own work: `abort()` still runs after a throwing unsubscribe, and a task
+handed over in the same step, Done and `destroy()` go on. A throw while the chrome follows `done` or a `subscribe`
+notice is reported the same way, never thrown into the task. `continueInBackground` still throws to the widget that
 called it. One task may be handed over on two fields: each field follows it on its own, and aborting it stops it for
 both.
 
