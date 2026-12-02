@@ -1827,7 +1827,7 @@ describe("round 5, finding 4: the live badge lets go of a field that left the pa
   });
 });
 
-describe("PR #67 review: the shell carries out a step's effects after the step released their entry", () => {
+describe("effects stand alone: the shell carries them out after their step released the entry", () => {
   test("handed over ready, its render is remembered: the commit's repaint makes no GET media", async () => {
     await mount();
     field("hero").click();
@@ -1873,7 +1873,7 @@ describe("PR #67 review: the shell carries out a step's effects after the step r
   });
 });
 
-describe("PR #67 review, round 2: the core decides from facts the shell reads fresh at each event", () => {
+describe("fresh facts: the core decides from what the shell reads at each event", () => {
   const description = (node: Element) =>
     document.getElementById(node.getAttribute("aria-describedby") ?? "")?.textContent ?? "";
 
@@ -1956,7 +1956,7 @@ describe("PR #67 review, round 2: the core decides from facts the shell reads fr
   });
 });
 
-describe("PR #67 review, round 3: claims are per entry, and each effect is carried out on its own", () => {
+describe("claims per entry; each effect carried out on its own (ruled 2026-12-02)", () => {
   /** A host task that counts the chrome's live subscriptions and the notifications they get. */
   function countedTask(abort?: (notify: () => void) => void) {
     let resolve!: (value: unknown) => void;
@@ -2066,8 +2066,8 @@ describe("PR #67 review, round 3: claims are per entry, and each effect is carri
   });
 });
 
-describe("PR #67 review, round 4: failure toasts, a throwing abort on the mount's own paths, facts read when used", () => {
-  test("finding 1: told failed, then done resolves and the value is saved: the failure toast is hidden", async () => {
+describe("a failure toast goes with its entry; a throwing abort() never stops the mount; facts read when used", () => {
+  test("told failed, then done resolves and the value is saved: the failure toast is hidden", async () => {
     await mount();
     const task = await uploadInBackground();
     task.fail("Hero image: the upload stopped.");
@@ -2095,7 +2095,7 @@ describe("PR #67 review, round 4: failure toasts, a throwing abort on the mount'
     return task;
   }
 
-  test("finding 2: Stop and finish with a throwing abort() still finishes, and reports the error once", async () => {
+  test("Stop and finish with a throwing abort() still finishes, and reports the error once", async () => {
     const onExit = vi.fn();
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     await mount({ onExit });
@@ -2112,7 +2112,7 @@ describe("PR #67 review, round 4: failure toasts, a throwing abort on the mount'
     expect(error.mock.calls[0]).toContainEqual(expect.objectContaining({ message: "host abort broke" }));
   });
 
-  test("finding 2: destroy() with a throwing abort() still tears everything down", async () => {
+  test("destroy() with a throwing abort() still tears everything down", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     await mount();
     await uploadInBackground("hero", throwingTask());
@@ -2123,7 +2123,7 @@ describe("PR #67 review, round 4: failure toasts, a throwing abort on the mount'
     expect(error).toHaveBeenCalledTimes(1);
   });
 
-  test("finding 2: a refresh that stops a task whose abort() throws is not a failed load", async () => {
+  test("a refresh that stops a task whose abort() throws is not a failed load", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     await mount();
     await uploadInBackground("hero", throwingTask());
@@ -2134,7 +2134,7 @@ describe("PR #67 review, round 4: failure toasts, a throwing abort on the mount'
     expect(liveText() + toastText()).toContain(format(defaultStrings.mediaCantSave, { label: "Hero image" }));
   });
 
-  test("finding 3: a catch-up reads the save slots of its own document's entries only", async () => {
+  test("a catch-up reads the save slots of its own document's entries only", async () => {
     const other = "pages/other";
     document
       .querySelector("main")
@@ -2163,7 +2163,7 @@ describe("PR #67 review, round 4: failure toasts, a throwing abort on the mount'
     expect(slot.mock.calls.filter(([key]) => key === other)).toEqual([]);
   });
 
-  test("finding 3: a task's state change reads no list slot of its positional address", async () => {
+  test("a task's state change reads no list slot of its positional address", async () => {
     stored = { ...stored, artists: [{ name: "A" }, { name: "B" }] };
     document
       .querySelector("main")
@@ -2181,7 +2181,7 @@ describe("PR #67 review, round 4: failure toasts, a throwing abort on the mount'
   });
 });
 
-describe("PR #67 review, round 5: each host call on its own, and steps the task starts report host errors", () => {
+describe("each host task call on its own; steps a task starts report host errors", () => {
   /** A task whose unsubscribe throws, as a host task may; it still unsubscribes its listener first. */
   function unsubscribeThrows(): FakeTask {
     const fake = fakeTask();
@@ -2196,7 +2196,7 @@ describe("PR #67 review, round 5: each host call on its own, and steps the task 
     return fake;
   }
 
-  test("finding 1: Stop and finish still aborts a task whose unsubscribe throws", async () => {
+  test("Stop and finish still aborts a task whose unsubscribe throws", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const onExit = vi.fn();
     await mount({ onExit });
@@ -2211,7 +2211,7 @@ describe("PR #67 review, round 5: each host call on its own, and steps the task 
     expect(error.mock.calls[0]).toContainEqual(expect.objectContaining({ message: "host unsubscribe broke" }));
   });
 
-  test("finding 1: destroy() still aborts a task whose unsubscribe throws", async () => {
+  test("destroy() still aborts a task whose unsubscribe throws", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     await mount();
     const task = await uploadInBackground("hero", unsubscribeThrows());
@@ -2220,7 +2220,7 @@ describe("PR #67 review, round 5: each host call on its own, and steps the task 
     expect(error).toHaveBeenCalledTimes(1);
   });
 
-  test("finding 2: a leaving task whose unsubscribe throws is saved when done resolves, reported once, no unhandled rejection", async () => {
+  test("a leaving task whose unsubscribe throws is saved when done resolves, reported once, no unhandled rejection", async () => {
     const unhandled = vi.fn();
     process.on("unhandledRejection", unhandled);
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -2243,7 +2243,7 @@ describe("PR #67 review, round 5: each host call on its own, and steps the task 
     }
   });
 
-  test("finding 2: a subscribe listener's step that throws never throws into the host's notify; reported once", async () => {
+  test("a subscribe listener's step that throws never throws into the host's notify; reported once", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     await mount();
     const task = fakeTask();

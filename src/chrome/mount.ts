@@ -415,9 +415,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     return tasks.dispatch(input, undefined, reportHostTaskError);
   }
 
-  function reportHostTaskError(error: unknown): void {
+  function reportHostTaskError(error: unknown, source: "task" | "mount" = "task"): void {
     console.error(
-      "[yl-editor] A background task threw while the editor followed, stopped or let go of it (its done, state, abort(), subscribe or unsubscribe). The editor carried on. See docs/chrome.md → Media fields.",
+      source === "mount"
+        ? "[yl-editor] The editor threw while it carried out a background task's update. The editor carried on."
+        : "[yl-editor] A background task threw while the editor followed, stopped or let go of it (its done, state, abort(), subscribe or unsubscribe). The editor carried on. See docs/chrome.md → Media fields.",
       error,
     );
   }
@@ -3089,8 +3091,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           strings.mediaStopAndFinish,
           () => {
             saving = true;
-            const next = nextOf(lifecycleStep({ type: "finishStop" }).effects);
-            saving = false;
+            let next: ReturnType<typeof nextOf>;
+            try {
+              next = nextOf(lifecycleStep({ type: "finishStop" }).effects);
+            } finally {
+              saving = false;
+            }
             if (next === "sync") sync();
             else finish();
           },
@@ -3104,18 +3110,19 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             const slots = tasks.holding().map((entry) => session.slot(entry.key, entry.path));
             // Its saves redraw nothing until they settle.
             saving = true;
-            const { effects, commits } = lifecycleStep({ type: "saveAll" });
-            // A list write on its way: nothing was written over it, and the editor was told why.
-            if (effects.some((effect) => effect.kind === "announce")) {
+            try {
+              const { effects, commits } = lifecycleStep({ type: "saveAll" });
+              // A list write on its way: nothing was written over it, and the editor was told why.
+              if (effects.some((effect) => effect.kind === "announce")) return;
+              saveAll.disabled = true;
+              discardAll.disabled = true;
+              await Promise.allSettled(commits);
+            } finally {
+              // A throw in the step must not leave the sheet stuck: it redraws again either way.
               saving = false;
-              return;
+              saveAll.disabled = false;
+              discardAll.disabled = false;
             }
-            saveAll.disabled = true;
-            discardAll.disabled = true;
-            await Promise.allSettled(commits);
-            saving = false;
-            saveAll.disabled = false;
-            discardAll.disabled = false;
             // The token: this sheet, in the same edit session, still open.
             if (destroyed || !editing || editEpoch !== epoch || finishSync !== sync) return;
             // A save that didn't land (failed, or held as a conflict) is the editor's to decide: Done waits for it.

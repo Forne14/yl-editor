@@ -339,7 +339,7 @@ export interface TaskRegistryHooks {
    * Where a host task's throw goes on a step nobody waits on: the steps a task starts itself (its `done` settling, its
    * notification). Called once per throw.
    */
-  report(error: unknown): void;
+  report(error: unknown, source?: "task" | "mount"): void;
 }
 
 /** Whether `done` rejected because the task was aborted: an `AbortError`, or a media task whose state is aborted. */
@@ -528,7 +528,8 @@ export class TaskRegistry {
     try {
       this.dispatch(input, undefined, this.hooks.report);
     } catch (error) {
-      this.hooks.report(error);
+      // Host task throws went to `report` inside the dispatch: what reaches here is the mount's own code.
+      this.hooks.report(error, "mount");
     }
   }
 
@@ -578,7 +579,8 @@ export class TaskRegistry {
     switch (effect.kind) {
       case "claim": {
         const task = this.tasks.get(effect.taskId);
-        if (!task) return;
+        // A nested step earlier in this dispatch may have released the entry already: nothing is left to follow.
+        if (!task || !this.state.entries.some((entry) => entry.id === effect.id)) return;
         const { id } = effect;
         // `done` is followed first: a host `subscribe` that throws can't leave the entry unfollowed, and a `done` that
         // throws can't leave it unsubscribed.
