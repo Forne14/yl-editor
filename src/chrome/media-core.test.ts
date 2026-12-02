@@ -1206,9 +1206,16 @@ describe("invariants over random event sequences", () => {
           if (effect.kind === "tellFailed") showing.add(effect.id);
           else if (effect.kind === "hideFailure") showing.delete(effect.id);
         }
+        const synced = new Set(result.effects.flatMap((effect) => (effect.kind === "changed" ? [effect.id] : [])));
         for (const id of [...showing]) {
           const one = result.state.entries.find((candidate) => candidate.id === id);
-          const running = one !== undefined && phaseOf(one, event.world.failed.has(id)) === "running";
+          // Running again as this step synced it: a task's state is read fresh, but only a synced entry is redrawn
+          // (a host task without `subscribe` says it runs again only through the next event that syncs its entry).
+          // A hand-over's own task says what its state says with the event, before its entry has an id in the world.
+          const failedNow =
+            event.world.failed.has(id) ||
+            (event.type === "handOver" && event.failed !== undefined && !state.entries.some((was) => was.id === id));
+          const running = one !== undefined && synced.has(id) && phaseOf(one, failedNow) === "running";
           // Nothing is shown once the mount is destroyed: its toasts go with it.
           if (event.world.destroyed && (!one || running)) {
             showing.delete(id);
