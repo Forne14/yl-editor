@@ -623,15 +623,11 @@ function mountRichText(ctx: WidgetContext, strings: Strings): WidgetHandle {
     tooltipFor = undefined;
   }
 
-  /** Over the field's top edge; held inside the window while the field scrolls past. Under 40em the CSS docks it. */
+  /** Where the field is. The CSS puts the toolbar over its top edge, holds it inside the window, or docks it under 40em. */
   function place(): void {
     const rect = target.getBoundingClientRect();
-    const height = toolbar.offsetHeight;
-    const width = toolbar.offsetWidth;
-    const top = Math.max(rect.top, height + 8);
-    const left = Math.max(16, Math.min(rect.left, view.innerWidth - width - 16));
-    toolbar.style.setProperty("--cms-toolbar-top", `${top}px`);
-    toolbar.style.setProperty("--cms-toolbar-left", `${left}px`);
+    toolbar.style.setProperty("--cms-toolbar-top", `${rect.top}px`);
+    toolbar.style.setProperty("--cms-toolbar-left", `${rect.left}px`);
   }
   let frame: number | undefined;
   const schedulePlace = () => {

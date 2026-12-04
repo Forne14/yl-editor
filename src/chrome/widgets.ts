@@ -42,25 +42,59 @@ export function openPopover(anchor: HTMLElement, label: string, onLeave?: () => 
   return openChromePopover(anchor, label, { onLeave });
 }
 
-/** `openPopover` with the chrome's own options. Shared with the default media widget; `index.ts` doesn't re-export it. */
+/**
+ * `openPopover` with the chrome's own options. Shared with the default media widget; `index.ts` doesn't re-export it.
+ *
+ * Its placement holds these:
+ * - Coordinates: the three custom properties are in the coordinates of the popover's containing block, all from one
+ *   measurement. `--cms-popover-top` and `-left` are the anchor's bottom left corner, `--cms-popover-scroll` the window's
+ *   left edge. JS writes rendered places only; the gaps, the insets and the clamp to the window are the stylesheet's.
+ * - When: measured once on opening, then once per window `resize` while open, synchronously. A page scroll needs none:
+ *   the popover scrolls with its field. Nothing is queued, so nothing runs after `close()`.
+ * - Lost anchor: one that has left the page or has no box keeps the popover at its last place.
+ * - Release: one `resize` listener per popover, added here and removed by `close()`, which may be called twice. Nothing is
+ *   written to host markup; the popover's own element is the only node added, and `close()` removes it.
+ */
 export function openChromePopover(anchor: HTMLElement, label: string, options: PopoverOptions = {}): Popover {
   const titleId = uniqueId("cms-popover-title");
   const root = element("div", { class: "cms-root cms-popover", role: "dialog", "aria-labelledby": titleId }, [
     element("p", { class: "cms-popover__title", id: titleId }, [label]),
   ]);
-  const rect = anchor.getBoundingClientRect();
-  const view = anchor.ownerDocument.defaultView;
-  root.style.setProperty("--cms-popover-top", `${rect.bottom + (view?.scrollY ?? 0)}px`);
-  root.style.setProperty("--cms-popover-left", `${rect.left + (view?.scrollX ?? 0)}px`);
+  const { body, defaultView: view } = anchor.ownerDocument;
+  const place = () => {
+    const rect = anchor.getBoundingClientRect();
+    const origin = containingOrigin(body, view);
+    root.style.setProperty("--cms-popover-top", `${rect.bottom - origin.top}px`);
+    root.style.setProperty("--cms-popover-left", `${rect.left - origin.left}px`);
+    root.style.setProperty("--cms-popover-scroll", `${0 - origin.left}px`);
+  };
+  const handleResize = () => {
+    if (anchor.isConnected && anchor.getClientRects().length > 0) place();
+  };
+  place();
+  view?.addEventListener("resize", handleResize);
   const tracker = trackLeaving(anchor, root, options.onLeave, { keepFocus: options.keepFocus });
-  anchor.ownerDocument.body.append(root);
+  body.append(root);
   return {
     root,
     close() {
+      view?.removeEventListener("resize", handleResize);
       tracker.close();
       root.remove();
     },
   };
+}
+
+/**
+ * Where in the window the coordinates of an absolutely positioned child of `body` start: the body's padding box when the
+ * host positions it, else the document's origin.
+ */
+function containingOrigin(body: HTMLElement, view: Window | null): { top: number; left: number } {
+  if (view && ["relative", "absolute", "fixed", "sticky"].includes(view.getComputedStyle(body).position)) {
+    const rect = body.getBoundingClientRect();
+    return { top: rect.top + body.clientTop, left: rect.left + body.clientLeft };
+  }
+  return { top: -(view?.scrollY ?? 0), left: -(view?.scrollX ?? 0) };
 }
 
 export interface LeaveOptions {
