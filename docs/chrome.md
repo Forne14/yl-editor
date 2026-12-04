@@ -1306,6 +1306,8 @@ gap to the window's edge, or the inset where that is larger. Without `viewport-f
 
 - A popover starts at its field's left edge and moves sideways to stay inside the window. It finds its field again when
   the window is resized or the phone is turned.
+- Popovers scroll with the document. A page whose positioned `body` is itself the scroller isn't supported: they are off
+  by the body's scroll.
 - The window's width includes a classic (non-overlay) scrollbar, so a scrollbar wider than `--cms-space-4` covers the
   right edge of a popover held there.
 - Popovers and the toolbar are placed with `transform`. If you set your own position on `.cms-popover` or
