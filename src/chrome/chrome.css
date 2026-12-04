@@ -9,6 +9,10 @@
  *
  * Every rule is wrapped in :where(), so it has zero specificity and any host selector wins without a fight.
  * Outside the token blocks there are no raw colours, pixel sizes or radii.
+ *
+ * SAFE AREA. A surface keeps max(its gap token, env(safe-area-inset-X)) from each edge of the window it is held to. The
+ * popover and the toolbar also follow a field: the chrome passes the field's rendered place in custom properties, and a
+ * transform holds the surface inside the window, its percentages being the surface's own rendered size.
  */
 
 :where(.cms-root, .cms-field) {
@@ -218,8 +222,9 @@
 
 :where(.cms-bar) {
   position: fixed;
-  inset-inline: var(--cms-space-4);
-  bottom: var(--cms-space-4);
+  right: max(var(--cms-space-4), env(safe-area-inset-right));
+  bottom: max(var(--cms-space-4), env(safe-area-inset-bottom));
+  left: max(var(--cms-space-4), env(safe-area-inset-left));
   z-index: var(--cms-z);
   display: flex;
   flex-wrap: wrap;
@@ -259,8 +264,8 @@
 
 :where(.cms-enter) {
   position: fixed;
-  right: var(--cms-space-4);
-  bottom: var(--cms-space-4);
+  right: max(var(--cms-space-4), env(safe-area-inset-right));
+  bottom: max(var(--cms-space-4), env(safe-area-inset-bottom));
   z-index: var(--cms-z);
   box-shadow: var(--cms-shadow);
 }
@@ -297,14 +302,15 @@
 
 :where(.cms-toast) {
   position: fixed;
-  top: var(--cms-space-4);
+  top: max(var(--cms-space-4), env(safe-area-inset-top));
   left: 50%;
   z-index: var(--cms-z);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--cms-space-2) var(--cms-space-3);
-  max-width: calc(100vw - 2 * var(--cms-space-4));
+  /* Centred, so the larger side inset counts on both sides. */
+  max-width: calc(100vw - 2 * max(var(--cms-space-4), env(safe-area-inset-left), env(safe-area-inset-right)));
   padding: var(--cms-space-2) var(--cms-space-4);
   transform: translateX(-50%);
   border-radius: var(--cms-radius);
@@ -339,11 +345,21 @@
 
 :where(.cms-sheet) {
   position: fixed;
-  right: var(--cms-space-4);
-  bottom: calc(var(--cms-control-h) * 2 + var(--cms-space-5));
+  right: max(var(--cms-space-4), env(safe-area-inset-right));
+  /* It rises by what the inset lifts the bar. Its height then stops at the top inset: the same sum, from 100%. */
+  bottom: calc(
+    var(--cms-control-h) * 2 + var(--cms-space-5) + max(0rem, env(safe-area-inset-bottom) - var(--cms-space-4))
+  );
   z-index: var(--cms-z);
-  width: min(28em, calc(100vw - 2 * var(--cms-space-4)));
-  max-height: var(--cms-sheet-max-h);
+  width: min(
+    28em,
+    100vw - max(var(--cms-space-4), env(safe-area-inset-left)) - max(var(--cms-space-4), env(safe-area-inset-right))
+  );
+  max-height: min(
+    var(--cms-sheet-max-h),
+    100% - var(--cms-control-h) * 2 - var(--cms-space-5) - max(0rem, env(safe-area-inset-bottom) - var(--cms-space-4)) -
+      env(safe-area-inset-top)
+  );
   overflow: auto;
   padding: var(--cms-space-4);
   border-radius: var(--cms-radius);
@@ -415,6 +431,18 @@
   z-index: var(--cms-z);
   display: grid;
   gap: var(--cms-space-2);
+  /* Back from the right edge, but never past the left inset. Its place is in the document, so the page's sideways
+     scroll, as it was when the popover opened, turns it into a place in the window. */
+  transform: translateX(
+    max(
+      env(safe-area-inset-left) + var(--cms-popover-scroll, 0rem) - var(--cms-popover-left, 0rem),
+      min(
+        0rem,
+        100vw - max(var(--cms-space-4), env(safe-area-inset-right)) + var(--cms-popover-scroll, 0rem) -
+          var(--cms-popover-left, 0rem) - 100%
+      )
+    )
+  );
   width: min(22em, calc(100vw - 2 * var(--cms-space-4)));
   padding: var(--cms-space-3);
   border-radius: var(--cms-radius);
@@ -427,9 +455,10 @@
   font-size: var(--cms-size-sm);
 }
 
-/* Scrolled back into view when the popover grows (the incomplete-value line): keep the popover's padding below it. */
+/* Scrolled back into view when the popover grows (the incomplete-value line): keep the popover's padding below it, and
+ * the bottom inset clear. */
 :where(.cms-popover__actions) {
-  scroll-margin-block-end: var(--cms-space-3);
+  scroll-margin-block-end: calc(var(--cms-space-3) + env(safe-area-inset-bottom));
 }
 
 :where(.cms-popover__title) {
@@ -498,19 +527,30 @@
   display: none;
 }
 
-/* Above the field, over the badge, which sits in the same place. */
+/* Above the field, over the badge, which sits in the same place. Held inside the window while the field is past an edge
+ * of it or scrolls by. Its padding is outside its max-width (a .cms-root itself, it is content-box). */
 :where(.cms-toolbar) {
   position: fixed;
-  top: var(--cms-toolbar-top, 0);
-  left: var(--cms-toolbar-left, 0);
+  top: 0;
+  left: 0;
   z-index: calc(var(--cms-z) + 1);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--cms-space-1);
-  max-width: calc(100vw - 2 * var(--cms-space-4));
+  max-width: calc(
+    100vw - max(var(--cms-space-4), env(safe-area-inset-left)) - max(var(--cms-space-4), env(safe-area-inset-right)) -
+      2 * var(--cms-space-1)
+  );
   padding: var(--cms-space-1);
-  transform: translateY(calc(-100% - var(--cms-space-1)));
+  transform: translate(
+    max(
+      var(--cms-space-4),
+      env(safe-area-inset-left),
+      min(var(--cms-toolbar-left, 0rem), 100vw - max(var(--cms-space-4), env(safe-area-inset-right)) - 100%)
+    ),
+    max(var(--cms-space-1), env(safe-area-inset-top), var(--cms-toolbar-top, 0rem) - 100% - var(--cms-space-1))
+  );
   border-radius: var(--cms-radius);
   background: var(--cms-bg);
   box-shadow: var(--cms-shadow);
@@ -1203,10 +1243,15 @@
   transition: opacity 120ms linear;
 }
 
-:where(.cms-toast, .cms-sheet, .cms-popover, .cms-badge) {
+:where(.cms-toast, .cms-sheet, .cms-badge) {
   transition:
     opacity 160ms ease,
     transform 200ms ease;
+}
+
+/* Not its transform, which holds it inside the window: it would slide when the phone is turned. */
+:where(.cms-popover) {
+  transition: opacity 160ms ease;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1230,6 +1275,18 @@
     overflow: auto;
     border-radius: var(--cms-radius) var(--cms-radius) 0 0;
     padding-bottom: calc(var(--cms-space-3) + env(safe-area-inset-bottom));
+    transform: none;
+  }
+
+  /* A docked surface fills the insets; its padding keeps its controls out of them. */
+  :where(.cms-bar, .cms-sheet) {
+    padding-right: max(var(--cms-space-4), env(safe-area-inset-right));
+    padding-left: max(var(--cms-space-4), env(safe-area-inset-left));
+  }
+
+  :where(.cms-popover) {
+    padding-right: max(var(--cms-space-3), env(safe-area-inset-right));
+    padding-left: max(var(--cms-space-3), env(safe-area-inset-left));
   }
 
   :where(.cms-bar__actions) {
@@ -1245,6 +1302,9 @@
     top: 0;
     left: 0;
     max-width: none;
+    padding-top: max(var(--cms-space-1), env(safe-area-inset-top));
+    padding-right: max(var(--cms-space-1), env(safe-area-inset-right));
+    padding-left: max(var(--cms-space-1), env(safe-area-inset-left));
     transform: none;
     border-radius: 0 0 var(--cms-radius) var(--cms-radius);
   }
