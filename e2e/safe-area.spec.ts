@@ -54,7 +54,12 @@ const GAP = 16;
 const TOOLBAR_GAP = 4;
 
 /** Opens the editor on `screen`, with its insets in chrome.css. Call it again for the next screen. */
-async function openOn(page: Page, demo: Demo, screen: Screen): Promise<void> {
+async function openOn(
+  page: Page,
+  demo: Demo,
+  screen: Screen,
+  options: Parameters<Demo["openEditor"]>[0] = {},
+): Promise<void> {
   await page.unroute("**/pkg/chrome/chrome.css");
   await page.route("**/pkg/chrome/chrome.css", async (route) => {
     const response = await route.fetch();
@@ -66,7 +71,7 @@ async function openOn(page: Page, demo: Demo, screen: Screen): Promise<void> {
     await route.fulfill({ response, body });
   });
   await page.setViewportSize({ width: screen.width, height: screen.height });
-  await demo.openEditor();
+  await demo.openEditor(options);
 }
 
 /**
@@ -345,6 +350,77 @@ test("on a page scrolled sideways the popover is held inside the window, not the
       }
     });
   }
+});
+
+test("over 40em a popover as wide as the window ends at the gap or the inset on both sides", async ({ page, demo }) => {
+  for (const screen of [LANDSCAPE, ONE_SIDE, ZERO]) {
+    for (const field of ["#home-price", "#gallery-hero"]) {
+      await test.step(`${screen.name}, ${field}`, async () => {
+        await openOn(page, demo, screen, { media: true });
+        await largeText(page, "400%");
+        await open(page, page.locator(field));
+        expect(await edges(popover(page))).toMatchObject({
+          left: Math.max(GAP, screen.insets.left),
+          right: Math.max(GAP, screen.insets.right),
+        });
+      });
+    }
+  }
+});
+
+/** The popover starts `--cms-space-2` under its field, wherever that is now. */
+async function expectUnderPrice(page: Page): Promise<void> {
+  await expect(async () => {
+    const field = await edges(price(page));
+    const box = await edges(popover(page));
+    expect(Math.abs(box.top - (field.top + field.height + 8))).toBeLessThanOrEqual(1);
+  }).toPass({ timeout: 5000 });
+}
+
+test("turning the phone from portrait to landscape leaves an open popover under its field, which has moved", async ({
+  page,
+  demo,
+}) => {
+  await openOn(page, demo, ZERO_NARROW);
+  // The host's layout depends on the window's height, so the field isn't where it was.
+  await page.locator(".facts").evaluate((node: HTMLElement) => node.style.setProperty("margin-top", "30vh"));
+  await openPrice(page);
+  const before = await price(page).evaluate((node) => node.getBoundingClientRect().top + scrollY);
+  await page.setViewportSize({ width: ZERO.width, height: ZERO.height });
+  await expect(popover(page)).toHaveCSS("position", "absolute");
+  await expectUnderPrice(page);
+  expect((await edges(popover(page))).left).toBe((await edges(price(page))).left);
+  const after = await price(page).evaluate((node) => node.getBoundingClientRect().top + scrollY);
+  expect(Math.abs(after - before)).toBeGreaterThan(50);
+});
+
+test("on a page whose body is positioned and centred the popover is under its field and inside the window", async ({
+  page,
+  demo,
+}) => {
+  await openOn(page, demo, { name: "desktop", width: 1400, height: 800, insets: NONE });
+  await page.evaluate(() => {
+    for (const [name, value] of Object.entries({
+      position: "relative",
+      "max-width": "1000px",
+      "min-height": "3000px",
+      margin: "0 auto",
+      border: "10px solid",
+    }))
+      document.body.style.setProperty(name, value);
+    window.scrollTo(0, 100);
+  });
+  // In the body's coordinates, whose left edge is near 200 in the window.
+  await moveTo(price(page), { left: 1120, top: 300 });
+  await openPrice(page);
+  expect((await edges(popover(page))).right).toBe(GAP);
+  await expectUnderPrice(page);
+  await closePopover(page);
+
+  await moveTo(price(page), { left: 100, top: 300 });
+  await openPrice(page);
+  await expectUnderPrice(page);
+  expect((await edges(popover(page))).left).toBe((await edges(price(page))).left);
 });
 
 test("an open popover follows the window's width at once: only its opacity is transitioned", async ({ page, demo }) => {

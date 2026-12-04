@@ -424,6 +424,7 @@
 
 /* ---------- Widgets ---------- */
 
+/* A .cms-root itself, so content-box: its padding is outside its width, which leaves room for it. */
 :where(.cms-popover) {
   position: absolute;
   top: calc(var(--cms-popover-top, 0) + var(--cms-space-2));
@@ -431,8 +432,8 @@
   z-index: var(--cms-z);
   display: grid;
   gap: var(--cms-space-2);
-  /* Back from the right edge, but never past the left inset. Its place is in the document, so the page's sideways
-     scroll, as it was when the popover opened, turns it into a place in the window. */
+  /* Back from the right edge, but never past the left inset. Its place is in its containing block's coordinates, and
+     --cms-popover-scroll is the window's left edge in the same ones (the page's sideways scroll, for a static body). */
   transform: translateX(
     max(
       env(safe-area-inset-left) + var(--cms-popover-scroll, 0rem) - var(--cms-popover-left, 0rem),
@@ -445,7 +446,8 @@
   );
   width: min(
     22em,
-    100vw - max(var(--cms-space-4), env(safe-area-inset-left)) - max(var(--cms-space-4), env(safe-area-inset-right))
+    100vw - max(var(--cms-space-4), env(safe-area-inset-left)) - max(var(--cms-space-4), env(safe-area-inset-right)) -
+      2 * var(--cms-space-3)
   );
   padding: var(--cms-space-3);
   border-radius: var(--cms-radius);
@@ -1018,7 +1020,8 @@
 :where(.cms-root.cms-media) {
   width: min(
     26em,
-    100vw - max(var(--cms-space-4), env(safe-area-inset-left)) - max(var(--cms-space-4), env(safe-area-inset-right))
+    100vw - max(var(--cms-space-4), env(safe-area-inset-left)) - max(var(--cms-space-4), env(safe-area-inset-right)) -
+      2 * var(--cms-space-3)
   );
   overflow-wrap: anywhere;
 }
