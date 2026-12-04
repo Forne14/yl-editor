@@ -36,6 +36,22 @@ function popoverControl<Control extends HTMLElement>(selector: string): Control 
   return control;
 }
 
+test("a popover is handed its field's rendered place and the page's scroll, and nothing of the window's size", () => {
+  // Where that puts it, and how it stays inside the window, is CSS: e2e/safe-area.spec.ts.
+  host.getBoundingClientRect = () => new DOMRect(700, 120, 80, 30);
+  vi.spyOn(window, "scrollX", "get").mockReturnValue(600);
+  vi.spyOn(window, "scrollY", "get").mockReturnValue(1000);
+  try {
+    const { root, close } = openPopover(host, "Price");
+    expect(root.style.cssText).toBe(
+      "--cms-popover-top: 1150px; --cms-popover-left: 1300px; --cms-popover-scroll: 600px;",
+    );
+    close();
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
 test("select is a native select built from the options, committing on change", () => {
   const { ctx, commit } = context("select", "gig", ["gig", "talk"]);
   const widget = defaultWidgets.select.mount(ctx);

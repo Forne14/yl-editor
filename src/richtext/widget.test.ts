@@ -59,6 +59,16 @@ const press = (target: Element, key: string, init: KeyboardEventInit = {}) =>
   target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }));
 
 describe("mounting", () => {
+  test("hands the toolbar its field's rendered place as it is, whatever the toolbar's or the window's size", () => {
+    // The gaps, the clamp to the window and the insets are CSS: e2e/safe-area.spec.ts.
+    const place = vi.spyOn(host, "getBoundingClientRect").mockReturnValue(new DOMRect(-20, -300, 400, 900));
+    handle = richTextWidget.mount(context().ctx);
+    expect(toolbar().style.cssText).toBe("--cms-toolbar-top: -300px; --cms-toolbar-left: -20px;");
+    place.mockReturnValue(new DOMRect(5000, 40, 400, 900));
+    button("Link").click();
+    expect(toolbar().style.cssText).toBe("--cms-toolbar-top: 40px; --cms-toolbar-left: 5000px;");
+  });
+
   test("edits the host element itself and shows the approved toolbar", () => {
     const { ctx } = context();
     handle = richTextWidget.mount(ctx);
