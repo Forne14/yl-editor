@@ -52,6 +52,8 @@ export function openChromePopover(anchor: HTMLElement, label: string, options: P
   const view = anchor.ownerDocument.defaultView;
   root.style.setProperty("--cms-popover-top", `${rect.bottom + (view?.scrollY ?? 0)}px`);
   root.style.setProperty("--cms-popover-left", `${rect.left + (view?.scrollX ?? 0)}px`);
+  // The stylesheet holds it inside the window, and needs this to tell where the window is in the document.
+  root.style.setProperty("--cms-popover-scroll", `${view?.scrollX ?? 0}px`);
   const tracker = trackLeaving(anchor, root, options.onLeave, { keepFocus: options.keepFocus });
   anchor.ownerDocument.body.append(root);
   return {
