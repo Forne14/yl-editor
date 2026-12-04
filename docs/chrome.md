@@ -1020,9 +1020,9 @@ widget only. Its CSS is in `chrome.css`, themed by the same tokens.
 **Editing.** The editor types into the host element itself, so the page's own typography stays. A toolbar
 (`.cms-toolbar`, `role="toolbar"`, named "Formatting for <label>") floats just above the field. It holds Bold, Italic,
 Link, Bulleted list, Numbered list, H2 and H3 (only the levels the field allows, from `data-edit-headings`), then Cancel
-and Done. A button shows its state with `aria-pressed`. Under 40em the toolbar docks to the top of the viewport. Its
-position comes in through `--cms-toolbar-top` and `--cms-toolbar-left`, set with `style.setProperty`, so it needs no
-inline styles. The design is `docs/specs/artefacts/2026-11-richtext-toolbar.html`.
+and Done. A button shows its state with `aria-pressed`. Under 40em the toolbar docks to the top of the viewport. The
+field's position comes in through `--cms-toolbar-top` and `--cms-toolbar-left`, set with `style.setProperty`, so it needs
+no inline styles; the stylesheet keeps the toolbar inside the window and the safe area. The design is `docs/specs/artefacts/2026-11-richtext-toolbar.html`.
 
 **Committing.** Done, Ctrl/⌘+Enter and leaving the field and toolbar (a click elsewhere, or focus moving out of both)
 commit. Cancel and Esc in the text put the field back as it was and write nothing. Leaving untouched writes nothing,
@@ -1298,6 +1298,21 @@ items and between fields), `cms-item__chip-open` and `cms-item__chip-closed` (th
 `cms-list--row` and `cms-list--grid` (a list's axis), `cms-list__add-line` (the row holding the Add button),
 `cms-visually-hidden` and `cms-live` (screen-reader-only text and the live region).
 
+### Safe area (`viewport-fit=cover`)
+
+On a page with `viewport-fit=cover`, the Edit button, bar, toasts, panels, popovers and the rich text toolbar keep their
+controls out of the phone's safe-area insets (`env(safe-area-inset-*)`), in portrait and landscape. Each keeps its usual
+gap to the window's edge, or the inset where that is larger. Without `viewport-fit=cover` the insets are zero.
+
+- A popover starts at its field's left edge and moves sideways to stay inside the window.
+- Popovers and the toolbar are placed with `transform`. If you set your own position on `.cms-popover` or
+  `.cms-toolbar`, also set `transform: none`. A `position: fixed` child inside your widget's popover is placed from the
+  popover, not the window: append it to `body` instead.
+- `--cms-space-1` and `--cms-space-4` need a unit: `0px`, not `0`.
+- Badges, the "No alt text" chip, the upload veil, list item toolbars and frames are drawn on your content and stay with
+  it, so keep editable content inside the safe area. Popovers and the toolbar follow their field vertically: a field
+  scrolled to the bottom edge puts them in the bottom inset until the page scrolls.
+
 ## Accessibility
 
 - Every control is a real `<button>`, `<input>` or `<select>`, reachable by Tab, with a visible `:focus-visible`
@@ -1312,14 +1327,14 @@ items and between fields), `cms-item__chip-open` and `cms-item__chip-closed` (th
 - An error is shown in text, not only announced (WCAG 3.3.1): a number or date the browser can't read, refused on Enter,
   shows a line under its input that the input names with `aria-describedby` and marks with `aria-invalid="true"`.
 - Touch targets are at least `--cms-control-h` (44px). Under 40em the bar, panels and popovers become bottom
-  sheets that respect the safe-area inset.
+  sheets. All of them respect the safe-area insets at every width (Theming → Safe area).
 - With `prefers-reduced-motion: reduce` transitions are opacity-only and at most 120ms.
 
 ## Content Security Policy
 
 The chrome ships no inline scripts and builds every node with `createElement` and text nodes (no `innerHTML`). The
 only inline styles it sets are computed custom properties (`--cms-badge-top`, `--cms-badge-left`,
-`--cms-popover-top`, `--cms-popover-left`, `--cms-toolbar-top`, `--cms-toolbar-left`) for positioning, which a
+`--cms-popover-top`, `--cms-popover-left`, `--cms-popover-scroll`, `--cms-toolbar-top`, `--cms-toolbar-left`) for positioning, which a
 `style-src` policy permits through the CSSOM. The rich text widget turns off TipTap's injected `<style>` tag
 (`injectCSS: false`); the few rules ProseMirror needs are in `chrome.css` under `.cms-richtext`.
 It loads nothing from other origins and makes requests only to `base`. The media widget's local preview of a file
