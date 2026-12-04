@@ -1304,11 +1304,14 @@ On a page with `viewport-fit=cover`, the Edit button, bar, toasts, panels, popov
 controls out of the phone's safe-area insets (`env(safe-area-inset-*)`), in portrait and landscape. Each keeps its usual
 gap to the window's edge, or the inset where that is larger. Without `viewport-fit=cover` the insets are zero.
 
-- A popover starts at its field's left edge and moves sideways to stay inside the window.
+- A popover starts at its field's left edge and moves sideways to stay inside the window. It finds its field again when
+  the window is resized or the phone is turned.
+- The window's width includes a classic (non-overlay) scrollbar, so a scrollbar wider than `--cms-space-4` covers the
+  right edge of a popover held there.
 - Popovers and the toolbar are placed with `transform`. If you set your own position on `.cms-popover` or
   `.cms-toolbar`, also set `transform: none`. A `position: fixed` child inside your widget's popover is placed from the
   popover, not the window: append it to `body` instead.
-- `--cms-space-1` and `--cms-space-4` need a unit: `0px`, not `0`.
+- `--cms-space-1`, `--cms-space-3` and `--cms-space-4` need a unit: `0px`, not `0`.
 - Badges, the "No alt text" chip, the upload veil, list item toolbars and frames are drawn on your content and stay with
   it, so keep editable content inside the safe area. Popovers and the toolbar follow their field vertically: a field
   scrolled to the bottom edge puts them in the bottom inset until the page scrolls.

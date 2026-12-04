@@ -25,13 +25,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Breaking:** popovers and the rich text toolbar are placed with `transform` (#69, keep the chrome inside the safe area
   under `viewport-fit=cover`). A host that sets its own position on `.cms-popover` or `.cms-toolbar` must also set
   `transform: none`, and a `position: fixed` child inside a host widget's popover is placed from the popover.
-  `--cms-space-1` and `--cms-space-4` need a unit (`0px`, not `0`).
+  `--cms-space-1`, `--cms-space-3` and `--cms-space-4` need a unit (`0px`, not `0`).
 
 ### Fixed
 
 - On a page with `viewport-fit=cover`, the Edit button, bar, toasts, panels, popovers and rich text toolbar no longer sit
   under the sensor housing, the rounded corners or the home indicator, in portrait or landscape (#69). See
   `docs/chrome.md` → Safe area.
+- An open popover finds its field again when the window is resized or the phone is turned, and is placed under its field
+  on a page whose `body` is positioned (#69).
 - A popover on a field near the right edge no longer runs off the window, and a panel in a very short window no longer
   runs off the top (#69).
 
