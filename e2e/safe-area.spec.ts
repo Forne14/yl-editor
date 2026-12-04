@@ -437,7 +437,7 @@ test("under 40em the docked toolbar fills the insets, and its buttons stay out o
   }
 });
 
-test("the browser's own env() insets reach every surface, and turning the phone moves an open one", async ({
+test("the browser's own env() insets reach the bar, sheet, toolbar, popover and Edit button, and turning the phone moves an open one", async ({
   page,
   demo,
   browserName,

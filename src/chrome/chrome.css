@@ -443,7 +443,10 @@
       )
     )
   );
-  width: min(22em, calc(100vw - 2 * var(--cms-space-4)));
+  width: min(
+    22em,
+    100vw - max(var(--cms-space-4), env(safe-area-inset-left)) - max(var(--cms-space-4), env(safe-area-inset-right))
+  );
   padding: var(--cms-space-3);
   border-radius: var(--cms-radius);
   background: var(--cms-bg);
@@ -1013,7 +1016,10 @@
 
 /* Wider than a form popover: it holds a preview. Under 40em the bottom-sheet rule below wins. */
 :where(.cms-root.cms-media) {
-  width: min(26em, calc(100vw - 2 * var(--cms-space-4)));
+  width: min(
+    26em,
+    100vw - max(var(--cms-space-4), env(safe-area-inset-left)) - max(var(--cms-space-4), env(safe-area-inset-right))
+  );
   overflow-wrap: anywhere;
 }
 
