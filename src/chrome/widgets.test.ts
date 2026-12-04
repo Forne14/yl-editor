@@ -52,6 +52,42 @@ test("a popover is handed its field's rendered place and the page's scroll, and 
   }
 });
 
+describe("an open popover when the window is resized", () => {
+  // Only that it measures again, or doesn't: where that puts it is e2e/safe-area.spec.ts.
+  const moveHost = (bottom: number) => {
+    host.getBoundingClientRect = () => new DOMRect(0, bottom - 30, 80, 30);
+  };
+  const resize = () => window.dispatchEvent(new Event("resize"));
+  const top = (root: HTMLElement) => root.style.getPropertyValue("--cms-popover-top");
+
+  test("finds its field again, until it closes", () => {
+    moveHost(100);
+    const { root, close } = openPopover(host, "Price");
+    moveHost(200);
+    resize();
+    expect(top(root)).toBe("200px");
+    close();
+    moveHost(300);
+    resize();
+    expect(top(root)).toBe("200px");
+  });
+
+  test.each([
+    ["has left the page", () => host.remove()],
+    ["has no box", () => (host.getClientRects = () => [] as unknown as DOMRectList)],
+  ])("keeps its last place once its field %s", (_name, lose) => {
+    moveHost(100);
+    const { root, close } = openPopover(host, "Price");
+    moveHost(200);
+    resize();
+    moveHost(0);
+    lose();
+    resize();
+    expect(top(root)).toBe("200px");
+    close();
+  });
+});
+
 test("select is a native select built from the options, committing on change", () => {
   const { ctx, commit } = context("select", "gig", ["gig", "talk"]);
   const widget = defaultWidgets.select.mount(ctx);
