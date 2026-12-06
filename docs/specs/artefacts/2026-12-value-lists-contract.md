@@ -39,6 +39,9 @@ keyed drop names a neighbour's `_key` today:
 
 - drop or arrow key: "after the shown item it now follows" (or "before the shown item it now precedes" when first);
 - Move up: before the previous shown item; Move down: after the next shown item;
+- "shown item" means an item the chrome orders (on the page, stored, not `inert`): unstored and inert items are
+  skipped as neighbours, so Move down on the last orderable item is inert (`itemIsLast`), not a write that resolves to
+  nothing; the tag count and "position N of M" count orderable items only;
 - the write is one `array` `move` (from, to) resolved by value on the stored array when it goes out (after the saves
   queued before it), through the list write chain with `expectedVersion`, never `session.save`.
 
@@ -102,8 +105,7 @@ a catch-up, as a conflict does. A drag cancelled by a swap announces `listBusy`.
    (no toolbar on it); at write time, no array at the path or a non-string entry.
 9. **Known limits.** Strings only. No featured pick (D5). No undo for a move (Move back is the undo; the issue's Done-
    when line to be amended). Visual order must follow markup order. Stale values (renamed or deleted documents) stay
-   stored until the host prunes them; they never block a move. In a grid with a small row gap (portfolio 44px) an open
-   toolbar on the second row overlaps the last line of the card above, as for keyed lists.
+   stored until the host prunes them; they never block a move. In a grid, an open toolbar on the second row sits in the row gap: at portfolio's 44px it is flush with the last line of the card above, and a smaller gap overlaps it, as for keyed lists.
 
 ## Gate: does anything finish later, or get shared?
 
@@ -141,4 +143,5 @@ when it lands (`rescanWithin` has no destroyed guard).
 5. `uniqueItems` optional, no dedupe helper for now (recommended)?
 6. Host scripts after a swap: document event delegation (recommended, no new public surface) or add a swap event?
 7. The new announcement `itemMoveGone` (D6): wording as above?
-8. D5: keep picking the lead out of #68 (recommended), and which option for the follow-up?
+8. Counts: the tag and "position N of M" count only the items the chrome orders (recommended), not every card shown?
+9. D5: keep picking the lead out of #68 (recommended), and which option for the follow-up?
