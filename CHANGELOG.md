@@ -58,9 +58,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   lands after `destroy()` (an Add or Duplicate, a list write answered with a conflict, a list swap queued behind
   another) requests the page again or writes a field's state. A list write, Publish, Discard, Restore or Unpublish that
   fails after `destroy()` shows no toast, because the chrome is gone; its promise still rejects (#68).
-- An inline list item (a `display: inline` `<a>` or `<span>`) gets a band its own height: its padding box was read
-  from a client box of 0 × 0, so the band came out about twice its height. Keyed lists, value lists and groups measure
-  it from the border box less its borders now (#68).
+- An inline list item on one line (a `display: inline` `<a>` or `<span>`) is measured from its border box less its
+  borders: its padding box was read from a client box of 0 × 0, so its band came out about twice too tall. Keyed
+  lists, value lists and groups measure it this way now. An inline item that wraps onto two lines, or resizes on its
+  own, is not supported; use `block` or `inline-block` (#68).
 - On a page with `viewport-fit=cover`, the Edit button, bar, toasts, panels, popovers and rich text toolbar no longer sit
   under the sensor housing, the rounded corners or the home indicator, in portrait or landscape (#69). See
   `docs/chrome.md` → Safe area.

@@ -189,3 +189,9 @@ The value-list chrome reads no midpoints, stops or axis, and adds no observers b
 This replaces rule A2 and the value-list part of the midpoint layout. Keyed lists are unchanged. Known limit: with a
 row or column gap under twice the pad, neighbouring bands touch or overlap (documented, not guarded). Decision record:
 `2026-12-value-list-geometry.html`.
+
+## Known limits added in review round 5
+
+- An inline item that wraps onto two lines, or resizes on its own, is not supported (pre-existing for every list); items
+  should be `block` or `inline-block` in edit mode.
+- A drag reads the list's direction once, when it starts; a reflow during the drag is not followed.

@@ -390,7 +390,9 @@ chrome creates (see docs/paths.md).
 - The chrome adds `.cms-list` to the list and `.cms-item` to each item, and its own `.cms-root` children:
   `.cms-list__frame` (the outline and `.cms-list__tag`), `.cms-list__add`, and in each item `.cms-item__tools`,
   `.cms-item__band` and `.cms-item__sep`. A border on an item is allowed too: its band, toolbar and lines sit inside it.
-  An inline item (a `display: inline` `<a>` or `<span>`) is measured from its border box, so its band is its own height. In a column,
+  An inline item (a `display: inline` `<a>` or `<span>`) on one line is measured from its border box less its borders.
+  An inline item that wraps onto a second line, and an inline item's own size changes (only the list's resize or the
+  window's repaints it), are not supported: give items `display: block` or `inline-block` in edit mode. In a column,
   the toolbar's right edge is the list's right edge, also for an item narrower than the list. Leave room between items for the toolbar on the line between them, for
   example `.my-list.cms-list { gap: 3.75rem; }`: the chrome never changes your layout, so with a smaller gap the
   toolbar overlaps the items next to it. The outline is added at the end of the list and each item's toolbar at the
@@ -457,7 +459,8 @@ with `keyedItems`. Without it, duplicates resolve to the first match.
   one it now precedes when first). The index pair is resolved by value on the stored array when the write goes out,
   after the saves queued before it, with `expectedVersion`. Stored values the page doesn't show keep their places and
   their relative order. A drag reads the list's direction (a column, a row or a grid) from the orderable cards' boxes
-  once, when it starts.
+  once, when it starts; a layout that changes during the drag (a rotation, a breakpoint) is not followed until the next
+  drag.
 - After the write the chrome puts the orderable items' own elements in stored order among the places they held, with
   no page request. Unstored and inert items stay where they are, and so does your markup between items. Items that
   don't share one parent (a wrapper around each card) are swapped in from the page instead.
