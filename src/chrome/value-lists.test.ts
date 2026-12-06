@@ -1,0 +1,478 @@
+// @vitest-environment happy-dom
+// Value lists (#68, docs/specs/artefacts/2026-12-value-lists-contract.md): the shell, one test per kind of effect. The
+// move rule itself (which index pair a press resolves to) is proved in value-move.test.ts, not here. happy-dom proves
+// no layout, focus or drag behaviour of a real browser.
+import { afterEach, beforeEach, describe, expect, test, vi, type MockInstance } from "vitest";
+import { editable, type EditableListAttrs } from "../editable.ts";
+import { applyArrayOp, parsePath } from "../path.ts";
+import type { ArrayOp } from "../types.ts";
+import { mountEditor } from "./index.ts";
+import type { EditorHandle, EditorOptions } from "./types.ts";
+import { Toast } from "./ui.ts";
+
+const KEY = "settings/site";
+const LIST = `${KEY}:project_order`;
+const NAMES: Record<string, string> = {
+  "projects/atlas": "Atlas",
+  "projects/scout": "Scout",
+  "projects/harbor": "Harbor",
+  "projects/old-pilot": "Old pilot",
+  "projects/lumen": "Lumen",
+  "projects/orchard": "Orchard",
+  "projects/ember": "Ember",
+  "projects/fable": "Fable",
+};
+
+/** The server's state. */
+let stored: unknown[];
+let published: unknown[];
+let version: number;
+/** The projects the page shows: the lead first, then the stored order, then unlisted ones. */
+let members: string[];
+let lead: string | undefined;
+let inert: Set<string>;
+/** Each card in a wrapper of the host's: the items share no parent. */
+let wrapped: boolean;
+let listAttrs: EditableListAttrs;
+/** Replaces the whole list markup, for the warning cases. */
+let markup: (() => string) | undefined;
+let arrayCalls: { op: ArrayOp; expectedVersion: unknown }[];
+let arrayGate: Promise<void> | undefined;
+let pageRequests: number;
+let handle: EditorHandle | undefined;
+
+const attrs = (record: Record<string, string>) =>
+  Object.entries(record)
+    .map(([name, value]) => ` ${name}="${value}"`)
+    .join("");
+
+function card(slug: string, index: number | undefined): string {
+  const item = index === undefined ? {} : editable(KEY).item("project_order", slug, index, { label: NAMES[slug] });
+  const title = editable(slug)("title", "text");
+  const node = `<article class="card"${attrs(item)}${inert.has(slug) ? " inert" : ""}><h3${attrs(title)}>${NAMES[slug]}</h3></article>`;
+  return wrapped ? `<div class="cell">${node}</div>` : node;
+}
+
+function renderList(): string {
+  if (markup) return markup();
+  const strings = stored.filter((value): value is string => typeof value === "string");
+  const listed = strings.filter((value) => value !== lead && members.includes(value));
+  const unlisted = members.filter((value) => value !== lead && !strings.includes(value));
+  const cards = [
+    ...(lead && members.includes(lead) ? [card(lead, undefined)] : []),
+    ...listed.map((value) => card(value, strings.indexOf(value))),
+    ...unlisted.map((value, at) => card(value, strings.length + at)),
+  ];
+  return `<div${attrs(editable(KEY).list("project_order", listAttrs))}>${cards.join("")}</div>`;
+}
+
+function wireDocument() {
+  return {
+    id: 1,
+    key: KEY,
+    type: "settings",
+    slug: "site",
+    payload: { project_order: stored },
+    isDraft: true,
+    publishedAt: null,
+    draftUpdatedAt: null,
+    previousSlugs: [],
+    retiredAt: null,
+    version,
+    scheduledAt: null,
+  };
+}
+
+function projectDocument(key: string) {
+  return { ...wireDocument(), id: 2, key, type: "project", payload: { title: NAMES[key] }, version: 1 };
+}
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+function installFetch(): void {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input, location.href);
+      const route = `${init.method ?? "GET"} ${url.pathname}`;
+      if (route === "GET /api/content/documents") {
+        const keys = (url.searchParams.get("keys") ?? "").split(",");
+        const summary = (key: string) => ({
+          key,
+          type: key === KEY ? "settings" : "project",
+          version: key === KEY ? version : 1,
+          isDraft: true,
+          draftUpdatedAt: null,
+          publishedAt: null,
+          access: { edit: true, publish: true },
+        });
+        return json({
+          documents: Object.fromEntries(
+            keys.filter((key) => key === KEY || key in NAMES).map((key) => [key, summary(key)]),
+          ),
+        });
+      }
+      if (route === "GET /api/content/document") {
+        const key = url.searchParams.get("key") ?? "";
+        return json({ document: key === KEY ? wireDocument() : projectDocument(key), publishedPayload: null });
+      }
+      if (route === "POST /api/content/array") {
+        const body = JSON.parse(String(init.body)) as { op: ArrayOp; expectedVersion: unknown; path: string };
+        arrayCalls.push({ op: body.op, expectedVersion: body.expectedVersion });
+        if (arrayGate) await arrayGate;
+        stored = applyArrayOp({ project_order: stored }, parsePath(body.path), body.op).project_order;
+        version += 1;
+        return json({ document: wireDocument() });
+      }
+      if (route === "POST /api/content/discard") {
+        stored = [...published];
+        version += 1;
+        return json({ document: wireDocument() });
+      }
+      if (route.startsWith("GET ") && !url.pathname.startsWith("/api/")) {
+        pageRequests += 1;
+        return new Response(`<!doctype html><html><body><main id="page">${renderList()}</main></body></html>`);
+      }
+      return json({ error: { code: "not_found", message: "none" } }, 404);
+    }),
+  );
+}
+
+async function settle(): Promise<void> {
+  for (let round = 0; round < 15; round += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+async function mount(extra: EditorOptions = {}): Promise<void> {
+  handle = mountEditor(extra);
+  await handle.ready;
+  await settle();
+}
+
+function rerender(): void {
+  document.body.innerHTML = `<main id="page">${renderList()}</main>`;
+}
+
+const list = () => document.querySelector<HTMLElement>(`[data-edit-list="${LIST}"]`) as HTMLElement;
+const cards = () => [...list().querySelectorAll<HTMLElement>("article")];
+const names = () => cards().map((node) => node.querySelector("h3")?.textContent);
+const cardOf = (name: string) => cards().find((node) => node.querySelector("h3")?.textContent === name) as HTMLElement;
+const tool = (name: string, action: string) =>
+  cardOf(name).querySelector<HTMLButtonElement>(`.cms-item__tools [data-action="${action}"]`) as HTMLButtonElement;
+const actionsOf = (name: string) =>
+  [...cardOf(name).querySelectorAll<HTMLElement>(".cms-item__tools [data-action]")].map((node) => node.dataset.action);
+
+const pressDone = () =>
+  [...document.querySelectorAll<HTMLButtonElement>(".cms-bar button")]
+    .find((node) => node.textContent === "Done")
+    ?.click();
+
+let warn: MockInstance<typeof console.warn>;
+const warnings = () => warn.mock.calls.map((call) => String(call[0]));
+
+beforeEach(() => {
+  stored = [
+    "projects/atlas",
+    "projects/scout",
+    "projects/harbor",
+    "projects/old-pilot",
+    "projects/lumen",
+    "projects/orchard",
+  ];
+  published = [...stored];
+  version = 4;
+  members = ["projects/atlas", "projects/scout", "projects/harbor", "projects/lumen", "projects/orchard"];
+  lead = "projects/atlas";
+  inert = new Set();
+  wrapped = false;
+  listAttrs = { label: "Projects", noun: "project", plural: "projects", keyBy: "value" };
+  markup = undefined;
+  arrayCalls = [];
+  arrayGate = undefined;
+  pageRequests = 0;
+  sessionStorage.clear();
+  warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  rerender();
+  installFetch();
+});
+
+afterEach(() => {
+  handle?.destroy();
+  handle = undefined;
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("scan: what a value list dresses (D2, checklist items 1 and 2)", () => {
+  test("each orderable item gets the handle, Move up and Move down, and nothing else; the list has no Add or Undo", async () => {
+    members = [...members, "projects/ember"];
+    rerender();
+    await mount();
+    expect(list().classList.contains("cms-list")).toBe(true);
+    for (const name of ["Scout", "Harbor", "Lumen", "Orchard"]) expect(actionsOf(name)).toEqual(["grip", "up", "down"]);
+    expect(list().querySelector(".cms-list__add, .cms-list__undo")).toBeNull();
+    expect(list().querySelector(".cms-list__tag")?.textContent).toBe("Projects · 4");
+  });
+
+  test("the pinned lead, an unstored value and an inert item get no toolbar and are not counted", async () => {
+    members = [...members, "projects/ember"];
+    inert = new Set(["projects/lumen"]);
+    rerender();
+    await mount();
+    expect(cardOf("Atlas").querySelector(".cms-root")).toBeNull();
+    expect(cardOf("Ember").querySelector(".cms-item__tools")).toBeNull();
+    expect(cardOf("Lumen").querySelector(".cms-item__tools")).toBeNull();
+    expect(list().querySelector(".cms-list__tag")?.textContent).toBe("Projects · 3");
+    expect(cardOf("Orchard").querySelector('[role="toolbar"]')?.getAttribute("aria-label")).toBe(
+      "Orchard, 3 of 3: actions",
+    );
+    expect(tool("Orchard", "down").getAttribute("aria-disabled")).toBe("true");
+    expect(tool("Scout", "up").getAttribute("aria-disabled")).toBe("true");
+  });
+
+  test("an item is named by its label, else by noun and position among orderable items", async () => {
+    markup = () =>
+      `<div${attrs(editable(KEY).list("project_order", listAttrs))}>${card("projects/atlas", undefined)}<article data-edit-item="${KEY}:project_order.1" data-edit-item-value="projects/scout"><h3>Scout</h3></article>${card("projects/harbor", 2)}</div>`;
+    rerender();
+    await mount();
+    expect(tool("Scout", "down").getAttribute("aria-label")).toBe("Move project 1 down");
+    expect(tool("Harbor", "up").getAttribute("aria-label")).toBe("Move Harbor up");
+  });
+
+  test("one item shows its toolbar with both moves inert; an empty list shows the outline and the tag only", async () => {
+    members = ["projects/atlas", "projects/scout"];
+    rerender();
+    await mount();
+    expect(tool("Scout", "up").getAttribute("aria-disabled")).toBe("true");
+    expect(tool("Scout", "down").getAttribute("aria-disabled")).toBe("true");
+    handle?.destroy();
+    members = ["projects/atlas"];
+    rerender();
+    await mount();
+    expect(list().querySelector(".cms-list__tag")?.textContent).toBe("Projects · 0");
+    expect(list().querySelector(".cms-item__tools, .cms-list__add, .cms-list__empty")).toBeNull();
+  });
+});
+
+describe("a move (D3, checklist item 4)", () => {
+  test("Move down writes one move resolved by value, arranges the page's own markup with no page request, and announces", async () => {
+    await mount();
+    tool("Harbor", "down").click();
+    await settle();
+    expect(arrayCalls).toEqual([{ op: { kind: "move", from: 2, to: 4 }, expectedVersion: 4 }]);
+    expect(stored).toEqual([
+      "projects/atlas",
+      "projects/scout",
+      "projects/old-pilot",
+      "projects/lumen",
+      "projects/harbor",
+      "projects/orchard",
+    ]);
+    expect(names()).toEqual(["Atlas", "Scout", "Lumen", "Harbor", "Orchard"]);
+    expect(pageRequests).toBe(0);
+    expect(document.querySelector(".cms-live")?.textContent).toBe("Harbor moved to position 3 of 4.");
+    expect(document.activeElement).toBe(tool("Harbor", "down"));
+  });
+
+  test("an unstored item stays where it is when the others are arranged", async () => {
+    members = ["projects/atlas", "projects/scout", "projects/ember", "projects/harbor"];
+    markup = () =>
+      `<div${attrs(editable(KEY).list("project_order", listAttrs))}>${card("projects/scout", 1)}${card("projects/ember", 9)}${card("projects/harbor", 2)}</div>`;
+    rerender();
+    await mount();
+    tool("Harbor", "up").click();
+    await settle();
+    expect(arrayCalls.map((call) => call.op)).toEqual([{ kind: "move", from: 2, to: 1 }]);
+    expect(names()).toEqual(["Harbor", "Ember", "Scout"]);
+    expect(pageRequests).toBe(0);
+  });
+
+  test("items that share no parent are shown by the page instead", async () => {
+    wrapped = true;
+    rerender();
+    await mount();
+    tool("Scout", "down").click();
+    await settle();
+    expect(pageRequests).toBe(1);
+    expect(names()).toEqual(["Atlas", "Harbor", "Scout", "Lumen", "Orchard"]);
+    expect(list().querySelectorAll(".cms-item__tools")).toHaveLength(4);
+  });
+
+  test("a drop names its new neighbour by value", async () => {
+    await mount();
+    cards().forEach((node, index) => {
+      node.getBoundingClientRect = () => new DOMRect(0, index * 100, 300, 100);
+    });
+    const pointer = (type: string, target: Element, clientY = 0) =>
+      target.dispatchEvent(
+        new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          buttons: type === "pointerup" ? 0 : 1,
+          clientY,
+        }),
+      );
+    pointer("pointerdown", tool("Orchard", "grip"));
+    pointer("pointermove", list(), 120);
+    pointer("pointerup", list());
+    await settle();
+    // Before Scout, the first shown item: the pinned lead and the hidden value keep their places.
+    expect(arrayCalls.map((call) => call.op)).toEqual([{ kind: "move", from: 5, to: 1 }]);
+    expect(names()).toEqual(["Atlas", "Orchard", "Scout", "Harbor", "Lumen"]);
+  });
+});
+
+describe("a move that resolves to nothing (D6)", () => {
+  test("writes nothing, announces itemMoveGone and catches the page up", async () => {
+    published = stored.filter((value) => value !== "projects/lumen");
+    await mount();
+    const announce = vi.spyOn(Toast.prototype, "announce");
+    void handle?.api.discard(KEY);
+    // Queued behind the Discard on the document's chain: its neighbour, Lumen, is gone when it goes out.
+    tool("Harbor", "down").click();
+    await settle();
+    expect(arrayCalls).toEqual([]);
+    expect(announce.mock.calls.map((call) => call[0])).toContain(
+      "Harbor couldn't move: the saved order has changed. The page now shows the latest version.",
+    );
+    expect(pageRequests).toBeGreaterThan(0);
+    expect(names()).toEqual(["Atlas", "Scout", "Harbor", "Orchard"]);
+  });
+});
+
+describe("warnings, once per list per mount (checklist item 8)", () => {
+  const listOpen = (extra: EditableListAttrs = {}) =>
+    `<div${attrs(editable(KEY).list("project_order", { ...listAttrs, ...extra }))}>`;
+  const plain = (slug: string, index: number, tag = "article", extra = "") =>
+    `<${tag} data-edit-item="${KEY}:project_order.${index}" data-edit-item-value="${slug}"${extra}><h3>${NAMES[slug]}</h3></${tag}>`;
+
+  test.each([
+    {
+      name: "two items with the same value: no actions",
+      html: () => `${listOpen()}${plain("projects/scout", 1)}${plain("projects/scout", 1)}</div>`,
+      says: "same value",
+      actions: false,
+    },
+    {
+      name: "an empty value: no actions",
+      html: () => `${listOpen()}${plain("projects/scout", 1)}${plain("", 2)}</div>`,
+      says: "empty value",
+      actions: false,
+    },
+    {
+      name: "an item without data-edit-item-value: no actions",
+      html: () =>
+        `${listOpen()}${plain("projects/scout", 1)}<article data-edit-item="${KEY}:project_order.2"><h3>Harbor</h3></article></div>`,
+      says: "data-edit-item-value",
+      actions: false,
+    },
+    {
+      name: "an item element that is itself interactive: no actions",
+      html: () =>
+        `${listOpen()}${plain("projects/scout", 1, "a", ' href="/scout"')}${plain("projects/harbor", 2)}</div>`,
+      says: "interactive",
+      actions: false,
+    },
+    {
+      name: "a field on the list's path: no actions",
+      html: () =>
+        `${listOpen()}${plain("projects/scout", 1)}${plain("projects/harbor", 2)}</div><p data-edit-field="${LIST}" data-edit-type="tags">x</p>`,
+      says: "second writer",
+      actions: false,
+    },
+    {
+      name: "order data: no toolbar",
+      html: () => `${listOpen({ order: "data" })}${plain("projects/scout", 1)}${plain("projects/harbor", 2)}</div>`,
+      says: 'order: "data"',
+      actions: false,
+    },
+    {
+      name: "min, max and duplicate are ignored",
+      html: () =>
+        `${listOpen({ min: 1, max: 3, duplicate: true })}${plain("projects/scout", 1)}${plain("projects/harbor", 2)}</div>`,
+      says: "ignores",
+      actions: true,
+    },
+  ])("$name", async ({ html, says, actions }) => {
+    markup = html;
+    rerender();
+    await mount();
+    expect(warnings().filter((text: string) => text.includes(LIST) && text.includes(says))).toHaveLength(1);
+    expect(list().querySelector(".cms-item__tools") !== null).toBe(actions);
+    // Done, then Edit again: the same list is not warned about twice.
+    pressDone();
+    document.querySelector<HTMLButtonElement>(".cms-enter")?.click();
+    await settle();
+    expect(warnings().filter((text: string) => text.includes(LIST) && text.includes(says))).toHaveLength(1);
+  });
+
+  test("newItem on a value list is ignored, with the same warning", async () => {
+    await mount({ lists: { [LIST]: { newItem: () => ({ value: "projects/new" }) } } });
+    expect(warnings().filter((text: string) => text.includes(LIST) && text.includes("ignores"))).toHaveLength(1);
+    expect(list().querySelector(".cms-list__add")).toBeNull();
+  });
+
+  test("an inert item: no toolbar on it, one warning", async () => {
+    inert = new Set(["projects/harbor"]);
+    rerender();
+    await mount();
+    expect(warnings().filter((text: string) => text.includes(LIST) && text.includes("inert"))).toHaveLength(1);
+    expect(actionsOf("Scout")).toEqual(["grip", "up", "down"]);
+  });
+
+  test("data-edit-item-value in a list without keyBy is ignored, with a warning", async () => {
+    listAttrs = { label: "Projects" };
+    rerender();
+    await mount();
+    expect(warnings().filter((text: string) => text.includes(LIST) && text.includes("keyBy"))).toHaveLength(1);
+  });
+
+  test("at write time, a stored entry that isn't a string writes nothing and warns once", async () => {
+    stored = ["projects/atlas", "projects/scout", 7, "projects/harbor"];
+    members = ["projects/scout", "projects/harbor"];
+    lead = undefined;
+    rerender();
+    await mount();
+    tool("Harbor", "up").click();
+    await settle();
+    tool("Harbor", "up").click();
+    await settle();
+    expect(arrayCalls).toEqual([]);
+    expect(warnings().filter((text: string) => text.includes(LIST) && text.includes("isn't a string"))).toHaveLength(1);
+  });
+});
+
+describe("host markup comes back exactly as found", () => {
+  test("Done gives the list back as it was", async () => {
+    members = [...members, "projects/ember"];
+    inert = new Set(["projects/lumen"]);
+    rerender();
+    const before = document.querySelector("main")?.innerHTML;
+    await mount();
+    pressDone();
+    expect(document.querySelector("main")?.innerHTML).toBe(before);
+  });
+
+  test("destroy gives the list back as it was", async () => {
+    const before = document.querySelector("main")?.innerHTML;
+    await mount();
+    handle?.destroy();
+    handle = undefined;
+    expect(document.querySelector("main")?.innerHTML).toBe(before);
+  });
+});
+
+describe("a swap that brings a document the session hasn't loaded (checklist item 5)", () => {
+  test("loads it before dressing its fields, so they are not locked", async () => {
+    wrapped = true;
+    rerender();
+    await mount();
+    // Published meanwhile: the page now shows a card for a document this session never loaded.
+    members = [...members, "projects/fable"];
+    tool("Scout", "down").click();
+    await settle();
+    const title = cardOf("Fable").querySelector("h3") as HTMLElement;
+    expect(title.classList.contains("cms-field")).toBe(true);
+    expect(title.classList.contains("cms-field--locked")).toBe(false);
+  });
+});

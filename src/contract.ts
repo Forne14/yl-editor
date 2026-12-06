@@ -193,6 +193,29 @@ export function runContentStoreContract(
         const doc = await store.arrayOp("notes/first", "tags", { kind: "move", from: 0, to: 1 });
         expect(doc.payload).toEqual({ title: "A", tags: ["y", "x"] });
       });
+      test("moves a string by index with a matching expectedVersion (value lists)", async () => {
+        const created = await store.get("notes/first", { draft: true });
+        await store.arrayOp("notes/first", "tags", { kind: "insert", index: 2, value: "z" });
+        const current = await store.get("notes/first", { draft: true });
+        const doc = await store.arrayOp(
+          "notes/first",
+          "tags",
+          { kind: "move", from: 2, to: 0 },
+          { expectedVersion: current?.version },
+        );
+        expect(doc.payload).toEqual({ title: "A", tags: ["z", "x", "y"] });
+        expect(doc.version).toBe((created?.version ?? 0) + 2);
+      });
+      test("the same move with a stale expectedVersion throws ConflictError and writes nothing", async () => {
+        const created = await store.get("notes/first", { draft: true });
+        await store.arrayOp("notes/first", "tags", { kind: "insert", index: 2, value: "z" });
+        const before = await store.get("notes/first", { draft: true });
+        const failure = await store
+          .arrayOp("notes/first", "tags", { kind: "move", from: 2, to: 0 }, { expectedVersion: created?.version })
+          .catch((error: unknown) => error);
+        expect(failure).toBeInstanceOf(ConflictError);
+        expect(await store.get("notes/first", { draft: true })).toEqual(before);
+      });
       test("removes from a list", async () => {
         const doc = await store.arrayOp("notes/first", "tags", { kind: "remove", index: 0 });
         expect(doc.payload).toEqual({ title: "A", tags: ["y"] });

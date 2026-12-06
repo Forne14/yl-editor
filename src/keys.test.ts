@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { z } from "zod";
-import { MISSING_KEY_MESSAGE, addListKeys, keyedItems } from "./keys.ts";
+import { MISSING_KEY_MESSAGE, addListKeys, keyedItems, uniqueItems } from "./keys.ts";
 import { createSqliteContentStore } from "./sqlite-store.ts";
 import { makeTestDb } from "./test-support.ts";
 import { ContentValidationError, type RegistryEntry, type SchemaRegistry } from "./types.ts";
@@ -130,5 +130,46 @@ describe("addListKeys", () => {
       .catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(ContentValidationError);
     expect(JSON.stringify((error as ContentValidationError).issues)).toContain(MISSING_KEY_MESSAGE);
+  });
+});
+
+describe("uniqueItems (#68, value lists)", () => {
+  const schema = uniqueItems(z.string());
+
+  test("accepts unique, non-empty strings, in their order", () => {
+    expect(schema.parse(["projects/scout", "projects/harbor"])).toEqual(["projects/scout", "projects/harbor"]);
+    expect(schema.parse([])).toEqual([]);
+  });
+
+  test("refuses a value used twice, naming it", () => {
+    const result = schema.safeParse(["projects/scout", "projects/harbor", "projects/scout"]);
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.message).toBe(
+      "Each value must be unique in its list: projects/scout is used twice.",
+    );
+    expect(result.error?.issues[0]?.path).toEqual([2]);
+  });
+
+  test("refuses an empty value", () => {
+    const result = schema.safeParse(["projects/scout", ""]);
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.message).toBe("Each value must be a non-empty string.");
+    expect(result.error?.issues[0]?.path).toEqual([1]);
+  });
+
+  test("the store refuses a write that would store a value twice", async () => {
+    const entry: RegistryEntry = {
+      type: "settings",
+      collection: "settings",
+      schema: z.object({ project_order: uniqueItems(z.string()) }),
+    };
+    const registry: SchemaRegistry = { entry: () => entry, byCollection: () => entry, entries: () => [entry] };
+    const store = createSqliteContentStore(makeTestDb(), registry);
+    await store.create("settings", "site", { project_order: ["projects/scout"] });
+    const error = await store
+      .arrayOp("settings/site", "project_order", { kind: "insert", index: 1, value: "projects/scout" })
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ContentValidationError);
+    expect(JSON.stringify((error as ContentValidationError).issues)).toContain("projects/scout is used twice");
   });
 });
