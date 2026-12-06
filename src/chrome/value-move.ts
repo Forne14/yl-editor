@@ -23,11 +23,12 @@
 //   the list (orderable, unstored, inert, refused) and every host child of the list that holds no item (a pinned lead,
 //   a card rendered without `edit.item`). Only bands and toolbars are skipped for items the chrome doesn't order. A
 //   cell with no box (`display: none`) takes no place. The drag still moves among orderable items only.
-// - Bound on a swap's load (B, mount.ts `loadArriving`): loading the documents a swap brings in shares the swap's own
-//   `SWAP_TIMEOUT_MS` (a fresh `AbortSignal.timeout`, the bound `fetchPage` has). On timeout or failure the session
-//   takes nothing from that load, even a late answer, so their fields dress locked as before #68, and the swap goes
-//   on: the swap queue releases its locks when `swapOnce` returns, so a hung `/documents` holds `listBusy` at most
-//   `SWAP_TIMEOUT_MS` past the page fetch.
+// - Bound on a swap's load (B, mount.ts `loadArriving`): the page fetch and the load of the documents it brings in
+//   share one `AbortSignal.timeout(SWAP_TIMEOUT_MS)`, made by `swapOnce`. On timeout or failure the session takes
+//   nothing from that load, even a late answer, so their fields dress locked as before #68, and the swap goes on: the
+//   swap queue releases its locks when `swapOnce` returns, so a hung `/documents` holds `listBusy` at most
+//   `SWAP_TIMEOUT_MS` from the start of the swap. The late answer's request itself is not cancelled (the client's
+//   `documents` takes no signal); only its result is dropped.
 // - After `destroy()` (C): a move that lands arranges every copy it can in the stored order (a content write: nothing
 //   is scanned, dressed or dropped from `lists`, so a second late move still finds its copies), and a drop's element is
 //   not put back first, so a copy that can't be arranged (wrapped items) keeps the order the editor dropped. No page

@@ -67,6 +67,26 @@ export class ChangesUnavailableError extends Error {
   }
 }
 
+/** `promise`, or a rejection with the signal's reason as soon as it aborts. The work behind `promise` goes on. */
+function abortable<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
 export class Session {
   readonly documents = new Map<string, MutableDocument>();
   private readonly slots = new Map<string, SaveSlot>();
@@ -90,16 +110,19 @@ export class Session {
 
   /**
    * Reads the summaries after every write already queued for these documents. A write can still land during the read,
-   * so a summary older than what the session holds changes only `access`.
+   * so a summary older than what the session holds changes only `access`. Once `signal` aborts, the load rejects with
+   * its reason and takes nothing, even from an answer that arrives later.
    */
-  async load(keys: readonly string[]): Promise<void> {
-    await Promise.all(keys.map((key) => this.pending(key)));
-    const summaries = await this.client.documents([...keys]);
+  async load(keys: readonly string[], signal?: AbortSignal): Promise<void> {
+    await abortable(Promise.all(keys.map((key) => this.pending(key))), signal);
+    const summaries = await abortable(this.client.documents([...keys]), signal);
     const remembered = this.readTouched();
     for (const key of keys) {
       const summary: DocumentSummary | undefined = summaries[key];
       if (!summary) {
+        // Its cached read goes with it: if it comes back, `document` reads it afresh rather than an answer from before.
         this.documents.delete(key);
+        this.fetched.delete(key);
         continue;
       }
       let existing = this.documents.get(key);

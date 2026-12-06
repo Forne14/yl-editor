@@ -433,8 +433,9 @@ with `keyedItems`. Without it, duplicates resolve to the first match.
 - The chrome orders only the items that are on the page, stored at the path and not `inert`. Each one gets the handle,
   Move up and Move down. Every other item (the pinned lead, a project not stored yet, a filtered card) keeps the markup
   you rendered, gets no toolbar and is never a neighbour for a move. The tag ("Projects · 4") and "position N of M"
-  count orderable items only. An empty list shows the outline and the tag; one item shows its toolbar with both moves
-  inert.
+  count orderable items only. The outline still encloses every card in the list element, ordered or not: the pinned
+  lead, unstored and inert cards, and cards rendered without `edit.item`. A card with no box (`display: none`) takes no
+  place. An empty list shows the outline and the tag; one item shows its toolbar with both moves inert.
 - A move is one `array` `move`. The press names the moved value and its new neighbour among the orderable items: Move
   up goes before the previous one, Move down after the next one, a drop after the item it now follows (or before the
   one it now precedes when first). The index pair is resolved by value on the stored array when the write goes out,
@@ -448,7 +449,11 @@ with `keyedItems`. Without it, duplicates resolve to the first match.
   has changed. The page now shows the latest version.") and the list is swapped in from the page. A conflict behaves as
   for any list (`actionConflict` and a catch-up). A drag that a swap cancels announces `listBusy`.
 - A swap that brings a card of a document this session hasn't loaded loads it before dressing the card's fields, so
-  they come in editable.
+  they come in editable. The load shares the swap's 15-second limit with the page request: if it takes longer or
+  fails, those fields come in locked and the list takes presses again.
+- A move that lands after Done or `destroy()` still puts the items in the stored order. That is a content write: no
+  chrome comes back. After `destroy()` the page is never requested, so a list with wrapped items keeps the order it
+  showed, and a drop stays where it was dropped.
 
 **What your page must do.**
 
@@ -473,7 +478,8 @@ with `keyedItems`. Without it, duplicates resolve to the first match.
 - Two items with the same value, an empty value, an item without `data-edit-item-value`, an item element that is itself
   interactive (`a`, `button`, `label`, `select`, `textarea`, `summary`), or a field on the list's path (a second writer): the list keeps its outline with no moves.
 - An `inert` item: no toolbar on it.
-- `data-edit-item-value` in a list without `keyBy: "value"`: ignored.
+- `data-edit-item-value` in a list without `keyBy: "value"`: ignored, with no warning of its own. Such a list (a list
+  of strings) gets the usual warning that its items have no `_key`, which then suggests `keyBy: "value"`.
 - No array at the path, or a stored entry that isn't a string: nothing moves.
 
 **Known limits.** Strings only. No featured pick: a pinned card is the host's. There is no undo for a move; Move back

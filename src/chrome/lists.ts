@@ -380,7 +380,8 @@ export type Axis = "column" | "row" | "grid";
 
 interface Cell {
   row: HTMLElement;
-  band: HTMLElement;
+  /** None for an element outlined but not drawn on: a value list's item it doesn't order, or the host's own card. */
+  band: HTMLElement | undefined;
   tools: HTMLElement | undefined;
   /** An item, not the Add row. */
   item: boolean;
@@ -458,6 +459,16 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
   const byValue = handlers.orderable !== undefined;
   const ordered = handlers.orderable ?? items;
   record.orderable = handlers.orderable;
+  // A value list's outline also holds the host's children that hold no item: a pinned lead, a card rendered without
+  // `edit.item` (#68, D5; ruled in review round 1, A). Read from the markup now, before the chrome adds anything.
+  const bystanders = byValue
+    ? [...host.children].filter(
+        (child): child is HTMLElement =>
+          child instanceof HTMLElement &&
+          !child.classList.contains("cms-root") &&
+          !items.some((item) => child.contains(item.element)),
+      )
+    : [];
   const total = ordered.length;
   const full = info.max !== undefined && total >= info.max;
   const atMin = total <= info.min;
@@ -500,7 +511,8 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
   //   otherwise the markup there has been replaced. A drop that writes puts it back on the write chain before the
   //   items are arranged in the stored order (`ListHandlers.drop`), so a drop and a move leave the same markup; if
   //   the guard refuses, that arrangement still ends in the stored order. A drop that wrote nothing and could not be
-  //   put back is arranged in the stored order by the host (`dropItem` in mount.ts).
+  //   put back is arranged in the stored order by the host (`dropItem` in mount.ts). A write that lands after
+  //   `destroy()` skips the put-back (`dropItem`), so a copy that can't be arranged keeps the dropped order.
   // - Detached: a drop that wrote nothing (resolved false, or rejected) puts the element back whenever the host is
   //   still on the page, attached or not: nothing was stored, so the stored order is what the page shows. The guards
   //   of `putBack` above still apply. Only the repaint is the dressing's: `record.paint`, a no-op once detached, the
@@ -820,6 +832,10 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
   //   frame's rect against that padding box (its `left` is -pad); the frame's border is its computed
   //   `border-left-width` / `border-right-width` (real properties, so px). Only an unreadable value (a frame with no
   //   box, an empty style: an engine without layout) takes the fallback.
+  // - What is laid out (ruled in review round 1, A): every item element, banded or not (a value list's unstored, inert
+  //   or refused item), and in a value list every host child holding no item (`bystanders`). The outline and the
+  //   lines between them are drawn from all of these; bands, toolbars and field separators only on banded items. A
+  //   cell without a band and without a box (`display: none`) is left out, so a hidden card never stretches the outline.
   // - Measure after styling: `cms-list` and the frame are on the host before the first paint, so host CSS keyed on
   //   `.cms-list` is in every box a paint reads. The axis classes are set from the boxes a paint read; no chrome rule
   //   keyed on them moves a box.
@@ -838,10 +854,16 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
     const origin = paddingBox(host);
     const pad = framePad(frame, origin);
     const border = frameBorder(frame);
+    // Every item element and bystander is laid out and outlined; only those with a band are drawn on. One with no box
+    // (`display: none`) takes no place.
     const cells: Cell[] = [
       ...items.map((item, index) => ({ row: item.element, band: bands[index], tools: toolbars[index], item: true })),
+      ...bystanders.map((row) => ({ row, band: undefined, tools: undefined, item: true })),
       ...(addRow ? [{ row: addRow, band: addBand, tools: undefined, item: false }] : []),
-    ].flatMap((cell) => (cell.band ? [{ ...cell, band: cell.band, box: boxOf(cell.row, origin) }] : []));
+    ].flatMap((cell) => {
+      const box = boxOf(cell.row, origin);
+      return cell.band || box.r > box.l || box.b > box.t ? [{ ...cell, box }] : [];
+    });
     const { lines, axis: found } = layOut(
       cells.filter((cell) => cell.item).map((cell) => cell.box),
       cells,
@@ -868,6 +890,8 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
       const bottom = line.bottom + below;
       line.cells.forEach((cell, at) => {
         const { box, band, row, tools } = cell;
+        // Outlined and a neighbour for the lines around it, but the chrome draws nothing on it.
+        if (!band) return;
         const previous = line.cells[at - 1];
         const next = line.cells[at + 1];
         const left = previous ? (previous.box.r + box.l) / 2 : innerLeft;
@@ -941,6 +965,7 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
       observer.observe(item.element);
       for (const node of item.element.querySelectorAll("[data-edit-field]")) observer.observe(node);
     }
+    for (const node of bystanders) observer.observe(node);
   }
   // A viewport change can move `--cms-list-pad` through a media query without resizing any observed box.
   window.addEventListener("resize", schedule);
