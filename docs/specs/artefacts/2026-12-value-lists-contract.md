@@ -12,7 +12,7 @@ index renders `[lead, ...stored order without lead, ...unlisted projects newest 
   index by value at write time, as it does by `_key` today. Nothing in `path.ts`, the store or the wire changes.
 - B (issue's sketch): a path segment `project_order[=projects/scout]`. Slugs hold `/` and may hold `.`, so the grammar
   needs bracket-aware splitting, a new `Segment` kind and changes to `getAt`/`setAt`/`applyArrayOp`, `formatPath`, the
-  wire and every store. Nothing needs a field path *into* a string, so this buys nothing A doesn't.
+  wire and every store. Nothing needs a field path _into_ a string, so this buys nothing A doesn't.
 - Schema helper `uniqueItems(z.string())` from `@yl/editor` (new export): the store refuses a duplicate or empty value,
   with a message naming it, as `keyedItems` does for `_key`.
 
@@ -90,9 +90,9 @@ write or swap is on its way, page reorder after the write lands). The page order
 with the stored array is done when the write goes out (after the queued saves). No new mechanism, no new shared
 resource.
 
-| Move write      | Edit | Done          | destroy()     | Discard / Restore     | conflict              | list swap / refresh | another move    |
-| --------------- | ---- | ------------- | ------------- | --------------------- | --------------------- | ------------------- | --------------- |
-| queued          | n/a  | still sent    | still sent    | queued after it       | n/a                   | waits (busy)        | refused, busy   |
-| on the wire     | n/a  | lands, no DOM | lands, no DOM | runs after it lands   | n/a                   | waits (busy)        | refused, busy   |
-| landed          | n/a  | page restored | restored      | swap shows the stored | n/a                   | shows stored        | allowed         |
-| refused (stale) | n/a  | toast only    | nothing       | n/a                   | `actionConflict` + catch-up | catch-up swap | allowed after   |
+| Move write      | Edit | Done          | destroy()     | Discard / Restore     | conflict                    | list swap / refresh | another move  |
+| --------------- | ---- | ------------- | ------------- | --------------------- | --------------------------- | ------------------- | ------------- |
+| queued          | n/a  | still sent    | still sent    | queued after it       | n/a                         | waits (busy)        | refused, busy |
+| on the wire     | n/a  | lands, no DOM | lands, no DOM | runs after it lands   | n/a                         | waits (busy)        | refused, busy |
+| landed          | n/a  | page restored | restored      | swap shows the stored | n/a                         | shows stored        | allowed       |
+| refused (stale) | n/a  | toast only    | nothing       | n/a                   | `actionConflict` + catch-up | catch-up swap       | allowed after |
