@@ -38,6 +38,8 @@ let listAttrs: EditableListAttrs;
 let markup: (() => string) | undefined;
 let arrayCalls: { op: ArrayOp; expectedVersion: unknown }[];
 let arrayGate: Promise<void> | undefined;
+/** Holds every summaries read (`GET /documents`) until it resolves. */
+let summariesGate: Promise<void> | undefined;
 let pageRequests: number;
 let handle: EditorHandle | undefined;
 
@@ -96,6 +98,7 @@ function installFetch(): void {
       const url = new URL(input, location.href);
       const route = `${init.method ?? "GET"} ${url.pathname}`;
       if (route === "GET /api/content/documents") {
+        if (summariesGate) await summariesGate;
         const keys = (url.searchParams.get("keys") ?? "").split(",");
         const summary = (key: string) => ({
           key,
@@ -188,6 +191,7 @@ beforeEach(() => {
   markup = undefined;
   arrayCalls = [];
   arrayGate = undefined;
+  summariesGate = undefined;
   pageRequests = 0;
   sessionStorage.clear();
   warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -250,6 +254,103 @@ describe("scan: what a value list dresses (D2, checklist items 1 and 2)", () => 
     await mount();
     expect(list().querySelector(".cms-list__tag")?.textContent).toBe("Projects · 0");
     expect(list().querySelector(".cms-item__tools, .cms-list__add, .cms-list__empty")).toBeNull();
+  });
+});
+
+describe("the outline covers every item element (ruled in review round 1, A)", () => {
+  const frame = () => list().querySelector<HTMLElement>(".cms-list__frame") as HTMLElement;
+  /** One card per line, 100 tall and 20 apart from `top`, in the list's padding box at 0,0; `hidden` cards get no box. */
+  const stack = (top: number, hidden: readonly string[] = []) => {
+    Object.defineProperty(list(), "clientWidth", { configurable: true, get: () => 300 });
+    cards().forEach((node, index) => {
+      const shown = !hidden.includes(node.querySelector("h3")?.textContent ?? "");
+      node.getBoundingClientRect = () => (shown ? new DOMRect(0, top + index * 120, 300, 100) : new DOMRect());
+    });
+  };
+  const repaint = async () => {
+    window.dispatchEvent(new Event("resize"));
+    await settle();
+  };
+
+  test("the pinned lead, an inert item and an unstored one are inside it, with no band or toolbar; a card with no box takes no place", async () => {
+    members = [...members, "projects/ember"];
+    inert = new Set(["projects/lumen"]);
+    rerender();
+    await mount();
+    // Atlas (lead), Scout, Harbor, Lumen (inert, display: none), Orchard, Ember (unstored).
+    stack(50, ["Lumen"]);
+    await repaint();
+    // From the lead's top (50) less the pad (12) to Ember's bottom (650 + 100) plus the pad.
+    expect(frame().style.getPropertyValue("--cms-frame-top")).toBe("38px");
+    expect(frame().style.getPropertyValue("--cms-frame-height")).toBe("724px");
+    for (const name of ["Atlas", "Lumen", "Ember"]) expect(cardOf(name).querySelector(".cms-root")).toBeNull();
+  });
+
+  test("an all-unstored list is still outlined around its items", async () => {
+    stored = ["projects/old-pilot"];
+    members = ["projects/scout", "projects/harbor"];
+    lead = undefined;
+    rerender();
+    await mount();
+    expect(list().querySelector(".cms-list__tag")?.textContent).toBe("Projects · 0");
+    stack(50);
+    await repaint();
+    expect(frame().style.getPropertyValue("--cms-frame-top")).toBe("38px");
+    expect(frame().style.getPropertyValue("--cms-frame-height")).toBe("244px");
+  });
+});
+
+describe("a move that lands after destroy() (ruled in review round 1, C)", () => {
+  const hold = () => {
+    let release: () => void = () => undefined;
+    arrayGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return () => release();
+  };
+
+  test("Move down: the page shows the stored order, with no chrome", async () => {
+    await mount();
+    const release = hold();
+    tool("Harbor", "down").click();
+    await settle();
+    handle?.destroy();
+    handle = undefined;
+    release();
+    await settle();
+    expect(arrayCalls).toHaveLength(1);
+    expect(names()).toEqual(["Atlas", "Scout", "Lumen", "Harbor", "Orchard"]);
+    expect(list().querySelector(".cms-root")).toBeNull();
+    expect(list().classList.contains("cms-list")).toBe(false);
+  });
+
+  test("a drop: the page shows the stored order, never the order before the drop", async () => {
+    await mount();
+    cards().forEach((node, index) => {
+      node.getBoundingClientRect = () => new DOMRect(0, index * 100, 300, 100);
+    });
+    const release = hold();
+    const pointer = (type: string, target: Element, clientY = 0) =>
+      target.dispatchEvent(
+        new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          buttons: type === "pointerup" ? 0 : 1,
+          clientY,
+        }),
+      );
+    pointer("pointerdown", tool("Orchard", "grip"));
+    pointer("pointermove", list(), 120);
+    pointer("pointerup", list());
+    await settle();
+    handle?.destroy();
+    handle = undefined;
+    release();
+    await settle();
+    expect(arrayCalls.map((call) => call.op)).toEqual([{ kind: "move", from: 5, to: 1 }]);
+    expect(names()).toEqual(["Atlas", "Orchard", "Scout", "Harbor", "Lumen"]);
+    expect(list().querySelector(".cms-root")).toBeNull();
   });
 });
 
@@ -436,11 +537,14 @@ describe("warnings, once per list per mount (checklist item 8)", () => {
     expect(actionsOf("Scout")).toEqual(["grip", "up", "down"]);
   });
 
-  test("data-edit-item-value in a list without keyBy is ignored, with a warning", async () => {
+  test("data-edit-item-value in a list without keyBy: only the unkeyed warning, with a keyBy hint (ruled in review round 1, E)", async () => {
     listAttrs = { label: "Projects" };
     rerender();
     await mount();
-    expect(warnings().filter((text: string) => text.includes(LIST) && text.includes("keyBy"))).toHaveLength(1);
+    const about = warnings().filter((text: string) => text.includes(LIST));
+    expect(about).toHaveLength(1);
+    expect(about[0]).toContain("no _key");
+    expect(about[0]).toContain('keyBy: "value"');
   });
 
   test("at write time, a stored entry that isn't a string writes nothing and warns once", async () => {
@@ -490,5 +594,43 @@ describe("a swap that brings a document the session hasn't loaded (checklist ite
     const title = cardOf("Fable").querySelector("h3") as HTMLElement;
     expect(title.classList.contains("cms-field")).toBe(true);
     expect(title.classList.contains("cms-field--locked")).toBe(false);
+  });
+
+  test("the load is bounded by the swap's own timeout: then the fields dress as before and the lock goes (ruled in review round 1, B)", async () => {
+    wrapped = true;
+    rerender();
+    await mount();
+    members = [...members, "projects/fable"];
+    let answer: () => void = () => undefined;
+    summariesGate = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    // Each swap timeout the chrome starts, under the test's control (`SWAP_TIMEOUT_MS` is 15 s).
+    const timeouts: AbortController[] = [];
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms: number) => {
+      const controller = new AbortController();
+      if (ms === 15000) timeouts.push(controller);
+      return controller.signal;
+    });
+    tool("Scout", "down").click();
+    await settle();
+    expect(pageRequests).toBe(1);
+    const timeOut = () => {
+      for (const controller of timeouts) controller.abort(new DOMException("signal timed out", "TimeoutError"));
+    };
+    timeOut();
+    await settle();
+    const title = cardOf("Fable")?.querySelector("h3");
+    expect(title?.classList.contains("cms-field--locked")).toBe(true);
+    // The lock is released: the next press writes.
+    tool("Harbor", "down").click();
+    await settle();
+    expect(arrayCalls).toHaveLength(2);
+    timeOut();
+    await settle();
+    // An answer after the timeout is dropped: the session doesn't take the document.
+    answer();
+    await settle();
+    expect(handle?.api.documents().has("projects/fable")).toBe(false);
   });
 });
