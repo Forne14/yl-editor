@@ -38,6 +38,10 @@ let listAttrs: EditableListAttrs;
 let markup: (() => string) | undefined;
 let arrayCalls: { op: ArrayOp; expectedVersion: unknown }[];
 let arrayGate: Promise<void> | undefined;
+/** The array write is answered with a conflict (another editor wrote first), after `arrayGate`. */
+let arrayConflict: boolean;
+/** Holds every page request until it resolves. */
+let pageGate: Promise<void> | undefined;
 /** Holds every summaries read (`GET /documents`) until it resolves. */
 let summariesGate: Promise<void> | undefined;
 let pageRequests: number;
@@ -123,6 +127,10 @@ function installFetch(): void {
         const body = JSON.parse(String(init.body)) as { op: ArrayOp; expectedVersion: unknown; path: string };
         arrayCalls.push({ op: body.op, expectedVersion: body.expectedVersion });
         if (arrayGate) await arrayGate;
+        if (arrayConflict) {
+          version += 1;
+          return json({ error: { code: "conflict", message: "Version mismatch", current: wireDocument() } }, 409);
+        }
         stored = applyArrayOp({ project_order: stored }, parsePath(body.path), body.op).project_order;
         version += 1;
         return json({ document: wireDocument() });
@@ -134,6 +142,7 @@ function installFetch(): void {
       }
       if (route.startsWith("GET ") && !url.pathname.startsWith("/api/")) {
         pageRequests += 1;
+        if (pageGate) await pageGate;
         return new Response(`<!doctype html><html><body><main id="page">${renderList()}</main></body></html>`);
       }
       return json({ error: { code: "not_found", message: "none" } }, 404);
@@ -191,6 +200,8 @@ beforeEach(() => {
   markup = undefined;
   arrayCalls = [];
   arrayGate = undefined;
+  arrayConflict = false;
+  pageGate = undefined;
   summariesGate = undefined;
   pageRequests = 0;
   sessionStorage.clear();
@@ -257,46 +268,103 @@ describe("scan: what a value list dresses (D2, checklist items 1 and 2)", () => 
   });
 });
 
-describe("the outline covers every item element (ruled in review round 1, A)", () => {
+describe("the outline is the list element's own box (ruled in review round 1, A; revised in round 2)", () => {
   const frame = () => list().querySelector<HTMLElement>(".cms-list__frame") as HTMLElement;
-  /** One card per line, 100 tall and 20 apart from `top`, in the list's padding box at 0,0; `hidden` cards get no box. */
-  const stack = (top: number, hidden: readonly string[] = []) => {
-    Object.defineProperty(list(), "clientWidth", { configurable: true, get: () => 300 });
-    cards().forEach((node, index) => {
-      const shown = !hidden.includes(node.querySelector("h3")?.textContent ?? "");
-      node.getBoundingClientRect = () => (shown ? new DOMRect(0, top + index * 120, 300, 100) : new DOMRect());
-    });
+  /** The list's padding box, at 0,0 in the viewport. */
+  const sized = (width: number, height: number) => {
+    Object.defineProperty(list(), "clientWidth", { configurable: true, get: () => width });
+    Object.defineProperty(list(), "clientHeight", { configurable: true, get: () => height });
   };
+  /** Each named card's border box, [left, top, width, height]; a card not named gets no box (`display: none`). */
+  const place = (boxes: Record<string, readonly [number, number, number, number]>) => {
+    for (const node of cards()) {
+      const box = boxes[node.querySelector("h3")?.textContent ?? ""];
+      node.getBoundingClientRect = () => (box ? new DOMRect(...box) : new DOMRect());
+    }
+  };
+  /** One card per line, 300 wide, 100 tall and 20 apart from `top`, skipping `hidden`. */
+  const stack = (top: number, hidden: readonly string[] = []) =>
+    place(
+      Object.fromEntries(
+        cards()
+          .map((node, index) => [node.querySelector("h3")?.textContent ?? "", index] as const)
+          .filter(([name]) => !hidden.includes(name))
+          .map(([name, index]) => [name, [0, top + index * 120, 300, 100] as const]),
+      ),
+    );
   const repaint = async () => {
     window.dispatchEvent(new Event("resize"));
     await settle();
   };
 
-  test("the pinned lead, an inert item and an unstored one are inside it, with no band or toolbar; a card with no box takes no place", async () => {
+  test("the pinned lead, an inert item and an unstored one are inside it, with no band or toolbar", async () => {
     members = [...members, "projects/ember"];
     inert = new Set(["projects/lumen"]);
     rerender();
     await mount();
     // Atlas (lead), Scout, Harbor, Lumen (inert, display: none), Orchard, Ember (unstored).
+    sized(300, 800);
     stack(50, ["Lumen"]);
     await repaint();
-    // From the lead's top (50) less the pad (12) to Ember's bottom (650 + 100) plus the pad.
-    expect(frame().style.getPropertyValue("--cms-frame-top")).toBe("38px");
-    expect(frame().style.getPropertyValue("--cms-frame-height")).toBe("724px");
+    // The list's padding box, 800 tall, with the pad (12) above and below.
+    expect(frame().style.getPropertyValue("--cms-frame-top")).toBe("-12px");
+    expect(frame().style.getPropertyValue("--cms-frame-height")).toBe("824px");
     for (const name of ["Atlas", "Lumen", "Ember"]) expect(cardOf(name).querySelector(".cms-root")).toBeNull();
   });
 
-  test("an all-unstored list is still outlined around its items", async () => {
+  test("an all-unstored list is outlined around its own box", async () => {
     stored = ["projects/old-pilot"];
     members = ["projects/scout", "projects/harbor"];
     lead = undefined;
     rerender();
     await mount();
     expect(list().querySelector(".cms-list__tag")?.textContent).toBe("Projects · 0");
+    sized(300, 300);
     stack(50);
     await repaint();
-    expect(frame().style.getPropertyValue("--cms-frame-top")).toBe("38px");
+    expect(frame().style.getPropertyValue("--cms-frame-top")).toBe("-12px");
+    expect(frame().style.getPropertyValue("--cms-frame-height")).toBe("324px");
+  });
+
+  test("a lead without edit.item in a wrapper inside the list is inside it", async () => {
+    // section[data-edit-list] > div.grid > article.lead, items…
+    markup = () =>
+      `<section${attrs(editable(KEY).list("project_order", listAttrs))}><div class="grid">${card("projects/atlas", undefined)}${card("projects/scout", 1)}${card("projects/harbor", 2)}</div></section>`;
+    rerender();
+    await mount();
+    sized(300, 340);
+    stack(0);
+    await repaint();
+    // From the list's top, above the lead (0), to its bottom (340), each with the pad: not from Scout's top (120).
+    expect(frame().style.getPropertyValue("--cms-frame-top")).toBe("-12px");
+    expect(frame().style.getPropertyValue("--cms-frame-height")).toBe("364px");
+    expect(cardOf("Atlas").querySelector(".cms-root")).toBeNull();
+  });
+
+  test("a lead spanning two grid rows beside four cards: the cards make two lines of a grid, each with its own bands and toolbars", async () => {
+    await mount();
+    // Atlas (lead) holds the first column over both rows; Scout and Harbor are the first row, Lumen and Orchard the second.
+    sized(900, 220);
+    place({
+      Atlas: [0, 0, 300, 220],
+      Scout: [300, 0, 300, 100],
+      Harbor: [600, 0, 300, 100],
+      Lumen: [300, 120, 300, 100],
+      Orchard: [600, 120, 300, 100],
+    });
+    await repaint();
+    expect(list().classList.contains("cms-list--grid")).toBe(true);
+    expect(list().classList.contains("cms-list--row")).toBe(false);
+    const band = (name: string) => cardOf(name).querySelector(".cms-item__band") as HTMLElement;
+    expect(band("Scout").classList.contains("cms-item__band--top")).toBe(false);
+    expect(band("Lumen").classList.contains("cms-item__band--top")).toBe(true);
+    expect(band("Orchard").classList.contains("cms-item__band--left")).toBe(true);
+    // Lumen's line starts halfway up the 20px gap above it, 10px above its top: the toolbar sits on that line.
+    const tools = cardOf("Lumen").querySelector(".cms-item__tools") as HTMLElement;
+    expect(tools.style.getPropertyValue("--cms-tools-above")).toBe("10px");
+    expect(frame().style.getPropertyValue("--cms-frame-top")).toBe("-12px");
     expect(frame().style.getPropertyValue("--cms-frame-height")).toBe("244px");
+    expect(cardOf("Atlas").querySelector(".cms-root")).toBeNull();
   });
 });
 
@@ -308,6 +376,46 @@ describe("a move that lands after destroy() (ruled in review round 1, C)", () =>
     });
     return () => release();
   };
+
+  test("a move answered with a conflict after destroy() requests no page (review round 2)", async () => {
+    await mount();
+    const release = hold();
+    arrayConflict = true;
+    tool("Harbor", "down").click();
+    await settle();
+    handle?.destroy();
+    handle = undefined;
+    const before = document.querySelector("main")?.innerHTML;
+    release();
+    await settle();
+    expect(arrayCalls).toHaveLength(1);
+    expect(pageRequests).toBe(0);
+    expect(document.querySelector("main")?.innerHTML).toBe(before);
+  });
+
+  test("a swap queued behind a running one requests no page after destroy() (review round 2)", async () => {
+    wrapped = true;
+    rerender();
+    await mount();
+    let answer: () => void = () => undefined;
+    pageGate = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    // Wrapped items: the move swaps the list in from the page, which is held.
+    tool("Scout", "down").click();
+    await settle();
+    expect(pageRequests).toBe(1);
+    // A Discard's repaint queues a second swap behind the running one.
+    void handle?.api.discard(KEY).catch(() => undefined);
+    await settle();
+    handle?.destroy();
+    handle = undefined;
+    const before = document.querySelector("main")?.innerHTML;
+    answer();
+    await settle();
+    expect(pageRequests).toBe(1);
+    expect(document.querySelector("main")?.innerHTML).toBe(before);
+  });
 
   test("Move down: the page shows the stored order, with no chrome", async () => {
     await mount();
