@@ -1187,6 +1187,10 @@
         </li>
         <li><a href="#d6">The new announcement itemMoveGone</a> (D6): wording as shown?</li>
         <li>
+          <a href="#demo">Counts</a>: the tag and "position N of M" count only the items the chrome orders
+          (recommended), not every card shown?
+        </li>
+        <li>
           <a href="#d5">D5</a>: keep picking the lead out of #68 (recommended), and which option for the follow-up?
         </li>
       </ol>
@@ -1202,9 +1206,10 @@
         Down on the drag handle move the item and keep focus on the handle.
       </p>
       <p>
-        Try Move down on Orchard: its shown neighbour is Ember, which is not stored, so by D3 nothing is written and the
-        editor hears <code>itemMoveGone</code> (<span class="newtext">NEW TEXT</span>). That follows from the contract;
-        worth a look.
+        Orchard is the last item the chrome orders, so its Move down is inert (<code>itemIsLast</code>): Ember is
+        skipped as a neighbour because it is not stored. Dropping onto or next to Ember places by the nearest orderable
+        item. The tag and "position N of M" count orderable items only, so the tag reads "Projects · 4" until Ember's
+        key is stored.
       </p>
       <div class="controls">
         <label><input type="checkbox" id="pin" /> Show every toolbar (the chrome shows one, on hover or focus)</label>
@@ -1361,9 +1366,12 @@
         The stored array is the base. The page only names the moved value and its new shown neighbour, by value, as a
         keyed drop names a neighbour's <code>_key</code> today: after the shown item it now follows (before the shown
         item it now precedes when first). Move up goes before the previous shown item, Move down after the next shown
-        item. The write is one <code>array</code> <code>move</code> (from, to) resolved by value on the stored array
-        when it goes out, through the list write chain with <code>expectedVersion</code>. Values the page does not show
-        never move.
+        item. A &ldquo;shown item&rdquo; is one the chrome orders (on the page, stored, not <code>inert</code>):
+        unstored and inert items are skipped as neighbours, so Move down on the last orderable item is inert
+        (<code>itemIsLast</code>), not a write that resolves to nothing. The tag count and &ldquo;position N of M&rdquo;
+        count orderable items only. The write is one <code>array</code> <code>move</code> (from, to) resolved by value
+        on the stored array when it goes out, through the list write chain with <code>expectedVersion</code>. Values the
+        page does not show never move.
       </p>
       <p>
         Worked example, computed live by the same functions as the demo. Stored:
@@ -1467,9 +1475,9 @@
           <li id="c9">
             <b>Known limits.</b> Strings only. No featured pick (D5). No undo for a move (Move back is the undo; the
             issue's Done-when line to be amended). Visual order must follow markup order. Stale values (renamed or
-            deleted documents) stay stored until the host prunes them; they never block a move. In a grid with a small
-            row gap (portfolio 44px) an open toolbar on the second row overlaps the last line of the card above, as for
-            keyed lists: see the next paragraph.
+            deleted documents) stay stored until the host prunes them; they never block a move. In a grid, an open
+            toolbar on the second row sits in the row gap: at portfolio's 44px it is flush with the last line of the
+            card above, and a smaller gap overlaps it, as for keyed lists (see the next paragraph).
           </li>
         </ol>
       </div>
@@ -1825,13 +1833,14 @@
         return `<p class="arr-title">${title}</p><ol class="arr" style="list-style:none">${rows}</ol>`;
       }
 
-      const isItem = (slug) => stored.includes(slug);
+      const isItem = (slug) => stored.includes(slug); // the host marks no card inert here
+      const orderable = () => page.filter(isItem);
 
       function paintButtons() {
-        const n = page.length;
-        page.forEach((slug, i) => {
+        const ord = orderable();
+        const n = ord.length;
+        ord.forEach((slug, i) => {
           const item = items.get(slug);
-          if (!isItem(slug)) return;
           const placement = { item: name(slug), position: i + 1, count: n };
           const set = (node, label, inert, reason) => {
             node.setAttribute("aria-label", label);
@@ -1859,7 +1868,7 @@
           );
           item.chip.setAttribute("aria-label", fmt(S.itemActions, placement));
           item.chip.firstChild.textContent = fmt(S.itemChip, placement);
-          const cell = i + 1; // the lead holds cell 0
+          const cell = page.indexOf(slug) + 1; // the lead holds cell 0
           item.band.classList.toggle("cms-item__band--top", cell >= 3);
           item.band.classList.toggle("cms-item__band--left", cell % 3 !== 0);
         });
@@ -1890,7 +1899,7 @@
         const active = document.activeElement;
         dressAll();
         grid.replaceChildren(items.get(LEAD).card, ...page.map((slug) => items.get(slug).card), grid.frame);
-        grid.frame.firstChild.textContent = fmt(S.listTagNoMax, { label: "Projects", count: page.length });
+        grid.frame.firstChild.textContent = fmt(S.listTagNoMax, { label: "Projects", count: orderable().length });
         paintButtons();
         if (focusBack) {
           const target = items.get(focusBack.slug)[focusBack.action];
@@ -1906,8 +1915,8 @@
           say(node.dataset.reason);
           return;
         }
-        const at = page.indexOf(slug);
-        const neighbour = page[at + (direction === "up" ? -1 : 1)];
+        const ord = orderable();
+        const neighbour = ord[ord.indexOf(slug) + (direction === "up" ? -1 : 1)];
         write(slug, direction === "up" ? "before" : "after", neighbour, {
           slug,
           action: via === "grip" ? "grip" : direction,
@@ -1959,7 +1968,7 @@
           `${hiddenKept ? '<span class="ok">Hidden values did not move:</span>' : '<span class="bad">A hidden value moved:</span>'} the pinned lead and old-pilot keep their relative order. The page shows lead first, then the stored order, then unlisted.`;
         focusBack = focus;
         render();
-        say(fmt(S.itemMoved, { item: name(slug), position: page.indexOf(slug) + 1, count: page.length }));
+        say(fmt(S.itemMoved, { item: name(slug), position: orderable().indexOf(slug) + 1, count: orderable().length }));
       }
 
       // Pointer drag: the handle takes the press, the item follows it, the drop names one shown neighbour.
@@ -1973,7 +1982,7 @@
         const nearest = (x, y) => {
           let best;
           let bestDistance = Infinity;
-          for (const other of page) {
+          for (const other of orderable()) {
             if (other === slug) continue;
             const rect = items.get(other).card.getBoundingClientRect();
             const inside = x >= rect.left - 12 && x <= rect.right + 12 && y >= rect.top - 12 && y <= rect.bottom + 12;
@@ -2005,9 +2014,10 @@
           const chosen = target;
           mark(undefined);
           if (!commit || !chosen) return;
-          const from = page.indexOf(slug);
-          const rest = page.filter((v) => v !== slug);
-          const at = rest.indexOf(chosen) + (page.indexOf(chosen) > from ? 1 : 0);
+          const ord = orderable();
+          const from = ord.indexOf(slug);
+          const rest = ord.filter((v) => v !== slug);
+          const at = rest.indexOf(chosen) + (ord.indexOf(chosen) > from ? 1 : 0);
           if (at === from) return;
           if (at === 0) write(slug, "before", rest[0]);
           else write(slug, "after", rest[at - 1]);
