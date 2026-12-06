@@ -17,8 +17,10 @@ const tool = (page: Page, slug: string, action: "up" | "down" | "grip") =>
 async function expectStored(demo: Demo, expected: string[]): Promise<void> {
   await expect
     .poll(async () => {
-      const draft = (await demo.readDoc(ORDER))?.draft as { project_order?: string[] } | undefined;
-      return draft?.project_order;
+      const doc = await demo.readDoc(ORDER);
+      // Before the first write there is no draft: the published payload is what is stored.
+      const payload = (doc?.draft ?? doc?.published) as { project_order?: string[] } | undefined;
+      return payload?.project_order;
     })
     .toEqual(expected.map((slug) => `pages/${slug}`));
 }
@@ -103,7 +105,11 @@ test.describe("a value list", () => {
     await expect(tool(page, "harbor", "down")).toHaveAttribute("aria-disabled", "true");
   });
 
-  test("a stale page says the saved order changed and catches up", async ({ page, demo }) => {
+  // A write from elsewhere makes this page's version stale, so the move is refused as a conflict (contract: conflict →
+  // actionConflict + catch-up). The "resolved to nothing" announcement (itemMoveGone) is the unit layer's: it needs a
+  // write on this page's own chain ahead of the move.
+  test("a stale page says the document changed, writes nothing and catches up", async ({ page, demo, guard }) => {
+    guard.allowFailedRequests();
     await demo.openEditor({ valuelist: true });
     await expect(card(page, "atlas").locator(".cms-item__grip")).toHaveCount(1);
     // Another editor takes Atlas out of the order after this page loaded: Scout's next neighbour is gone.
@@ -117,7 +123,7 @@ test.describe("a value list", () => {
     await tool(page, "scout", "down").focus();
     await page.keyboard.press("Enter");
     await expect(page.locator(".cms-live")).toHaveText(
-      "Scout couldn't move: the saved order has changed. The page now shows the latest version.",
+      "Move Scout down did nothing: pages/projects has changed since this page loaded. The page now shows the latest version.",
     );
     // Caught up: Atlas isn't stored any more, so it is no longer ordered, and nothing was written over the other edit.
     await expect(card(page, "atlas").locator(".cms-item__grip")).toHaveCount(0);
