@@ -1,4 +1,4 @@
-# #68 · Reorder an array of document slugs in place: host contract (v2, for Yassine)
+# #68 · Reorder an array of document slugs in place: host contract (v2, RULED 2026-12-06: every recommendation approved; lead picking → #72)
 
 Case: portfolio `settings.project_order: string[]` (unique project keys) and `settings.lead_project`. The projects
 index renders `[lead, ...stored order without lead, ...unlisted projects newest first]` in a 3-column grid with
