@@ -72,7 +72,10 @@ mountEditor({
 ```
 
 It returns `{ api, ready, destroy }`. `ready` resolves when the first load has finished. `destroy()` removes every
-node, class, attribute and listener the chrome added and leaves the host's markup as it found it.
+node, class, attribute and listener the chrome added and leaves the host's markup as it found it. A write still on its
+way then only writes content (see Lists for a list write): a Publish, Discard, Restore, Unpublish or list write that
+fails after `destroy()` shows no toast, because the chrome is gone; its promise still rejects, so a host calling `api`
+sees the error.
 
 ## Behaviour
 
@@ -386,7 +389,8 @@ chrome creates (see docs/paths.md).
 - A list whose document the editor can't edit gets no list chrome; its fields show as locked.
 - The chrome adds `.cms-list` to the list and `.cms-item` to each item, and its own `.cms-root` children:
   `.cms-list__frame` (the outline and `.cms-list__tag`), `.cms-list__add`, and in each item `.cms-item__tools`,
-  `.cms-item__band` and `.cms-item__sep`. A border on an item is allowed too: its band, toolbar and lines sit inside it. In a column,
+  `.cms-item__band` and `.cms-item__sep`. A border on an item is allowed too: its band, toolbar and lines sit inside it.
+  An inline item (a `display: inline` `<a>` or `<span>`) is measured from its border box, so its band is its own height. In a column,
   the toolbar's right edge is the list's right edge, also for an item narrower than the list. Leave room between items for the toolbar on the line between them, for
   example `.my-list.cms-list { gap: 3.75rem; }`: the chrome never changes your layout, so with a smaller gap the
   toolbar overlaps the items next to it. The outline is added at the end of the list and each item's toolbar at the
@@ -394,7 +398,8 @@ chrome creates (see docs/paths.md).
   the outline instead of the last item (the Add row comes after it when there is one). A border
   on the list is allowed. Done and `destroy()` take it all out again. A list write that lands after `destroy()` still
   puts the items in the stored order when the page's own markup can show it, but never asks the page again (an Add or
-  Duplicate, a conflict's catch-up, a swap queued behind another) and never writes a field's state.
+  Duplicate, a conflict's catch-up, a swap queued behind another), never writes a field's state, and says nothing: no
+  toast for a failure or conflict (as for Publish, Discard, Restore and Unpublish), no announcement, focus or Undo.
 
 #### Value lists
 
@@ -451,7 +456,8 @@ with `keyedItems`. Without it, duplicates resolve to the first match.
   up goes before the previous one, Move down after the next one, a drop after the item it now follows (or before the
   one it now precedes when first). The index pair is resolved by value on the stored array when the write goes out,
   after the saves queued before it, with `expectedVersion`. Stored values the page doesn't show keep their places and
-  their relative order.
+  their relative order. A drag reads the list's direction (a column, a row or a grid) from the orderable cards' boxes
+  once, when it starts.
 - After the write the chrome puts the orderable items' own elements in stored order among the places they held, with
   no page request. Unstored and inert items stay where they are, and so does your markup between items. Items that
   don't share one parent (a wrapper around each card) are swapped in from the page instead.

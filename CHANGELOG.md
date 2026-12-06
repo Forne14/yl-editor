@@ -15,7 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   ordered and counted; the outline is drawn around the list element's own box, so every card in it is inside, the
   pinned lead and unstored or inert cards included, however deeply nested. Each orderable card's band is its own box
   plus `--cms-list-pad`, with its toolbar on the band's top edge at the card's left, and no lines are drawn between
-  cards; keyed lists keep their lines. A move is one `array` `move` resolved by value on the stored array when the write goes out, so values the
+  cards; keyed lists keep their lines. A drag reads the list's direction from the cards' boxes once, when it starts. A
+  move is one `array` `move` resolved by value on the stored array when the write goes out, so values the
   page doesn't show never move. One that lands after Done or `destroy()` still puts the items in the stored order. Hosts store new values themselves, turn `grid-auto-flow: dense` off in edit
   mode, lift CSS-only filters and bind card listeners by delegation. See `docs/chrome.md` → Lists → Value lists.
 - `edit.item(path, item, index, attrs?)` takes `{ label }` (`data-edit-item-label`), and a string item now also carries
@@ -55,8 +56,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   host's, as it does for a field save that lands after `destroy()`, and a move still puts the items in the stored
   order. A Remove or Undo that lands after `destroy()` no longer shows a toast or starts an Undo timer, and nothing that
   lands after `destroy()` (an Add or Duplicate, a list write answered with a conflict, a list swap queued behind
-  another) requests the page again or writes a field's state; a list write refused after `destroy()` shows no toast
-  (#68).
+  another) requests the page again or writes a field's state. A list write, Publish, Discard, Restore or Unpublish that
+  fails after `destroy()` shows no toast, because the chrome is gone; its promise still rejects (#68).
+- An inline list item (a `display: inline` `<a>` or `<span>`) gets a band its own height: its padding box was read
+  from a client box of 0 × 0, so the band came out about twice its height. Keyed lists, value lists and groups measure
+  it from the border box less its borders now (#68).
 - On a page with `viewport-fit=cover`, the Edit button, bar, toasts, panels, popovers and rich text toolbar no longer sit
   under the sensor housing, the rounded corners or the home indicator, in portrait or landscape (#69). See
   `docs/chrome.md` → Safe area.
