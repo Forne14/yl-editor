@@ -1,7 +1,7 @@
 // Server-side rendering of the demo page. Visitors get the published view and no editor markup; editors get the
 // draft view, `editable()` attributes on every field and the island.
 import { editable, type MediaRender, type StoredDocument } from "@yl/editor";
-import { ROLE_LABELS, STATUS_OPTIONS, type Session } from "./content.ts";
+import { INERT_PROJECT, PROJECT_CARDS, PROJECTS_DOC, ROLE_LABELS, STATUS_OPTIONS, type Session } from "./content.ts";
 
 export const escapeHtml = (value: string): string =>
   value.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
@@ -39,6 +39,9 @@ export interface PageDocuments {
   team?: StoredDocument | null;
   /** Rendered only with `rowlist`. */
   crew?: StoredDocument | null;
+  /** Rendered only with `valuelist`: the document that stores the order, and each card's document by slug. */
+  projects?: StoredDocument | null;
+  cards?: Readonly<Record<string, StoredDocument | null>>;
   /** Rendered only with `media`. */
   gallery?: StoredDocument | null;
   settings: StoredDocument | null;
@@ -53,6 +56,8 @@ export interface RenderOptions {
   lists?: boolean;
   /** Render the `pages/crew` keyed list, laid out as a row that wraps into a grid (`?rowlist=1`). */
   rowlist?: boolean;
+  /** Render the project cards, a value list ordered by `pages/projects:project_order` (`?valuelist=1`). */
+  valuelist?: boolean;
   /** Wrap the hero and the facts in field groups (`?groups=1`). */
   groups?: boolean;
   /** Leave `richtext` to the default widget, the plain-text fallback, instead of `@yl/editor/richtext`. */
@@ -140,6 +145,31 @@ export function renderPage(documents: PageDocuments, options: RenderOptions): st
     duplicate: true,
     itemLabel: "name",
   });
+
+  const projectsField = editable(editing ? PROJECTS_DOC : undefined);
+  const storedOrder = payloadOf(documents.projects ?? null)["project_order"];
+  const order = Array.isArray(storedOrder)
+    ? storedOrder.filter((value): value is string => typeof value === "string")
+    : [];
+  // The host's order, as a portfolio renders it: stored cards in stored order, then the cards not stored yet.
+  const storedSlugs = order.map((value) => value.replace(/^pages\//, "")).filter((slug) => slug in PROJECT_CARDS);
+  const unstoredSlugs = Object.keys(PROJECT_CARDS).filter((slug) => !storedSlugs.includes(slug));
+  const projectCard = (slug: string, stored: boolean) => {
+    const cardField = editable(editing ? `pages/${slug}` : undefined);
+    const title = text(payloadOf(documents.cards?.[slug] ?? null)["title"]);
+    const itemAttributes = stored
+      ? attributes(
+          projectsField.item("project_order", `pages/${slug}`, order.indexOf(`pages/${slug}`), { label: title }),
+        )
+      : "";
+    const inert = slug === INERT_PROJECT ? " inert" : "";
+    return `<article class="project" id="project-${slug}"${itemAttributes}${inert}><h3 class="project__title"${attributes(cardField("title", "text", { label: `${title} title` }))}>${escapeHtml(title)}</h3></article>`;
+  };
+  const projectCards = [
+    ...storedSlugs.map((slug) => projectCard(slug, true)),
+    ...unstoredSlugs.map((slug) => projectCard(slug, false)),
+  ].join("");
+  const projectList = projectsField.list("project_order", { label: "Projects", noun: "project", keyBy: "value" });
 
   const galleryField = editable(editing ? "pages/gallery" : undefined);
   const gallery = payloadOf(documents.gallery ?? null);
@@ -240,6 +270,13 @@ export function renderPage(documents: PageDocuments, options: RenderOptions): st
           ? `
       <section class="crew-section" aria-label="Crew">
         <ul class="crew" id="crew-list"${attributes(crewList)}>${crewItems}</ul>
+      </section>`
+          : ""
+      }${
+        options.valuelist
+          ? `
+      <section class="projects-section" aria-label="Projects">
+        <div class="projects" id="project-list"${attributes(projectList)}>${projectCards}</div>
       </section>`
           : ""
       }${

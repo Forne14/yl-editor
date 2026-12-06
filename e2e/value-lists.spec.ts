@@ -1,0 +1,155 @@
+// Value lists in a real browser (#68): `/?edit=1&valuelist=1` renders the project cards, a grid ordered by the strings
+// in `pages/projects:project_order`. Stored: scout, ghost (no card), atlas, harbor, kiln (rendered `inert`). Moss has a
+// card but isn't stored. Only scout, atlas and harbor are ordered, so they are the three the chrome counts. The rules
+// (neighbours, hidden values, what a stale write resolves to) are the unit layer's; these are the browser's facts:
+// focus, the pointer, what a reload keeps, what a card's own field still does, axe.
+import AxeBuilder from "@axe-core/playwright";
+import { editText, FIREFOX_AXE_SEGFAULT } from "./chrome-states.ts";
+import { expect, test, type Demo } from "./fixtures.ts";
+import type { Locator, Page } from "@playwright/test";
+
+const ORDER = "pages/projects";
+const card = (page: Page, slug: string) => page.locator(`#project-${slug}`);
+const titles = (page: Page) => page.locator("#project-list .project__title").allTextContents();
+const tool = (page: Page, slug: string, action: "up" | "down" | "grip") =>
+  card(page, slug).locator(action === "grip" ? ".cms-item__grip" : `.cms-item__tools [data-action="${action}"]`);
+
+async function expectStored(demo: Demo, expected: string[]): Promise<void> {
+  await expect
+    .poll(async () => {
+      const draft = (await demo.readDoc(ORDER))?.draft as { project_order?: string[] } | undefined;
+      return draft?.project_order;
+    })
+    .toEqual(expected.map((slug) => `pages/${slug}`));
+}
+
+async function box(node: Locator) {
+  const found = await node.boundingBox();
+  if (!found) throw new Error("not visible");
+  return found;
+}
+
+test.describe("a value list", () => {
+  test("Move up and Move down keep focus on a button that still works", async ({ page, demo }) => {
+    await demo.openEditor({ valuelist: true });
+    await expect(page.locator("#project-list .cms-list__tag")).toHaveText("Projects · 3");
+
+    await tool(page, "atlas", "up").focus();
+    await expect(page.locator(":focus")).toHaveAttribute("aria-label", "Move Atlas up");
+    await page.keyboard.press("Enter");
+    // Stored values the page doesn't show (ghost, kiln) keep their places; the cards not ordered stay where they are.
+    await expect.poll(() => titles(page)).toEqual(["Atlas", "Scout", "Harbor", "Kiln", "Moss"]);
+    await expectStored(demo, ["atlas", "scout", "ghost", "harbor", "kiln"]);
+    await expect(page.locator(".cms-live")).toHaveText("Atlas moved to position 1 of 3.");
+    // Atlas is first now, so focus took the move that still works.
+    await expect(page.locator(":focus")).toHaveAttribute("aria-label", "Move Atlas down");
+
+    await page.keyboard.press("Enter");
+    await expect.poll(() => titles(page)).toEqual(["Scout", "Atlas", "Harbor", "Kiln", "Moss"]);
+    await expectStored(demo, ["scout", "atlas", "ghost", "harbor", "kiln"]);
+    await expect(page.locator(".cms-live")).toHaveText("Atlas moved to position 2 of 3.");
+    await expect(page.locator(":focus")).toHaveAttribute("aria-label", "Move Atlas down");
+  });
+
+  test("an arrow key on the handle moves the item and focus stays on the handle", async ({ page, demo }) => {
+    await demo.openEditor({ valuelist: true });
+    await tool(page, "scout", "grip").focus();
+    await page.keyboard.press("ArrowDown");
+    await expect.poll(() => titles(page)).toEqual(["Atlas", "Scout", "Harbor", "Kiln", "Moss"]);
+    await expectStored(demo, ["ghost", "atlas", "scout", "harbor", "kiln"]);
+    await expect(page.locator(".cms-live")).toHaveText("Scout moved to position 2 of 3.");
+    await expect(page.locator(":focus")).toHaveAttribute("aria-label", /^Drag to reorder Scout/);
+    await page.keyboard.press("ArrowUp");
+    await expect.poll(() => titles(page)).toEqual(["Scout", "Atlas", "Harbor", "Kiln", "Moss"]);
+    await expect(page.locator(":focus")).toHaveAttribute("aria-label", /^Drag to reorder Scout/);
+  });
+
+  test("dragging a card's handle moves it, and the stored order holds after a reload", async ({ page, demo }) => {
+    await demo.openEditor({ valuelist: true });
+    const scout = card(page, "scout");
+    await scout.hover();
+    const grip = tool(page, "scout", "grip");
+    await grip.hover();
+    const start = await box(grip);
+    // The right half of Harbor, on the same line: past Atlas's middle and Harbor's, so Scout goes after Harbor.
+    const harbor = await box(card(page, "harbor"));
+    await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(harbor.x + harbor.width - 4, harbor.y + harbor.height / 2, { steps: 15 });
+    await expect(scout).toHaveClass(/cms-item--dragging/);
+    await page.mouse.up();
+    await expect.poll(() => titles(page)).toEqual(["Atlas", "Harbor", "Scout", "Kiln", "Moss"]);
+    await expectStored(demo, ["ghost", "atlas", "harbor", "scout", "kiln"]);
+    await expect(page.locator(".cms-live")).toHaveText("Scout moved to position 3 of 3.");
+
+    await page.reload();
+    await expect(page.locator(".cms-bar")).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("data-editor-ready", "true");
+    await expect.poll(() => titles(page)).toEqual(["Atlas", "Harbor", "Scout", "Kiln", "Moss"]);
+    await expectStored(demo, ["ghost", "atlas", "harbor", "scout", "kiln"]);
+  });
+
+  test("a card not stored and a card that is inert show no toolbar", async ({ page, demo }) => {
+    await demo.openEditor({ valuelist: true });
+    await expect(card(page, "kiln")).toHaveAttribute("inert", "");
+    for (const slug of ["moss", "kiln"]) {
+      await expect(card(page, slug)).toBeVisible();
+      await expect(card(page, slug).locator(".cms-item__tools, .cms-item__grip, .cms-item__chip")).toHaveCount(0);
+    }
+    for (const slug of ["scout", "atlas", "harbor"]) {
+      await expect(card(page, slug).locator(".cms-item__grip")).toHaveCount(1);
+    }
+    // Move down on Harbor, the last ordered card, is inert: Kiln and Moss are no neighbours.
+    await expect(tool(page, "harbor", "down")).toHaveAttribute("aria-disabled", "true");
+  });
+
+  test("a stale page says the saved order changed and catches up", async ({ page, demo }) => {
+    await demo.openEditor({ valuelist: true });
+    await expect(card(page, "atlas").locator(".cms-item__grip")).toHaveCount(1);
+    // Another editor takes Atlas out of the order after this page loaded: Scout's next neighbour is gone.
+    const written = await demo.content("POST", "field", {
+      key: ORDER,
+      path: "project_order",
+      value: ["pages/scout", "pages/ghost", "pages/harbor", "pages/kiln"],
+    });
+    expect(written.status).toBe(200);
+
+    await tool(page, "scout", "down").focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".cms-live")).toHaveText(
+      "Scout couldn't move: the saved order has changed. The page now shows the latest version.",
+    );
+    // Caught up: Atlas isn't stored any more, so it is no longer ordered, and nothing was written over the other edit.
+    await expect(card(page, "atlas").locator(".cms-item__grip")).toHaveCount(0);
+    await expect(page.locator("#project-list .cms-list__tag")).toHaveText("Projects · 2");
+    await expectStored(demo, ["scout", "ghost", "harbor", "kiln"]);
+  });
+
+  test("a title field inside a card still edits its own project document", async ({ page, demo }) => {
+    await demo.openEditor({ valuelist: true });
+    await editText(page, card(page, "atlas").locator(".project__title"), "Atlas Two");
+    await expect
+      .poll(async () => ((await demo.readDoc("pages/atlas"))?.draft as { title?: string } | undefined)?.title)
+      .toBe("Atlas Two");
+    // The order's document is untouched, and the card is still ordered.
+    await expectStored(demo, ["scout", "ghost", "atlas", "harbor", "kiln"]);
+    await tool(page, "atlas", "up").focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => titles(page)).toEqual(["Atlas Two", "Scout", "Harbor", "Kiln", "Moss"]);
+  });
+
+  test("the list chrome passes axe, light and dark", async ({ page, demo, browserName }) => {
+    test.skip(browserName === "firefox", FIREFOX_AXE_SEGFAULT);
+    await demo.openEditor({ valuelist: true });
+    await card(page, "atlas").hover();
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      const { violations } = await new AxeBuilder({ page })
+        .setLegacyMode()
+        .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+        .include("#project-list")
+        .analyze();
+      expect(violations.map((violation) => `[${colorScheme}] ${violation.id}`)).toEqual([]);
+    }
+  });
+});

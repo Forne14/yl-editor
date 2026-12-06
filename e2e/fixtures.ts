@@ -169,6 +169,8 @@ export interface EditorUrlOptions {
   lists?: boolean;
   /** Render the `pages/crew` keyed list, a row that wraps into a grid (`rowlist=1`). */
   rowlist?: boolean;
+  /** Render the project cards, a value list (`valuelist=1`). */
+  valuelist?: boolean;
   /** Wrap the hero and the facts in field groups (`groups=1`). */
   groups?: boolean;
   /** Render the `pages/gallery` media fields (`media=1`). */
@@ -186,6 +188,7 @@ export function editorUrl(options: EditorUrlOptions = {}): string {
   if (options.richtext) query.set("richtext", options.richtext);
   if (options.lists) query.set("lists", "1");
   if (options.rowlist) query.set("rowlist", "1");
+  if (options.valuelist) query.set("valuelist", "1");
   if (options.groups) query.set("groups", "1");
   if (options.media) query.set("media", "1");
   if (options.theme) query.set("theme", options.theme);

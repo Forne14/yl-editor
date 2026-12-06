@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { MediaRefusal, type MediaRender } from "@yl/editor";
 import { createContentHandlers, type ContentHandlers } from "@yl/editor/http";
 import { createTestMediaStore, type TestMediaMode, type TestMediaStore } from "../../src/media-test-store.ts";
-import { access, canEditAnything, registry, type Session } from "./content.ts";
+import { access, canEditAnything, PROJECT_CARDS, PROJECTS_DOC, registry, type Session } from "./content.ts";
 import { buns, loaf, makePng } from "./media-images.ts";
 import { renderPage } from "./render.ts";
 import { richTextBundle } from "./richtext-bundle.ts";
@@ -236,18 +236,24 @@ async function renderHome(request: Request, tenant: Tenant): Promise<Response> {
   const read = (key: string) => tenant.store.get(key, { draft: editing, unvalidated: true, includeRetired: editing });
   const lists = url.searchParams.get("lists") === "1";
   const rowlist = url.searchParams.get("rowlist") === "1";
+  const valuelist = url.searchParams.get("valuelist") === "1";
   const groups = url.searchParams.get("groups") === "1";
   const media = url.searchParams.get("media") === "1";
   // The only accepted value; it picks a stylesheet from a fixed list and is never put into the page as given.
   const theme = url.searchParams.get("theme") === "editorial" ? ("editorial" as const) : undefined;
-  const [home, about, settings, team, crew, gallery] = await Promise.all([
+  const [home, about, settings, team, crew, gallery, projects, ...projectCards] = await Promise.all([
     read("pages/home"),
     read("pages/about"),
     read("settings/site"),
     lists ? read("pages/team") : null,
     rowlist ? read("pages/crew") : null,
     media ? read("pages/gallery") : null,
+    valuelist ? read(PROJECTS_DOC) : null,
+    ...Object.keys(PROJECT_CARDS).map((slug) => (valuelist ? read(`pages/${slug}`) : null)),
   ]);
+  const cards = Object.fromEntries(
+    Object.keys(PROJECT_CARDS).map((slug, index) => [slug, projectCards[index] ?? null]),
+  );
   const scheduling = url.searchParams.get("scheduling") === "1";
   const richtextFallback = url.searchParams.get("richtext") === "fallback";
   // Ids become URLs at page render, through the store's resolve, as a host's page would.
@@ -263,7 +269,7 @@ async function renderHome(request: Request, tenant: Tenant): Promise<Response> {
   const heroMaxBytes = Number(url.searchParams.get("heroMaxBytes"));
   return html(
     renderPage(
-      { home, about, settings, team, crew, gallery },
+      { home, about, settings, team, crew, gallery, projects, cards },
       {
         session,
         editing,
@@ -271,6 +277,7 @@ async function renderHome(request: Request, tenant: Tenant): Promise<Response> {
         richtextFallback,
         lists,
         rowlist,
+        valuelist,
         groups,
         media,
         ...(theme ? { theme } : {}),
