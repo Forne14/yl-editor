@@ -826,22 +826,32 @@
         color: #3d4252;
         font-size: 0.875rem;
       }
-      /* The stretched link: its ::after covers the whole card. */
-      .card__open::after {
-        content: "";
-        position: absolute;
-        inset: 0;
-        z-index: 1;
+      /* The portfolio's card: a button wrapping the cover opens the card in place; the name is a plain link. */
+      .card__open {
+        display: block;
+        width: 100%;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        border-radius: 10px;
+        background: none;
+        font: inherit;
+        text-align: inherit;
+        cursor: pointer;
       }
       .card:hover .card__name a {
         text-decoration: underline;
       }
       .card__open:focus-visible {
-        outline: none;
-      }
-      .card__open:focus-visible::after {
         outline: 3px solid #16181d;
         outline-offset: 2px;
+      }
+      /* The portfolio's filter: out of the filter, dimmed and inert. */
+      .card[inert] {
+        opacity: 0.4;
+      }
+      .empty {
+        min-height: 48px;
       }
 
       /* PROTOTYPE STAND-IN: the chrome sets these custom properties from the rendered boxes (docs/chrome.md). Here they are
@@ -1099,16 +1109,53 @@
         opacity: 1;
         pointer-events: auto;
       }
+
+      /* PROTOTYPE STAND-IN: page-only labels. */
+      .newtext {
+        display: inline-block;
+        padding: 1px 8px;
+        border-radius: 99px;
+        background: #a15c07;
+        color: #fff;
+        font-size: 0.75rem;
+        font-weight: 600;
+        vertical-align: middle;
+      }
+      .rej {
+        display: inline-block;
+        padding: 1px 8px;
+        border-radius: 99px;
+        background: #b42318;
+        color: #fff;
+        font-size: 0.75rem;
+        font-weight: 600;
+        vertical-align: middle;
+      }
+      .opt--rej {
+        border: 2px dashed #b42318;
+      }
+      .qs li {
+        margin-bottom: 6px;
+        max-width: 90ch;
+      }
+      .qs {
+        padding: 12px 16px 12px 36px;
+        border: 1px solid #d5d8e0;
+        border-radius: 10px;
+        background: #fff;
+      }
     </style>
   </head>
   <body>
     <main>
-      <h1>#68 · Reorder an array of document slugs in place</h1>
+      <h1>#68 · Reorder an array of document slugs in place (contract v2)</h1>
       <p class="lede">
         Prototype for Yassine to rule on the look and the host contract, from
-        <code>docs/specs/artefacts/2026-12-value-lists-contract.md</code>. The chrome is the current list chrome, copied
-        from <code>chrome.css</code> and <code>strings.ts</code>, with no new visual language and no new chrome text.
-        Text outside the outlined list and its toolbars is this page's own commentary or the stand-in host site.
+        <code>docs/specs/artefacts/2026-12-value-lists-contract.md</code> (v2, after the plan review). The chrome is the
+        current list chrome, copied from <code>chrome.css</code> and <code>strings.ts</code>, with no new visual
+        language. There is one new chrome string, <code>itemMoveGone</code> (D6), marked
+        <span class="newtext">NEW TEXT</span> where it appears. Everything outside the outlined list and its toolbars is
+        this page's commentary or the stand-in host site.
       </p>
       <p class="meta">
         Case: <code>settings.project_order: string[]</code>. The projects index renders
@@ -1116,20 +1163,55 @@
         the project documents, not from the list.
       </p>
 
+      <h2 id="questions">Questions for Yassine</h2>
+      <ol class="qs">
+        <li>
+          <a href="#d3">D3</a>: the stored array as the base, one <code>move</code> by shown neighbour (recommended), or
+          v1's "order you see"?
+        </li>
+        <li>
+          <a href="#demo">Unlisted values</a> (Ember): the chrome orders only what is stored and the host stores new
+          keys on publish (recommended, as the issue says), or the chrome joins them?
+        </li>
+        <li>
+          <a href="#st-filter">Filtered cards</a>: an <code>inert</code> item gets no toolbar, and the host lifts
+          CSS-only filters in edit mode (recommended)?
+        </li>
+        <li>
+          <a href="#c3">Dense grids</a>: the host turns <code>dense</code> off in edit mode, documented (recommended)?
+        </li>
+        <li><a href="#d1">uniqueItems</a> optional, no dedupe helper for now (recommended)?</li>
+        <li>
+          <a href="#c5">Host scripts after a swap</a>: document event delegation (recommended, no new public surface) or
+          add a swap event?
+        </li>
+        <li><a href="#d6">The new announcement itemMoveGone</a> (D6): wording as shown?</li>
+        <li>
+          <a href="#d5">D5</a>: keep picking the lead out of #68 (recommended), and which option for the follow-up?
+        </li>
+      </ol>
+
       <h2 id="demo">1. The projects grid in edit mode</h2>
       <p>
-        Six cards in three columns. The pinned lead (Atlas) is the host's own markup with no <code>edit.item</code>, so
-        it has no chrome and stays put. The five others are value items. Ember is new: published since the order was
-        saved, so it is not in the stored array yet. Every card has a stretched link (<code>.card__open::after</code>
-        covers the card); the toolbar sits above it and takes the press. Hover or focus a card to show its toolbar. Tab
-        reaches Move up; Left and Right move along the toolbar; Up and Down on the drag handle move the item and keep
-        focus on the handle.
+        Six cards in three columns. The pinned lead (Atlas) is the host's own markup with no <code>edit.item</code>: no
+        chrome, and the outline encloses it. Scout, Harbor, Lumen and Orchard are stored in <code>project_order</code>,
+        so they are value items. <b>Ember is new</b>: published since the order was saved, so it is not stored and it
+        gets no toolbar (the chrome orders only what is stored). Each card is the portfolio's: a
+        <code>&lt;button&gt;</code> that wraps the cover and opens the card in place, and a plain link on the name.
+        Hover or focus a card to show its toolbar. Tab reaches Move up; Left and Right move along the toolbar; Up and
+        Down on the drag handle move the item and keep focus on the handle.
+      </p>
+      <p>
+        Try Move down on Orchard: its shown neighbour is Ember, which is not stored, so by D3 nothing is written and the
+        editor hears <code>itemMoveGone</code> (<span class="newtext">NEW TEXT</span>). That follows from the contract;
+        worth a look.
       </p>
       <div class="controls">
         <label><input type="checkbox" id="pin" /> Show every toolbar (the chrome shows one, on hover or focus)</label>
         <label><input type="checkbox" id="notes" checked /> Prototype notes on cards</label>
         <label><input type="checkbox" id="slow" /> Slow write (2 s, shows the busy state)</label>
-        <label><input type="checkbox" id="conflict" /> Next move conflicts</label>
+        <label><input type="checkbox" id="conflict" /> Saved order changed (next move)</label>
+        <button type="button" id="publish">Host stores Ember's key (publish)</button>
         <button type="button" id="reset">Reset the prototype</button>
       </div>
 
@@ -1139,9 +1221,10 @@
           <div class="cms-list grid" id="grid" role="list" aria-label="Projects"></div>
           <p class="reason-line cms-list__reason" id="reason"></p>
           <p class="linklog">
-            Stretched link followed: <b id="linkcount">0</b> time(s). Last: <span id="linklast">none</span>.
+            Opened in place by the card button: <b id="linkcount">0</b> time(s). Last: <span id="linklast">none</span>.
             <span class="meta"
-              >(A click on a card, outside the toolbar, follows it. A click on a toolbar button must not.)</span
+              >(A click on a cover opens the card. A click on a toolbar button must not: the toolbar is a sibling above
+              the card.)</span
             >
           </p>
         </div>
@@ -1151,11 +1234,11 @@
           <div class="echo" id="echo" aria-hidden="true">Nothing yet.</div>
           <h3>Stored <code>project_order</code></h3>
           <p class="meta" id="writeinfo">
-            No write yet. The array below is what is stored now. Moves write "the order you see" (D3).
+            No write yet. A move writes one <code>move</code> on the stored array, placed by its shown neighbour (D3).
           </p>
           <div id="before"></div>
           <div id="after"></div>
-          <h3>Page after the write</h3>
+          <h3>Result</h3>
           <p id="verdict" class="meta">The host renders the lead, then the stored order, then unlisted projects.</p>
         </aside>
       </div>
@@ -1166,7 +1249,7 @@
       <div class="states">
         <section class="state" aria-labelledby="st-touch">
           <h3 id="st-touch">Touch layout (no hover)</h3>
-          <p class="meta">Each item shows a chip; tapping it opens the toolbar. Scout is open.</p>
+          <p class="meta">Each item shows a chip; tapping it opens the toolbar. Lumen is open.</p>
           <div id="touchDemo"></div>
         </section>
         <section class="state" aria-labelledby="st-busy">
@@ -1179,11 +1262,37 @@
           <p class="meta">The document changed since the page loaded: nothing is written, the page catches up.</p>
           <div id="confDemo"></div>
         </section>
+        <section class="state" aria-labelledby="st-gone">
+          <h3 id="st-gone">Move resolves to nothing <span class="newtext">NEW TEXT</span></h3>
+          <p class="meta">
+            The moved value or its neighbour is no longer stored. Announced in the polite live region, then a catch-up
+            swap. <code>itemMoveGone</code>, for Yassine to approve.
+          </p>
+          <div id="goneDemo"></div>
+        </section>
+        <section class="state" aria-labelledby="st-filter">
+          <h3 id="st-filter">Filtered card</h3>
+          <p class="meta">
+            The host's filter marks Harbor <code>inert</code> and dims it. Markup decides: it gets no toolbar and no
+            band, with one console warning.
+          </p>
+          <div id="filterDemo"></div>
+        </section>
+        <section class="state" aria-labelledby="st-empty">
+          <h3 id="st-empty">Empty list</h3>
+          <p class="meta">The outline and the tag only: nothing to do.</p>
+          <div id="emptyDemo"></div>
+        </section>
+        <section class="state" aria-labelledby="st-one">
+          <h3 id="st-one">One item</h3>
+          <p class="meta">The toolbar shows with both moves inert. A press gives the reason shown below.</p>
+          <div id="oneDemo"></div>
+        </section>
       </div>
 
       <h2 id="decisions">3. Decisions</h2>
 
-      <h3>D1 · How the markup names a value item (public surface)</h3>
+      <h3 id="d1">D1 · How the markup names a value item (public surface)</h3>
       <div class="cols">
         <div class="opt opt--rec">
           <h3>A · No new path grammar <span class="rec">Recommended</span></h3>
@@ -1195,19 +1304,30 @@
 
   &lt;!-- edit.item("project_order", slug, index, { label: "Scout" }) --&gt;
   &lt;article class="card"
-           data-edit-item="settings:project_order"
+           data-edit-item="settings:project_order.2"
            data-edit-item-value="projects/scout"
            data-edit-item-label="Scout"&gt;
-    &hellip;
-    &lt;a class="card__open" href="/projects/scout"&gt;Scout&lt;/a&gt;
+    &lt;button type="button" class="card__open"&gt;
+      &lt;div class="card__cover"&gt;&hellip;&lt;/div&gt;
+    &lt;/button&gt;
+    &lt;h2 class="card__name"&gt;&lt;a href="/projects/scout"&gt;Scout&lt;/a&gt;&lt;/h2&gt;
   &lt;/article&gt;
 &lt;/div&gt;</code></pre>
           <ul>
-            <li>The chrome finds the stored index by value at write time, as it does by <code>_key</code> today.</li>
-            <li>Nothing changes in <code>path.ts</code>, the store or the wire.</li>
             <li>
-              New export <code>uniqueItems(z.string())</code>: the store refuses a duplicate or empty value, naming it,
-              as <code>keyedItems</code> does for <code>_key</code>.
+              <code>data-edit-item</code> keeps today's positional address. Existing string lists (<code>tags</code>)
+              keep their markup and behaviour: not Breaking. A <code>data-edit-item-value</code> in a list without
+              <code>keyBy</code> is ignored with a warning.
+            </li>
+            <li>The chrome finds the stored index by value when the write goes out.</li>
+            <li>
+              Interactive content inside the item (the card button) is fine: the toolbar comes first. Only an item
+              element that is itself a link or button is refused.
+            </li>
+            <li>
+              Optional <code>uniqueItems(z.string())</code>: the store refuses a duplicate or empty value naming it, and
+              a draft read of stored duplicates fails until <code>migrate</code> fixes them, as with
+              <code>keyedItems</code>. The chrome works without it (duplicates resolve to the first match).
             </li>
           </ul>
         </div>
@@ -1228,171 +1348,232 @@
         </div>
       </div>
 
-      <h3 style="margin-top: 32px">D3 · What a move writes</h3>
+      <h3 style="margin-top: 32px">D2 · Membership</h3>
       <p>
-        One write per move, on the document's write chain after the saves queued before it, with
-        <code>expectedVersion</code>. The example is computed live by the same function the demo above uses. Stored:
-        <code>[atlas, scout, harbor, old-pilot, lumen, orchard]</code>. The page shows
-        <code>[scout, harbor, lumen, orchard, ember, fable]</code> (Atlas is the pinned lead, old-pilot was deleted,
-        Ember and Fable are new). The editor drops Orchard last.
+        No Add, Duplicate, Remove or Undo: membership comes from the documents. The toolbar is the drag handle, Move up
+        and Move down. <code>min</code>, <code>max</code>, <code>duplicate</code>, <code>newItem</code> on a value list
+        are ignored, with one warning per list. <code>order: "data"</code> with <code>keyBy: "value"</code>: no toolbar,
+        one warning. An empty list and a one-item list are in the states strip.
       </p>
-      <div class="cols" id="d3"></div>
 
-      <h3 style="margin-top: 32px">D5 · The pinned lead and picking it</h3>
+      <h3 id="d3" style="margin-top: 32px">D3 · What a move writes: one <code>move</code> on the stored array</h3>
       <p>
-        A pinned card is rendered without <code>edit.item</code>: no toolbar, it stays put, and its stored value keeps
-        its place (D3). Picking the lead is not in this ticket: its Done-when lines do not ask for it. Options for a
-        follow-up:
+        The stored array is the base. The page only names the moved value and its new shown neighbour, by value, as a
+        keyed drop names a neighbour's <code>_key</code> today: after the shown item it now follows (before the shown
+        item it now precedes when first). Move up goes before the previous shown item, Move down after the next shown
+        item. The write is one <code>array</code> <code>move</code> (from, to) resolved by value on the stored array
+        when it goes out, through the list write chain with <code>expectedVersion</code>. Values the page does not show
+        never move.
       </p>
-      <div class="cols cols--3" id="d5"></div>
+      <p>
+        Worked example, computed live by the same functions as the demo. Stored:
+        <code>[atlas, scout, harbor, old-pilot, lumen, orchard]</code>. The page shows scout, harbor, lumen, orchard
+        (Atlas is the pinned lead, old-pilot was deleted, Ember and Fable are new, unstored, no toolbar). Meanwhile
+        another editor saved, so the stored array is now <code>[atlas, harbor, scout, old-pilot, orchard, lumen]</code>,
+        but this page is stale. The editor presses Move up on Lumen.
+      </p>
+      <div class="cols" id="d3panel"></div>
+
+      <h3 style="margin-top: 32px">D4 · Item names in announcements</h3>
+      <p>
+        <code>edit.item(..., { label: "Scout" })</code> writes <code>data-edit-item-label</code>, read on value lists
+        only (keyed lists keep <code>itemLabel</code>). Without it: "{noun} {position}". It is the host's text at render
+        time; a name edited in place updates it at the next render. Announcements reuse <code>itemMoved</code>.
+      </p>
+
+      <h3 id="d5" style="margin-top: 32px">D5 · The pinned lead and picking it</h3>
+      <p>
+        A pinned card is rendered without <code>edit.item</code>: no toolbar, it stays put, its stored value keeps its
+        place, and the outline encloses it. Picking the lead is not in this ticket. Options for a follow-up:
+      </p>
+      <div class="cols cols--3" id="d5opts"></div>
       <p style="margin-top: 12px">
         <span class="rec">Recommended</span> Keep it out of #68. File (a) or (b) as its own <code>design</code> ticket
         once you pick; portfolio keeps its panel for the lead until then.
       </p>
 
-      <h3 style="margin-top: 32px">Also in the contract</h3>
-      <ul class="check">
-        <li>
-          <b>D2 · Membership.</b> A value list has no Add, Duplicate, Remove or Undo: membership comes from the
-          documents. Its toolbar is the drag handle, Move up and Move down. <code>min</code>, <code>max</code>,
-          <code>duplicate</code>, <code>newItem</code> on a value list are ignored, with one
-          <code>console.warn</code> per list. <code>order: "data"</code> with <code>keyBy: "value"</code>: no toolbar at
-          all, one warning.
-        </li>
-        <li>
-          <b>D4 · Item names in announcements.</b> <code>edit.item(path, value, index, { label: "Scout" })</code> writes
-          <code>data-edit-item-label</code> (any list, keyed lists too). Without it, "{noun} {position}" as now.
-          <code>itemLabel</code> does not apply: a value item has no fields of its own document. Announcements reuse
-          <code>itemMoved</code>. No new on-screen text.
-        </li>
-      </ul>
+      <h3 id="d6" style="margin-top: 32px">
+        D6 · Outcomes that write nothing say so <span class="newtext">NEW TEXT</span>
+      </h3>
+      <p>
+        Today a move that resolves to nothing announces nothing. New <code>defaultStrings</code> key
+        <code>itemMoveGone</code>, in the polite live region, followed by a catch-up as a conflict does. A drag
+        cancelled by a swap announces <code>listBusy</code>. This is the only new chrome text:
+      </p>
+      <div class="opt" style="max-width: 46rem" id="d6box"></div>
 
       <h2 id="contract">4. Host contract checklist</h2>
       <div class="check">
         <ol>
           <li>
-            <b>Source of truth.</b> Markup: <code>data-edit-list-key-by="value"</code> on the list and
-            <code>data-edit-item-value</code> on each item, read at scan, attach, list swap and refresh. Layout never
-            decides.
+            <b>Source of truth.</b> Markup: <code>data-edit-list-key-by</code>, <code>data-edit-item-value</code>,
+            <code>inert</code>, read at scan, attach, list swap and refresh. Layout never decides.
           </li>
           <li>
-            <b>What the chrome adds.</b> Same as keyed lists: <code>.cms-list</code> (+
+            <b>What the chrome adds.</b> As keyed lists: <code>.cms-list</code> (+
             <code>--row</code>/<code>--grid</code>), <code>.cms-item</code>, <code>.cms-root</code> children (frame,
             tag, per-item tools/band/sep). No Add or Undo row. Done and <code>destroy()</code> restore exactly.
           </li>
-          <li>
-            <b>Host CSS.</b>
+          <li id="c3">
+            <b>Host CSS and markup.</b>
             <ul>
               <li>
-                Visual order differing from markup order (<code>grid-auto-flow: dense</code>, <code>order</code>,
-                <code>*-reverse</code>, explicit grid placement): unsupported, documented. The chrome follows markup
-                order; Move up/down and the announced position follow markup.
-              </li>
-              <li>Items hidden by host CSS (a filter) stay items: documented, "don't filter while editing".</li>
-              <li>
-                An item element that is itself interactive (<code>&lt;a&gt;</code>, <code>&lt;button&gt;</code>,
-                <code>&lt;label&gt;</code>): the toolbar can't go inside it, so <code>console.warn</code> and that list
-                gets no actions; put <code>edit.item</code> on a wrapper.
+                Visual order different from markup order (<code>grid-auto-flow: dense</code>, <code>order</code>,
+                <code>*-reverse</code>, explicit placement): unsupported; the host turns it off in edit mode (portfolio:
+                <code>.cms-list.grid { grid-auto-flow: row; }</code>).
               </li>
               <li>
-                A stretched link (portfolio's <code>.card__open</code>, an <code>::after</code> covering the
-                <code>&lt;article&gt;</code>): the toolbar must sit above it and take the press. Shown in the grid
-                above; to prove in a real browser before approval.
+                Filtered items: an <code>inert</code> item gets no toolbar (markup decides), one warning. Items hidden
+                by CSS only: the host lifts the filter in edit mode; documented.
               </li>
-              <li>Wrapped items (<code>&lt;li&gt;</code> around a card): supported, as now (page re-request).</li>
+              <li>
+                Item element that is itself interactive (<code>&lt;a&gt;</code>, <code>&lt;button&gt;</code>,
+                <code>&lt;label&gt;</code>): no actions, warning; put <code>edit.item</code> on a wrapper. Interactive
+                content inside the item (portfolio's <code>.card__open</code> button): fine, the toolbar comes first.
+              </li>
+              <li>
+                Wrapped items (<code>&lt;li&gt;</code> around a card): supported; after a move the page is re-requested
+                (swap).
+              </li>
             </ul>
           </li>
           <li>
-            <b>Interactions.</b> Fields inside an item belong to other documents (<code>projects/scout:title</code>):
-            they stay cells of the item and save to their own document. A value list inside a keyed item, or a keyed
-            list inside a value item: nested lists get no list chrome (as now). A list rendered twice (home + projects
-            index) gets chrome on every copy; a move writes "the order you see" in the copy it was made in; values the
-            copy does not show keep their places.
+            <b>Arrange after a move</b> (value arrange): the shown, stored items' elements go in stored order among
+            themselves; stored-not-shown values are skipped; shown-not-stored items stay where they are; markup between
+            items stays. Falls back to a swap only when items do not share one parent.
+          </li>
+          <li id="c5">
+            <b>Swaps</b> (conflict, Discard, Restore, wrapped items, <code>itemMoveGone</code>): they replace the whole
+            list element. The host binds card listeners by delegation (or re-binds on a swap event: question 6). Another
+            list of the same document (portfolio <code>settings.ticker</code>) swaps this one too. A swap that brings a
+            card for a document the session has not loaded loads it before dressing its fields (today they come in
+            locked).
           </li>
           <li>
-            <b>Lifecycle.</b> As keyed lists: Edit dresses; Done/<code>destroy()</code> restore; Discard (incl. never
-            published), Restore, conflict, catch-up → list swap from the page; refresh re-scans; a move in flight at
-            Done finishes and its result shows on the next render; a document the store doesn't return or a locked field
-            → no list chrome. Rename of a referenced document: nothing (the host repairs on read); the stale value is
-            stored-not-shown and keeps its place.
+            <b>Interactions.</b> Fields inside an item belong to other documents and save there; they stay cells of the
+            item. A field on the list path itself (a <code>tags</code> field on <code>settings:project_order</code>) is
+            a second writer: no actions, warning. Nested lists: no list chrome (as now). A list rendered twice gets
+            chrome on every copy; a move in one copy moves only by its shown neighbour, so the other copy's hidden
+            values are untouched.
           </li>
+          <li><b>Lifecycle.</b> The table below.</li>
           <li>
-            <b>Warnings</b> (once per list per mount): ignored attrs on a value list (D2);
-            <code>order:"data"</code> with <code>keyBy:"value"</code>; two items with the same value, or an empty value,
-            in one copy (no actions); an interactive item element (no actions); an item without
-            <code>data-edit-item-value</code> in a value list (no actions).
+            <b>Warnings</b> (once per list per mount): ignored attrs (D2); <code>order:"data"</code> +
+            <code>keyBy</code>; two items with the same value or an empty value in one copy (no actions); an item
+            without <code>data-edit-item-value</code> (no actions); an interactive item element (no actions); a field on
+            the list path (no actions); <code>data-edit-item-value</code> without <code>keyBy</code>; an
+            <code>inert</code> item (no toolbar on it); at write time, no array at the path or a non-string entry.
           </li>
-          <li>
-            <b>Known limits.</b> Strings only (no numbers). Up to the schema's max (portfolio: 100). Visual order must
-            follow markup order. No picking a featured item (D5). Stored duplicates (older content) are de-duplicated on
-            the next move, first one wins. No undo for a move (keyed lists don't have one either; Move back is the
-            undo).
+          <li id="c9">
+            <b>Known limits.</b> Strings only. No featured pick (D5). No undo for a move (Move back is the undo; the
+            issue's Done-when line to be amended). Visual order must follow markup order. Stale values (renamed or
+            deleted documents) stay stored until the host prunes them; they never block a move. In a grid with a small
+            row gap (portfolio 44px) an open toolbar on the second row overlaps the last line of the card above, as for
+            keyed lists: see the next paragraph.
           </li>
         </ol>
       </div>
+      <p id="overlap" class="meta" style="max-width: 90ch"></p>
 
-      <h3 style="margin-top: 32px">Does anything finish later? The move write</h3>
+      <h3 style="margin-top: 32px">Does anything finish later, or get shared?</h3>
       <p>
-        It reuses the keyed list's mechanism: the write chain, <code>listBusy</code> while a write or swap is on its
-        way, the page reorders after the write lands. The page order is captured at the drop; the merge with the stored
-        array is done when the write goes out, after the queued saves. No new mechanism, no new shared resource.
+        Yes: the move write lands after the press. It reuses the keyed list's write chain and <code>listBusy</code>;
+        what it shares (the document's write chain, the swap queue) keeps its current owners. Mechanisms needed: none
+        new. The move is resolved by value when the write goes out, so a queued Discard, Restore or another editor's
+        write can only make it resolve to nothing (D6), never overwrite.
       </p>
-      <table>
-        <thead>
-          <tr>
-            <th>Move write</th>
-            <th>Done</th>
-            <th><code>destroy()</code></th>
-            <th>Discard / Restore</th>
-            <th>conflict</th>
-            <th>list swap / refresh</th>
-            <th>another move</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td>queued</td>
-            <td>still sent</td>
-            <td>still sent</td>
-            <td>queued after it</td>
-            <td>n/a</td>
-            <td>waits (busy)</td>
-            <td>refused, busy</td>
-          </tr>
-          <tr>
-            <td>on the wire</td>
-            <td>lands, no DOM</td>
-            <td>lands, no DOM</td>
-            <td>runs after it lands</td>
-            <td>n/a</td>
-            <td>waits (busy)</td>
-            <td>refused, busy</td>
-          </tr>
-          <tr>
-            <td>landed</td>
-            <td>page restored</td>
-            <td>restored</td>
-            <td>swap shows the stored</td>
-            <td>n/a</td>
-            <td>shows stored</td>
-            <td>allowed</td>
-          </tr>
-          <tr>
-            <td>refused (stale)</td>
-            <td>toast only</td>
-            <td>nothing</td>
-            <td>n/a</td>
-            <td><code>actionConflict</code> + catch-up</td>
-            <td>catch-up swap</td>
-            <td>allowed after</td>
-          </tr>
-        </tbody>
-      </table>
+      <div style="overflow: auto">
+        <table>
+          <thead>
+            <tr>
+              <th>Move write</th>
+              <th>Done</th>
+              <th><code>destroy()</code></th>
+              <th>Discard / Restore</th>
+              <th>Publish</th>
+              <th>conflict (stale)</th>
+              <th><code>refresh()</code></th>
+              <th>access lost</th>
+              <th>another move</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>dragging, none written</td>
+              <td>drag cancelled, element put back</td>
+              <td>cancelled, put back</td>
+              <td>n/a (buttons inert while dragging)</td>
+              <td>n/a</td>
+              <td>n/a</td>
+              <td>drag cancelled</td>
+              <td>n/a</td>
+              <td>n/a</td>
+            </tr>
+            <tr>
+              <td>queued / on the wire</td>
+              <td>lands; items arranged (content write)</td>
+              <td>lands; no chrome re-added</td>
+              <td>runs after it; swap shows the result</td>
+              <td>publishes after it</td>
+              <td><code>actionConflict</code> + catch-up</td>
+              <td>rescans at once</td>
+              <td><code>actionFailed</code>, chrome stays</td>
+              <td>refused, busy</td>
+            </tr>
+            <tr>
+              <td>landed</td>
+              <td>n/a</td>
+              <td>n/a</td>
+              <td>swap (never-published: detach)</td>
+              <td>n/a</td>
+              <td>n/a</td>
+              <td>rescans</td>
+              <td>n/a</td>
+              <td>allowed</td>
+            </tr>
+            <tr>
+              <td>resolved to nothing</td>
+              <td>nothing</td>
+              <td>nothing</td>
+              <td>n/a</td>
+              <td>n/a</td>
+              <td><code>itemMoveGone</code> + catch-up</td>
+              <td>n/a</td>
+              <td>n/a</td>
+              <td>allowed after</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="meta" style="margin-top: 8px">
+        Pre-existing bug in this area, fixed in the same PR: <code>destroy()</code> with a list write on the wire
+        re-dresses the list when it lands (<code>rescanWithin</code> has no destroyed guard).
+      </p>
+
+      <h3 style="margin-top: 32px">Testing (one layer per claim)</h3>
+      <div class="check">
+        <ul>
+          <li>
+            Pure core <code>resolveValueMove(stored, shown, moved, place) → { from, to } | nothing-and-why</code>:
+            table-driven rows (move up/down, drop first/last, neighbour gone, moved gone, hidden values, duplicates,
+            non-strings) plus a property test: no stored value lost or added, hidden values keep relative order.
+          </li>
+          <li>
+            happy-dom shell: markup scan and warnings, value arrange, restore on Done/<code>destroy()</code>, the D6
+            announcement.
+          </li>
+          <li>
+            Contract suite: an <code>array</code> <code>move</code> on a string array, and with a stale
+            <code>expectedVersion</code> (store behaviour unchanged).
+          </li>
+          <li>e2e: drag and keyboard on a value grid in the demo, focus, axe.</li>
+        </ul>
+      </div>
     </main>
 
     <script>
       "use strict";
-      // The chrome's default strings, copied from src/chrome/strings.ts. Nothing on a chrome surface comes from anywhere else.
+      // The chrome's default strings, copied from src/chrome/strings.ts. itemMoveGone is the one new string (D6).
       const S = {
         listTagNoMax: "{label} · {count}",
         itemChip: "⋯ {position} of {count}",
@@ -1405,6 +1586,7 @@
         itemIsFirst: "{item} is already first.",
         itemIsLast: "{item} is already last.",
         itemMoved: "{item} moved to position {position} of {count}.",
+        itemMoveGone: "{item} couldn't move: the saved order has changed. The page now shows the latest version.",
         actionConflict:
           "{action} did nothing: {key} has changed since this page loaded. The page now shows the latest version.",
         listBusy: "Updating the list…",
@@ -1495,16 +1677,29 @@
       };
       const name = (slug) => (P[slug] ? P[slug].name : slug);
 
-      // ---- The rules (contract D3) ----
+      // ---- The rules ----
       // The host's render: the lead, then the stored order without it (only values it shows), then unlisted values newest first.
       function derive(stored, members, lead, newest) {
         const uniq = [...new Set(stored)];
         const listed = uniq.filter((v) => v !== lead && members.includes(v));
         return listed.concat(newest.filter((v) => members.includes(v) && !uniq.includes(v) && v !== lead));
       }
-      // Recommended: one `set` of "the order you see". A stored value the page does not show goes back right after the stored
-      // value it followed (first, if it was first). A stored duplicate is dropped, first one wins.
-      function writeOrder(stored, seen) {
+      // D3 (v2): the moved value and its shown neighbour, resolved by value on the stored array when the write goes out.
+      function resolveMove(stored, moved, rel, neighbour) {
+        const from = stored.indexOf(moved);
+        if (from < 0) return { gone: "moved" };
+        const rest = stored.filter((_, i) => i !== from);
+        const at = rest.indexOf(neighbour);
+        if (at < 0) return { gone: "neighbour" };
+        return { from, to: rel === "after" ? at + 1 : at };
+      }
+      const applyMove = (stored, { from, to }) => {
+        const next = stored.slice();
+        next.splice(to, 0, next.splice(from, 1)[0]);
+        return next;
+      };
+      // v1 (rejected): one `set` of "the order you see", merged with the stored array.
+      function writeSeen(stored, seen) {
         const uniq = [...new Set(stored)];
         const shown = new Set(seen);
         const out = [...seen];
@@ -1514,18 +1709,8 @@
         });
         return out;
       }
-      // Alternative: an array move of the dragged value only, next to the neighbour it was dropped by. An unlisted value
-      // cannot be a neighbour, so it goes last; the host still appends the other unlisted values after the stored order.
-      function moveOnly(stored, seen, value) {
-        const uniq = [...new Set(stored)].filter((v) => v !== value);
-        const at = seen.indexOf(value);
-        const after = seen[at + 1];
-        const before = seen[at - 1];
-        if (after !== undefined && uniq.includes(after)) uniq.splice(uniq.indexOf(after), 0, value);
-        else if (before !== undefined && uniq.includes(before)) uniq.splice(uniq.indexOf(before) + 1, 0, value);
-        else uniq.push(value);
-        return uniq;
-      }
+      const without = (array, value) => array.filter((v) => v !== value);
+      const sameOrder = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 
       // ---- The chrome's pieces, built as lists.ts builds them ----
       function buildTools(slug, position, count, flags = {}) {
@@ -1578,33 +1763,36 @@
         tools.append(chip, grip, up, down);
         return { tools, chip, grip, up, down };
       }
-      // The host's card, as the portfolio renders it: a stretched link on the name.
-      function buildCard(slug, { lead = false } = {}) {
+      // The host's card, as the portfolio renders it: a button on the cover opens it in place, the name is a plain link.
+      function buildCard(slug, { lead = false, out = false } = {}) {
         const p = P[slug];
-        const card = h(
+        return h(
           "article",
-          { class: "card", role: "listitem", "data-project": slug, "data-lead": lead ? "" : undefined },
-          `<div class="card__cover ${p.c}"></div><div class="card__text"><span class="fmt">${p.fmt}</span><div class="row"><h2 class="card__name"><a class="card__open" href="/${slug}">${p.name}</a></h2><span class="yr">${p.year}</span></div><p class="card__outcome">${p.outcome}</p></div>`,
+          {
+            class: "card",
+            role: "listitem",
+            "data-project": slug,
+            "data-lead": lead ? "" : undefined,
+            "data-out": out ? "" : undefined,
+            inert: out ? "" : undefined,
+          },
+          `<button type="button" class="card__open" aria-label="${p.name}: ${p.outcome}"><div class="card__cover ${p.c}"></div></button><div class="card__text"><span class="fmt">${p.fmt}</span><div class="row"><h2 class="card__name"><a href="/${slug}">${p.name}</a></h2><span class="yr">${p.year}</span></div><p class="card__outcome">${p.outcome}</p></div>`,
         );
-        return card;
       }
       const note = (card, text) => card.append(h("span", { class: "note" }, text));
       const band = () => h("span", { class: "cms-root cms-item__band", "aria-hidden": "true" });
-      const tagOf = (count) =>
-        h("span", { class: "cms-root cms-list__tag" }, fmt(S.listTagNoMax, { label: "Projects", count }));
       const frameOf = (count) => {
         const frame = h("div", { class: "cms-root cms-list__frame", "aria-hidden": "true" });
-        frame.append(tagOf(count));
+        frame.append(h("span", { class: "cms-root cms-list__tag" }, fmt(S.listTagNoMax, { label: "Projects", count })));
         return frame;
       };
 
       // ---- The demo ----
       const grid = $("grid");
       const site = $("site");
-      let stored, members, newest, page, busy, focusBack;
-      const items = new Map(); // slug -> { card, band, tools... }
-      let lead;
-      let links = 0;
+      let stored, members, newest, page, busy, focusBack, lead;
+      const items = new Map(); // slug -> { card, band, tools, chip, grip, up, down }
+      let opened = 0;
 
       function say(text) {
         const live = $("live");
@@ -1615,24 +1803,35 @@
         $("echo").textContent = text;
       }
 
+      function toast(message, kind) {
+        document.querySelectorAll("body > .cms-toast").forEach((node) => node.remove());
+        const node = h("div", { class: "cms-root cms-toast", "data-kind": kind }, '<p class="cms-toast__message"></p>');
+        node.firstChild.textContent = message;
+        document.body.append(node);
+        clearTimeout(toast.timer);
+        toast.timer = setTimeout(() => node.remove(), 7000);
+      }
+
       function arrayView(title, array, ctx) {
         const rows = array
           .map((value, index) => {
             const tags = [];
             if (value === lead) tags.push('<span class="tag">pinned lead, not shown</span>');
             else if (!members.includes(value)) tags.push('<span class="tag">stored, not shown</span>');
-            else if (ctx.prev && !ctx.prev.includes(value)) tags.push('<span class="tag">joined</span>');
             if (value === ctx.moved) tags.push('<span class="tag tag--moved">moved</span>');
             return `<li><span class="i">${index}</span><code>${value}</code>${tags.join(" ")}</li>`;
           })
           .join("");
-        return `<p class="arr-title">${title}</p><ol class="arr" start="0" style="list-style:none">${rows}</ol>`;
+        return `<p class="arr-title">${title}</p><ol class="arr" style="list-style:none">${rows}</ol>`;
       }
+
+      const isItem = (slug) => stored.includes(slug);
 
       function paintButtons() {
         const n = page.length;
         page.forEach((slug, i) => {
           const item = items.get(slug);
+          if (!isItem(slug)) return;
           const placement = { item: name(slug), position: i + 1, count: n };
           const set = (node, label, inert, reason) => {
             node.setAttribute("aria-label", label);
@@ -1660,8 +1859,7 @@
           );
           item.chip.setAttribute("aria-label", fmt(S.itemActions, placement));
           item.chip.firstChild.textContent = fmt(S.itemChip, placement);
-          // The cell's lines, by the grid: the lead holds cell 0, item i is cell i + 1.
-          const cell = i + 1;
+          const cell = i + 1; // the lead holds cell 0
           item.band.classList.toggle("cms-item__band--top", cell >= 3);
           item.band.classList.toggle("cms-item__band--left", cell % 3 !== 0);
         });
@@ -1669,15 +1867,35 @@
         grid.setAttribute("aria-busy", String(Boolean(busy)));
       }
 
+      // Dress the stored items; leave the others as the host rendered them.
+      function dressAll() {
+        for (const [slug, item] of items) {
+          if (slug === LEAD) continue;
+          const on = isItem(slug);
+          item.card.classList.toggle("cms-item", on);
+          if (on) {
+            item.card.dataset.editItem = `settings:project_order.${stored.indexOf(slug)}`;
+            item.card.dataset.editItemValue = slug;
+            item.card.dataset.editItemLabel = name(slug);
+            if (!item.tools.isConnected) item.card.append(item.band, item.tools);
+          } else {
+            for (const attr of ["editItem", "editItemValue", "editItemLabel"]) delete item.card.dataset[attr];
+            item.band.remove();
+            item.tools.remove();
+          }
+        }
+      }
+
       function render() {
         const active = document.activeElement;
+        dressAll();
         grid.replaceChildren(items.get(LEAD).card, ...page.map((slug) => items.get(slug).card), grid.frame);
         grid.frame.firstChild.textContent = fmt(S.listTagNoMax, { label: "Projects", count: page.length });
         paintButtons();
         if (focusBack) {
           const target = items.get(focusBack.slug)[focusBack.action];
           focusBack = undefined;
-          target.focus({ preventScroll: true });
+          if (target?.isConnected) target.focus({ preventScroll: true });
         } else if (active && active !== document.body && grid.contains(active)) {
           active.focus({ preventScroll: true });
         }
@@ -1689,80 +1907,62 @@
           return;
         }
         const at = page.indexOf(slug);
-        write(
+        const neighbour = page[at + (direction === "up" ? -1 : 1)];
+        write(slug, direction === "up" ? "before" : "after", neighbour, {
           slug,
-          at + (direction === "up" ? -1 : 1),
-          via === "grip" ? { slug, action: "grip" } : { slug, action: direction },
-        );
+          action: via === "grip" ? "grip" : direction,
+        });
       }
 
-      let toastTimer;
-      function toast(message) {
-        document.querySelectorAll("body > .cms-toast").forEach((node) => node.remove());
-        const node = h(
-          "div",
-          { class: "cms-root cms-toast", "data-kind": "error" },
-          `<p class="cms-toast__message"></p>`,
-        );
-        node.firstChild.textContent = message;
-        document.body.append(node);
-        clearTimeout(toastTimer);
-        toastTimer = setTimeout(() => node.remove(), 7000);
-      }
-
-      // One write per move: the order you see, merged with the stored array when the write goes out.
-      async function write(slug, to, focus) {
+      // One write per move: a `move` on the stored array, resolved by value when the write goes out.
+      async function write(slug, rel, neighbour, focus) {
         if (busy) {
           say(S.listBusy);
           return;
         }
-        const from = page.indexOf(slug);
-        if (to === from || to < 0 || to >= page.length) return;
-        const seen = page.slice();
-        seen.splice(from, 1);
-        seen.splice(to, 0, slug);
         busy = true;
         focusBack = undefined;
         paintButtons();
-        $("writeinfo").textContent = `Writing the move of ${name(slug)}…`;
+        $("writeinfo").textContent = `Writing the move of ${name(slug)} ${rel} ${name(neighbour)}…`;
         await new Promise((resolve) => setTimeout(resolve, $("slow").checked ? 2000 : 0));
         busy = false;
         const before = stored;
         if ($("conflict").checked) {
           $("conflict").checked = false;
-          // Someone else saved first: Orchard to the front of the stored order.
-          stored = writeOrder(stored, ["projects/orchard", ...page.filter((v) => v !== "projects/orchard")]);
-          page = derive(stored, members, lead, newest);
-          const action = fmt(to < from ? S.itemMoveUp : S.itemMoveDown, { item: name(slug) });
-          const message = fmt(S.actionConflict, { action, key: DOC });
+          // Another editor saved first: the neighbour is no longer in the stored order.
+          stored = without(stored, neighbour);
+        }
+        const result = resolveMove(stored, slug, rel, neighbour);
+        if (result.gone) {
+          const message = fmt(S.itemMoveGone, { item: name(slug) });
           toast(message);
           say(message);
-          $("writeinfo").textContent =
-            "Refused (stale expectedVersion): nothing written. Catch-up swap shows the stored order, which someone else changed.";
-          $("before").innerHTML = arrayView("Stored before (yours)", before, {});
-          $("after").innerHTML = arrayView("Stored now (theirs, after catch-up)", stored, { prev: before });
-          $("verdict").textContent = "The page shows the latest stored order.";
+          $("writeinfo").innerHTML =
+            `Resolved to nothing: ${result.gone === "moved" ? "the moved value" : `the neighbour (<code>${neighbour}</code>)`} is not in the stored array. Nothing written. Catch-up swap follows. <span class="newtext">NEW TEXT</span>`;
+          $("before").innerHTML = arrayView("Stored when you pressed", before, {});
+          $("after").innerHTML = arrayView("Stored now (after catch-up)", stored, {});
+          $("verdict").textContent = "The page shows the latest stored order. Values not stored have no toolbar.";
+          page = derive(stored, members, lead, newest);
           focusBack = focus;
           render();
           return;
         }
-        stored = writeOrder(stored, seen);
-        const next = derive(stored, members, lead, newest);
-        const same = next.length === seen.length && next.every((v, i) => v === seen[i]);
-        page = next;
-        $("writeinfo").textContent =
-          `One set of project_order, with expectedVersion. ${name(slug)} moved from ${from + 1} to ${to + 1}.`;
+        stored = applyMove(stored, result);
+        const hidden = (array) => array.filter((v) => v === lead || !members.includes(v));
+        const hiddenKept = sameOrder(hidden(before), hidden(stored));
+        page = derive(stored, members, lead, newest);
+        $("writeinfo").innerHTML =
+          `One <code>move</code> on the stored array, resolved by value: <b>from ${result.from} to ${result.to}</b> (${name(slug)} ${rel} ${name(neighbour)}, its shown neighbour).`;
         $("before").innerHTML = arrayView("Stored before", before, { moved: slug });
-        $("after").innerHTML = arrayView("Stored after", stored, { prev: before, moved: slug });
-        $("verdict").innerHTML = same
-          ? '<span class="ok">The page matches what you dropped.</span> Lead first, then the stored order, then unlisted.'
-          : '<span class="bad">The page differs from what you dropped.</span>';
+        $("after").innerHTML = arrayView("Stored after", stored, { moved: slug });
+        $("verdict").innerHTML =
+          `${hiddenKept ? '<span class="ok">Hidden values did not move:</span>' : '<span class="bad">A hidden value moved:</span>'} the pinned lead and old-pilot keep their relative order. The page shows lead first, then the stored order, then unlisted.`;
         focusBack = focus;
         render();
         say(fmt(S.itemMoved, { item: name(slug), position: page.indexOf(slug) + 1, count: page.length }));
       }
 
-      // Pointer drag: the handle takes the press, the item follows it, the drop is one move.
+      // Pointer drag: the handle takes the press, the item follows it, the drop names one shown neighbour.
       function startDrag(event, slug) {
         if (event.button !== 0 || busy) return;
         event.preventDefault();
@@ -1804,7 +2004,13 @@
           card.classList.remove("cms-item--dragging");
           const chosen = target;
           mark(undefined);
-          if (commit && chosen) write(slug, page.indexOf(chosen), undefined);
+          if (!commit || !chosen) return;
+          const from = page.indexOf(slug);
+          const rest = page.filter((v) => v !== slug);
+          const at = rest.indexOf(chosen) + (page.indexOf(chosen) > from ? 1 : 0);
+          if (at === from) return;
+          if (at === 0) write(slug, "before", rest[0]);
+          else write(slug, "after", rest[at - 1]);
         };
         const onUp = () => finish(true);
         const onCancel = () => finish(false);
@@ -1817,22 +2023,17 @@
         document.addEventListener("keydown", onKey, true);
       }
 
-      function dress(slug) {
+      function prepare(slug) {
         const card = buildCard(slug);
         const b = band();
         const parts = buildTools(slug, 1, 1);
-        card.classList.add("cms-item");
-        card.dataset.editItem = "settings:project_order";
-        card.dataset.editItemValue = slug;
-        card.dataset.editItemLabel = name(slug);
-        card.append(b, parts.tools);
         const buttons = [parts.grip, parts.up, parts.down];
         parts.up.addEventListener("click", () => step(slug, "up", parts.up));
         parts.down.addEventListener("click", () => step(slug, "down", parts.down));
         parts.grip.addEventListener("pointerdown", (event) => startDrag(event, slug));
         parts.chip.addEventListener("click", () => {
           const opening = !card.hasAttribute("data-cms-open");
-          for (const other of items.values()) other.card.removeAttribute?.("data-cms-open");
+          for (const other of items.values()) other.card.removeAttribute("data-cms-open");
           if (opening) card.setAttribute("data-cms-open", "");
           parts.chip.setAttribute("aria-expanded", String(opening));
         });
@@ -1873,7 +2074,7 @@
           up: parts.up,
           down: parts.down,
         });
-        if (slug === "projects/ember") note(card, "New: not in the stored order yet");
+        if (slug === "projects/ember") note(card, "New: the host stores new keys on publish. No toolbar until then.");
       }
 
       function reset() {
@@ -1886,45 +2087,70 @@
         page = derive(stored, members, lead, newest);
         $("before").innerHTML = "";
         $("after").innerHTML = arrayView("Stored now", stored, {});
-        $("writeinfo").textContent =
-          'No write yet. The array below is what is stored now. Moves write "the order you see" (D3).';
+        $("writeinfo").innerHTML =
+          "No write yet. A move writes one <code>move</code> on the stored array, placed by its shown neighbour (D3).";
         $("verdict").textContent = "The host renders the lead, then the stored order, then unlisted projects.";
         $("echo").textContent = "Nothing yet.";
         $("live").textContent = "";
         render();
       }
 
-      function init() {
+      {
         const leadCard = buildCard(LEAD, { lead: true });
         note(leadCard, "Pinned by the host: no item chrome");
         items.set(LEAD, { card: leadCard });
-        for (const slug of START.members) dress(slug);
+        for (const slug of START.members) prepare(slug);
         grid.frame = frameOf(5);
         grid.addEventListener("click", (event) => {
-          const link = event.target.closest?.(".card__open");
-          if (!link) return;
-          event.preventDefault();
-          links += 1;
-          $("linkcount").textContent = String(links);
-          $("linklast").textContent = link.textContent;
+          const open = event.target.closest?.(".card__open");
+          if (open) {
+            opened += 1;
+            $("linkcount").textContent = String(opened);
+            $("linklast").textContent = open.closest(".card").querySelector(".card__name").textContent;
+          }
+          if (event.target.closest?.(".card__name a")) event.preventDefault();
         });
         $("pin").addEventListener("change", (event) => site.classList.toggle("show-tools", event.target.checked));
         $("notes").addEventListener("change", (event) => site.classList.toggle("notes-off", !event.target.checked));
+        $("publish").addEventListener("click", () => {
+          if (!stored.includes("projects/ember")) {
+            stored = [...stored, "projects/ember"];
+            $("writeinfo").innerHTML =
+              "The host stored <code>projects/ember</code> on publish. Its card is dressed at the next scan.";
+            $("after").innerHTML = arrayView("Stored now", stored, {});
+            render();
+          }
+        });
         $("reset").addEventListener("click", reset);
         reset();
       }
-      init();
 
       // ---- States strip ----
-      function miniList(target, { force = "", openSlug, busyState }) {
+      function miniList(
+        target,
+        {
+          force = "",
+          openSlug,
+          busyState,
+          flagsFor = () => ({}),
+          slugs = ["projects/scout", "projects/harbor", "projects/lumen"],
+          count = 5,
+        },
+      ) {
         const list = h("div", { class: `cms-list mini ${force}`, role: "list", "aria-label": "Projects" });
-        const order = ["projects/scout", "projects/harbor", "projects/lumen"];
-        order.forEach((slug, index) => {
+        slugs.forEach((slug, index) => {
+          const flags = { busy: busyState, ...flagsFor(slug, index) };
+          if (flags.out) {
+            const card = buildCard(slug, { out: true });
+            list.append(card);
+            return;
+          }
           const card = buildCard(slug);
-          const parts = buildTools(slug, index + 1, 5, { first: index === 0, busy: busyState });
+          const parts = buildTools(slug, index + 1, count, flags);
+          const b = band();
+          if (index > 0) b.classList.add("cms-item__band--top");
           card.classList.add("cms-item");
-          card.append(band(), parts.tools);
-          card.querySelector(".cms-item__band").classList.add("cms-item__band--top");
+          card.append(b, parts.tools);
           if (slug === openSlug) {
             card.setAttribute("data-cms-open", "");
             parts.chip.setAttribute("aria-expanded", "true");
@@ -1935,28 +2161,68 @@
         target.append(list);
         return list;
       }
-      miniList($("touchDemo"), { force: "force-touch", openSlug: "projects/lumen" });
+      miniList($("touchDemo"), {
+        force: "force-touch",
+        openSlug: "projects/lumen",
+        flagsFor: (_, i) => ({ first: false }),
+      });
       miniList($("busyDemo"), { force: "show-tools", busyState: true });
       {
-        const action = fmt(S.itemMoveDown, { item: "Scout" });
         const node = h(
           "div",
           { class: "cms-root cms-toast", "data-kind": "error" },
           '<p class="cms-toast__message"></p>',
         );
-        node.firstChild.textContent = fmt(S.actionConflict, { action, key: DOC });
+        node.firstChild.textContent = fmt(S.actionConflict, {
+          action: fmt(S.itemMoveDown, { item: "Scout" }),
+          key: DOC,
+        });
         $("confDemo").append(node);
+        const gone = h("div", { class: "cms-root cms-toast" }, '<p class="cms-toast__message"></p>');
+        gone.firstChild.textContent = fmt(S.itemMoveGone, { item: "Scout" });
+        $("goneDemo").append(gone);
       }
-
-      // ---- D3: the two write rules on one worked example ----
+      miniList($("filterDemo"), {
+        force: "show-tools",
+        slugs: ["projects/scout", "projects/harbor"],
+        flagsFor: (slug) => (slug === "projects/harbor" ? { out: true } : { first: true }),
+      });
       {
-        const st = [
+        const list = h("div", { class: "cms-list mini empty", role: "list", "aria-label": "Projects" });
+        list.append(frameOf(0));
+        $("emptyDemo").append(list);
+      }
+      miniList($("oneDemo"), {
+        force: "show-tools",
+        slugs: ["projects/scout"],
+        count: 1,
+        flagsFor: () => ({ first: true, last: true }),
+      });
+      $("oneDemo").append(
+        h(
+          "p",
+          { class: "meta" },
+          `Press Move up: "${fmt(S.itemIsFirst, { item: "Scout" })}" Press Move down: "${fmt(S.itemIsLast, { item: "Scout" })}"`,
+        ),
+      );
+
+      // ---- D3 panel: v2 against v1, computed on one worked example ----
+      {
+        const S0 = [
           "projects/atlas",
           "projects/scout",
           "projects/harbor",
           "projects/old-pilot",
           "projects/lumen",
           "projects/orchard",
+        ];
+        const S1 = [
+          "projects/atlas",
+          "projects/harbor",
+          "projects/scout",
+          "projects/old-pilot",
+          "projects/orchard",
+          "projects/lumen",
         ];
         const mem = [
           "projects/scout",
@@ -1966,42 +2232,63 @@
           "projects/ember",
           "projects/fable",
         ];
-        const nw = ["projects/ember", "projects/fable"];
-        const seen = [
-          "projects/scout",
-          "projects/harbor",
-          "projects/lumen",
-          "projects/ember",
-          "projects/fable",
-          "projects/orchard",
-        ];
-        const view = (title, rec, rule, array, extra) => {
-          const next = derive(array, mem, LEAD, nw);
-          const ok = next.every((v, i) => v === seen[i]);
-          const rows = array
-            .map((v, i) => {
-              const tag = v === LEAD ? "pinned lead, not shown" : !mem.includes(v) ? "stored, not shown" : "";
-              return `<li><span class="i">${i}</span><code>${v}</code>${tag ? ` <span class="tag">${tag}</span>` : ""}</li>`;
-            })
+        const stalePage = derive(S0, mem, LEAD, ["projects/ember", "projects/fable"]);
+        const moved = "projects/lumen";
+        const at = stalePage.indexOf(moved);
+        const neighbour = stalePage[at - 1];
+        const seen = stalePage.slice();
+        seen.splice(at, 1);
+        seen.splice(at - 1, 0, moved);
+        const res = resolveMove(S1, moved, "before", neighbour);
+        const v2 = applyMove(S1, res);
+        const v1 = writeSeen(
+          S1,
+          seen.filter((v) => S0.includes(v)),
+        );
+        const tagFor = (v) => (v === LEAD ? "pinned lead, not shown" : !mem.includes(v) ? "stored, not shown" : "");
+        const rows = (array) =>
+          array
+            .map(
+              (v, i) =>
+                `<li><span class="i">${i}</span><code>${v}</code>${tagFor(v) ? ` <span class="tag">${tagFor(v)}</span>` : ""}${v === moved ? ' <span class="tag tag--moved">moved</span>' : ""}</li>`,
+            )
             .join("");
-          return `<div class="opt${rec ? " opt--rec" : ""}"><h3>${title}${rec ? ' <span class="rec">Recommended</span>' : ""}</h3><p>${rule}</p><p class="arr-title">Stored after the move</p><ol class="arr" style="list-style:none">${rows}</ol><p class="arr-title">The page then shows</p><p><code>${["lead: atlas", ...next.map((v) => name(v).toLowerCase())].join(", ")}</code></p><p>${ok ? '<span class="ok">Matches what the editor dropped.</span>' : '<span class="bad">Differs from what the editor dropped: Orchard comes back before Ember and Fable.</span>'}</p><p class="meta">${extra}</p></div>`;
-        };
-        $("d3").innerHTML =
-          view(
-            "The order you see: one <code>set</code> of the array",
-            true,
-            "The array becomes the page's items in their new order. A stored value the page does not show keeps its place, right after the stored value it followed. A value on the page but not stored joins where the page shows it.",
-            writeOrder(st, seen),
-            "After the first move the stored order is what the editor saw. One write, no insert.",
+        const keeps = (array) => sameOrder(without(array, moved), without(S1, moved));
+        const card = (cls, title, badge, text, array, extra) =>
+          `<div class="opt ${cls}"><h3>${title} ${badge}</h3><p>${text}</p><p class="arr-title">Stored after Lumen's Move up</p><ol class="arr" style="list-style:none">${rows(array)}</ol><p>${keeps(array) ? '<span class="ok">The other editor\'s order is kept.</span>' : '<span class="bad">The other editor\'s order is overwritten.</span>'}</p><p class="meta">${extra}</p></div>`;
+        $("d3panel").innerHTML =
+          card(
+            "opt--rec",
+            "One <code>move</code> on the stored array, placed by its shown neighbour",
+            '<span class="rec">Recommended</span>',
+            `The page names Lumen and its shown neighbour, ${name(neighbour)}. On the saved array that is move from ${res.from} to ${res.to}. Everything else stays as the other editor left it.`,
+            v2,
+            "No merge rule, no stale-page check, no implicit Add, no dedupe. A value or neighbour that is gone resolves to nothing (D6).",
           ) +
-          view(
-            "An <code>array move</code> of the dragged value only",
-            false,
-            "As keyed lists do. An unlisted value then needs an <code>insert</code>, and the other unlisted values stay appended by the host.",
-            moveOnly(st, seen, "projects/orchard"),
-            "Not recommended.",
+          card(
+            "opt--rej",
+            "v1: one <code>set</code> of the order you see",
+            '<span class="rej">Rejected</span>',
+            "The array becomes the page's items in their new order, with hidden values merged back in. The page here is stale, so it becomes the source of truth.",
+            v1,
+            "Any stale page (a Discard or Restore ahead on the chain, <code>refresh()</code> after another editor's write, Keep mine / Take theirs, a failed swap) silently overwrote the whole order. It also needed a merge rule, a stale-page check, an implicit Add and a dedupe.",
           );
       }
+
+      // ---- Known limit: measured from the rendered boxes, here at the portfolio's 44px row gap ----
+      function measureOverlap() {
+        const above = items.get(LEAD).card;
+        const tools = items.get(page[2]).tools;
+        const text = above.querySelector(".card__outcome").getBoundingClientRect();
+        const box = tools.getBoundingClientRect();
+        const lap = Math.round(text.bottom - box.top);
+        $("overlap").textContent =
+          lap > 0
+            ? `Measured in this page (turn on "Show every toolbar"): the open toolbar of ${name(page[2])}, first card of the second row, reaches ${lap}px into the last line of ${name(LEAD)} above it.`
+            : `Measured in this page (turn on "Show every toolbar"): the open toolbar of ${name(page[2])}, first card of the second row, sits flush under the last line of ${name(LEAD)} above it (${-lap}px between them): it just fits the 44px row gap. A smaller row gap overlaps it, as the contract says.`;
+      }
+      measureOverlap();
+      addEventListener("resize", measureOverlap);
 
       // ---- D5: the lead, three ways to pick it later ----
       {
@@ -2046,8 +2333,13 @@
             "No new surface: the first card is an item like the rest and Move up on the second makes it the lead. The host drops its separate lead field.",
           ),
         );
-        $("d5").append(a, b, c);
+        $("d5opts").append(a, b, c);
       }
+
+      // ---- D6: the new text ----
+      $("d6box").innerHTML =
+        `<h3>itemMoveGone <span class="newtext">NEW TEXT</span></h3><p style="margin:0"><code></code></p>`;
+      $("d6box").querySelector("code").textContent = S.itemMoveGone;
     </script>
   </body>
 </html>
