@@ -57,6 +57,8 @@ When rendering list items, build paths with `itemPath`, which picks the keyed fo
 
 Index paths are unchanged and remain the only option for arrays of primitives (`tags.0`) and items without a `_key`. Both forms can be mixed in one path (`sections[_key=a].items.0`).
 
+An array of unique strings (document slugs) has no path grammar of its own: its items keep index paths, and the chrome orders it by value instead (docs/chrome.md → Lists → Value lists).
+
 ## Caveats
 
 - `diffPayloads` still emits index paths (`items.2.title`) and compares arrays index by index; it does not use `_key`. See [diff.md](diff.md).

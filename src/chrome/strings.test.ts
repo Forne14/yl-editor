@@ -25,6 +25,14 @@ describe("mergeStrings", () => {
   });
 });
 
+describe("value list strings (#68)", () => {
+  test("a move that resolves to nothing says so in the ruled words (D6)", () => {
+    expect((defaultStrings as Record<string, string>)["itemMoveGone"]).toBe(
+      "{item} couldn't move: the saved order has changed. The page now shows the latest version.",
+    );
+  });
+});
+
 describe("media strings", () => {
   test("the ready-entry copy follows the background-save ruling", () => {
     expect(defaultStrings.mediaReadyBadge).toBe("{label} · ready to save");

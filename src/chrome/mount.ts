@@ -4,10 +4,20 @@ import { renderRichText } from "../richtext/render.ts";
 import { ContentRequestError, createContentClient } from "../http/client.ts";
 import type { WireArrayOp } from "../http/wire-types.ts";
 import { Disposer, button, element, isItemKey, uniqueId, valueAtPath } from "./dom.ts";
-import { Badge, attach, badgeText, groupByDocument, scanFields, showState, type FieldRecord } from "./fields.ts";
+import {
+  Badge,
+  attach,
+  badgeText,
+  groupByDocument,
+  scanFields,
+  showState,
+  splitAddress,
+  type FieldRecord,
+} from "./fields.ts";
 import {
   attachList,
   computedPixels,
+  itemId,
   itemKeyOf,
   itemName,
   newItemKey,
@@ -61,6 +71,7 @@ import type {
   WireDocument,
 } from "./types.ts";
 import { Sheet, Toast } from "./ui.ts";
+import { resolveValueMove, type NothingReason, type ValuePlace } from "./value-move.ts";
 import { createDefaultWidgets, missingWidget, provideStatus, provideStrings } from "./widgets.ts";
 
 interface ActiveWidget {
@@ -1216,6 +1227,17 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       list.nested = outerRecord !== undefined && session.documents.get(outerRecord.info.key)?.access.edit === true;
     }
     if (list.nested || session.documents.get(list.info.key)?.access.edit !== true) return;
+    if (list.info.keyBy === "value") {
+      attachValueList(list);
+      return;
+    }
+    if (list.items.some((item) => item.value !== undefined)) {
+      warnList(
+        list,
+        "value-without-key-by",
+        `${list.id} has items with data-edit-item-value but no keyBy: "value", so their values are ignored. Give the list edit.list(path, { keyBy: "value" }) to order it by value. See docs/chrome.md → Lists → Value lists.`,
+      );
+    }
     const unkeyed = list.items.some((item) => item.itemKey === undefined);
     const byPosition = unkeyed ? undefined : fieldByPosition(list);
     if (unkeyed || byPosition !== undefined) {
@@ -1253,6 +1275,119 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
 
   /** Lists the console has already warned about. */
   const warned = new Set<string>();
+  /** Value-list warnings already given, as `<list id> <kind>`: once per list per mount (#68, checklist item 8). */
+  const listWarnings = new Set<string>();
+
+  function warnList(list: ListRecord, kind: string, message: string): void {
+    const id = `${list.id} ${kind}`;
+    if (listWarnings.has(id)) return;
+    listWarnings.add(id);
+    console.warn(`[yl-editor] ${message}`);
+  }
+
+  /** An item a value list skips: `inert` itself or inside an `inert` element (the host's filter decides, markup only). */
+  const isInert = (item: ItemRecord) => item.element.closest("[inert]") !== null;
+
+  /**
+   * How a value list is dressed (#68, contract D2 and checklist items 1, 3, 6 and 8): its markup decides, at every
+   * scan, attach, swap and refresh. The chrome orders only items that are on the page, stored and not `inert`; every
+   * other item is left as rendered. Anything that makes a move ambiguous leaves the list with its outline and no
+   * actions, and the console says why, once per list per mount. Needs the stored array: until the session has it, the
+   * list shows its outline only and is dressed again when it arrives.
+   */
+  function attachValueList(list: ListRecord): void {
+    const { key, path } = list.info;
+    const payload = session.documents.get(key)?.payload;
+    if (payload === undefined) {
+      // One read per document (the session shares it); dressed again only once it has a payload, so this can't loop.
+      session.document(key).then(
+        () => {
+          const ready = session.documents.get(key)?.payload !== undefined;
+          if (ready && !destroyed && editing && lists.includes(list) && list.element.isConnected)
+            attachListRecord(list);
+        },
+        () => undefined,
+      );
+    }
+    const raw = payload === undefined ? undefined : valueAtPath(payload, path);
+    if (payload !== undefined && !Array.isArray(raw)) {
+      warnList(
+        list,
+        "no-array",
+        `${list.id} holds no array, so its items can't move. See docs/chrome.md → Lists → Value lists.`,
+      );
+    }
+    const stored = new Set(Array.isArray(raw) ? raw.filter((entry): entry is string => typeof entry === "string") : []);
+    const ignored = [...list.info.ignored, ...(options.lists?.[list.id]?.newItem !== undefined ? ["newItem"] : [])];
+    if (ignored.length > 0) {
+      warnList(
+        list,
+        "ignored",
+        `${list.id} ignores ${ignored.join(", ")}: a value list has no Add, Duplicate or Remove (its values come from your documents). See docs/chrome.md → Lists → Value lists.`,
+      );
+    }
+    let actions = true;
+    const refuse = (kind: string, message: string) => {
+      actions = false;
+      warnList(list, kind, `${list.id} has no Move: ${message} See docs/chrome.md → Lists → Value lists.`);
+    };
+    if (list.info.order === "data") {
+      refuse("order-data", 'order: "data" with keyBy: "value" leaves the order to you, so there is nothing to move.');
+    }
+    if (list.items.some((item) => item.value === undefined)) {
+      refuse("no-value", "an item has no data-edit-item-value. Render each item with edit.item(path, value, index).");
+    }
+    if (list.items.some((item) => item.value === "")) {
+      refuse("empty-value", "an item has an empty value. Store only non-empty values (uniqueItems).");
+    }
+    const values = list.items.flatMap((item) => (item.value ? [item.value] : []));
+    if (new Set(values).size !== values.length) {
+      refuse(
+        "same-value",
+        "two items have the same value, so a move can't tell them apart. Store each value once (uniqueItems).",
+      );
+    }
+    if (list.items.some((item) => item.element.matches("a, button, label, select, textarea, summary"))) {
+      refuse(
+        "interactive",
+        "an item element is itself interactive (a link, button or label), so it can't hold a toolbar. Put edit.item on a wrapper.",
+      );
+    }
+    const writer = fields.find(
+      (record) =>
+        record.info.key === key &&
+        (record.info.path === path ||
+          record.info.path.startsWith(`${path}.`) ||
+          record.info.path.startsWith(`${path}[`)),
+    );
+    if (writer) {
+      refuse(
+        "second-writer",
+        `the field ${writer.info.path} writes the same array, a second writer. Edit the list in one place.`,
+      );
+    }
+    if (list.items.some(isInert)) {
+      warnList(
+        list,
+        "inert",
+        `${list.id} has an inert item: it gets no toolbar and isn't a neighbour for a move (a filtered card). See docs/chrome.md → Lists → Value lists.`,
+      );
+    }
+    const orderable = list.items.filter(
+      (item) => item.value !== undefined && item.value !== "" && stored.has(item.value) && !isInert(item),
+    );
+    attachList(list, strings, {
+      actions: actions && payload !== undefined,
+      canAdd: false,
+      canUndo: false,
+      add() {},
+      undo() {},
+      act: (item, action, pressed, focusOn) => void moveValue(list, item, action, pressed, focusOn),
+      dragStart: () => !refuseBusy(list.element),
+      drop: (item, place, putBack) => dropItem(list, item, place, putBack),
+      orderable,
+    });
+  }
 
   /**
    * The first field inside the list's items addressed by position (`artists.2.name`), if any. After an add, remove
@@ -1276,26 +1411,24 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     return lists.filter((list) => list.id === id && !list.nested && list.element.isConnected).sort(byPageOrder);
   }
 
-  /** The stored array at the list's path, after the writes queued before this one. */
-  async function storedItems(list: ListRecord): Promise<unknown[]> {
-    const payload = (await session.document(list.info.key)).payload;
-    const items = valueAtPath(payload, list.info.path);
-    return Array.isArray(items) ? items : [];
+  /** The value at the list's path, after the writes queued before this one. */
+  async function storedAt(list: ListRecord): Promise<unknown> {
+    return valueAtPath((await session.document(list.info.key)).payload, list.info.path);
   }
 
   /** What a list write came to: the stored array (null when the answer holds none), or why nothing was written. */
   type WriteOutcome = { written: true; stored: unknown[] | null } | { written: false; conflict: boolean };
 
   /**
-   * One array operation on the document's write chain. `build` sees the stored array at the moment the write goes out,
-   * so an index is never stale. Resolves with the stored array after the write; null when the write landed but the
+   * One array operation on the document's write chain. `build` sees the stored array at the moment the write goes out
+   * (and the value at the path as it is, which may be no array), so an index is never stale. Resolves with the stored array after the write; null when the write landed but the
    * answer holds no array at the path (only the page can show that); undefined when nothing was written. A failure has
    * been shown, and a conflict catches the page up as the other actions do.
    */
   async function listWrite(
     list: ListRecord,
     action: string,
-    build: (items: unknown[]) => WireArrayOp | undefined,
+    build: (items: unknown[], stored: unknown) => WireArrayOp | undefined,
     /** Runs on the document's write chain right after the write, before any save queued behind it starts. */
     onWritten?: () => void,
   ): Promise<WriteOutcome> {
@@ -1310,7 +1443,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         action,
         key,
         guarded(key, async (expectedVersion) => {
-          const op = build(await storedItems(list));
+          const current = await storedAt(list);
+          const op = build(Array.isArray(current) ? current : [], current);
           if (!op) return;
           const document = await client.array(key, path, op, expectedVersion);
           session.applyWrite(expectedVersion, document);
@@ -1345,6 +1479,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    */
   function arrangeList(list: ListRecord, stored: readonly unknown[], restore?: Restore): boolean {
     if (!list.element.isConnected) return false;
+    if (list.info.keyBy === "value") return arrangeValues(list, stored);
     const elements = new Map<string, HTMLElement>();
     for (const item of list.items) {
       if (item.itemKey === undefined || elements.has(item.itemKey)) return false;
@@ -1391,11 +1526,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     for (const element of elements.values()) element.remove();
     order.forEach((itemKey, index) => places[index]?.before(elements.get(itemKey as string) as HTMLElement));
     for (const place of places) place.remove();
-    // By element: a rescan may already have made a newer record for the same list.
-    lists = lists.filter(
-      (other) => other.element !== list.element && !nested.some((inner) => inner.element === other.element),
-    );
-    rescanWithin([list.element]);
+    rescanArranged(list, nested);
     // The element Undo put back may still show a value since dropped: its own fields show what is stored.
     if (restore) {
       for (const record of fields) {
@@ -1410,6 +1541,47 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     return true;
   }
 
+  /** A rearranged list's records go (by element: a rescan may already have made a newer one), and it is scanned anew. */
+  function rescanArranged(list: ListRecord, nested: readonly ListRecord[]): void {
+    lists = lists.filter(
+      (other) => other.element !== list.element && !nested.some((inner) => inner.element === other.element),
+    );
+    rescanWithin([list.element]);
+  }
+
+  /**
+   * Value arrange (#68, checklist item 4): the elements of the items the copy orders (stored, not `inert`) go in stored
+   * order among the places they hold now. Stored values the copy doesn't show are skipped, items it shows but doesn't
+   * store and inert ones stay where they are, and markup between items stays. False, so the page is asked instead,
+   * when those items don't share one parent or two of them carry the same value.
+   */
+  function arrangeValues(list: ListRecord, stored: readonly unknown[]): boolean {
+    const ordered = list.items.filter(
+      (item) => item.value !== undefined && item.value !== "" && stored.includes(item.value) && !isInert(item),
+    );
+    const values = ordered.map((item) => item.value);
+    if (new Set(values).size !== values.length) return false;
+    if (new Set(ordered.map((item) => item.element.parentNode)).size > 1) return false;
+    const nested = lists.filter((other) => other !== list && list.element.contains(other.element));
+    for (const other of nested) other.detach?.();
+    list.detach?.();
+    const standing = [...ordered].sort((a, b) =>
+      a.element.compareDocumentPosition(b.element) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+    );
+    const places = standing.map((item) => {
+      const place = document.createComment("");
+      item.element.before(place);
+      return place;
+    });
+    // Duplicates in the store resolve to the first match, as the move does.
+    const sorted = [...ordered].sort((a, b) => stored.indexOf(a.value) - stored.indexOf(b.value));
+    for (const item of ordered) item.element.remove();
+    sorted.forEach((item, index) => places[index]?.before(item.element));
+    for (const place of places) place.remove();
+    rescanArranged(list, nested);
+    return true;
+  }
+
   /** After a Move, Remove or Undo: every copy shows the stored order, from its own markup or from the page. */
   async function settleCopies(
     id: string,
@@ -1417,6 +1589,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     stored: readonly unknown[] | null,
     restores?: Map<HTMLElement, Restore>,
   ) {
+    // After destroy the markup is the host's: a write that lands then arranges nothing and dresses nothing.
+    if (destroyed) return;
     let needsPage = stored === null;
     if (stored !== null) {
       for (const copy of copiesOf(id)) {
@@ -1433,7 +1607,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   function listWriteAndSwap(
     list: ListRecord,
     action: string,
-    build: (items: unknown[]) => WireArrayOp | undefined,
+    build: (items: unknown[], stored: unknown) => WireArrayOp | undefined,
   ): Promise<boolean> {
     return withLock(list.info.key, async () => {
       if (!(await listWrite(list, action, build)).written) return false;
@@ -1446,7 +1620,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   function listWriteAndSettle(
     list: ListRecord,
     action: string,
-    build: (items: unknown[]) => WireArrayOp | undefined,
+    build: (items: unknown[], stored: unknown) => WireArrayOp | undefined,
     onWritten?: () => void,
     restores?: Map<HTMLElement, Restore>,
   ): Promise<WriteOutcome> {
@@ -1562,6 +1736,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
 
   /** Puts the fetched markup in, every place matched before any is replaced, then dresses only what is new. */
   function applySwap(pairs: readonly [ListRecord, Element][]): void {
+    // A drag the swap ends is put back and writes nothing: the editor hears why (#68, D6).
+    if (lists.some((list) => list.dragging() && pairs.some(([target]) => target.element.contains(list.element))))
+      toast.announce(strings.listBusy);
     const swapped: HTMLElement[] = [];
     for (const [list, node] of pairs) {
       list.detach?.();
@@ -1576,6 +1753,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     if (!lists.some((list) => keys.has(list.info.key))) return;
     const page = await fetchPage();
     if (destroyed) return;
+    await loadArriving(page);
+    if (destroyed) return;
     // Read after the fetch: the lists on the page now.
     const { pairs, missing } = matchSwap(page, swapTargets(keys));
     if (missing) showListReload();
@@ -1583,10 +1762,26 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   }
 
   /**
+   * The documents a fetched page's lists name that the session hasn't loaded (a card of a project published since), so
+   * their fields come in editable rather than locked (#68, checklist item 5). One load per swap; a failure leaves them
+   * locked, as before.
+   */
+  async function loadArriving(page: Document | undefined): Promise<void> {
+    const keys = new Set<string>();
+    for (const node of page?.querySelectorAll("[data-edit-list], [data-edit-list] [data-edit-field]") ?? []) {
+      const address = splitAddress(node.getAttribute("data-edit-list") ?? node.getAttribute("data-edit-field") ?? "");
+      if (address && !session.documents.has(address.key)) keys.add(address.key);
+    }
+    if (keys.size > 0) await session.load([...keys]).catch(() => undefined);
+  }
+
+  /**
    * After a swap: only the swapped elements are new. Records for elements that left the page go; the new elements'
    * fields and lists are scanned and dressed. Every other field keeps its record, its state and any open widget.
    */
   function rescanWithin(nodes: readonly HTMLElement[]): void {
+    // After destroy the markup is the host's: nothing is scanned or dressed again (#68, pre-existing).
+    if (destroyed) return;
     if (active && !active.record.element.isConnected) closeActive(false, true);
     for (const record of fields) {
       if (record.element.isConnected) continue;
@@ -2094,11 +2289,15 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     place: DropPlace,
     putBack: () => boolean,
   ): Promise<boolean> {
-    const from = list.items.indexOf(item);
-    const up = "before" in place || list.items.findIndex((other) => other.itemKey === place.after) < from;
-    const placement = { item: itemName(list, item, strings), position: from + 1, count: list.items.length };
+    const order = list.orderable ?? list.items;
+    const from = order.indexOf(item);
+    const up = "before" in place || order.findIndex((other) => itemId(list.info, other) === place.after) < from;
+    const placement = { item: itemName(list, item, strings), position: from + 1, count: order.length };
     const label = format(up ? strings.itemMoveUp : strings.itemMoveDown, placement);
-    const written = await moveItem(list, item, place, label, "grip", putBack);
+    const written =
+      list.info.keyBy === "value"
+        ? await valueMove(list, item, place, label, "grip", putBack)
+        : await moveItem(list, item, place, label, "grip", putBack);
     if (written || destroyed || putBack() || locks.has(list.info.key)) return written;
     // By element: a re-dress since the drag may have made a newer record for the same list.
     const current = lists.find((entry) => entry.element === list.element);
@@ -2106,6 +2305,96 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const stored = valueAtPath(session.documents.get(list.info.key)?.payload, list.info.path);
     if (!Array.isArray(stored) || !arrangeList(current, stored)) void swapLists(list.info.key);
     return written;
+  }
+
+  /** Move up or Move down in a value list: the only actions it has. */
+  async function moveValue(
+    list: ListRecord,
+    item: ItemRecord,
+    action: ItemAction,
+    pressed: HTMLButtonElement,
+    focusOn?: ItemAction,
+  ): Promise<void> {
+    if (action !== "up" && action !== "down") return;
+    const reason = pressed.dataset.reason;
+    if (pressed.getAttribute("aria-disabled") === "true") {
+      if (reason) toast.announce(reason);
+      return;
+    }
+    if (refuseBusy(list.element)) return;
+    await valueMove(list, item, action, pressed.getAttribute("aria-label") ?? action, focusOn ?? action);
+  }
+
+  /**
+   * One move in a value list (#68, contract D3 and D6; the rule and its invariants are in value-move.ts). The press
+   * names the moved value and, by value, its neighbour among the items this copy orders now; `resolveValueMove` turns
+   * that into one `move` on the stored array when the write goes out, on the list write chain with `expectedVersion`,
+   * under the document's lock. Written: every copy is arranged. A move that resolves to nothing because the stored
+   * order changed writes nothing, says so (`itemMoveGone`) and catches the page up, still under the lock. No array or
+   * a non-string entry: nothing written, one warning. A conflict is the chain's (`actionConflict` and a catch-up).
+   * Resolves whether it wrote.
+   */
+  async function valueMove(
+    list: ListRecord,
+    item: ItemRecord,
+    place: ValuePlace,
+    label: string,
+    focusOn: ItemAction,
+    /** Runs right after the write, before the copies are arranged: a drop puts its element back here. */
+    onWritten?: () => void,
+  ): Promise<boolean> {
+    const moved = item.value;
+    if (!moved) return false;
+    const { key } = list.info;
+    const orderable = (list.orderable ?? []).flatMap((entry) => (entry.value ? [entry.value] : []));
+    const name = itemName(list, item, strings);
+    const copy = copiesOf(list.id).indexOf(list);
+    const result: { nothing?: NothingReason } = {};
+    const outcome = await withLock(key, async () => {
+      const done = await listWrite(
+        list,
+        label,
+        (_items, stored) => {
+          const move = resolveValueMove(stored, orderable, moved, place);
+          if ("nothing" in move) {
+            result.nothing = move.nothing;
+            return undefined;
+          }
+          return { kind: "move", from: move.from, to: move.to };
+        },
+        onWritten,
+      );
+      if (done.written) await settleCopies(list.id, key, done.stored);
+      else if (
+        !destroyed &&
+        (result.nothing === "moved-gone" || result.nothing === "neighbour-gone" || result.nothing === "in-place")
+      ) {
+        toast.announce(format(strings.itemMoveGone, { item: name }));
+        await swapLists(key);
+      }
+      return done;
+    });
+    if (destroyed) return outcome.written;
+    if (result.nothing === "no-array" || result.nothing === "not-strings") {
+      warnList(
+        list,
+        result.nothing,
+        result.nothing === "no-array"
+          ? `${list.id} holds no array, so its items can't move. See docs/chrome.md → Lists → Value lists.`
+          : `${list.id} has a stored entry that isn't a string, so nothing moved. A value list holds strings only. See docs/chrome.md → Lists → Value lists.`,
+      );
+    }
+    const fresh = copiesOf(list.id)[copy];
+    const shown = fresh?.items.find((entry) => entry.value === moved);
+    if (!fresh || !shown) return outcome.written;
+    if (outcome.written) {
+      const ordered = fresh.orderable ?? fresh.items;
+      toast.announce(
+        format(strings.itemMoved, { item: name, position: ordered.indexOf(shown) + 1, count: ordered.length }),
+      );
+    }
+    if ((outcome.written || result.nothing !== undefined) && focusIsFree(fresh)) focusTools(shown, focusOn);
+    return outcome.written;
   }
 
   async function actOnItem(
@@ -3534,6 +3823,13 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         // A document gone or no longer editable can't take what its tasks would write: running ones stop, ready ones
         // go, with a note (rule 4). A failed load drops nothing.
         const editable = [...session.documents].flatMap(([key, state]) => (state.access.edit === true ? [key] : []));
+        // A value list orders only what is stored: its array is read before it is dressed (#68).
+        const byValue = new Set(lists.filter((list) => list.info.keyBy === "value").map((list) => list.info.key));
+        await Promise.all(
+          [...byValue]
+            .filter((key) => editable.includes(key))
+            .map((key) => session.document(key).catch(() => undefined)),
+        );
         lifecycleStep({ type: "refreshed", editable });
       } catch (error) {
         loadError = `${strings.loadFailed}: ${errorMessage(error, strings)}`;

@@ -252,6 +252,29 @@ describe("a list while editing", () => {
     expect(document.body.querySelector("main")?.innerHTML).toBe(before);
   });
 
+  test("destroy with a list write on the wire: the write lands and no chrome comes back (#68, pre-existing)", async () => {
+    await mount();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+      if (String(input).includes("/api/content/array")) await gate;
+      return realFetch(input, init);
+    });
+    toolButton(0, "down").click();
+    await settle();
+    handle?.destroy();
+    handle = undefined;
+    release();
+    await settle();
+    expect(arrayCalls).toHaveLength(1);
+    expect(list().querySelector(".cms-root")).toBeNull();
+    expect(list().classList.contains("cms-list")).toBe(false);
+    expect(items().some((item) => item.classList.contains("cms-item"))).toBe(false);
+  });
+
   test("a list whose document can't be edited gets no list chrome", async () => {
     canEdit = false;
     await mount();
