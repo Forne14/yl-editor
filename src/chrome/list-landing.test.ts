@@ -19,22 +19,22 @@ const rows: Row[] = [
     effects: ["put-back", "arrange", "dress", "announce", "focus", "toast", "timer", "warn"],
   },
   {
-    name: "mounted, a copy needs the page: it is requested and dressed; a failed request offers Reload",
+    name: "mounted, a copy needs the page: it is requested and dressed; a drag it ends hears listBusy; a failed request offers Reload",
     state: "mounted",
     landing: "needs-page",
-    effects: ["page", "dress", "toast"],
+    effects: ["page", "dress", "announce", "toast"],
   },
   {
-    name: "mounted, resolved to nothing: the drop goes back, itemMoveGone, and the page catches up (D6)",
+    name: "mounted, resolved to nothing: the drop goes back (else arranged and dressed, or the page), itemMoveGone, and the page catches up (D6)",
     state: "mounted",
     landing: "nothing",
-    effects: ["put-back", "arrange", "page", "announce", "focus", "warn"],
+    effects: ["put-back", "arrange", "dress", "page", "announce", "focus", "warn"],
   },
   {
-    name: "mounted, refused (conflict or failure): the chain's toast, and the drop goes back",
+    name: "mounted, refused (any lifecycle action's conflict or failure): its toast; a drop goes back, else is arranged and dressed, or the page",
     state: "mounted",
     landing: "refused",
-    effects: ["put-back", "arrange", "toast"],
+    effects: ["put-back", "arrange", "dress", "page", "toast"],
   },
   {
     name: "mounted, caught up: the fields render the adopted content and show their state; the page redraws the lists",
@@ -61,7 +61,7 @@ const rows: Row[] = [
     effects: ["put-back"],
   },
   {
-    name: "destroyed, refused: the drop goes back, with no toast",
+    name: "destroyed, refused (a list write, Publish, Discard, Restore or Unpublish): a drop goes back, with no toast",
     state: "destroyed",
     landing: "refused",
     effects: ["put-back"],

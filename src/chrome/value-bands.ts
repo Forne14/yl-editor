@@ -1,6 +1,6 @@
-// Value-list geometry (#68, ruled after review round 3: option B, docs/specs/artefacts/2026-12-value-list-geometry.html).
-// Pure: boxes in, custom-property values out; no DOM. The shell (`attachList` in lists.ts) measures the boxes from the
-// page and writes the values.
+// Value-list geometry (#68, ruled after review round 3: option B, docs/specs/artefacts/2026-12-value-list-geometry.html),
+// and the padding-box rule every painter measures with (`paddingBoxOf`). Pure: boxes in, custom-property values out; no
+// DOM. The shell (`attachList` in lists.ts) measures the boxes from the page and writes the values.
 import type { Box } from "./lists.ts";
 
 /** One orderable item's rendered boxes, in one coordinate system (the viewport's). */
@@ -52,5 +52,42 @@ export function valueBands(listBox: { height: number }, itemBoxes: readonly Item
         toolsLeft: left + pad - padding.l,
       };
     }),
+  };
+}
+
+/** A rendered box: `getBoundingClientRect`'s, or the `client*` one. */
+export interface Rect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** An element's border widths, in px. */
+export interface Borders {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+/**
+ * The box an element's absolutely positioned children are placed in: its padding box, in `rect`'s coordinates. A block
+ * box's is its client box (`clientLeft`, `clientTop`, `clientWidth`, `clientHeight`) moved in from its border box
+ * (`rect`). An inline box has a client box of 0 × 0 (CSSOM), which would place its band from a padding box with no
+ * height: there, and only there, it is the border box less the computed borders, which `borders` reads. A box with no
+ * size (`display: none`) stays empty. Shared by every painter through `paddingBox` in lists.ts.
+ */
+export function paddingBoxOf(rect: Rect, client: Rect, borders: () => Borders): Rect {
+  const inline = client.width === 0 && client.height === 0 && (rect.width > 0 || rect.height > 0);
+  if (!inline) {
+    return { left: rect.left + client.left, top: rect.top + client.top, width: client.width, height: client.height };
+  }
+  const side = borders();
+  return {
+    left: rect.left + side.left,
+    top: rect.top + side.top,
+    width: Math.max(rect.width - side.left - side.right, 0),
+    height: Math.max(rect.height - side.top - side.bottom, 0),
   };
 }

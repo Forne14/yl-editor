@@ -8,7 +8,11 @@
 // - What is dressed is decided from the markup at scan, attach, swap and refresh, never from layout. A value list
 //   dresses, counts and drags only its orderable items (`ListHandlers.orderable`); every other node in it is the host's.
 // - Layout reads rendered boxes only, and positions only through custom properties. A keyed list's lines, axis classes,
-//   bands, toolbars and field separators come from its drawn cells' boxes (its items, the Add row).
+//   bands, toolbars and field separators come from its drawn cells' boxes (its items, the Add row). What an element's
+//   band and toolbar are placed in is its padding box (`paddingBox`, the rule is `paddingBoxOf` in value-bands.ts): an
+//   inline item (`display: inline` `<a>` or `<span>`) has a 0 × 0 client box, so its padding box is its border box less
+//   its computed borders, never a box with no height.
+// - A drag's direction is read once, where it starts: one read of each orderable item's box per value-list drag.
 // - A value list (option B, ruled after review round 3; the rule is `valueBands` in value-bands.ts): each orderable
 //   item's band is its own border box plus the pad, its toolbar on the band's top edge at the item's left, and the
 //   outline is the list's padding box plus the pad, so it holds every child of the list without walking them. Nothing
@@ -22,7 +26,7 @@
 import { KEY_ID, addHostClass, element, isItemKey, removeHostClass, uniqueId } from "./dom.ts";
 import { splitAddress } from "./fields.ts";
 import { format, type Strings } from "./strings.ts";
-import { valueBands } from "./value-bands.ts";
+import { paddingBoxOf, valueBands } from "./value-bands.ts";
 
 export interface ListInfo {
   key: string;
@@ -311,16 +315,15 @@ export function boxOf(node: Element, origin: { left: number; top: number }): Box
 
 /**
  * The box an absolutely positioned child is placed in: the padding box, in client coordinates. A host border moves it
- * in from the border box `getBoundingClientRect` gives.
+ * in from the border box `getBoundingClientRect` gives. The rule, an inline element's included, is `paddingBoxOf`'s.
  */
 export function paddingBox(node: HTMLElement): { left: number; top: number; width: number; height: number } {
-  const rect = node.getBoundingClientRect();
-  return {
-    left: rect.left + node.clientLeft,
-    top: rect.top + node.clientTop,
-    width: node.clientWidth,
-    height: node.clientHeight,
-  };
+  const client = { left: node.clientLeft, top: node.clientTop, width: node.clientWidth, height: node.clientHeight };
+  return paddingBoxOf(node.getBoundingClientRect(), client, () => {
+    const style = getComputedStyle(node);
+    const side = (name: string) => computedPixels(style, `border-${name}-width`, 0);
+    return { left: side("left"), right: side("right"), top: side("top"), bottom: side("bottom") };
+  });
 }
 
 /**
@@ -525,6 +528,8 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
   //   new dressing's own paint once the list was dressed again. The `putBack` handed to the write is the write's own
   //   step and keeps the same guards: it runs before the write arranges the items, whatever dresses them by then.
   // - Bound: a drop sends at most one move, placed by the neighbour's `_key`, never by a page index.
+  // - Direction: read where the drag starts. A value list's comes from its orderable items' boxes once, at pointerdown;
+  //   a keyed list's is its painter's `axis`. A pointermove reads only the boxes of the items it compares against.
   // Pointer capture sits on the list, which never moves (capture on the handle would be lost when the item is
   // re-inserted). A touch or pen starts captured to the handle implicitly; the list's capture takes it over, and the
   // `lostpointercapture` that fires at the handle and bubbles to the list is that hand-over, not an end.
@@ -538,6 +543,15 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
     // The host's node it sat before: the chrome's rows (the Add row after the last item) are replaced by a re-dress.
     const next = hostSibling(node);
     const from = ordered.indexOf(item);
+    // Where the pointer drops, not what is drawn: a value list paints no axis, so its drag reads one from the boxes of
+    // the items it orders, once, here (a keyed list's is the one its paint keeps in `axis`). Bound: one read of each
+    // orderable item's box per drag, never one per pointermove.
+    const valueAxis = byValue
+      ? layOut(
+          ordered.map((other) => boxOf(other.element, VIEWPORT)),
+          [],
+        ).axis
+      : undefined;
     node.classList.add("cms-item--dragging");
     try {
       host.setPointerCapture(pointer);
@@ -549,14 +563,7 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
       if (!ours(move)) return;
       // Only items the list orders: a value list's unstored and inert items are never neighbours.
       const others = ordered.filter((other) => other !== item).map((other) => other.element);
-      // Where the pointer drops, not what is drawn: a value list paints no axis, so its drag reads one from the boxes of
-      // the items it orders, as the keyed paint does.
-      const along = byValue
-        ? layOut(
-            ordered.map((other) => boxOf(other.element, VIEWPORT)),
-            [],
-          ).axis
-        : axis;
+      const along = valueAxis ?? axis;
       let before: HTMLElement | undefined;
       if (along === "column") {
         before = others.find((other) => {

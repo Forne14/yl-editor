@@ -4,7 +4,7 @@
 // no DOM. The shell's writing of these values is value-lists.test.ts's; the real browser's boxes are e2e's.
 import { describe, expect, test } from "vitest";
 import type { Box } from "./lists.ts";
-import { valueBands, type ItemBoxes, type ValueBand } from "./value-bands.ts";
+import { paddingBoxOf, valueBands, type ItemBoxes, type ValueBand } from "./value-bands.ts";
 
 const box = (l: number, t: number, width: number, height: number): Box => ({ l, t, r: l + width, b: t + height });
 /** An item whose border is `border` px on every side. */
@@ -134,5 +134,63 @@ describe("invariants over random boxes", () => {
         expect(valueBands({ height: 800 }, [own], pad).bands[0]).toEqual(band);
       });
     }
+  });
+});
+
+describe("paddingBoxOf: the box an item's band and toolbar are placed in", () => {
+  // Every painter (keyed and value lists, groups) measures with it, through `paddingBox` in lists.ts.
+  const rect = (left: number, top: number, width: number, height: number) => ({ left, top, width, height });
+  const borders = (width: number) => () => ({ left: width, right: width, top: width, bottom: width });
+
+  test.each([
+    {
+      name: "a block item: its client box, moved in by its border",
+      border: rect(100, 50, 300, 100),
+      client: rect(1, 1, 298, 98),
+      read: borders(1),
+      box: rect(101, 51, 298, 98),
+    },
+    {
+      name: "an inline item (a client box of 0 × 0, as a browser gives `display: inline`): its border box less its borders",
+      border: rect(100, 50, 80, 20),
+      client: rect(0, 0, 0, 0),
+      read: borders(1),
+      box: rect(101, 51, 78, 18),
+    },
+    {
+      name: "an inline item with no border: its border box",
+      border: rect(100, 50, 80, 20),
+      client: rect(0, 0, 0, 0),
+      read: borders(0),
+      box: rect(100, 50, 80, 20),
+    },
+    {
+      name: "an empty block item: a client height of 0 is its real height",
+      border: rect(100, 50, 300, 2),
+      client: rect(1, 1, 298, 0),
+      read: borders(1),
+      box: rect(101, 51, 298, 0),
+    },
+    {
+      name: "an element with no box (display: none): nothing to place in",
+      border: rect(0, 0, 0, 0),
+      client: rect(0, 0, 0, 0),
+      read: borders(1),
+      box: rect(0, 0, 0, 0),
+    },
+  ])("$name", ({ border, client, read, box }) => {
+    expect(paddingBoxOf(border, client, read)).toEqual(box);
+  });
+
+  test("the computed borders are read only for an inline box", () => {
+    let reads = 0;
+    const counted = () => {
+      reads += 1;
+      return { left: 1, right: 1, top: 1, bottom: 1 };
+    };
+    paddingBoxOf(rect(0, 0, 300, 100), rect(1, 1, 298, 98), counted);
+    expect(reads).toBe(0);
+    paddingBoxOf(rect(0, 0, 80, 20), rect(0, 0, 0, 0), counted);
+    expect(reads).toBe(1);
   });
 });
