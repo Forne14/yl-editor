@@ -1,6 +1,7 @@
 // Value lists in a real browser (#68): `/?edit=1&valuelist=1` renders the project cards, a grid ordered by the strings
 // in `pages/projects:project_order`. Stored: scout, ghost (no card), atlas, harbor, kiln (rendered `inert`). Moss has a
-// card but isn't stored. Only scout, atlas and harbor are ordered, so they are the three the chrome counts. The rules
+// card but isn't stored. Lantern, the host's pinned lead, comes first with no `edit.item`. Only scout, atlas and harbor
+// are ordered, so they are the three the chrome counts. The rules
 // (neighbours, hidden values, what a stale write resolves to) are the unit layer's; these are the browser's facts:
 // focus, the pointer, what a reload keeps, what a card's own field still does, axe.
 import AxeBuilder from "@axe-core/playwright";
@@ -40,14 +41,14 @@ test.describe("a value list", () => {
     await expect(page.locator(":focus")).toHaveAttribute("aria-label", "Move Atlas up");
     await page.keyboard.press("Enter");
     // Stored values the page doesn't show (ghost, kiln) keep their places; the cards not ordered stay where they are.
-    await expect.poll(() => titles(page)).toEqual(["Atlas", "Scout", "Harbor", "Kiln", "Moss"]);
+    await expect.poll(() => titles(page)).toEqual(["Lantern", "Atlas", "Scout", "Harbor", "Kiln", "Moss"]);
     await expectStored(demo, ["atlas", "scout", "ghost", "harbor", "kiln"]);
     await expect(page.locator(".cms-live")).toHaveText("Atlas moved to position 1 of 3.");
     // Atlas is first now, so focus took the move that still works.
     await expect(page.locator(":focus")).toHaveAttribute("aria-label", "Move Atlas down");
 
     await page.keyboard.press("Enter");
-    await expect.poll(() => titles(page)).toEqual(["Scout", "Atlas", "Harbor", "Kiln", "Moss"]);
+    await expect.poll(() => titles(page)).toEqual(["Lantern", "Scout", "Atlas", "Harbor", "Kiln", "Moss"]);
     await expectStored(demo, ["scout", "atlas", "ghost", "harbor", "kiln"]);
     await expect(page.locator(".cms-live")).toHaveText("Atlas moved to position 2 of 3.");
     await expect(page.locator(":focus")).toHaveAttribute("aria-label", "Move Atlas down");
@@ -57,12 +58,12 @@ test.describe("a value list", () => {
     await demo.openEditor({ valuelist: true });
     await tool(page, "scout", "grip").focus();
     await page.keyboard.press("ArrowDown");
-    await expect.poll(() => titles(page)).toEqual(["Atlas", "Scout", "Harbor", "Kiln", "Moss"]);
+    await expect.poll(() => titles(page)).toEqual(["Lantern", "Atlas", "Scout", "Harbor", "Kiln", "Moss"]);
     await expectStored(demo, ["ghost", "atlas", "scout", "harbor", "kiln"]);
     await expect(page.locator(".cms-live")).toHaveText("Scout moved to position 2 of 3.");
     await expect(page.locator(":focus")).toHaveAttribute("aria-label", /^Drag to reorder Scout/);
     await page.keyboard.press("ArrowUp");
-    await expect.poll(() => titles(page)).toEqual(["Scout", "Atlas", "Harbor", "Kiln", "Moss"]);
+    await expect.poll(() => titles(page)).toEqual(["Lantern", "Scout", "Atlas", "Harbor", "Kiln", "Moss"]);
     await expect(page.locator(":focus")).toHaveAttribute("aria-label", /^Drag to reorder Scout/);
   });
 
@@ -73,28 +74,29 @@ test.describe("a value list", () => {
     const grip = tool(page, "scout", "grip");
     await grip.hover();
     const start = await box(grip);
-    // The right half of Harbor, on the same line: past Atlas's middle and Harbor's, so Scout goes after Harbor.
+    // The right half of Harbor, first on the second line (the lead holds the first cell): past every ordered card's
+    // middle, so Scout goes after Harbor.
     const harbor = await box(card(page, "harbor"));
     await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
     await page.mouse.down();
     await page.mouse.move(harbor.x + harbor.width - 4, harbor.y + harbor.height / 2, { steps: 15 });
     await expect(scout).toHaveClass(/cms-item--dragging/);
     await page.mouse.up();
-    await expect.poll(() => titles(page)).toEqual(["Atlas", "Harbor", "Scout", "Kiln", "Moss"]);
+    await expect.poll(() => titles(page)).toEqual(["Lantern", "Atlas", "Harbor", "Scout", "Kiln", "Moss"]);
     await expectStored(demo, ["ghost", "atlas", "harbor", "scout", "kiln"]);
     await expect(page.locator(".cms-live")).toHaveText("Scout moved to position 3 of 3.");
 
     await page.reload();
     await expect(page.locator(".cms-bar")).toBeVisible();
     await expect(page.locator("html")).toHaveAttribute("data-editor-ready", "true");
-    await expect.poll(() => titles(page)).toEqual(["Atlas", "Harbor", "Scout", "Kiln", "Moss"]);
+    await expect.poll(() => titles(page)).toEqual(["Lantern", "Atlas", "Harbor", "Scout", "Kiln", "Moss"]);
     await expectStored(demo, ["ghost", "atlas", "harbor", "scout", "kiln"]);
   });
 
   test("a card not stored and a card that is inert show no toolbar", async ({ page, demo }) => {
     await demo.openEditor({ valuelist: true });
     await expect(card(page, "kiln")).toHaveAttribute("inert", "");
-    for (const slug of ["moss", "kiln"]) {
+    for (const slug of ["lantern", "moss", "kiln"]) {
       await expect(card(page, slug)).toBeVisible();
       await expect(card(page, slug).locator(".cms-item__tools, .cms-item__grip, .cms-item__chip")).toHaveCount(0);
     }
@@ -141,7 +143,19 @@ test.describe("a value list", () => {
     await expectStored(demo, ["scout", "ghost", "atlas", "harbor", "kiln"]);
     await tool(page, "atlas", "up").focus();
     await page.keyboard.press("Enter");
-    await expect.poll(() => titles(page)).toEqual(["Atlas Two", "Scout", "Harbor", "Kiln", "Moss"]);
+    await expect.poll(() => titles(page)).toEqual(["Lantern", "Atlas Two", "Scout", "Harbor", "Kiln", "Moss"]);
+  });
+
+  // Value lists contract, rule A2: a band stops halfway across the gap to a card the chrome doesn't order.
+  test("the first ordered card's band stops short of the pinned lead beside it", async ({ page, demo }) => {
+    await demo.openEditor({ valuelist: true });
+    const scout = card(page, "scout");
+    await scout.hover();
+    const lead = await box(card(page, "lantern"));
+    const band = await box(scout.locator(".cms-item__band"));
+    // Same line: the lead holds the first cell of row 1, Scout the second.
+    expect(band.y).toBeLessThan(lead.y + lead.height);
+    expect(band.x).toBeGreaterThanOrEqual(lead.x + lead.width - 0.5);
   });
 
   test("the list chrome passes axe, light and dark", async ({ page, demo, browserName }) => {

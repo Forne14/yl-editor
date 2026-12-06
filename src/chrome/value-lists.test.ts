@@ -170,6 +170,8 @@ const names = () => cards().map((node) => node.querySelector("h3")?.textContent)
 const cardOf = (name: string) => cards().find((node) => node.querySelector("h3")?.textContent === name) as HTMLElement;
 const tool = (name: string, action: string) =>
   cardOf(name).querySelector<HTMLButtonElement>(`.cms-item__tools [data-action="${action}"]`) as HTMLButtonElement;
+const band = (name: string) => cardOf(name).querySelector(".cms-item__band") as HTMLElement;
+const toolsOf = (name: string) => cardOf(name).querySelector(".cms-item__tools") as HTMLElement;
 const actionsOf = (name: string) =>
   [...cardOf(name).querySelectorAll<HTMLElement>(".cms-item__tools [data-action]")].map((node) => node.dataset.action);
 
@@ -344,27 +346,103 @@ describe("the outline is the list element's own box (ruled in review round 1, A;
   test("a lead spanning two grid rows beside four cards: the cards make two lines of a grid, each with its own bands and toolbars", async () => {
     await mount();
     // Atlas (lead) holds the first column over both rows; Scout and Harbor are the first row, Lumen and Orchard the second.
-    sized(900, 220);
+    sized(940, 220);
     place({
       Atlas: [0, 0, 300, 220],
-      Scout: [300, 0, 300, 100],
-      Harbor: [600, 0, 300, 100],
-      Lumen: [300, 120, 300, 100],
-      Orchard: [600, 120, 300, 100],
+      Scout: [320, 0, 300, 100],
+      Harbor: [640, 0, 300, 100],
+      Lumen: [320, 120, 300, 100],
+      Orchard: [640, 120, 300, 100],
     });
     await repaint();
     expect(list().classList.contains("cms-list--grid")).toBe(true);
     expect(list().classList.contains("cms-list--row")).toBe(false);
-    const band = (name: string) => cardOf(name).querySelector(".cms-item__band") as HTMLElement;
     expect(band("Scout").classList.contains("cms-item__band--top")).toBe(false);
     expect(band("Lumen").classList.contains("cms-item__band--top")).toBe(true);
     expect(band("Orchard").classList.contains("cms-item__band--left")).toBe(true);
     // Lumen's line starts halfway up the 20px gap above it, 10px above its top: the toolbar sits on that line.
-    const tools = cardOf("Lumen").querySelector(".cms-item__tools") as HTMLElement;
-    expect(tools.style.getPropertyValue("--cms-tools-above")).toBe("10px");
+    expect(toolsOf("Lumen").style.getPropertyValue("--cms-tools-above")).toBe("10px");
     expect(frame().style.getPropertyValue("--cms-frame-top")).toBe("-12px");
     expect(frame().style.getPropertyValue("--cms-frame-height")).toBe("244px");
     expect(cardOf("Atlas").querySelector(".cms-root")).toBeNull();
+  });
+});
+
+describe("bands and toolbars stop at cards the chrome doesn't order (value lists contract, rule A2)", () => {
+  const sized = (width: number, height: number) => {
+    Object.defineProperty(list(), "clientWidth", { configurable: true, get: () => width });
+    Object.defineProperty(list(), "clientHeight", { configurable: true, get: () => height });
+  };
+  const place = (boxes: Record<string, readonly [number, number, number, number]>) => {
+    for (const node of cards()) {
+      const box = boxes[node.querySelector("h3")?.textContent ?? ""];
+      node.getBoundingClientRect = () => (box ? new DOMRect(...box) : new DOMRect());
+    }
+  };
+  const repaint = async () => {
+    window.dispatchEvent(new Event("resize"));
+    await settle();
+  };
+  /** The band's left and right edges in the list's padding box, from the card's own left (`at`). */
+  const edges = (name: string, at: number) => {
+    const node = band(name);
+    const left = at + Number.parseFloat(node.style.getPropertyValue("--cms-band-left"));
+    return { left, right: left + Number.parseFloat(node.style.getPropertyValue("--cms-band-width")) };
+  };
+
+  test("a lead first in row 1: the next card's band starts halfway across the gap, with a line on that edge", async () => {
+    await mount();
+    // Three columns, 300 wide, 20 apart: [Atlas (lead), Scout, Harbor], then [Lumen, Orchard].
+    sized(940, 220);
+    place({
+      Atlas: [0, 0, 300, 100],
+      Scout: [320, 0, 300, 100],
+      Harbor: [640, 0, 300, 100],
+      Lumen: [0, 120, 300, 100],
+      Orchard: [320, 120, 300, 100],
+    });
+    await repaint();
+    expect(list().classList.contains("cms-list--grid")).toBe(true);
+    expect(edges("Scout", 320).left).toBe(310);
+    expect(band("Scout").classList.contains("cms-item__band--left")).toBe(true);
+    // Scout's toolbar sits on its band's left edge, past the lead: the pad (12) less the 10 back to the band's edge.
+    expect(toolsOf("Scout").style.getPropertyValue("--cms-tools-left")).toBe("2px");
+    // Row 2 has nothing beside Lumen: its band reaches the outline, with no line on its left.
+    expect(band("Lumen").classList.contains("cms-item__band--left")).toBe(false);
+    expect(edges("Lumen", 0).left).toBeLessThan(0);
+  });
+
+  test("a lead spanning two rows: both rows' first cards stop halfway across the gap to it", async () => {
+    await mount();
+    sized(940, 220);
+    place({
+      Atlas: [0, 0, 300, 220],
+      Scout: [320, 0, 300, 100],
+      Harbor: [640, 0, 300, 100],
+      Lumen: [320, 120, 300, 100],
+      Orchard: [640, 120, 300, 100],
+    });
+    await repaint();
+    for (const name of ["Scout", "Lumen"]) {
+      expect(edges(name, 320).left).toBe(310);
+      expect(band(name).classList.contains("cms-item__band--left")).toBe(true);
+    }
+  });
+
+  test("an unstored card between two orderable ones: each band stops halfway across the gap to it", async () => {
+    members = ["projects/scout", "projects/ember", "projects/harbor"];
+    markup = () =>
+      `<div${attrs(editable(KEY).list("project_order", listAttrs))}>${card("projects/scout", 1)}${card("projects/ember", 9)}${card("projects/harbor", 2)}</div>`;
+    rerender();
+    await mount();
+    sized(940, 100);
+    place({ Scout: [0, 0, 300, 100], Ember: [320, 0, 300, 100], Harbor: [640, 0, 300, 100] });
+    await repaint();
+    expect(list().classList.contains("cms-list--row")).toBe(true);
+    expect(edges("Scout", 0).right).toBe(310);
+    expect(edges("Harbor", 640).left).toBe(630);
+    expect(band("Harbor").classList.contains("cms-item__band--left")).toBe(true);
+    expect(cardOf("Ember").querySelector(".cms-root")).toBeNull();
   });
 });
 
