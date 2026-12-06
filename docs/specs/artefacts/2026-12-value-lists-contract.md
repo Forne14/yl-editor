@@ -179,3 +179,12 @@ when it lands (`rescanWithin` has no destroyed guard).
 7. The new announcement `itemMoveGone` (D6): wording as above?
 8. Counts: the tag and "position N of M" count only the items the chrome orders (recommended), not every card shown?
 9. D5: keep picking the lead out of #68 (recommended), and which option for the follow-up?
+
+## Ruled after review round 3 (Yassine, 2026-12-06): geometry option B
+
+In a value list, each orderable item's band is its own border box plus the outline's pad, with no dashed lines between
+items, and its toolbar sits at the band's top-left. The outline is the list element's own padding box plus the pad.
+The value-list chrome reads no midpoints, stops or axis, and adds no observers beyond the list element and its items.
+This replaces rule A2 and the value-list part of the midpoint layout. Keyed lists are unchanged. Known limit: with a
+row or column gap under twice the pad, neighbouring bands touch or overlap (documented, not guarded). Decision record:
+`2026-12-value-list-geometry.html`.
