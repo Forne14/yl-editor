@@ -12,8 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Value lists (#68, reorder an array of document slugs in place): `edit.list(path, { keyBy: "value" })` writes
   `data-edit-list-key-by="value"`, and the chrome orders that array of unique strings in place with the drag handle,
   Move up and Move down (no Add, Duplicate, Remove or Undo). Only items that are shown, stored and not `inert` are
-  ordered and counted; the outline still encloses every card in the list, the pinned lead and unstored or inert cards
-  included. A move is one `array` `move` resolved by value on the stored array when the write goes out, so values the
+  ordered and counted; the outline is drawn around the list element's own box, so every card in it is inside, the
+  pinned lead and unstored or inert cards included, however deeply nested, and the bands beside those cards stop short of them. A move is one `array` `move` resolved by value on the stored array when the write goes out, so values the
   page doesn't show never move. One that lands after Done or `destroy()` still puts the items in the stored order. Hosts store new values themselves, turn `grid-auto-flow: dense` off in edit
   mode, lift CSS-only filters and bind card listeners by delegation. See `docs/chrome.md` → Lists → Value lists.
 - `edit.item(path, item, index, attrs?)` takes `{ label }` (`data-edit-item-label`), and a string item now also carries
@@ -51,7 +51,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `destroy()` with a list write on the wire no longer dresses the list again when the write lands: the markup stays the
   host's, as it does for a field save that lands after `destroy()`, and a move still puts the items in the stored
-  order. A Remove or Undo that lands after `destroy()` no longer shows a toast or starts an Undo timer (#68).
+  order. A Remove or Undo that lands after `destroy()` no longer shows a toast or starts an Undo timer, and nothing that
+  lands after `destroy()` (an Add or Duplicate, a list write answered with a conflict, a list swap queued behind
+  another) requests the page again or writes a field's state (#68).
 - On a page with `viewport-fit=cover`, the Edit button, bar, toasts, panels, popovers and rich text toolbar no longer sit
   under the sensor housing, the rounded corners or the home indicator, in portrait or landscape (#69). See
   `docs/chrome.md` → Safe area.

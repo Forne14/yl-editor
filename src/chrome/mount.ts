@@ -577,8 +577,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     );
   }
 
-  /** The one writer of a field's state: `base` is what its save slot would show; the slot's task may say more. */
+  /**
+   * The one writer of a field's state: `base` is what its save slot would show; the slot's task may say more. After
+   * `destroy()` the markup is the host's: no state is written, whatever path asks (#68, review round 2).
+   */
   function showField(record: FieldRecord, base: SaveState): void {
+    if (destroyed) return;
     const entry = tasks.get(record.id);
     showState(record, shownFieldState(base, entry ? tasks.phase(entry) : undefined));
     describeMedia(record);
@@ -1650,12 +1654,25 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    * One queue for every swap on the page: a list of one document can hold another's, so an older fetch must never land
    * after a newer one. Calls made while a swap runs share the next run, which fetches once for every document waiting,
    * after the running one has finished, so it sees every write made before the call.
+   *
+   * Invariants of the swap queue:
+   * - Claim and release: each `swapLists` call takes one lock on its document and counts itself in `swapWanted`; the
+   *   run that takes it releases exactly that many locks in `finally`, whatever the run does. A call after `destroy()`
+   *   takes nothing and queues nothing.
+   * - Bound: at most one page request per run, and one run per batch of waiting calls; the request and the load of the
+   *   documents it brings in share one `SWAP_TIMEOUT_MS`.
+   * - After `destroy()` no page is requested (#68, review round 2): `swapLists` returns at once, and a run already
+   *   queued checks before its request, then again after each await, so nothing it fetched lands in host markup.
+   * - `fetchPage` has two callers, this queue and a data-order refresh (`refreshDataOrder`, which only starts while
+   *   editing and not destroyed, `refreshReady`, and drops a page fetched across a teardown by `refreshEpoch`).
    */
   let swapChain: Promise<void> = Promise.resolve();
   /** Per document, how many calls are waiting for the next run; each holds a lock until that run is over. */
   const swapWanted = new Map<string, number>();
 
   function swapLists(key: string): Promise<void> {
+    // The markup is the host's: no page lands in it, and no lock is taken that nothing would ask for.
+    if (destroyed) return Promise.resolve();
     lock(key);
     swapWanted.set(key, (swapWanted.get(key) ?? 0) + 1);
     // A swap that failed must not take the ones queued behind it down with it.
@@ -1761,7 +1778,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   }
 
   async function swapOnce(keys: ReadonlySet<string>): Promise<void> {
-    if (!lists.some((list) => keys.has(list.info.key))) return;
+    // Queued behind a run that `destroy()` overtook: no page request.
+    if (destroyed || !lists.some((list) => keys.has(list.info.key))) return;
     // One budget for the whole swap: the page and the documents it brings in.
     const signal = AbortSignal.timeout(SWAP_TIMEOUT_MS);
     const page = await fetchPage(signal);
@@ -3611,6 +3629,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   function repaint(key: string, payload: unknown, closeOpen: boolean): void {
     for (const record of fields) {
       if (record.info.key !== key || session.committedValue(key, record.info.path)) continue;
+      // After `destroy()` only the content: no widget, field state or page request (#68, review round 2).
+      if (destroyed) {
+        render(record, valueAtPath(payload, record.info.path), true);
+        continue;
+      }
       if (active?.record === record) {
         if (!closeOpen) continue;
         closeActive(false);
@@ -3618,8 +3641,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       render(record, valueAtPath(payload, record.info.path), true);
       showField(record, "idle");
     }
-    // A list's items may have come or gone with the content: only the page can draw them.
-    void swapLists(key);
+    // A list's items may have come or gone with the content: only the page can draw them. Never after `destroy()`.
+    if (!destroyed) void swapLists(key);
   }
 
   /**

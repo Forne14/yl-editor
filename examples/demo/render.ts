@@ -165,7 +165,11 @@ export function renderPage(documents: PageDocuments, options: RenderOptions): st
     const inert = slug === INERT_PROJECT ? " inert" : "";
     return `<article class="project" id="project-${slug}"${itemAttributes}${inert}><h3 class="project__title"${attributes(cardField("title", "text", { label: `${title} title` }))}>${escapeHtml(title)}</h3></article>`;
   };
+  // The host's pinned lead, first in the grid as a portfolio pins one: its own markup, with no `edit.item`, so the
+  // chrome never orders it, and the bands of the cards beside it stop short of it.
+  const leadCard = `<article class="project project--lead" id="project-lantern"><h3 class="project__title">Lantern</h3></article>`;
   const projectCards = [
+    leadCard,
     ...storedSlugs.map((slug) => projectCard(slug, true)),
     ...unstoredSlugs.map((slug) => projectCard(slug, false)),
   ].join("");
