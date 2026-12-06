@@ -1,0 +1,1368 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Value-list geometry (#68)</title>
+    <style>
+      /* ==========================================================================================================
+         1. COPIED FROM src/chrome/chrome.css, unchanged: tokens (light only), fields, shared surfaces, toast, the
+            Lists section (frame, tag, bands, item toolbar, chip, touch rules, reason line) and motion. Nothing new:
+            the only additions are in section 3 and are marked there. Self-contained so it opens when the repo moves.
+         ========================================================================================================== */
+      /*
+ * @yl/editor/chrome stylesheet.
+ *
+ * TOKENS. Every visual value is a --cms-* custom property declared in the token blocks below, on the chrome's
+ * surfaces (.cms-root) and on each highlighted host element (.cms-field), which lives in the host page outside
+ * .cms-root. A host restyles the chrome from its own stylesheet:
+ *
+ *   .cms-root, .cms-field { --cms-accent: #c2410c; --cms-font: "Inter", sans-serif; }
+ *
+ * Every rule is wrapped in :where(), so it has zero specificity and any host selector wins without a fight.
+ * Outside the token blocks there are no raw colours, pixel sizes or radii.
+ *
+ * SAFE AREA. A surface keeps max(its gap token, env(safe-area-inset-X)) from each edge of the window it is held to. The
+ * popover and the toolbar also follow a field: the chrome passes the field's rendered place in custom properties, and a
+ * transform holds the surface inside the window, its percentages being the surface's own rendered size.
+ */
+
+      :where(.cms-root, .cms-field) {
+        --cms-font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+        --cms-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        --cms-size-sm: 0.8125rem;
+        --cms-size-md: 0.9375rem;
+        --cms-line: 1.4;
+        --cms-bg: #ffffff;
+        --cms-fg: #16181d;
+        --cms-muted: #5b6170;
+        --cms-border: #d5d8e0;
+        --cms-input-border: #878c98;
+        --cms-accent: #2557d6;
+        --cms-accent-fg: #ffffff;
+        --cms-danger: #b42318;
+        --cms-success: #1f7a45;
+        --cms-warning: #a15c07;
+        --cms-outline: 2px dashed #2557d6;
+        --cms-radius: 6px;
+        --cms-space-1: 4px;
+        --cms-space-2: 8px;
+        --cms-space-3: 12px;
+        --cms-space-4: 16px;
+        --cms-space-5: 24px;
+        --cms-shadow: 0 8px 28px rgb(15 18 30 / 18%);
+        --cms-z: 1000;
+        --cms-control-h: 44px;
+        --cms-sheet-max-h: 70vh;
+        --cms-list-pad: 12px;
+        --cms-list-line: thin dashed var(--cms-accent);
+        --cms-list-tint: color-mix(in srgb, var(--cms-accent) 7%, transparent);
+      }
+
+      /* ---------- Fields: the host's own elements while editing ---------- */
+
+      :where(.cms-field) {
+        outline: var(--cms-outline);
+        outline-offset: var(--cms-space-1);
+        border-radius: var(--cms-radius);
+        cursor: text;
+      }
+
+      :where(.cms-field:hover, .cms-field:focus-visible) {
+        outline-color: var(--cms-fg);
+      }
+
+      :where(.cms-field--editing) {
+        outline-style: solid;
+        outline-color: var(--cms-accent);
+      }
+
+      :where(.cms-field--locked) {
+        outline-color: var(--cms-muted);
+        cursor: not-allowed;
+      }
+
+      :where(.cms-field--saving) {
+        outline-color: var(--cms-warning);
+      }
+
+      :where(.cms-field--failed) {
+        outline-style: solid;
+        outline-color: var(--cms-danger);
+      }
+
+      /* ---------- Shared surfaces ---------- */
+
+      :where(.cms-root) {
+        font-family: var(--cms-font);
+        font-size: var(--cms-size-md);
+        line-height: var(--cms-line);
+        color: var(--cms-fg);
+      }
+
+      /* The one rule with real specificity: a hidden surface stays hidden whatever display a host gives it. */
+      .cms-root [hidden] {
+        display: none;
+      }
+
+      :where(.cms-root *, .cms-root *::before, .cms-root *::after) {
+        box-sizing: border-box;
+      }
+
+      :where(.cms-btn) {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: var(--cms-space-1);
+        min-height: var(--cms-control-h);
+        min-width: var(--cms-control-h);
+        padding: 0 var(--cms-space-3);
+        border: thin solid var(--cms-border);
+        border-radius: var(--cms-radius);
+        background: var(--cms-bg);
+        color: var(--cms-fg);
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      :where(.cms-btn--primary) {
+        border-color: var(--cms-accent);
+        background: var(--cms-accent);
+        color: var(--cms-accent-fg);
+      }
+
+      :where(.cms-btn--danger) {
+        border-color: var(--cms-danger);
+        color: var(--cms-danger);
+      }
+
+      :where(.cms-btn--ghost) {
+        background: transparent;
+      }
+
+      :where(.cms-btn:disabled) {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      /*
+ * Date inputs need :focus-within: Chromium focuses a segment inside the input's shadow tree and WebKit doesn't match
+ * :focus-visible on them, so neither would draw a ring otherwise.
+ */
+      :where(
+        .cms-root :focus-visible,
+        .cms-field:focus-visible,
+        .cms-root input:is([type="date"], [type="datetime-local"]):focus-within
+      ) {
+        outline: medium solid var(--cms-accent);
+        outline-offset: var(--cms-space-1);
+      }
+
+      /* The focus rule's `outline` shorthand comes last and would paint the accent; keep the state's colour while focused. */
+      :where(.cms-field--saving:focus-visible) {
+        outline-color: var(--cms-warning);
+      }
+
+      :where(.cms-field--failed:focus-visible) {
+        outline-color: var(--cms-danger);
+      }
+
+      /* A background upload that is ready waits for the editor's word: solid, in the success colour, also while focused. */
+      :where(.cms-field[data-cms-state="ready"], .cms-field[data-cms-state="ready"]:focus-visible) {
+        outline-style: solid;
+        outline-color: var(--cms-success);
+      }
+
+      :where(.cms-input) {
+        min-height: var(--cms-control-h);
+        width: 100%;
+        padding: 0 var(--cms-space-2);
+        border: thin solid var(--cms-input-border);
+        border-radius: var(--cms-radius);
+        background: var(--cms-bg);
+        color: var(--cms-fg);
+        font: inherit;
+      }
+
+      /* Without a rule the browser paints a placeholder in its own grey, which no token reaches. */
+      :where(.cms-root .cms-input)::placeholder {
+        color: var(--cms-muted);
+        opacity: 1;
+      }
+
+      /* WebKit ignores min-height on a native select but honours height. */
+      :where(select.cms-input) {
+        height: var(--cms-control-h);
+      }
+
+      :where(.cms-muted) {
+        color: var(--cms-muted);
+      }
+
+      :where(.cms-error) {
+        color: var(--cms-danger);
+      }
+
+      :where(.cms-visually-hidden, .cms-live) {
+        position: absolute;
+        inline-size: 1em;
+        block-size: 1em;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+
+      /* ---------- Toast ---------- */
+
+      :where(.cms-toast) {
+        position: fixed;
+        top: max(var(--cms-space-4), env(safe-area-inset-top));
+        left: 50%;
+        z-index: var(--cms-z);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--cms-space-2) var(--cms-space-3);
+        /* Centred, so the larger side inset counts on both sides. */
+        max-width: calc(100vw - 2 * max(var(--cms-space-4), env(safe-area-inset-left), env(safe-area-inset-right)));
+        padding: var(--cms-space-2) var(--cms-space-4);
+        transform: translateX(-50%);
+        border-radius: var(--cms-radius);
+        border-inline-start: medium solid var(--cms-accent);
+        background: var(--cms-bg);
+        box-shadow: var(--cms-shadow);
+      }
+
+      :where(.cms-toast[data-kind="saving"]) {
+        border-inline-start-color: var(--cms-warning);
+      }
+
+      :where(.cms-toast[data-kind="saved"]) {
+        border-inline-start-color: var(--cms-success);
+      }
+
+      :where(.cms-toast[data-kind="error"]) {
+        border-inline-start-color: var(--cms-danger);
+      }
+
+      :where(.cms-toast__message) {
+        margin: 0;
+      }
+
+      :where(.cms-toast__actions, .cms-popover__actions, .cms-sheet__actions) {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--cms-space-2);
+      }
+
+      /* ---------- Lists: [data-edit-list] and its items ----------
+ * One dashed outline per list (.cms-list__frame). Inside it a single dashed line separates one item from the next
+ * (each cell's top and left edge, by the list's axis) and one field from the next inside an item (.cms-item__sep). Nothing nests or crosses: fields
+ * in a list lose their own outline, and their states are solid and inset, inside their cell. Every position comes from
+ * custom properties the chrome sets from the boxes on the page. */
+
+      :where(.cms-list) {
+        position: relative;
+      }
+
+      :where(.cms-list__frame) {
+        position: absolute;
+        top: var(--cms-frame-top, 0);
+        right: calc(-1 * var(--cms-list-pad));
+        left: calc(-1 * var(--cms-list-pad));
+        height: var(--cms-frame-height, 100%);
+        margin: 0;
+        padding: 0;
+        border: var(--cms-outline);
+        border-radius: var(--cms-radius);
+        list-style: none;
+        pointer-events: none;
+      }
+
+      /* The list's name and count sit on the outline's top edge, like a fieldset legend. */
+      :where(.cms-list__tag) {
+        position: absolute;
+        top: 0;
+        left: var(--cms-list-pad);
+        z-index: 2;
+        transform: translateY(-50%);
+        padding: var(--cms-space-1) var(--cms-space-2);
+        border-radius: var(--cms-radius);
+        background: var(--cms-accent);
+        color: var(--cms-accent-fg);
+        font-size: var(--cms-size-sm);
+        white-space: nowrap;
+      }
+
+      :where(.cms-item) {
+        position: relative;
+        isolation: isolate;
+      }
+
+      /* The item's cell: from the line above it to the line below, and from the line on its left to the one on its right (the
+ * outline's edge at the ends). A column's cells are the full width of the outline. */
+      :where(.cms-item__band) {
+        box-sizing: border-box;
+        position: absolute;
+        top: var(--cms-band-top, 0);
+        bottom: var(--cms-band-bottom, 0);
+        left: var(--cms-band-left, 0);
+        z-index: -1;
+        width: var(--cms-band-width, 100%);
+        pointer-events: none;
+      }
+
+      /* The chrome sets these from the boxes: --top on every cell below the first line, --left on every cell but the first
+ * of its line. A cell's two borders meet at its corner and cells tile, so no line doubles or crosses another. */
+      :where(.cms-item__band--top) {
+        border-top: var(--cms-list-line);
+      }
+
+      :where(.cms-item__band--left) {
+        border-left: var(--cms-list-line);
+      }
+
+      :where(.cms-item:hover, .cms-item:focus-within, .cms-item[data-cms-open]) > .cms-item__band {
+        background: var(--cms-list-tint);
+      }
+
+      :where(.cms-item__sep) {
+        position: absolute;
+        top: var(--cms-sep-top);
+        left: var(--cms-sep-x);
+        pointer-events: none;
+      }
+
+      :where(.cms-item__sep--v) {
+        height: var(--cms-sep-length);
+        border-left: var(--cms-list-line);
+      }
+
+      :where(.cms-item__sep--h) {
+        width: var(--cms-sep-length);
+        border-top: var(--cms-list-line);
+      }
+
+      :where(.cms-item .cms-field) {
+        outline: none;
+      }
+
+      :where(.cms-item .cms-field:hover) {
+        outline: thin solid var(--cms-fg);
+        outline-offset: calc(-1 * var(--cms-space-1) / 4);
+      }
+
+      :where(.cms-item .cms-field--editing, .cms-item .cms-field--saving, .cms-item .cms-field--failed) {
+        outline: medium solid var(--cms-accent);
+        outline-offset: calc(-1 * var(--cms-space-1) / 2);
+      }
+
+      :where(.cms-item .cms-field--saving) {
+        outline-color: var(--cms-warning);
+      }
+
+      :where(.cms-item .cms-field--failed) {
+        outline-color: var(--cms-danger);
+      }
+
+      :where(.cms-item .cms-field:focus-visible) {
+        outline: medium solid var(--cms-accent);
+        outline-offset: calc(-3 * var(--cms-space-1) / 4);
+      }
+
+      :where(.cms-item .cms-field--saving:focus-visible) {
+        outline-color: var(--cms-warning);
+      }
+
+      :where(.cms-item .cms-field--failed:focus-visible) {
+        outline-color: var(--cms-danger);
+      }
+
+      :where(.cms-item .cms-field[data-cms-state="ready"], .cms-item .cms-field[data-cms-state="ready"]:focus-visible) {
+        outline: medium solid var(--cms-success);
+        outline-offset: calc(-1 * var(--cms-space-1) / 2);
+      }
+
+      /* A group (#44): the list frame's look for plain fields inside a [data-edit-group] wrapper. One dashed outline, the
+ * wrapper's box plus --cms-list-pad; thin dashed lines between the fields, set by the chrome from the fields' boxes. Its
+ * members ([data-cms-member], set by the chrome while the group is drawn) lose their own outline; their states are solid
+ * and inset, as in a list item. A field inside that isn't a member keeps its own. No tint, tag or Tab stop. */
+      :where(.cms-group) {
+        position: relative;
+      }
+
+      :where(.cms-group__frame) {
+        position: absolute;
+        inset: calc(-1 * var(--cms-list-pad));
+        margin: 0;
+        padding: 0;
+        border: var(--cms-outline);
+        border-radius: var(--cms-radius);
+        list-style: none;
+        pointer-events: none;
+      }
+
+      :where(.cms-group--locked) > .cms-group__frame {
+        border-color: var(--cms-muted);
+      }
+
+      :where(.cms-group__sep) {
+        position: absolute;
+        top: var(--cms-sep-top);
+        left: var(--cms-sep-x);
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        pointer-events: none;
+      }
+
+      :where(.cms-group__sep--v) {
+        height: var(--cms-sep-length);
+        border-left: var(--cms-list-line);
+      }
+
+      :where(.cms-group__sep--h) {
+        width: var(--cms-sep-length);
+        border-top: var(--cms-list-line);
+      }
+
+      :where(.cms-field[data-cms-member]) {
+        outline: none;
+      }
+
+      :where(.cms-field[data-cms-member]:hover) {
+        outline: thin solid var(--cms-fg);
+        outline-offset: calc(-1 * var(--cms-space-1) / 4);
+      }
+
+      :where(
+        .cms-field--editing[data-cms-member],
+        .cms-field--saving[data-cms-member],
+        .cms-field--failed[data-cms-member]
+      ) {
+        outline: medium solid var(--cms-accent);
+        outline-offset: calc(-1 * var(--cms-space-1) / 2);
+      }
+
+      :where(.cms-field--saving[data-cms-member]) {
+        outline-color: var(--cms-warning);
+      }
+
+      :where(.cms-field--failed[data-cms-member]) {
+        outline-color: var(--cms-danger);
+      }
+
+      :where(.cms-field--locked[data-cms-member]) {
+        cursor: not-allowed;
+      }
+
+      :where(.cms-field--locked[data-cms-member]:hover) {
+        outline: thin dashed var(--cms-muted);
+      }
+
+      :where(.cms-field[data-cms-member]:focus-visible) {
+        outline: medium solid var(--cms-accent);
+        outline-offset: calc(-3 * var(--cms-space-1) / 4);
+      }
+
+      :where(.cms-field--saving[data-cms-member]:focus-visible) {
+        outline-color: var(--cms-warning);
+      }
+
+      :where(.cms-field--failed[data-cms-member]:focus-visible) {
+        outline-color: var(--cms-danger);
+      }
+
+      :where(
+        .cms-field[data-cms-state="ready"][data-cms-member],
+        .cms-field[data-cms-state="ready"][data-cms-member]:focus-visible
+      ) {
+        outline: medium solid var(--cms-success);
+        outline-offset: calc(-1 * var(--cms-space-1) / 2);
+      }
+
+      /* An item's toolbar sits on its top line, centred on it: at the right of the outline in a column, at the item's top left
+ * in a row or grid (the chrome sets `left`, and `right: auto`). */
+      :where(.cms-item__tools) {
+        position: absolute;
+        right: var(--cms-tools-right, 0);
+        left: var(--cms-tools-left, auto);
+        bottom: calc(100% + var(--cms-tools-above, 0) - var(--cms-control-h) / 2);
+        z-index: 2;
+        display: flex;
+        gap: var(--cms-space-1);
+        border-radius: var(--cms-radius);
+        background: var(--cms-bg);
+        box-shadow: var(--cms-shadow);
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      :where(.cms-item:hover, .cms-item:focus-within, .cms-item[data-cms-open]) > .cms-item__tools {
+        opacity: 1;
+        pointer-events: auto;
+      }
+
+      :where(.cms-item__tools .cms-btn) {
+        padding: 0;
+        border: 0;
+      }
+
+      :where(.cms-item__remove) {
+        color: var(--cms-danger);
+      }
+
+      :where(.cms-item__grip) {
+        cursor: grab;
+        touch-action: none;
+      }
+
+      :where(.cms-item--dragging) {
+        opacity: 0.6;
+      }
+
+      :where(.cms-item--dragging) > .cms-item__band {
+        background: color-mix(in srgb, var(--cms-accent) 16%, transparent);
+      }
+
+      :where(.cms-btn[aria-disabled="true"]) {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      :where(.cms-item__chip) {
+        display: none;
+        padding: 0 var(--cms-space-3);
+        border: thin solid var(--cms-border);
+        font-size: var(--cms-size-sm);
+      }
+
+      :where(.cms-item__chip-open) {
+        display: none;
+      }
+
+      :where(.cms-item[data-cms-open] .cms-item__chip-closed) {
+        display: none;
+      }
+
+      :where(.cms-item[data-cms-open] .cms-item__chip-open) {
+        display: inline;
+      }
+
+      /* Without hover (touch), each item shows a chip on its line; tapping it opens the toolbar. */
+      @media (hover: none) {
+        :where(.cms-item__tools) {
+          opacity: 1;
+          pointer-events: auto;
+          background: transparent;
+          box-shadow: none;
+        }
+
+        :where(.cms-item__chip) {
+          display: inline-flex;
+          background: var(--cms-bg);
+        }
+
+        :where(.cms-item__tools > .cms-btn:not(.cms-item__chip)) {
+          display: none;
+        }
+
+        :where(.cms-item[data-cms-open]) > .cms-item__tools {
+          background: var(--cms-bg);
+          box-shadow: var(--cms-shadow);
+        }
+
+        :where(.cms-item[data-cms-open] > .cms-item__tools > .cms-btn) {
+          display: inline-flex;
+        }
+
+        :where(.cms-item:hover:not([data-cms-open], :focus-within)) > .cms-item__band {
+          background: none;
+        }
+      }
+
+      /* The Add row: the list's last row, under the last line. A solid button: a dashed one would be a box in the outline. */
+      :where(.cms-list__add) {
+        position: relative;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      :where(.cms-list__add-line) {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--cms-space-2) var(--cms-space-3);
+      }
+
+      :where(.cms-list__add-button) {
+        color: var(--cms-accent);
+      }
+
+      :where(.cms-list__empty) {
+        margin: 0 0 var(--cms-space-3);
+        color: var(--cms-muted);
+      }
+
+      :where(.cms-list__reason) {
+        color: var(--cms-muted);
+        font-size: var(--cms-size-sm);
+      }
+
+      /* ---------- Motion ---------- */
+
+      :where(.cms-item__tools) {
+        transition: opacity 120ms linear;
+      }
+
+      :where(.cms-toast, .cms-sheet, .cms-badge) {
+        transition:
+          opacity 160ms ease,
+          transform 200ms ease;
+      }
+
+      /* Not its transform, which holds it inside the window: it would slide when the phone is turned. */
+      :where(.cms-popover) {
+        transition: opacity 160ms ease;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        :where(.cms-toast, .cms-sheet, .cms-popover, .cms-badge) {
+          transition: opacity 120ms linear;
+        }
+      }
+
+      /* ==========================================================================================================
+         2. PROTOTYPE PAGE ONLY. Layout of this document, the stand-in host grid, and the stand-ins marked below.
+         ========================================================================================================== */
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 32px 20px 96px;
+        background: #f4f5f8;
+        color: #16181d;
+        font:
+          16px/1.5 ui-sans-serif,
+          system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+      }
+      main {
+        max-width: 1180px;
+        margin: 0 auto;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 1.75rem;
+      }
+      h2 {
+        margin: 56px 0 8px;
+        font-size: 1.35rem;
+      }
+      h3 {
+        margin: 0 0 6px;
+        font-size: 1rem;
+      }
+      p {
+        margin: 0 0 12px;
+        max-width: 75ch;
+      }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 0.8125rem;
+      }
+      a:focus-visible,
+      button:focus-visible,
+      input:focus-visible {
+        outline: 3px solid #2557d6;
+        outline-offset: 2px;
+      }
+      .meta {
+        color: #5b6170;
+        font-size: 0.875rem;
+      }
+      .rec {
+        display: inline-block;
+        padding: 1px 8px;
+        border-radius: 99px;
+        background: #1f7a45;
+        color: #fff;
+        font-size: 0.75rem;
+        font-weight: 600;
+        vertical-align: middle;
+      }
+      .weak {
+        background: #5b6170;
+      }
+      .box {
+        padding: 16px 20px;
+        border: 1px solid #d5d8e0;
+        border-radius: 10px;
+        background: #fff;
+      }
+      .box--rec {
+        border: 2px solid #1f7a45;
+      }
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 20px;
+        margin: 12px 0;
+        font-size: 0.875rem;
+      }
+      .controls label {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 32px;
+      }
+      figure {
+        margin: 0 0 20px;
+      }
+      figure img {
+        display: block;
+        max-width: 100%;
+        border: 1px solid #d5d8e0;
+        border-radius: 8px;
+        background: #fff;
+      }
+      figcaption {
+        max-width: 75ch;
+        margin-top: 6px;
+        font-size: 0.875rem;
+      }
+      .shots {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 20px 28px;
+        align-items: start;
+      }
+      @media (max-width: 1000px) {
+        .shots {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      table {
+        border-collapse: collapse;
+        font-size: 0.875rem;
+        background: #fff;
+      }
+      th,
+      td {
+        padding: 6px 10px;
+        border: 1px solid #d5d8e0;
+        text-align: left;
+        vertical-align: top;
+      }
+      .opt {
+        margin-top: 32px;
+      }
+      .opt .facts {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px 24px;
+        margin-top: 16px;
+      }
+      @media (max-width: 1000px) {
+        .opt .facts {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      .facts h4 {
+        margin: 0 0 4px;
+        font-size: 0.875rem;
+      }
+      .facts ul {
+        margin: 0;
+        padding-left: 1.2em;
+        font-size: 0.875rem;
+      }
+      .stage {
+        padding: 56px 40px 40px;
+        border: 1px solid #d5d8e0;
+        border-radius: 10px;
+        background: #fbfbfd;
+      }
+
+      /* ---- Stand-in host grid: portfolio-like, a 3.75rem row gap as the demo has while editing. ---- */
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 60px 24px;
+        margin: 0;
+        padding: 0;
+      }
+      .card {
+        position: relative;
+        min-width: 0;
+        padding: 14px 16px 12px;
+        border: 1px solid #c6cad4;
+        border-radius: 8px;
+        background: #fff;
+        font-weight: 600;
+      }
+      .card small {
+        display: block;
+        color: #5b6170;
+        font-size: 0.75rem;
+        font-weight: 400;
+      }
+      .card--lead {
+        grid-column: 1;
+        grid-row: 1 / span 2;
+        background: #fff;
+      }
+      .card[inert] {
+        opacity: 0.45;
+      }
+      /* PROTOTYPE STAND-IN: the pad is the chrome's default, 12px; the grid gap is wider. */
+      .grid.cms-list {
+        --cms-list-pad: 12px;
+      }
+      .show-tools .cms-item__tools {
+        opacity: 1;
+        pointer-events: auto;
+      }
+      /* Option B and C: pure CSS, no measuring. A band is the item's own box plus the pad. */
+      .own .cms-item {
+        --cms-band-top: calc(-1 * var(--cms-list-pad));
+        --cms-band-bottom: calc(-1 * var(--cms-list-pad));
+        --cms-band-left: calc(-1 * var(--cms-list-pad));
+        --cms-band-width: calc(100% + 2 * var(--cms-list-pad));
+        --cms-tools-right: auto;
+        --cms-tools-left: 0;
+        --cms-tools-above: var(--cms-list-pad);
+      }
+      .grid.cms-list .cms-list__frame {
+        top: calc(-1 * var(--cms-list-pad));
+        height: calc(100% + 2 * var(--cms-list-pad));
+      }
+      /* Extent view: every band at the hover tint, so the reader sees what each option covers. */
+      .extent .cms-item__band {
+        background: var(--cms-list-tint);
+      }
+      .own-outline .cms-item__band {
+        border: var(--cms-outline);
+        border-radius: var(--cms-radius);
+        background: none;
+      }
+      .extent .own-outline .cms-item__band {
+        background: var(--cms-list-tint);
+      }
+      .own-outline .cms-list__tag {
+        left: var(--cms-list-pad);
+      }
+      .badge {
+        position: absolute;
+        top: 6px;
+        right: 8px;
+        z-index: 1;
+        padding: 0 8px;
+        border-radius: 99px;
+        background: #16181d;
+        color: #fff;
+        font-size: 0.6875rem;
+        font-weight: 400;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>#68 · Value-list geometry: what the band, the lines and the toolbar are measured from</h1>
+
+      <div class="box">
+        <h3>Today</h3>
+        <p>
+          A value list draws its bands and dashed lines the way a keyed list does: from the midpoints between the
+          orderable items, the axis it infers from them, and "stops" (the pinned lead, an unstored or inert card) that
+          cut a band short. Code review has found a bug in this geometry in three rounds running, and the third round's
+          findings are reproduced below in a real browser: at the demo's 3.75rem row gap the first row's band and
+          toolbar stick out of the outline, a grid with one stored card per row puts Scout's toolbar on Moss, and a stop
+          that resizes after the list was dressed leaves a stale band. Each fix adds a rule the next layout breaks.
+        </p>
+        <h3>Recommendation <span class="rec">B</span></h3>
+        <p>
+          In a value list, give each orderable item a band that is <b>its own box plus the pad</b>, with no dashed lines
+          between items, and its toolbar at its own top left. The outline is the list's own box. No midpoints, no stops,
+          no axis, no extra observers: the geometry becomes three CSS rules. The price is the dashed separators between
+          cards. Keyed lists keep theirs.
+        </p>
+        <h3>Question for Yassine</h3>
+        <p style="margin-bottom: 0">
+          For a value list, may we drop the dashed lines between cards and draw each orderable card's own band instead
+          (B, recommended), or keep patching the midpoint geometry (A), or drop the list outline altogether (C)?
+        </p>
+      </div>
+
+      <h2 id="today">1. Today, in a real browser</h2>
+      <p class="meta">
+        Chromium, the built chrome, the demo's <code>/?edit=1&amp;valuelist=1</code> (3-column grid, 3.75rem row gap,
+        12px pad). Stored order: Scout, ghost (no card), Atlas, Harbor, Kiln (rendered <code>inert</code>). Lantern is
+        the pinned lead, Moss is not stored. Boxes are measured from the page (px, viewport coordinates).
+      </p>
+      <div class="shots">
+        <figure>
+          <img
+            src="2026-12-value-list-geometry-today-a.png"
+            alt="The demo project grid in edit mode: Scout's band and toolbar rise above the list outline"
+            width="720"
+          />
+          <figcaption>
+            <b>(a) Sticks out above the outline.</b> The outline's top is at 525. Scout's band starts at 507 (18px above
+            it) and its toolbar at 485 (40px above). The first row's band reaches half the 60px row gap (30px) above the
+            card, the outline only the 12px pad.
+          </figcaption>
+        </figure>
+        <figure>
+          <img
+            src="2026-12-value-list-geometry-today-b.png"
+            alt="Only Scout is stored: its toolbar sits at the right, over Moss's column, almost invisible"
+            width="720"
+          />
+          <figcaption>
+            <b>(b) Toolbar on the wrong card.</b> Only Scout is stored, so the chrome sees one orderable item per line:
+            a column. A column toolbar goes at the right edge of the list. Scout's card spans 501 to 699; its toolbar is
+            at 780 to 920, over Moss's column. Staged by writing <code>project_order</code> through the content API
+            (Scout only).
+          </figcaption>
+        </figure>
+        <figure>
+          <img
+            src="2026-12-value-list-geometry-today-c.png"
+            alt="The lead card was narrowed after attach; Scout's band still starts at the old position, leaving a gap"
+            width="720"
+          />
+          <figcaption>
+            <b>(c) Stale band after a stop resizes.</b> Staged in the page: Lantern (a stop, left of Scout) narrows
+            after attach, its right edge 477 to 393. Nothing the chrome observes changed (the list is 184px high before
+            and after, Scout is still 197px wide), so no repaint: Scout's band keeps its left edge at 489. A forced
+            repaint (a window resize) puts it at 447, halfway to the lead. Only the orderable items, their fields and
+            the list element are observed; stops are read at each paint but never watched.
+          </figcaption>
+        </figure>
+        <figure>
+          <img
+            src="2026-12-value-list-geometry-today-ok.png"
+            alt="With a 1.5rem row gap the band meets the outline and the lead, unstored and inert cards are inside it"
+            width="720"
+          />
+          <figcaption>
+            <b>What works (round 2, fixed).</b> The same page with a 1.5rem row gap (set in the screenshot script only).
+            The outline encloses the lead, the inert Kiln and the unstored Moss, the band meets the outline (501)
+            because half the 24px gap equals the 12px pad, and the band beside the lead stops halfway with a line on its
+            left. Only a gap wider than twice the pad breaks the ends.
+          </figcaption>
+        </figure>
+      </div>
+
+      <h2 id="options">2. Options</h2>
+      <p>
+        One stand-in grid for all three, drawn from the chrome's own classes and tokens: the lead spans two rows, Moss
+        is unstored (dashed field outline in the real page, here a badge), Kiln is <code>inert</code> (dimmed), Scout,
+        Atlas, Harbor, Ember and Fable are orderable, and the row gap is the demo's wide 3.75rem. Harbor shows its
+        toolbar, as it would on hover. Tinted areas are each item's band.
+      </p>
+      <div class="controls">
+        <label
+          ><input type="checkbox" id="extent" checked /> Show every band (the chrome tints one, on hover or
+          focus)</label
+        >
+        <label><input type="checkbox" id="tools" /> Show every toolbar</label>
+      </div>
+
+      <section class="opt" aria-labelledby="oa">
+        <h3 id="oa">A · Keep the midpoint geometry and patch it</h3>
+        <div class="stage"><div id="figA"></div></div>
+        <div class="facts">
+          <div>
+            <h4>What the editor sees</h4>
+            <ul>
+              <li>
+                One outline around the whole list, dashed lines between neighbouring cards, a band for each orderable
+                card that ends halfway to its neighbour or stops halfway short of the lead, an unstored or an inert
+                card.
+              </li>
+              <li>
+                With the patches: the first and last bands end on the outline. Here the band left of Harbor is cut at
+                the lead and Ember's at Moss.
+              </li>
+            </ul>
+          </div>
+          <div>
+            <h4>What the site developer does</h4>
+            <ul>
+              <li>
+                Nothing new for the layout. A row gap other than about twice the pad is where the geometry is least
+                tested.
+              </li>
+            </ul>
+          </div>
+          <div>
+            <h4>What it costs in code</h4>
+            <ul>
+              <li>
+                Keeps the whole of <code>paint</code> for value lists (lists.ts, about 135 lines): lines, halves, axis,
+                stops.
+              </li>
+              <li>
+                Adds a clamp for the end bands, a different toolbar anchor for the column case, and an observer (or a
+                mutation observer) for every stop so a resize repaints. Each needs its own real-browser test.
+              </li>
+            </ul>
+          </div>
+          <div>
+            <h4>What can still go wrong</h4>
+            <ul>
+              <li>
+                This is the class of bug of three rounds. Every layout is a new case for the midpoint maths: a lead
+                spanning rows, one stored card per row, a stop that resizes, a wrapper, a card moved by a drag, a gap
+                that is not twice the pad.
+              </li>
+              <li>happy-dom cannot see any of it, so each fix is only proven by an e2e spec written after the bug.</li>
+              <li>
+                The axis is inferred from the orderable items alone, so a stored set that leaves one card per row flips
+                the toolbar to the wrong place.
+              </li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="opt" aria-labelledby="ob">
+        <h3 id="ob">B · Each orderable item's band is its own box <span class="rec">Recommended</span></h3>
+        <div class="stage"><div id="figB"></div></div>
+        <div class="facts">
+          <div>
+            <h4>What the editor sees</h4>
+            <ul>
+              <li>
+                One outline: the list's own box, padded. Each orderable card has a band: its own box plus the pad,
+                tinted on hover or focus, with its toolbar at its top left. Nothing else is drawn on the card.
+              </li>
+              <li>
+                <b>Lost:</b> the dashed lines between cards. Cards are not divided into cells; with a wide gap the bands
+                are separate islands, and at rest only the outline and the tag say "this is a list".
+              </li>
+              <li>
+                <b>Keyed lists keep</b> their lines, axis and midpoint bands, exactly as today. Only
+                <code>keyBy: "value"</code> changes.
+              </li>
+              <li>
+                The lead, the unstored card and the inert card are inside the outline and plain, as now. No band stops
+                beside them, because no band reaches them.
+              </li>
+            </ul>
+          </div>
+          <div>
+            <h4>What the site developer does</h4>
+            <ul>
+              <li>
+                Nothing new. A row gap of at least the pad keeps two bands from touching; a gap under twice the pad lets
+                neighbouring bands overlap, which shows only as a slightly bigger tint on the hovered one. Documented,
+                not guarded.
+              </li>
+            </ul>
+          </div>
+          <div>
+            <h4>What it costs in code</h4>
+            <ul>
+              <li>
+                Removes, for value lists, the lines, halves, axis, stops and their observers. The band offsets, the
+                frame and the toolbar anchor become three CSS rules on <code>.cms-list--value</code> and
+                <code>.cms-item</code>; <code>paint</code> keeps only the keyed path.
+              </li>
+              <li>Deletes the rule-A2 text from the contract and the tests that assert it.</li>
+            </ul>
+          </div>
+          <div>
+            <h4>What can still go wrong</h4>
+            <ul>
+              <li>
+                A host that gives a card its own margin or a transform: the band follows the card's border box, so
+                margins show as a gap inside the band (documented).
+              </li>
+              <li>
+                The toolbar sits in the gap above the card: with a row gap under the toolbar's 44px it covers the last
+                line of the card above, as keyed lists do.
+              </li>
+              <li>An editor who liked the lines will miss them. This is the one real loss.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="opt" aria-labelledby="oc">
+        <h3 id="oc">
+          C · No list outline: each orderable card is outlined on its own <span class="rec weak">Weaker</span>
+        </h3>
+        <div class="stage"><div id="figC"></div></div>
+        <div class="facts">
+          <div>
+            <h4>What the editor sees</h4>
+            <ul>
+              <li>
+                A dashed outline around each orderable card (its box plus the pad). No outline around the list. The tag
+                "Projects · 5" sits on the first orderable card's outline.
+              </li>
+              <li>The lead, the unstored and the inert cards are bare, which says plainly "not ordered here".</li>
+            </ul>
+          </div>
+          <div>
+            <h4>What the site developer does</h4>
+            <ul>
+              <li>Nothing new.</li>
+            </ul>
+          </div>
+          <div>
+            <h4>What it costs in code</h4>
+            <ul>
+              <li>
+                About the same as B: CSS only. It also drops the list frame for value lists, a second code path in the
+                frame logic and its docs.
+              </li>
+            </ul>
+          </div>
+          <div>
+            <h4>What can still go wrong</h4>
+            <ul>
+              <li>
+                The tag belongs to a card, not the list: it jumps when that card is moved, and "5" reads as Scout's
+                count.
+              </li>
+              <li>
+                The list's extent is no longer drawn, which breaks the one-outline-per-list rule the other lists follow,
+                and an empty or one-item list has no outline to hold the tag.
+              </li>
+              <li>Five dashed boxes at rest next to the host's own card borders are noisy.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <h2 id="compare">3. At a glance</h2>
+      <table>
+        <thead>
+          <tr>
+            <th></th>
+            <th>A · patch midpoints</th>
+            <th>B · own box <span class="rec">Recommended</span></th>
+            <th>C · no list outline</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Dashed lines between cards</td>
+            <td>yes</td>
+            <td>no</td>
+            <td>no</td>
+          </tr>
+          <tr>
+            <td>List outline and tag</td>
+            <td>yes</td>
+            <td>yes</td>
+            <td>no, tag on the first card</td>
+          </tr>
+          <tr>
+            <td>Geometry depends on</td>
+            <td>neighbours, stops, inferred axis, observers</td>
+            <td>the item's own box</td>
+            <td>the item's own box</td>
+          </tr>
+          <tr>
+            <td>Round-3 bugs (a), (b), (c)</td>
+            <td>each needs its own fix</td>
+            <td>cannot happen</td>
+            <td>cannot happen</td>
+          </tr>
+          <tr>
+            <td>New real-browser tests</td>
+            <td>one per fix</td>
+            <td>one, for the gap and toolbar</td>
+            <td>one</td>
+          </tr>
+        </tbody>
+      </table>
+    </main>
+
+    <script>
+      "use strict";
+      // The chrome's strings (src/chrome/strings.ts defaults). Nothing here is new chrome text.
+      const S = {
+        tag: "Projects · 5",
+        toolbar: "Harbor, 3 of 5: actions",
+        drag: "Drag to reorder Harbor, or use the move buttons",
+        up: "Move Harbor up",
+        down: "Move Harbor down",
+      };
+      const ICONS = {
+        grip: "M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01",
+        up: "m6 15 6-6 6 6",
+        down: "m6 9 6 6 6-6",
+      };
+      const icon = (name) =>
+        `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="${ICONS[name]}"/></svg>`;
+      const h = (tag, attrs = {}, html = "") => {
+        const node = document.createElement(tag);
+        for (const [key, value] of Object.entries(attrs)) if (value !== undefined) node.setAttribute(key, value);
+        node.innerHTML = html;
+        return node;
+      };
+      const CARDS = [
+        { id: "lantern", name: "Lantern", sub: "pinned lead, 2 rows", cls: "card--lead", kind: "lead" },
+        { id: "scout", name: "Scout", sub: "orderable", kind: "item" },
+        { id: "atlas", name: "Atlas", sub: "orderable", kind: "item" },
+        { id: "harbor", name: "Harbor", sub: "orderable", kind: "item", hover: true },
+        { id: "kiln", name: "Kiln", sub: "inert (filtered)", kind: "inert" },
+        { id: "moss", name: "Moss", sub: "not stored", kind: "unstored", badge: "no toolbar: not stored" },
+        { id: "ember", name: "Ember", sub: "orderable", kind: "item" },
+        { id: "fable", name: "Fable", sub: "orderable", kind: "item" },
+      ];
+      const PAD = 12;
+
+      function tools(label) {
+        const t = h("div", { class: "cms-root cms-item__tools", role: "toolbar", "aria-label": S.toolbar });
+        for (const [action, text] of [
+          ["grip", S.drag],
+          ["up", S.up],
+          ["down", S.down],
+        ]) {
+          t.append(
+            h(
+              "button",
+              {
+                type: "button",
+                class: `cms-btn cms-btn--ghost cms-item__${action}`,
+                "aria-label": text,
+                tabindex: "-1",
+              },
+              icon(action),
+            ),
+          );
+        }
+        return t;
+      }
+      // Build the host grid; every orderable card is a .cms-item with a band and a toolbar, as the chrome dresses it.
+      function build(target, mode) {
+        const list = h("div", {
+          class: `cms-list grid ${mode === "A" ? "" : "own"} ${mode === "C" ? "own-outline" : ""}`,
+          role: "list",
+          "aria-label": "Projects",
+        });
+        const items = [];
+        for (const c of CARDS) {
+          const card = h(
+            "article",
+            {
+              class: `card ${c.cls ?? ""} ${c.kind === "item" ? "cms-item" : ""}`,
+              role: "listitem",
+              inert: c.kind === "inert" ? "" : undefined,
+            },
+            `${c.name}<small>${c.sub}</small>`,
+          );
+          if (c.badge) card.append(h("span", { class: "badge" }, c.badge));
+          if (c.kind === "item") {
+            const band = h("span", { class: "cms-root cms-item__band", "aria-hidden": "true" });
+            card.append(band, tools());
+            if (c.hover) card.setAttribute("data-cms-open", "");
+            items.push({ card, band, c });
+          }
+          list.append(card);
+        }
+        if (mode !== "C") {
+          const frame = h("div", { class: "cms-root cms-list__frame", "aria-hidden": "true" });
+          frame.append(h("span", { class: "cms-root cms-list__tag" }, S.tag));
+          list.append(frame);
+        } else {
+          items[0].band.append(h("span", { class: "cms-root cms-list__tag" }, S.tag));
+        }
+        target.append(list);
+        return { list, items };
+      }
+
+      // A: the chrome's own paint, as lists.ts does it (lines, halves, stops), with the three patches on top.
+      function paintA({ list, items }) {
+        const o = list.getBoundingClientRect();
+        const rel = (el) => {
+          const r = el.getBoundingClientRect();
+          return { l: r.left - o.left, t: r.top - o.top, r: r.right - o.left, b: r.bottom - o.top };
+        };
+        const cells = items.map((i) => ({ ...i, box: rel(i.card) }));
+        const lines = [];
+        for (const cell of cells.slice().sort((a, b) => a.box.t - b.box.t || a.box.l - b.box.l)) {
+          const line = lines.find((l) => Math.abs(l.top - cell.box.t) < 2);
+          if (line) {
+            line.cells.push(cell);
+            line.bottom = Math.max(line.bottom, cell.box.b);
+          } else lines.push({ top: cell.box.t, bottom: cell.box.b, cells: [cell] });
+        }
+        const halves = lines.map((line, i) => (lines[i + 1] ? Math.max((lines[i + 1].top - line.bottom) / 2, 0) : PAD));
+        const orderable = new Set(items.map((i) => i.card));
+        const stops = [...list.children].filter((el) => !orderable.has(el) && el.classList.contains("card")).map(rel);
+        const innerLeft = -PAD + 2;
+        const innerRight = o.width + PAD - 2;
+        lines.forEach((line, li) => {
+          // Patch 1: the first band ends on the outline (today it reaches half the gap above the first line).
+          const top = line.top - (li === 0 ? PAD : halves[li - 1]);
+          const bottom = line.bottom + halves[li];
+          line.cells
+            .sort((a, b) => a.box.l - b.box.l)
+            .forEach((cell, at) => {
+              const { box } = cell;
+              const beside = stops.filter((s) => Math.min(s.b, line.bottom) - Math.max(s.t, line.top) > 1);
+              const stopLeft = Math.max(
+                -Infinity,
+                ...beside.filter((s) => s.r <= box.l + 1).map((s) => (s.r + box.l) / 2),
+              );
+              const stopRight = Math.min(
+                Infinity,
+                ...beside.filter((s) => s.l >= box.r - 1).map((s) => (box.r + s.l) / 2),
+              );
+              const prev = line.cells[at - 1];
+              const next = line.cells[at + 1];
+              const left = Math.max(prev ? (prev.box.r + box.l) / 2 : innerLeft, stopLeft);
+              const right = Math.min(next ? (box.r + next.box.l) / 2 : innerRight, stopRight);
+              const set = (k, v) => cell.card.style.setProperty(k, `${v}px`);
+              set("--cms-band-top", top - box.t);
+              set("--cms-band-bottom", box.b - bottom);
+              set("--cms-band-left", left - box.l);
+              set("--cms-band-width", right - left);
+              // Patch 2: the toolbar at the band's own edge, whatever the inferred axis.
+              set("--cms-tools-above", box.t - top);
+              cell.card.style.setProperty("--cms-tools-right", "auto");
+              set("--cms-tools-left", left + PAD - box.l);
+              cell.band.classList.toggle("cms-item__band--top", li > 0);
+              cell.band.classList.toggle(
+                "cms-item__band--left",
+                at > 0 || stopLeft > (prev ? (prev.box.r + box.l) / 2 : innerLeft),
+              );
+            });
+        });
+      }
+
+      const figs = {};
+      for (const mode of ["A", "B", "C"]) {
+        const target = document.getElementById(`fig${mode}`);
+        figs[mode] = build(target, mode);
+      }
+      const apply = () => paintA(figs.A);
+      apply();
+      addEventListener("resize", apply);
+      const stages = [...document.querySelectorAll(".stage")];
+      const sync = () => {
+        for (const stage of stages) {
+          stage.classList.toggle("extent", document.getElementById("extent").checked);
+          stage.classList.toggle("show-tools", document.getElementById("tools").checked);
+        }
+      };
+      document.getElementById("extent").addEventListener("change", sync);
+      document.getElementById("tools").addEventListener("change", sync);
+      sync();
+    </script>
+  </body>
+</html>
