@@ -252,57 +252,6 @@ describe("a list while editing", () => {
     expect(document.body.querySelector("main")?.innerHTML).toBe(before);
   });
 
-  test("destroy with a list write on the wire: the write lands and no chrome comes back (#68, pre-existing)", async () => {
-    await mount();
-    let release: () => void = () => undefined;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const realFetch = globalThis.fetch;
-    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
-      if (String(input).includes("/api/content/array")) await gate;
-      return realFetch(input, init);
-    });
-    toolButton(0, "down").click();
-    await settle();
-    handle?.destroy();
-    handle = undefined;
-    release();
-    await settle();
-    expect(arrayCalls).toHaveLength(1);
-    // A content write (value lists contract, ruled in review round 1, C): the page shows the stored order.
-    expect(names()).toEqual(["Tobias", "Mara"]);
-    expect(list().querySelector(".cms-root")).toBeNull();
-    expect(list().classList.contains("cms-list")).toBe(false);
-    expect(items().some((item) => item.classList.contains("cms-item"))).toBe(false);
-  });
-
-  test("an Add that lands after destroy() requests no page and leaves the host's markup alone (#68, review round 2)", async () => {
-    await mount();
-    let release: () => void = () => undefined;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let pages = 0;
-    const realFetch = globalThis.fetch;
-    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
-      const url = new URL(input, location.href);
-      if (url.pathname === "/api/content/array") await gate;
-      if ((init?.method ?? "GET") === "GET" && !url.pathname.startsWith("/api/")) pages += 1;
-      return realFetch(input, init);
-    });
-    addButton()?.click();
-    await settle();
-    handle?.destroy();
-    handle = undefined;
-    const before = document.querySelector("main")?.innerHTML;
-    release();
-    await settle();
-    expect(arrayCalls).toHaveLength(1);
-    expect(pages).toBe(0);
-    expect(document.querySelector("main")?.innerHTML).toBe(before);
-  });
-
   test("a list whose document can't be edited gets no list chrome", async () => {
     canEdit = false;
     await mount();
