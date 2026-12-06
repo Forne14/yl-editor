@@ -7,8 +7,16 @@ import { editable, type EditableListAttrs } from "../editable.ts";
 import { applyArrayOp, parsePath } from "../path.ts";
 import type { ArrayOp } from "../types.ts";
 import { mountEditor } from "./index.ts";
+import { allows } from "./list-landing.ts";
 import type { EditorHandle, EditorOptions } from "./types.ts";
 import { Toast } from "./ui.ts";
+
+// The landing table as the shell sees it: the real one, unless a test denies a cell to prove the shell reads it.
+vi.mock("./list-landing.ts", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./list-landing.ts")>();
+  return { ...real, allows: vi.fn(real.allows) };
+});
+const realTable = await vi.importActual<typeof import("./list-landing.ts")>("./list-landing.ts");
 
 const KEY = "settings/site";
 const LIST = `${KEY}:project_order`;
@@ -175,6 +183,33 @@ const toolsOf = (name: string) => cardOf(name).querySelector(".cms-item__tools")
 const actionsOf = (name: string) =>
   [...cardOf(name).querySelectorAll<HTMLElement>(".cms-item__tools [data-action]")].map((node) => node.dataset.action);
 
+/** A mouse pointer event on `target` (happy-dom has no PointerEvent: every one shares the undefined pointerId). */
+const pointer = (type: string, target: Element, clientY = 0, clientX = 0) =>
+  target.dispatchEvent(
+    new MouseEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      buttons: type === "pointerup" ? 0 : 1,
+      clientX,
+      clientY,
+    }),
+  );
+/** Each card's border box, one per line from the top, 100 tall: a column. */
+const stackCards = () =>
+  cards().forEach((node, index) => {
+    node.getBoundingClientRect = () => new DOMRect(0, index * 100, 300, 100);
+  });
+
+/** Holds the array write until the returned function is called. */
+const hold = () => {
+  let release: () => void = () => undefined;
+  arrayGate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return () => release();
+};
+
 const pressDone = () =>
   [...document.querySelectorAll<HTMLButtonElement>(".cms-bar button")]
     .find((node) => node.textContent === "Done")
@@ -217,6 +252,7 @@ afterEach(() => {
   handle = undefined;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  vi.mocked(allows).mockReset().mockImplementation(realTable.allows);
 });
 
 describe("scan: what a value list dresses (D2, checklist items 1 and 2)", () => {
@@ -320,16 +356,9 @@ describe("geometry (option B, ruled after review round 3)", () => {
 
 describe("a move that lands after destroy() (ruled in review round 1, C)", () => {
   // The rule (mount state × landing → effects) is list-landing.ts's, proved in list-landing.test.ts. Here, one test per
-  // kind of effect the shell holds back or carries out: words (toast, announcement), a page request, a content arrange.
-  const hold = () => {
-    let release: () => void = () => undefined;
-    arrayGate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    return () => release();
-  };
-
-  test("a write refused after destroy() shows no toast and says nothing", async () => {
+  // kind of effect the shell holds back or carries out: words (toast, announcement), a page request, a content arrange,
+  // a drop's put-back.
+  test("a conflict after destroy() shows no toast, says nothing, requests no page and leaves the markup as it is", async () => {
     await mount();
     const release = hold();
     arrayConflict = true;
@@ -337,6 +366,7 @@ describe("a move that lands after destroy() (ruled in review round 1, C)", () =>
     await settle();
     handle?.destroy();
     handle = undefined;
+    const before = document.querySelector("main")?.innerHTML;
     const show = vi.spyOn(Toast.prototype, "show");
     const announce = vi.spyOn(Toast.prototype, "announce");
     release();
@@ -344,6 +374,29 @@ describe("a move that lands after destroy() (ruled in review round 1, C)", () =>
     expect(arrayCalls).toHaveLength(1);
     expect(show).not.toHaveBeenCalled();
     expect(announce).not.toHaveBeenCalled();
+    expect(pageRequests).toBe(0);
+    expect(document.querySelector("main")?.innerHTML).toBe(before);
+  });
+
+  test("a drop written after destroy() is not put back first: a copy only the page could arrange keeps the dropped order", async () => {
+    // Each card in its own wrapper: only the page can show the stored order, and no page is requested after destroy().
+    wrapped = true;
+    rerender();
+    await mount();
+    stackCards();
+    const release = hold();
+    pointer("pointerdown", tool("Orchard", "grip"));
+    pointer("pointermove", list(), 120);
+    pointer("pointerup", list());
+    await settle();
+    handle?.destroy();
+    handle = undefined;
+    release();
+    await settle();
+    expect(arrayCalls.map((call) => call.op)).toEqual([{ kind: "move", from: 5, to: 1 }]);
+    // Put back first, Orchard would show last again: an order that is neither the stored one nor the one dropped.
+    expect(names()).toEqual(["Atlas", "Orchard", "Scout", "Harbor", "Lumen"]);
+    expect(pageRequests).toBe(0);
   });
 
   test("a swap queued behind a running one requests no page after destroy() (review round 2)", async () => {
@@ -383,6 +436,50 @@ describe("a move that lands after destroy() (ruled in review round 1, C)", () =>
     expect(names()).toEqual(["Atlas", "Scout", "Lumen", "Harbor", "Orchard"]);
     expect(list().querySelector(".cms-root")).toBeNull();
     expect(list().classList.contains("cms-list")).toBe(false);
+  });
+});
+
+describe("the shell asks the landing table (list-landing.ts) at every site", () => {
+  // The rows are list-landing.test.ts's. Here: the table, not a branch of the shell, decides, and each site asks the
+  // cell of what actually landed.
+  const asked = () => vi.mocked(allows).mock.calls.map(([state, landing, effect]) => `${state} ${landing} ${effect}`);
+
+  test("a cell the table denies stops its effect: with destroyed × written × arrange denied, a late move arranges nothing", async () => {
+    vi.mocked(allows).mockImplementation((state, landing, effect) =>
+      state === "destroyed" && landing === "written" && effect === "arrange"
+        ? false
+        : realTable.allows(state, landing, effect),
+    );
+    await mount();
+    const release = hold();
+    tool("Harbor", "down").click();
+    await settle();
+    handle?.destroy();
+    handle = undefined;
+    release();
+    await settle();
+    expect(arrayCalls).toHaveLength(1);
+    expect(names()).toEqual(["Atlas", "Scout", "Harbor", "Lumen", "Orchard"]);
+  });
+
+  test("each site asks its own cell: dressing a field asks none, a written move asks written, a refused drop asks refused", async () => {
+    await mount();
+    // Dressing the page's fields is no list landing.
+    expect(asked()).toEqual([]);
+    tool("Harbor", "down").click();
+    await settle();
+    expect(asked()).toEqual(expect.arrayContaining(["mounted written arrange", "mounted written dress"]));
+    expect(asked()).not.toContain("mounted needs-page dress");
+    vi.mocked(allows).mockClear();
+    arrayConflict = true;
+    stackCards();
+    pointer("pointerdown", tool("Orchard", "grip"));
+    pointer("pointermove", list(), 120);
+    pointer("pointerup", list());
+    await settle();
+    expect(arrayCalls).toHaveLength(2);
+    expect(asked()).toContain("mounted refused put-back");
+    expect(asked().filter((cell) => cell.includes(" nothing "))).toEqual([]);
   });
 });
 
@@ -430,21 +527,23 @@ describe("a move (D3, checklist item 4)", () => {
     expect(list().querySelectorAll(".cms-item__tools")).toHaveLength(4);
   });
 
+  test("a drag reads its direction once, at pointerdown: cards that reflow into a row mid-drag are still read as a column", async () => {
+    await mount();
+    stackCards();
+    pointer("pointerdown", tool("Orchard", "grip"));
+    cards().forEach((node, index) => {
+      node.getBoundingClientRect = () => new DOMRect(index * 320, 0, 300, 100);
+    });
+    pointer("pointermove", list(), 10, 700);
+    pointer("pointerup", list());
+    await settle();
+    // As a column, the pointer is above Scout's middle: before Scout. Read as a row, it would be before Harbor.
+    expect(arrayCalls.map((call) => call.op)).toEqual([{ kind: "move", from: 5, to: 1 }]);
+  });
+
   test("a drop names its new neighbour by value", async () => {
     await mount();
-    cards().forEach((node, index) => {
-      node.getBoundingClientRect = () => new DOMRect(0, index * 100, 300, 100);
-    });
-    const pointer = (type: string, target: Element, clientY = 0) =>
-      target.dispatchEvent(
-        new MouseEvent(type, {
-          bubbles: true,
-          cancelable: true,
-          button: 0,
-          buttons: type === "pointerup" ? 0 : 1,
-          clientY,
-        }),
-      );
+    stackCards();
     pointer("pointerdown", tool("Orchard", "grip"));
     pointer("pointermove", list(), 120);
     pointer("pointerup", list());

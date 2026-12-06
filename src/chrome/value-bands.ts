@@ -54,3 +54,24 @@ export function valueBands(listBox: { height: number }, itemBoxes: readonly Item
     }),
   };
 }
+
+/** A rendered box: `getBoundingClientRect`'s, or the `client*` one. */
+export interface Rect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** An element's border widths, in px. */
+export interface Borders {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+export function paddingBoxOf(rect: Rect, client: Rect, borders: () => Borders): Rect {
+  void [rect, client, borders];
+  throw new Error("not implemented");
+}
