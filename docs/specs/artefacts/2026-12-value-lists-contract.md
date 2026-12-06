@@ -111,10 +111,14 @@ a catch-up, as a conflict does. A drag cancelled by a swap announces `listBusy`.
 
 These close gaps in the lines above; where they differ, they win.
 
-- **A. Outline.** The outline and the item lines cover every item element in the list: orderable, unstored, inert and
-  an item with no band alike, plus the host's children that hold no item (the pinned lead, a card rendered without
-  `edit.item`, D5). Only bands and toolbars are skipped for items that aren't orderable. An all-unstored list is still
-  outlined around its items. A card with no box (`display: none`) takes no place.
+- **A. Outline (revised in round 2).** A value list's outline is drawn around the list element's own padding box, with
+  the outline's pad above and below, as at the ends of any list. Every child of the list, however deeply nested (the
+  pinned lead, a card rendered without `edit.item` in a wrapper of the host's, D5, an unstored or inert card), is then
+  inside it, with no walking of children. The lines, the axis (`cms-list--row`/`--grid`), bands, separators and
+  toolbars come from the orderable items' boxes only, so no other card can merge two lines or flip the axis. An empty
+  or all-unstored list is outlined around its own box. Keyed lists are unchanged. (Round 1 laid out every host child
+  holding no item; that missed a lead nested in a wrapper, and a lead spanning two grid rows merged them into one
+  line.)
 - **B. Swap load.** Loading the documents a swap brings in (item 5) is bounded by the swap's own `SWAP_TIMEOUT_MS`,
   shared with its page request. On timeout or failure their fields dress exactly as they did before #68 (locked), the
   session takes nothing from a late answer, and the lock is released.

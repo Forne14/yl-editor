@@ -266,7 +266,7 @@ const edit = editable(editor ? "artist/list" : undefined);
 | `data-edit-list-item-label` | `attrs.itemLabel`   | The field name whose text names an item in labels and messages; else "{noun} {position}"      |
 | `data-edit-list-key-by`     | `attrs.keyBy`       | `value`: a value list, ordered by `data-edit-item-value` (see Value lists below)              |
 | `data-edit-item`            | `edit.item(...)`    | One item's full address, `artists[_key=a1]` or `artists.3`                                    |
-| `data-edit-item-value`      | `edit.item(...)`    | A string item's value; read in a value list only (elsewhere ignored, with a warning)          |
+| `data-edit-item-value`      | `edit.item(...)`    | A string item's value; read in a value list only (elsewhere ignored)                          |
 | `data-edit-item-label`      | `attrs.label`       | `edit.item(..., { label })`: names a value list's item; else "{noun} {position}"              |
 
 `edit.list` throws a `RangeError` for a `min` or `max` that isn't a whole number of 0 or more, or a `min` above `max`.
@@ -392,7 +392,9 @@ chrome creates (see docs/paths.md).
   toolbar overlaps the items next to it. The outline is added at the end of the list and each item's toolbar at the
   start of the item (it comes first in Tab order), so in edit mode an item's `:first-child` is the toolbar, and a `:last-child` rule on the list's children can match
   the outline instead of the last item (the Add row comes after it when there is one). A border
-  on the list is allowed. Done and `destroy()` take it all out again.
+  on the list is allowed. Done and `destroy()` take it all out again. A list write that lands after `destroy()` still
+  puts the items in the stored order when the page's own markup can show it, but never asks the page again (an Add or
+  Duplicate, a conflict's catch-up, a swap queued behind another) and never writes a field's state.
 
 #### Value lists
 
@@ -433,9 +435,12 @@ with `keyedItems`. Without it, duplicates resolve to the first match.
 - The chrome orders only the items that are on the page, stored at the path and not `inert`. Each one gets the handle,
   Move up and Move down. Every other item (the pinned lead, a project not stored yet, a filtered card) keeps the markup
   you rendered, gets no toolbar and is never a neighbour for a move. The tag ("Projects · 4") and "position N of M"
-  count orderable items only. The outline still encloses every card in the list element, ordered or not: the pinned
-  lead, unstored and inert cards, and cards rendered without `edit.item`. A card with no box (`display: none`) takes no
-  place. An empty list shows the outline and the tag; one item shows its toolbar with both moves inert.
+  count orderable items only. The outline is drawn around the list element's own box, padded by `--cms-list-pad`
+  above and below, so every card in it is inside, ordered or not and however deeply nested: the pinned lead, unstored
+  and inert cards, and cards rendered without `edit.item`, in a wrapper of yours or not. The lines between items, the
+  row or grid axis, the bands and the toolbars come from the orderable items alone, so a lead spanning two grid rows
+  leaves them two lines. An empty list shows the outline around its box and the tag; one item shows its toolbar with
+  both moves inert.
 - A move is one `array` `move`. The press names the moved value and its new neighbour among the orderable items: Move
   up goes before the previous one, Move down after the next one, a drop after the item it now follows (or before the
   one it now precedes when first). The index pair is resolved by value on the stored array when the write goes out,

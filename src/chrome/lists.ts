@@ -3,6 +3,17 @@
 // crosses (docs/specs/artefacts/2026-11-list-editing.html). The host's elements are borrowed: the chrome adds
 // classes and its own `.cms-root` children, positions them only through custom properties (CSP-safe), and `detach`
 // takes every one of them back out.
+//
+// Invariants of the area (each detailed where it is kept):
+// - What is dressed is decided from the markup at scan, attach, swap and refresh, never from layout. A value list
+//   dresses, counts and drags only its orderable items (`ListHandlers.orderable`); every other node in it is the host's.
+// - Layout reads boxes only: lines, the axis classes, bands, toolbars and field separators come from the drawn cells'
+//   boxes (orderable or keyed items, the Add row). Nothing else in the list is a cell.
+// - The outline: a keyed list's spans its lines; a value list's is its own padding box plus the pad (rule A, revised in
+//   review round 2), so it holds every child of the list without walking them.
+// - Claims and releases: one drag per list (`endDrag`, cleared before it runs); one paint per animation frame
+//   (`frameRequest`); `detach` releases the drag, the observer, the resize listener, the frame request, every node and
+//   host class it added, and runs at most once per attach.
 import { KEY_ID, addHostClass, element, isItemKey, removeHostClass, uniqueId } from "./dom.ts";
 import { splitAddress } from "./fields.ts";
 import { format, type Strings } from "./strings.ts";
@@ -380,8 +391,7 @@ export type Axis = "column" | "row" | "grid";
 
 interface Cell {
   row: HTMLElement;
-  /** None for an element outlined but not drawn on: a value list's item it doesn't order, or the host's own card. */
-  band: HTMLElement | undefined;
+  band: HTMLElement;
   tools: HTMLElement | undefined;
   /** An item, not the Add row. */
   item: boolean;
@@ -459,16 +469,6 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
   const byValue = handlers.orderable !== undefined;
   const ordered = handlers.orderable ?? items;
   record.orderable = handlers.orderable;
-  // A value list's outline also holds the host's children that hold no item: a pinned lead, a card rendered without
-  // `edit.item` (#68, D5; ruled in review round 1, A). Read from the markup now, before the chrome adds anything.
-  const bystanders = byValue
-    ? [...host.children].filter(
-        (child): child is HTMLElement =>
-          child instanceof HTMLElement &&
-          !child.classList.contains("cms-root") &&
-          !items.some((item) => child.contains(item.element)),
-      )
-    : [];
   const total = ordered.length;
   const full = info.max !== undefined && total >= info.max;
   const atMin = total <= info.min;
@@ -832,10 +832,14 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
   //   frame's rect against that padding box (its `left` is -pad); the frame's border is its computed
   //   `border-left-width` / `border-right-width` (real properties, so px). Only an unreadable value (a frame with no
   //   box, an empty style: an engine without layout) takes the fallback.
-  // - What is laid out (ruled in review round 1, A): every item element, banded or not (a value list's unstored, inert
-  //   or refused item), and in a value list every host child holding no item (`bystanders`). The outline and the
-  //   lines between them are drawn from all of these; bands, toolbars and field separators only on banded items. A
-  //   cell without a band and without a box (`display: none`) is left out, so a hidden card never stretches the outline.
+  // - What is laid out: only the cells the chrome draws on (banded items, and the Add row). The lines, the axis classes,
+  //   bands, toolbars and field separators come from their boxes alone; an item a value list doesn't order, and any
+  //   host markup in the list, is never a cell, so it can neither merge two lines nor flip the axis.
+  // - What the outline encloses (value lists contract, rule A, revised in review round 2): in a keyed list, the first
+  //   line's top less the lead to the last line's bottom plus the pad. In a value list, the list element's own padding
+  //   box plus the pad above and below, so every child of the list however deeply nested (a pinned lead, a card
+  //   rendered without `edit.item`, an unstored or inert card) is inside it with no walking of children. The host
+  //   element is observed, so a change to its box repaints the outline.
   // - Measure after styling: `cms-list` and the frame are on the host before the first paint, so host CSS keyed on
   //   `.cms-list` is in every box a paint reads. The axis classes are set from the boxes a paint read; no chrome rule
   //   keyed on them moves a box.
@@ -854,16 +858,10 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
     const origin = paddingBox(host);
     const pad = framePad(frame, origin);
     const border = frameBorder(frame);
-    // Every item element and bystander is laid out and outlined; only those with a band are drawn on. One with no box
-    // (`display: none`) takes no place.
     const cells: Cell[] = [
       ...items.map((item, index) => ({ row: item.element, band: bands[index], tools: toolbars[index], item: true })),
-      ...bystanders.map((row) => ({ row, band: undefined, tools: undefined, item: true })),
       ...(addRow ? [{ row: addRow, band: addBand, tools: undefined, item: false }] : []),
-    ].flatMap((cell) => {
-      const box = boxOf(cell.row, origin);
-      return cell.band || box.r > box.l || box.b > box.t ? [{ ...cell, box }] : [];
-    });
+    ].flatMap((cell) => (cell.band ? [{ ...cell, band: cell.band, box: boxOf(cell.row, origin) }] : []));
     const { lines, axis: found } = layOut(
       cells.filter((cell) => cell.item).map((cell) => cell.box),
       cells,
@@ -877,9 +875,11 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
       return next ? Math.max((next.top - line.bottom) / 2, 0) : pad;
     });
     const lead = Math.max(halves[0] ?? pad, pad);
-    const firstTop = (lines[0]?.top ?? 0) - lead;
+    // A value list's outline is its own padding box, padded: whatever the list holds is inside it (rule A, round 2).
+    const firstTop = byValue ? -pad : (lines[0]?.top ?? 0) - lead;
+    const lastBottom = byValue ? origin.height + pad : (lines.at(-1)?.bottom ?? 0) + pad;
     frame.style.setProperty("--cms-frame-top", px(firstTop));
-    frame.style.setProperty("--cms-frame-height", px((lines.at(-1)?.bottom ?? 0) + pad - firstTop));
+    frame.style.setProperty("--cms-frame-height", px(lastBottom - firstTop));
     // Inside the outline's border on each side.
     const innerLeft = -pad + border.left;
     const innerRight = origin.width + pad - border.right;
@@ -890,8 +890,6 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
       const bottom = line.bottom + below;
       line.cells.forEach((cell, at) => {
         const { box, band, row, tools } = cell;
-        // Outlined and a neighbour for the lines around it, but the chrome draws nothing on it.
-        if (!band) return;
         const previous = line.cells[at - 1];
         const next = line.cells[at + 1];
         const left = previous ? (previous.box.r + box.l) / 2 : innerLeft;
@@ -965,7 +963,6 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
       observer.observe(item.element);
       for (const node of item.element.querySelectorAll("[data-edit-field]")) observer.observe(node);
     }
-    for (const node of bystanders) observer.observe(node);
   }
   // A viewport change can move `--cms-list-pad` through a media query without resizing any observed box.
   window.addEventListener("resize", schedule);
