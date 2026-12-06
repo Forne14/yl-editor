@@ -1,98 +1,144 @@
-# #68 · Reorder an array of document slugs in place: host contract (draft for Yassine)
+# #68 · Reorder an array of document slugs in place: host contract (v2, for Yassine)
 
 Case: portfolio `settings.project_order: string[]` (unique project keys) and `settings.lead_project`. The projects
 index renders `[lead, ...stored order without lead, ...unlisted projects newest first]` in a 3-column grid with
-`grid-auto-flow: row dense`. Membership comes from the project documents, not from the list.
+`grid-auto-flow: row dense`, a `?format=` filter (`data-out` + `inert`, `display: none` on a phone) and per-card
+listeners (`cards.ts`). `/projects/[slug]` renders 3 other projects with `lead={null}`. Membership comes from the
+project documents, not from the list.
+
+v2 folds in the plan review (17 findings, 0 false positives). v1's D3 ("a move stores the order you see") is withdrawn:
+it made the page the source of truth, so any stale page (a Discard or Restore ahead on the chain, `refresh()` after
+another editor's write, Keep mine / Take theirs, a failed swap) silently overwrote the whole order, and it needed a
+merge rule, a stale-page check, an implicit Add and a dedupe. The design below needs none of them.
 
 ## D1 · How the markup names a value item (public surface)
 
 - **A (recommended): no new path grammar.** The list opts in: `edit.list("project_order", { keyBy: "value", ... })`
-  writes `data-edit-list-key-by="value"`. An item: `edit.item("project_order", slug, index)` with a string writes
-  `data-edit-item="settings:project_order"` and `data-edit-item-value="projects/scout"`. The chrome finds the stored
-  index by value at write time, as it does by `_key` today. Nothing in `path.ts`, the store or the wire changes.
-- B (issue's sketch): a path segment `project_order[=projects/scout]`. Slugs hold `/` and may hold `.`, so the grammar
-  needs bracket-aware splitting, a new `Segment` kind and changes to `getAt`/`setAt`/`applyArrayOp`, `formatPath`, the
-  wire and every store. Nothing needs a field path _into_ a string, so this buys nothing A doesn't.
-- Schema helper `uniqueItems(z.string())` from `@yl/editor` (new export): the store refuses a duplicate or empty value,
-  with a message naming it, as `keyedItems` does for `_key`.
+  writes `data-edit-list-key-by="value"`. `edit.item("project_order", slug, index, { label })` keeps today's
+  `data-edit-item="settings:project_order.2"` and adds `data-edit-item-value="projects/scout"` (and
+  `data-edit-item-label`, D4). Existing string lists (`tags`) keep their markup and behaviour: not Breaking. A
+  `data-edit-item-value` in a list without `keyBy` is ignored with a warning.
+- B (issue's sketch): a path segment `project_order[=projects/scout]`. Slugs hold `/` and may hold `.`: bracket-aware
+  splitting, a new `Segment` kind, changes to `getAt`/`setAt`/`applyArrayOp`, `formatPath`, the wire and every store.
+  Nothing needs a field path into a string.
+- Schema: `uniqueItems(z.string())` from `@yl/editor` (new export), optional. With it, the store refuses a duplicate or
+  empty value with a message naming it, and a draft read of stored duplicates fails until `migrate` fixes them, as with
+  `keyedItems`. The chrome works without it (duplicates resolve to the first match).
 
 ## D2 · Membership
 
-A value list has **no Add, Duplicate, Remove or Undo**: membership comes from the documents. Its toolbar is the drag
-handle, Move up and Move down. `min`, `max`, `duplicate`, `newItem` on a value list are ignored, with one
-`console.warn` per list. `order: "data"` with `keyBy: "value"`: no toolbar at all (nothing to do), one warning.
+No Add, Duplicate, Remove or Undo: membership comes from the documents. The toolbar is the drag handle, Move up and
+Move down. `min`, `max`, `duplicate`, `newItem` on a value list are ignored, with one warning per list.
+`order: "data"` with `keyBy: "value"`: no toolbar, one warning. An empty value list shows the outline and the tag
+("Projects · 0") only; one item shows its toolbar with both moves inert, with their reasons.
 
-## D3 · What a move writes: "the order you see"
+## D3 · What a move writes: one `move` on the stored array (revised)
 
-One write per move (drag drop, Move up/down, arrow on the handle), on the document's write chain after the saves
-queued before it, with `expectedVersion`:
+The stored array is the base; the page only names the moved value and its new shown neighbour, by value, exactly as a
+keyed drop names a neighbour's `_key` today:
 
-- the array becomes the page's items **in their new order**;
-- each stored value the page doesn't show (a pinned lead, a deleted project, items another copy shows) keeps its place:
-  it is put back right after the stored value it followed (first, if it was first);
-- a value on the page but not stored (a project published since the order was saved) joins the stored order where the
-  page shows it. So after the first move, the stored order is what the editor saw;
-- the write is one `set` of the array at the list path; conflict → `actionConflict`, nothing written, catch-up (as now).
+- drop or arrow key: "after the shown item it now follows" (or "before the shown item it now precedes" when first);
+- Move up: before the previous shown item; Move down: after the next shown item;
+- the write is one `array` `move` (from, to) resolved by value on the stored array when it goes out (after the saves
+  queued before it), through the list write chain with `expectedVersion`, never `session.save`.
 
-Alternative (not recommended): an `array move` of the dragged value only, as keyed lists do. An unlisted value would
-then need an `insert`, and the other unlisted values stay appended by the host, so the page after the move can differ
-from what the editor dropped.
+Values the page doesn't show (a pinned lead, a deleted project, items another copy doesn't render) keep their places
+and their relative order: they are never touched. **The chrome orders only what is stored** (issue point 3): an item
+whose value isn't in the stored array gets no toolbar, and the host is responsible for storing new values (portfolio:
+add the project's key to `project_order` when it is published). If the moved value or its neighbour is gone from the
+stored array when the write goes out, nothing is written and the editor hears why (D6). A path that holds no array, or
+a stored entry that isn't a string: nothing written, one warning.
+
+Rejected alternative (v1): one `set` of "the order you see". See the note at the top.
 
 ## D4 · Item names in announcements
 
-`edit.item(path, value, index, { label: "Scout" })` writes `data-edit-item-label` (any list, keyed lists too). Without
-it, "{noun} {position}" as now. `itemLabel` (a field of the item) doesn't apply: a value item has no fields of its own
-document. Announcements reuse `itemMoved`. No new on-screen text.
+`edit.item(..., { label: "Scout" })` writes `data-edit-item-label`, read on value lists only (keyed lists keep
+`itemLabel`). Without it: "{noun} {position}". It is the host's text at render time; a name edited in place updates it
+at the next render.
 
 ## D5 · The pinned lead and picking it
 
-- A card the host pins (portfolio's lead, always first) is rendered **without `edit.item`**: no toolbar, it stays put,
-  and its stored value keeps its place (D3).
-- Picking the lead is **not in this ticket** (the Done-when lines don't ask for it). Options for a follow-up:
-  (a) a "Make lead" action in the item toolbar writing another path (new copy, design ticket); (b) `select` with
-  labelled options (today a `select` shows raw values like `projects/scout`); (c) the host makes "lead" = first item.
-  Recommendation: file (a) or (b) as its own `design` ticket after Yassine picks; portfolio keeps its panel for the lead
-  until then.
+A card the host pins (portfolio's lead, always first) is rendered without `edit.item`: no toolbar, stays put, its
+stored value keeps its place. It still sits inside the list element, so the outline encloses it. Picking the lead is
+not in this ticket. Options for a follow-up `design` ticket: (a) a "Make lead" action in the toolbar; (b) `select` with
+labelled options; (c) the host makes lead = first item.
+
+## D6 · Outcomes that write nothing say so (new text)
+
+Today a move that resolves to nothing announces nothing. New `defaultStrings` key, polite live region:
+`itemMoveGone`: "{item} couldn't move: the saved order has changed. The page now shows the latest version." followed by
+a catch-up, as a conflict does. A drag cancelled by a swap announces `listBusy`.
 
 ## Host contract checklist
 
-1. **Source of truth.** Markup: `data-edit-list-key-by="value"` on the list and `data-edit-item-value` on each item,
-   read at scan, attach, list swap and refresh. Layout never decides.
-2. **What the chrome adds.** Same as keyed lists: `.cms-list` (+ `--row`/`--grid`), `.cms-item`, `.cms-root` children
+1. **Source of truth.** Markup: `data-edit-list-key-by`, `data-edit-item-value`, `inert`, read at scan, attach, list
+   swap and refresh. Layout never decides.
+2. **What the chrome adds.** As keyed lists: `.cms-list` (+ `--row`/`--grid`), `.cms-item`, `.cms-root` children
    (frame, tag, per-item tools/band/sep). No Add or Undo row. Done and `destroy()` restore exactly.
-3. **Host CSS.** Visual order ≠ markup order (`grid-auto-flow: dense`, `order`, `*-reverse`, explicit grid placement):
-   unsupported, documented (the chrome follows markup order; Move up/down and the announced position follow markup).
-   Items hidden by host CSS (a filter) stay items: documented, "don't filter while editing". An item element that is
-   itself interactive (`<a>`, `<button>`, `<label>`): the toolbar can't go inside it, so `console.warn` and that list
-   gets no actions; put `edit.item` on a wrapper. A stretched link (portfolio's `.card__open`, an `::after` covering
-   the `<article>` card): the toolbar must sit above it and take the press; to prove in a real browser before approval.
-   Wrapped items (`<li>` around a card): supported, as now (page
-   re-request).
-4. **Interactions.** Fields inside an item belong to other documents (`projects/scout:title`): they stay cells of the
-   item and save to their own document. A value list inside a keyed item, or a keyed list inside a value item: nested
-   lists get no list chrome (as now). A list rendered twice (home + projects index) gets chrome on every copy; a move
-   writes "the order you see" in the copy it was made in; values the copy doesn't show keep their places.
-5. **Lifecycle.** As keyed lists: Edit dresses; Done/`destroy()` restore; Discard (incl. never published), Restore,
-   conflict, catch-up → list swap from the page; refresh re-scans; a move in flight at Done finishes and its result
-   shows on the next render; a document the store doesn't return or a locked field → no list chrome. Rename of a
-   referenced document: nothing (the host repairs on read); the stale value is stored-not-shown and keeps its place.
-6. **Warnings** (once per list per mount): ignored attrs on a value list (D2); `order:"data"` with `keyBy:"value"`; two
-   items with the same value, or an empty value, in one copy (no actions); an interactive item element (no actions);
-   an item without `data-edit-item-value` in a value list (no actions).
-7. **Known limits.** Strings only (no numbers). Up to the schema's max (portfolio: 100). Visual order must follow
-   markup order. No picking a featured item (D5). Stored duplicates (older content) are de-duplicated on the next move,
-   first one wins. No undo for a move (keyed lists don't have one either; Move back is the undo).
+3. **Host CSS and markup.**
+   - Visual order different from markup order (`grid-auto-flow: dense`, `order`, `*-reverse`, explicit placement):
+     unsupported; the host turns it off in edit mode (portfolio: `.cms-list.grid { grid-auto-flow: row; }`).
+   - Filtered items: an `inert` item gets no toolbar (markup decides), one warning. Items hidden by CSS only: the host
+     lifts the filter in edit mode; documented.
+   - Item element that is itself interactive (`<a>`, `<button>`, `<label>`): no actions, warning; put `edit.item` on a
+     wrapper. Interactive content inside the item (portfolio's `.card__open` button): fine, the toolbar comes first.
+   - Wrapped items (`<li>` around a card): supported; after a move the page is re-requested (swap).
+4. **Arrange after a move** (value arrange): the shown, stored items' elements go in stored order among themselves;
+   stored-not-shown values are skipped; shown-not-stored items stay where they are; markup between items stays.
+   Falls back to a swap only when items don't share one parent.
+5. **Swaps** (conflict, Discard, Restore, wrapped items, `itemMoveGone`): they replace the whole list element. The host
+   binds card listeners by delegation (or re-binds on a swap event: question 6). Another list of the same document
+   (portfolio `settings.ticker`) swaps this one too. A swap that brings a card for a document the session hasn't loaded
+   loads it before dressing its fields (today they come in locked).
+6. **Interactions.** Fields inside an item belong to other documents and save there; they stay cells of the item. A
+   field on the list path itself (a `tags` field on `settings:project_order`) is a second writer: no actions, warning.
+   Nested lists: no list chrome (as now). A list rendered twice gets chrome on every copy; a move in one copy moves
+   only by its shown neighbour, so the other copy's hidden values are untouched.
+7. **Lifecycle** (table below).
+8. **Warnings** (once per list per mount): ignored attrs (D2); `order:"data"` + `keyBy`; two items with the same value
+   or an empty value in one copy (no actions); an item without `data-edit-item-value` (no actions); an interactive item
+   element (no actions); a field on the list path (no actions); `data-edit-item-value` without `keyBy`; an `inert` item
+   (no toolbar on it); at write time, no array at the path or a non-string entry.
+9. **Known limits.** Strings only. No featured pick (D5). No undo for a move (Move back is the undo; the issue's Done-
+   when line to be amended). Visual order must follow markup order. Stale values (renamed or deleted documents) stay
+   stored until the host prunes them; they never block a move. In a grid with a small row gap (portfolio 44px) an open
+   toolbar on the second row overlaps the last line of the card above, as for keyed lists.
 
 ## Gate: does anything finish later, or get shared?
 
-Yes, one thing finishes later: the move write. It reuses the keyed list's mechanism (write chain, `listBusy` while a
-write or swap is on its way, page reorder after the write lands). The page order is captured at the drop; the merge
-with the stored array is done when the write goes out (after the queued saves). No new mechanism, no new shared
-resource.
+Yes: the move write lands after the press. It reuses the keyed list's write chain and `listBusy`; what it shares (the
+document's write chain, the swap queue) keeps its current owners. Mechanisms needed: none new. The move is resolved by
+value when the write goes out, so a queued Discard, Restore or another editor's write can only make it resolve to
+nothing (D6), never overwrite.
 
-| Move write      | Edit | Done          | destroy()     | Discard / Restore     | conflict                    | list swap / refresh | another move  |
-| --------------- | ---- | ------------- | ------------- | --------------------- | --------------------------- | ------------------- | ------------- |
-| queued          | n/a  | still sent    | still sent    | queued after it       | n/a                         | waits (busy)        | refused, busy |
-| on the wire     | n/a  | lands, no DOM | lands, no DOM | runs after it lands   | n/a                         | waits (busy)        | refused, busy |
-| landed          | n/a  | page restored | restored      | swap shows the stored | n/a                         | shows stored        | allowed       |
-| refused (stale) | n/a  | toast only    | nothing       | n/a                   | `actionConflict` + catch-up | catch-up swap       | allowed after |
+| Move write             | Done                                  | destroy()                 | Discard / Restore                    | Publish            | conflict (stale)            | refresh()       | access lost                  | another move  |
+| ---------------------- | ------------------------------------- | ------------------------- | ------------------------------------ | ------------------ | --------------------------- | --------------- | ---------------------------- | ------------- |
+| dragging, none written | drag cancelled, element put back      | cancelled, put back       | n/a (buttons inert while dragging)   | n/a                | n/a                         | drag cancelled  | n/a                          | n/a           |
+| queued / on the wire   | lands; items arranged (content write) | lands; no chrome re-added | runs after it; swap shows the result | publishes after it | `actionConflict` + catch-up | rescans at once | `actionFailed`, chrome stays | refused, busy |
+| landed                 | n/a                                   | n/a                       | swap (never-published: detach)       | n/a                | n/a                         | rescans         | n/a                          | allowed       |
+| resolved to nothing    | nothing                               | nothing                   | n/a                                  | n/a                | `itemMoveGone` + catch-up   | n/a             | n/a                          | allowed after |
+
+Pre-existing bug in this area, fixed in the same PR: `destroy()` with a list write on the wire re-dresses the list
+when it lands (`rescanWithin` has no destroyed guard).
+
+## Testing (one layer per claim)
+
+- Pure core `resolveValueMove(stored, shown, moved, place) → { from, to } | nothing-and-why`: table-driven rows (move
+  up/down, drop first/last, neighbour gone, moved gone, hidden values, duplicates, non-strings) plus a property test:
+  no stored value lost or added, hidden values keep relative order.
+- happy-dom shell: markup scan and warnings, value arrange, restore on Done/`destroy()`, the D6 announcement.
+- Contract suite: an `array` `move` on a string array, and with a stale `expectedVersion` (store behaviour unchanged).
+- e2e: drag and keyboard on a value grid in the demo, focus, axe.
+
+## Questions for Yassine
+
+1. D3: the stored array as the base, one `move` by shown neighbour (recommended), or v1's "order you see"?
+2. Unlisted values: the chrome orders only what is stored and the host stores new keys on publish (recommended, as the
+   issue says), or the chrome joins them?
+3. Filtered cards: `inert` item gets no toolbar plus the host lifts CSS-only filters in edit mode (recommended)?
+4. Dense grids: the host turns `dense` off in edit mode, documented (recommended)?
+5. `uniqueItems` optional, no dedupe helper for now (recommended)?
+6. Host scripts after a swap: document event delegation (recommended, no new public surface) or add a swap event?
+7. The new announcement `itemMoveGone` (D6): wording as above?
+8. D5: keep picking the lead out of #68 (recommended), and which option for the follow-up?
