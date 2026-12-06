@@ -45,6 +45,16 @@ export interface EditableListAttrs {
   order?: "manual" | "data";
   duplicate?: boolean;
   itemLabel?: string;
+  /**
+   * `"value"`: a list of unique strings (document slugs), ordered by value (docs/chrome.md → Lists → Value lists). Its
+   * items are named by `data-edit-item-value`; the chrome offers only the drag handle, Move up and Move down.
+   */
+  keyBy?: "value";
+}
+
+/** What `item` takes besides the item: `label` names a value list's item in the chrome's labels and messages. */
+export interface EditableItemAttrs {
+  label?: string;
 }
 
 /** The attribute functions `editable` returns: one per field, plus `list` and `item` for keyed lists. */
@@ -57,8 +67,12 @@ export interface Editable {
    * between the fields (docs/chrome.md, "Groups"). Nothing outside edit mode.
    */
   group(): Record<string, string>;
-  /** One item's attributes, addressed with `itemPath` so a keyed item survives a concurrent reorder. */
-  item(listPath: string, item: unknown, index: number): Record<string, string>;
+  /**
+   * One item's attributes, addressed with `itemPath` so a keyed item survives a concurrent reorder. A string item also
+   * carries its value (`data-edit-item-value`), which a value list (`keyBy: "value"`) orders by; `attrs.label` names it
+   * (`data-edit-item-label`).
+   */
+  item(listPath: string, item: unknown, index: number, attrs?: EditableItemAttrs): Record<string, string>;
   /**
    * The field attributes for one item's fields, addressed through the item (`artists[_key=i3].name`), so an edit stays
    * with its item after an add, remove or move. A keyed item's field addressed by position leaves the list without
@@ -115,13 +129,22 @@ export function editable(docKey: string | undefined): Editable {
     if (attrs.order !== undefined) result["data-edit-list-order"] = attrs.order;
     if (attrs.duplicate === true) result["data-edit-list-duplicate"] = "";
     if (attrs.itemLabel !== undefined) result["data-edit-list-item-label"] = attrs.itemLabel;
+    if (attrs.keyBy === "value") result["data-edit-list-key-by"] = "value";
     return result;
   };
-  const item = (listPath: string, value: unknown, index: number): Record<string, string> => {
+  const item = (
+    listPath: string,
+    value: unknown,
+    index: number,
+    attrs: EditableItemAttrs = {},
+  ): Record<string, string> => {
     if (docKey === undefined) return {};
     const path = itemPath(listPath, value, index);
     parsePath(path);
-    return { "data-edit-item": `${docKey}:${path}` };
+    const result: Record<string, string> = { "data-edit-item": `${docKey}:${path}` };
+    if (typeof value === "string") result["data-edit-item-value"] = value;
+    if (attrs.label !== undefined) result["data-edit-item-label"] = attrs.label;
+    return result;
   };
   const itemFields = (listPath: string, value: unknown, index: number) => {
     const base = itemPath(listPath, value, index);

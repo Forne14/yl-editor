@@ -72,7 +72,10 @@ mountEditor({
 ```
 
 It returns `{ api, ready, destroy }`. `ready` resolves when the first load has finished. `destroy()` removes every
-node, class, attribute and listener the chrome added and leaves the host's markup as it found it.
+node, class, attribute and listener the chrome added and leaves the host's markup as it found it. A write still on its
+way then only writes content (see Lists for a list write): a Publish, Discard, Restore, Unpublish or list write that
+fails after `destroy()` shows no toast, because the chrome is gone; its promise still rejects, so a host calling `api`
+sees the error.
 
 ## Behaviour
 
@@ -264,7 +267,10 @@ const edit = editable(editor ? "artist/list" : undefined);
 | `data-edit-list-order`      | `attrs.order`       | `manual` (default) shows Move up and Move down; `data` (you sort, e.g. by date) shows neither |
 | `data-edit-list-duplicate`  | `attrs.duplicate`   | Present: each item offers Duplicate (default off)                                             |
 | `data-edit-list-item-label` | `attrs.itemLabel`   | The field name whose text names an item in labels and messages; else "{noun} {position}"      |
+| `data-edit-list-key-by`     | `attrs.keyBy`       | `value`: a value list, ordered by `data-edit-item-value` (see Value lists below)              |
 | `data-edit-item`            | `edit.item(...)`    | One item's full address, `artists[_key=a1]` or `artists.3`                                    |
+| `data-edit-item-value`      | `edit.item(...)`    | A string item's value; read in a value list only (elsewhere ignored)                          |
+| `data-edit-item-label`      | `attrs.label`       | `edit.item(..., { label })`: names a value list's item; else "{noun} {position}"              |
 
 `edit.list` throws a `RangeError` for a `min` or `max` that isn't a whole number of 0 or more, or a `min` above `max`.
 
@@ -383,13 +389,125 @@ chrome creates (see docs/paths.md).
 - A list whose document the editor can't edit gets no list chrome; its fields show as locked.
 - The chrome adds `.cms-list` to the list and `.cms-item` to each item, and its own `.cms-root` children:
   `.cms-list__frame` (the outline and `.cms-list__tag`), `.cms-list__add`, and in each item `.cms-item__tools`,
-  `.cms-item__band` and `.cms-item__sep`. A border on an item is allowed too: its band, toolbar and lines sit inside it. In a column,
+  `.cms-item__band` and `.cms-item__sep`. A border on an item is allowed too: its band, toolbar and lines sit inside it.
+  An inline item (a `display: inline` `<a>` or `<span>`) on one line is measured from its border box less its borders.
+  An inline item that wraps onto a second line, and an inline item's own size changes (only the list's resize or the
+  window's repaints it), are not supported: give items `display: block` or `inline-block` in edit mode. In a column,
   the toolbar's right edge is the list's right edge, also for an item narrower than the list. Leave room between items for the toolbar on the line between them, for
   example `.my-list.cms-list { gap: 3.75rem; }`: the chrome never changes your layout, so with a smaller gap the
   toolbar overlaps the items next to it. The outline is added at the end of the list and each item's toolbar at the
   start of the item (it comes first in Tab order), so in edit mode an item's `:first-child` is the toolbar, and a `:last-child` rule on the list's children can match
   the outline instead of the last item (the Add row comes after it when there is one). A border
-  on the list is allowed. Done and `destroy()` take it all out again.
+  on the list is allowed. Done and `destroy()` take it all out again. A list write that lands after `destroy()` still
+  puts the items in the stored order when the page's own markup can show it, but never asks the page again (an Add or
+  Duplicate, a conflict's catch-up, a swap queued behind another), never writes a field's state, and says nothing: no
+  toast for a failure or conflict (as for Publish, Discard, Restore and Unpublish), no announcement, focus or Undo.
+
+#### Value lists
+
+A value list orders an array of unique strings in place, such as the document slugs a page lists in a chosen order
+(#68, reorder an array of document slugs in place; the ruled contract is
+`docs/specs/artefacts/2026-12-value-lists-contract.md`). Its membership comes from your documents, so it offers only
+the drag handle, Move up and Move down: no Add, Duplicate, Remove or Undo. Opt in with `keyBy: "value"`, render each
+item with `edit.item(path, value, index, { label })`, and leave a card you pin out of `edit.item`.
+
+The portfolio's projects index renders the lead, then `project_order` without it, then projects not yet in the order,
+newest first:
+
+```astro
+---
+import { editable } from "@yl/editor";
+const edit = editable(editor ? "settings/site" : undefined);
+const listed = order.filter((slug) => slug !== lead && projects.has(slug));
+---
+<div class="cards grid" {...edit.list("project_order", { label: "Projects", noun: "project", keyBy: "value" })}>
+  <Card project={projects.get(lead)} />
+  {listed.map((slug) => (
+    <article class="card" {...edit.item("project_order", slug, order.indexOf(slug), { label: projects.get(slug).name })}>
+      <Card project={projects.get(slug)} />
+    </article>
+  ))}
+  {unlisted.map((project) => <Card project={project} />)}
+</div>
+```
+
+`edit.item` keeps today's address (`settings/site:project_order.2`) and adds `data-edit-item-value` for a string
+value, plus `data-edit-item-label` when you pass `label`. Require unique values in the schema with
+`uniqueItems(z.string())` from `@yl/editor` (optional): the store then refuses a value stored twice or an empty one,
+with a message naming it, and a draft read of stored duplicates fails until the entry's `migrate` removes them, as
+with `keyedItems`. Without it, duplicates resolve to the first match.
+
+**How it behaves.**
+
+- The chrome orders only the items that are on the page, stored at the path and not `inert`. Each one gets the handle,
+  Move up and Move down. Every other item (the pinned lead, a project not stored yet, a filtered card) keeps the markup
+  you rendered, gets no toolbar and is never a neighbour for a move. The tag ("Projects · 4") and "position N of M"
+  count orderable items only. An empty list shows the outline around its box and the tag; one item shows its toolbar
+  with both moves inert.
+- **The look** (option B, ruled after review round 3; the decision record is
+  `docs/specs/artefacts/2026-12-value-list-geometry.html`). The outline is drawn around the list element's own box,
+  padded by `--cms-list-pad` above and below, so every card in it is inside, ordered or not and however deeply nested:
+  the pinned lead, unstored and inert cards, and cards rendered without `edit.item`, in a wrapper of yours or not.
+  Each orderable card gets a band: its own border box plus `--cms-list-pad` on every side, tinted on hover and focus,
+  with its toolbar centred on the band's top edge at the card's left. Nothing else is drawn: no dashed lines between
+  cards or between the fields of a card, and the list gets no `cms-list--row` or `cms-list--grid` class. Each band
+  depends on its own card's box only, so no other card (a lead spanning two rows, one stored card per row) moves it.
+  The chrome measures the list and its orderable cards and watches only those for size changes. Keyed lists keep their
+  lines, axis and bands.
+- A move is one `array` `move`. The press names the moved value and its new neighbour among the orderable items: Move
+  up goes before the previous one, Move down after the next one, a drop after the item it now follows (or before the
+  one it now precedes when first). The index pair is resolved by value on the stored array when the write goes out,
+  after the saves queued before it, with `expectedVersion`. Stored values the page doesn't show keep their places and
+  their relative order. A drag reads the list's direction (a column, a row or a grid) from the orderable cards' boxes
+  once, when it starts; a layout that changes during the drag (a rotation, a breakpoint) is not followed until the next
+  drag.
+- After the write the chrome puts the orderable items' own elements in stored order among the places they held, with
+  no page request. Unstored and inert items stay where they are, and so does your markup between items. Items that
+  don't share one parent (a wrapper around each card) are swapped in from the page instead.
+- If the moved value or its neighbour has left the stored array by the time the write goes out (a Discard or Restore
+  ran first), nothing is written, the polite live region says `itemMoveGone` ("Scout couldn't move: the saved order
+  has changed. The page now shows the latest version.") and the list is swapped in from the page. A conflict behaves as
+  for any list (`actionConflict` and a catch-up). A drag that a swap cancels announces `listBusy`.
+- A swap that brings a card of a document this session hasn't loaded loads it before dressing the card's fields, so
+  they come in editable. The load shares the swap's 15-second limit with the page request: if it takes longer or
+  fails, those fields come in locked and the list takes presses again.
+- A move that lands after Done or `destroy()` still puts the items in the stored order. That is a content write: no
+  chrome comes back. After `destroy()` the page is never requested, so a list with wrapped items keeps the order it
+  showed, and a drop stays where it was dropped.
+
+**What your page must do.**
+
+- **Store new values on publish.** The chrome orders only what is stored and never adds a value: add a project's key to
+  `project_order` when the project is published. Values of deleted projects stay stored until you prune them; they
+  never block a move.
+- **Turn `dense` off in edit mode.** The visual order must follow the markup order. `grid-auto-flow: dense`, `order`,
+  `*-reverse` and explicit placement aren't supported while editing:
+  `.cards.grid.cms-list { grid-auto-flow: row; }`.
+- **Lift CSS-only filters in edit mode.** A filtered card that you mark `inert` gets no toolbar. A card hidden by CSS
+  alone is still orderable and would move unseen: show it while editing, or mark it `inert`.
+- **Bind card listeners by delegation.** A swap replaces the whole list element (a conflict, Discard, Restore, wrapped
+  items, `itemMoveGone`, or a write to another list of the same document), so listeners bound to each card are lost.
+  Listen on an ancestor outside the list.
+- Put `edit.item` on a wrapper when the card itself is a link, button, label, select, textarea or summary. Interactive content inside the item is
+  fine: the toolbar comes first.
+
+**Warnings** (`console.warn`, once per list per mount):
+
+- `min`, `max`, `duplicate` or a `newItem` on a value list: ignored.
+- `order: "data"` with `keyBy: "value"`: no toolbar.
+- Two items with the same value, an empty value, an item without `data-edit-item-value`, an item element that is itself
+  interactive (`a`, `button`, `label`, `select`, `textarea`, `summary`), or a field on the list's path (a second writer): the list keeps its outline with no moves.
+- An `inert` item: no toolbar on it.
+- `data-edit-item-value` in a list without `keyBy: "value"`: ignored, with no warning of its own. Such a list (a list
+  of strings) gets the usual warning that its items have no `_key`, which then suggests `keyBy: "value"`.
+- No array at the path, or a stored entry that isn't a string: nothing moves.
+
+**Known limits.** Strings only. No featured pick: a pinned card is the host's. There is no undo for a move; Move back
+is the undo. The visual order must follow the markup order. With a row or column gap under twice `--cms-list-pad`,
+neighbouring bands touch or overlap; it shows only as a larger tint on the hovered card and is not guarded, so give the
+list a gap of at least twice the pad while editing. The toolbar sits in the gap above its card: with a row gap under the
+toolbar's height (`--cms-control-h`, 44px) an open toolbar covers the last line of the card above, as for keyed lists. A
+band follows the card's border box: a card's own margin shows as a gap inside its band.
 
 ### Groups
 
@@ -854,7 +972,7 @@ The number and date widgets added `invalidValue` (Enter on a half-typed date or 
 (leaving one). Lists added `listTag`, `listTagNoMax`, `listAdd`, `listEmpty`, `listFull`, `listAtMin`, `itemFallback`,
 `itemChip`, `itemChipOpen`, `itemToolbar`, `itemActions`, `itemMoveUp`, `itemMoveDown`, `itemDuplicate`, `itemRemove`,
 `itemIsFirst`, `itemIsLast`, `itemDrag`, `itemMoved`, `itemSorted`, `itemAdded`, `itemDuplicated`, `itemRemoved`, `itemRestored`, `removedToast`,
-`undo`, `listReload`, `reload`, `removedDroppedToast`, `listBusy` and `undoConflict`. Media fields added every key
+`undo`, `listReload`, `reload`, `removedDroppedToast`, `listBusy` and `undoConflict`; value lists added `itemMoveGone`. Media fields added every key
 starting `media` (the prototype's §4, §8.1 and §8.13 copy, plus `mediaThisFile` for `{ext}` when a file has neither an
 extension nor a type).
 

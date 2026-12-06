@@ -165,3 +165,27 @@ body {
   border: 2px dashed #8a8f9c;
   border-radius: 6px;
 }
+
+/* The projects: a portfolio-like grid of cards (`?valuelist=1`). */
+.projects {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1rem 1.5rem;
+  margin: 2rem 0;
+}
+
+.project {
+  padding: 1rem;
+  border: 1px solid #ccc;
+  border-radius: 0.5rem;
+}
+
+.project__title {
+  margin: 0;
+}
+
+/* While editing, room between rows for each card's toolbar. */
+.projects.cms-list {
+  gap: 3.75rem 1.5rem;
+  margin-top: 3.5rem;
+}

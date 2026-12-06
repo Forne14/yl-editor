@@ -88,6 +88,32 @@ test("item addresses a keyed item by its _key and an unkeyed one by index", () =
     "data-edit-item": "artist/list:artists.3",
   });
 });
+test("a value list opts in with keyBy; a list without it is unchanged", () => {
+  expect(editable("settings").list("project_order", { label: "Projects", keyBy: "value" })).toEqual({
+    "data-edit-list": "settings:project_order",
+    "data-edit-list-label": "Projects",
+    "data-edit-list-key-by": "value",
+  });
+  expect(editable("settings").list("project_order")).not.toHaveProperty("data-edit-list-key-by");
+});
+test("a string item keeps its index address and adds its value and label (#68, D1 and D4)", () => {
+  expect(editable("settings").item("project_order", "projects/scout", 2, { label: "Scout" })).toEqual({
+    "data-edit-item": "settings:project_order.2",
+    "data-edit-item-value": "projects/scout",
+    "data-edit-item-label": "Scout",
+  });
+  expect(editable("settings").item("project_order", "projects/scout", 2)).toEqual({
+    "data-edit-item": "settings:project_order.2",
+    "data-edit-item-value": "projects/scout",
+  });
+  expect(editable(undefined).item("project_order", "projects/scout", 2, { label: "Scout" })).toEqual({});
+});
+test("an item that isn't a string carries no value; a keyed one is addressed as before", () => {
+  expect(editable("artist/list").item("artists", { _key: "a1" }, 0)).toEqual({
+    "data-edit-item": "artist/list:artists[_key=a1]",
+  });
+  expect(editable("settings").item("counts", 3, 0)).toEqual({ "data-edit-item": "settings:counts.0" });
+});
 test("list refuses a malformed path and a bad limit", () => {
   expect(() => editable("artist/list").list("a..b")).toThrow();
   expect(() => editable("artist/list").list("artists", { min: 3, max: 2 })).toThrow();

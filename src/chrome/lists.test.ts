@@ -252,6 +252,32 @@ describe("a list while editing", () => {
     expect(document.body.querySelector("main")?.innerHTML).toBe(before);
   });
 
+  test("an Add that lands after destroy() requests no page and leaves the host's markup alone (#68, list-landing.ts)", async () => {
+    await mount();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let pages = 0;
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+      const url = new URL(input, location.href);
+      if (url.pathname === "/api/content/array") await gate;
+      if ((init?.method ?? "GET") === "GET" && !url.pathname.startsWith("/api/")) pages += 1;
+      return realFetch(input, init);
+    });
+    addButton()?.click();
+    await settle();
+    handle?.destroy();
+    handle = undefined;
+    const before = document.querySelector("main")?.innerHTML;
+    release();
+    await settle();
+    expect(arrayCalls).toHaveLength(1);
+    expect(pages).toBe(0);
+    expect(document.querySelector("main")?.innerHTML).toBe(before);
+  });
+
   test("a list whose document can't be edited gets no list chrome", async () => {
     canEdit = false;
     await mount();

@@ -1,0 +1,2355 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Value-keyed lists (#68)</title>
+    <style>
+      /* ==========================================================================================================
+         1. COPIED FROM src/chrome/chrome.css, unchanged: tokens (light only), fields, shared surfaces, toast, the
+            Lists section (frame, tag, bands, item toolbar, chip, touch rules, reason line) and motion. Nothing new:
+            the only additions are in section 3 and are marked there. Self-contained so it opens when the repo moves.
+         ========================================================================================================== */
+      /*
+ * @yl/editor/chrome stylesheet.
+ *
+ * TOKENS. Every visual value is a --cms-* custom property declared in the token blocks below, on the chrome's
+ * surfaces (.cms-root) and on each highlighted host element (.cms-field), which lives in the host page outside
+ * .cms-root. A host restyles the chrome from its own stylesheet:
+ *
+ *   .cms-root, .cms-field { --cms-accent: #c2410c; --cms-font: "Inter", sans-serif; }
+ *
+ * Every rule is wrapped in :where(), so it has zero specificity and any host selector wins without a fight.
+ * Outside the token blocks there are no raw colours, pixel sizes or radii.
+ *
+ * SAFE AREA. A surface keeps max(its gap token, env(safe-area-inset-X)) from each edge of the window it is held to. The
+ * popover and the toolbar also follow a field: the chrome passes the field's rendered place in custom properties, and a
+ * transform holds the surface inside the window, its percentages being the surface's own rendered size.
+ */
+
+      :where(.cms-root, .cms-field) {
+        --cms-font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+        --cms-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        --cms-size-sm: 0.8125rem;
+        --cms-size-md: 0.9375rem;
+        --cms-line: 1.4;
+        --cms-bg: #ffffff;
+        --cms-fg: #16181d;
+        --cms-muted: #5b6170;
+        --cms-border: #d5d8e0;
+        --cms-input-border: #878c98;
+        --cms-accent: #2557d6;
+        --cms-accent-fg: #ffffff;
+        --cms-danger: #b42318;
+        --cms-success: #1f7a45;
+        --cms-warning: #a15c07;
+        --cms-outline: 2px dashed #2557d6;
+        --cms-radius: 6px;
+        --cms-space-1: 4px;
+        --cms-space-2: 8px;
+        --cms-space-3: 12px;
+        --cms-space-4: 16px;
+        --cms-space-5: 24px;
+        --cms-shadow: 0 8px 28px rgb(15 18 30 / 18%);
+        --cms-z: 1000;
+        --cms-control-h: 44px;
+        --cms-sheet-max-h: 70vh;
+        --cms-list-pad: 12px;
+        --cms-list-line: thin dashed var(--cms-accent);
+        --cms-list-tint: color-mix(in srgb, var(--cms-accent) 7%, transparent);
+      }
+      /* ---------- Fields: the host's own elements while editing ---------- */
+
+      :where(.cms-field) {
+        outline: var(--cms-outline);
+        outline-offset: var(--cms-space-1);
+        border-radius: var(--cms-radius);
+        cursor: text;
+      }
+
+      :where(.cms-field:hover, .cms-field:focus-visible) {
+        outline-color: var(--cms-fg);
+      }
+
+      :where(.cms-field--editing) {
+        outline-style: solid;
+        outline-color: var(--cms-accent);
+      }
+
+      :where(.cms-field--locked) {
+        outline-color: var(--cms-muted);
+        cursor: not-allowed;
+      }
+
+      :where(.cms-field--saving) {
+        outline-color: var(--cms-warning);
+      }
+
+      :where(.cms-field--failed) {
+        outline-style: solid;
+        outline-color: var(--cms-danger);
+      }
+
+      /* ---------- Shared surfaces ---------- */
+
+      :where(.cms-root) {
+        font-family: var(--cms-font);
+        font-size: var(--cms-size-md);
+        line-height: var(--cms-line);
+        color: var(--cms-fg);
+      }
+
+      /* The one rule with real specificity: a hidden surface stays hidden whatever display a host gives it. */
+      .cms-root [hidden] {
+        display: none;
+      }
+
+      :where(.cms-root *, .cms-root *::before, .cms-root *::after) {
+        box-sizing: border-box;
+      }
+
+      :where(.cms-btn) {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: var(--cms-space-1);
+        min-height: var(--cms-control-h);
+        min-width: var(--cms-control-h);
+        padding: 0 var(--cms-space-3);
+        border: thin solid var(--cms-border);
+        border-radius: var(--cms-radius);
+        background: var(--cms-bg);
+        color: var(--cms-fg);
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      :where(.cms-btn--primary) {
+        border-color: var(--cms-accent);
+        background: var(--cms-accent);
+        color: var(--cms-accent-fg);
+      }
+
+      :where(.cms-btn--danger) {
+        border-color: var(--cms-danger);
+        color: var(--cms-danger);
+      }
+
+      :where(.cms-btn--ghost) {
+        background: transparent;
+      }
+
+      :where(.cms-btn:disabled) {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      /*
+ * Date inputs need :focus-within: Chromium focuses a segment inside the input's shadow tree and WebKit doesn't match
+ * :focus-visible on them, so neither would draw a ring otherwise.
+ */
+      :where(
+        .cms-root :focus-visible,
+        .cms-field:focus-visible,
+        .cms-root input:is([type="date"], [type="datetime-local"]):focus-within
+      ) {
+        outline: medium solid var(--cms-accent);
+        outline-offset: var(--cms-space-1);
+      }
+
+      /* The focus rule's `outline` shorthand comes last and would paint the accent; keep the state's colour while focused. */
+      :where(.cms-field--saving:focus-visible) {
+        outline-color: var(--cms-warning);
+      }
+
+      :where(.cms-field--failed:focus-visible) {
+        outline-color: var(--cms-danger);
+      }
+
+      /* A background upload that is ready waits for the editor's word: solid, in the success colour, also while focused. */
+      :where(.cms-field[data-cms-state="ready"], .cms-field[data-cms-state="ready"]:focus-visible) {
+        outline-style: solid;
+        outline-color: var(--cms-success);
+      }
+
+      :where(.cms-input) {
+        min-height: var(--cms-control-h);
+        width: 100%;
+        padding: 0 var(--cms-space-2);
+        border: thin solid var(--cms-input-border);
+        border-radius: var(--cms-radius);
+        background: var(--cms-bg);
+        color: var(--cms-fg);
+        font: inherit;
+      }
+
+      /* Without a rule the browser paints a placeholder in its own grey, which no token reaches. */
+      :where(.cms-root .cms-input)::placeholder {
+        color: var(--cms-muted);
+        opacity: 1;
+      }
+
+      /* WebKit ignores min-height on a native select but honours height. */
+      :where(select.cms-input) {
+        height: var(--cms-control-h);
+      }
+
+      :where(.cms-muted) {
+        color: var(--cms-muted);
+      }
+
+      :where(.cms-error) {
+        color: var(--cms-danger);
+      }
+
+      :where(.cms-visually-hidden, .cms-live) {
+        position: absolute;
+        inline-size: 1em;
+        block-size: 1em;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+
+      /* ---------- Toast ---------- */
+
+      :where(.cms-toast) {
+        position: fixed;
+        top: max(var(--cms-space-4), env(safe-area-inset-top));
+        left: 50%;
+        z-index: var(--cms-z);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--cms-space-2) var(--cms-space-3);
+        /* Centred, so the larger side inset counts on both sides. */
+        max-width: calc(100vw - 2 * max(var(--cms-space-4), env(safe-area-inset-left), env(safe-area-inset-right)));
+        padding: var(--cms-space-2) var(--cms-space-4);
+        transform: translateX(-50%);
+        border-radius: var(--cms-radius);
+        border-inline-start: medium solid var(--cms-accent);
+        background: var(--cms-bg);
+        box-shadow: var(--cms-shadow);
+      }
+
+      :where(.cms-toast[data-kind="saving"]) {
+        border-inline-start-color: var(--cms-warning);
+      }
+
+      :where(.cms-toast[data-kind="saved"]) {
+        border-inline-start-color: var(--cms-success);
+      }
+
+      :where(.cms-toast[data-kind="error"]) {
+        border-inline-start-color: var(--cms-danger);
+      }
+
+      :where(.cms-toast__message) {
+        margin: 0;
+      }
+
+      :where(.cms-toast__actions, .cms-popover__actions, .cms-sheet__actions) {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--cms-space-2);
+      }
+
+      /* ---------- Lists: [data-edit-list] and its items ----------
+ * One dashed outline per list (.cms-list__frame). Inside it a single dashed line separates one item from the next
+ * (each cell's top and left edge, by the list's axis) and one field from the next inside an item (.cms-item__sep). Nothing nests or crosses: fields
+ * in a list lose their own outline, and their states are solid and inset, inside their cell. Every position comes from
+ * custom properties the chrome sets from the boxes on the page. */
+
+      :where(.cms-list) {
+        position: relative;
+      }
+
+      :where(.cms-list__frame) {
+        position: absolute;
+        top: var(--cms-frame-top, 0);
+        right: calc(-1 * var(--cms-list-pad));
+        left: calc(-1 * var(--cms-list-pad));
+        height: var(--cms-frame-height, 100%);
+        margin: 0;
+        padding: 0;
+        border: var(--cms-outline);
+        border-radius: var(--cms-radius);
+        list-style: none;
+        pointer-events: none;
+      }
+
+      /* The list's name and count sit on the outline's top edge, like a fieldset legend. */
+      :where(.cms-list__tag) {
+        position: absolute;
+        top: 0;
+        left: var(--cms-list-pad);
+        z-index: 2;
+        transform: translateY(-50%);
+        padding: var(--cms-space-1) var(--cms-space-2);
+        border-radius: var(--cms-radius);
+        background: var(--cms-accent);
+        color: var(--cms-accent-fg);
+        font-size: var(--cms-size-sm);
+        white-space: nowrap;
+      }
+
+      :where(.cms-item) {
+        position: relative;
+        isolation: isolate;
+      }
+
+      /* The item's cell: from the line above it to the line below, and from the line on its left to the one on its right (the
+ * outline's edge at the ends). A column's cells are the full width of the outline. */
+      :where(.cms-item__band) {
+        box-sizing: border-box;
+        position: absolute;
+        top: var(--cms-band-top, 0);
+        bottom: var(--cms-band-bottom, 0);
+        left: var(--cms-band-left, 0);
+        z-index: -1;
+        width: var(--cms-band-width, 100%);
+        pointer-events: none;
+      }
+
+      /* The chrome sets these from the boxes: --top on every cell below the first line, --left on every cell but the first
+ * of its line. A cell's two borders meet at its corner and cells tile, so no line doubles or crosses another. */
+      :where(.cms-item__band--top) {
+        border-top: var(--cms-list-line);
+      }
+
+      :where(.cms-item__band--left) {
+        border-left: var(--cms-list-line);
+      }
+
+      :where(.cms-item:hover, .cms-item:focus-within, .cms-item[data-cms-open]) > .cms-item__band {
+        background: var(--cms-list-tint);
+      }
+
+      :where(.cms-item__sep) {
+        position: absolute;
+        top: var(--cms-sep-top);
+        left: var(--cms-sep-x);
+        pointer-events: none;
+      }
+
+      :where(.cms-item__sep--v) {
+        height: var(--cms-sep-length);
+        border-left: var(--cms-list-line);
+      }
+
+      :where(.cms-item__sep--h) {
+        width: var(--cms-sep-length);
+        border-top: var(--cms-list-line);
+      }
+
+      :where(.cms-item .cms-field) {
+        outline: none;
+      }
+
+      :where(.cms-item .cms-field:hover) {
+        outline: thin solid var(--cms-fg);
+        outline-offset: calc(-1 * var(--cms-space-1) / 4);
+      }
+
+      :where(.cms-item .cms-field--editing, .cms-item .cms-field--saving, .cms-item .cms-field--failed) {
+        outline: medium solid var(--cms-accent);
+        outline-offset: calc(-1 * var(--cms-space-1) / 2);
+      }
+
+      :where(.cms-item .cms-field--saving) {
+        outline-color: var(--cms-warning);
+      }
+
+      :where(.cms-item .cms-field--failed) {
+        outline-color: var(--cms-danger);
+      }
+
+      :where(.cms-item .cms-field:focus-visible) {
+        outline: medium solid var(--cms-accent);
+        outline-offset: calc(-3 * var(--cms-space-1) / 4);
+      }
+
+      :where(.cms-item .cms-field--saving:focus-visible) {
+        outline-color: var(--cms-warning);
+      }
+
+      :where(.cms-item .cms-field--failed:focus-visible) {
+        outline-color: var(--cms-danger);
+      }
+
+      :where(.cms-item .cms-field[data-cms-state="ready"], .cms-item .cms-field[data-cms-state="ready"]:focus-visible) {
+        outline: medium solid var(--cms-success);
+        outline-offset: calc(-1 * var(--cms-space-1) / 2);
+      }
+
+      /* A group (#44): the list frame's look for plain fields inside a [data-edit-group] wrapper. One dashed outline, the
+ * wrapper's box plus --cms-list-pad; thin dashed lines between the fields, set by the chrome from the fields' boxes. Its
+ * members ([data-cms-member], set by the chrome while the group is drawn) lose their own outline; their states are solid
+ * and inset, as in a list item. A field inside that isn't a member keeps its own. No tint, tag or Tab stop. */
+      :where(.cms-group) {
+        position: relative;
+      }
+
+      :where(.cms-group__frame) {
+        position: absolute;
+        inset: calc(-1 * var(--cms-list-pad));
+        margin: 0;
+        padding: 0;
+        border: var(--cms-outline);
+        border-radius: var(--cms-radius);
+        list-style: none;
+        pointer-events: none;
+      }
+
+      :where(.cms-group--locked) > .cms-group__frame {
+        border-color: var(--cms-muted);
+      }
+
+      :where(.cms-group__sep) {
+        position: absolute;
+        top: var(--cms-sep-top);
+        left: var(--cms-sep-x);
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        pointer-events: none;
+      }
+
+      :where(.cms-group__sep--v) {
+        height: var(--cms-sep-length);
+        border-left: var(--cms-list-line);
+      }
+
+      :where(.cms-group__sep--h) {
+        width: var(--cms-sep-length);
+        border-top: var(--cms-list-line);
+      }
+
+      :where(.cms-field[data-cms-member]) {
+        outline: none;
+      }
+
+      :where(.cms-field[data-cms-member]:hover) {
+        outline: thin solid var(--cms-fg);
+        outline-offset: calc(-1 * var(--cms-space-1) / 4);
+      }
+
+      :where(
+        .cms-field--editing[data-cms-member],
+        .cms-field--saving[data-cms-member],
+        .cms-field--failed[data-cms-member]
+      ) {
+        outline: medium solid var(--cms-accent);
+        outline-offset: calc(-1 * var(--cms-space-1) / 2);
+      }
+
+      :where(.cms-field--saving[data-cms-member]) {
+        outline-color: var(--cms-warning);
+      }
+
+      :where(.cms-field--failed[data-cms-member]) {
+        outline-color: var(--cms-danger);
+      }
+
+      :where(.cms-field--locked[data-cms-member]) {
+        cursor: not-allowed;
+      }
+
+      :where(.cms-field--locked[data-cms-member]:hover) {
+        outline: thin dashed var(--cms-muted);
+      }
+
+      :where(.cms-field[data-cms-member]:focus-visible) {
+        outline: medium solid var(--cms-accent);
+        outline-offset: calc(-3 * var(--cms-space-1) / 4);
+      }
+
+      :where(.cms-field--saving[data-cms-member]:focus-visible) {
+        outline-color: var(--cms-warning);
+      }
+
+      :where(.cms-field--failed[data-cms-member]:focus-visible) {
+        outline-color: var(--cms-danger);
+      }
+
+      :where(
+        .cms-field[data-cms-state="ready"][data-cms-member],
+        .cms-field[data-cms-state="ready"][data-cms-member]:focus-visible
+      ) {
+        outline: medium solid var(--cms-success);
+        outline-offset: calc(-1 * var(--cms-space-1) / 2);
+      }
+
+      /* An item's toolbar sits on its top line, centred on it: at the right of the outline in a column, at the item's top left
+ * in a row or grid (the chrome sets `left`, and `right: auto`). */
+      :where(.cms-item__tools) {
+        position: absolute;
+        right: var(--cms-tools-right, 0);
+        left: var(--cms-tools-left, auto);
+        bottom: calc(100% + var(--cms-tools-above, 0) - var(--cms-control-h) / 2);
+        z-index: 2;
+        display: flex;
+        gap: var(--cms-space-1);
+        border-radius: var(--cms-radius);
+        background: var(--cms-bg);
+        box-shadow: var(--cms-shadow);
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      :where(.cms-item:hover, .cms-item:focus-within, .cms-item[data-cms-open]) > .cms-item__tools {
+        opacity: 1;
+        pointer-events: auto;
+      }
+
+      :where(.cms-item__tools .cms-btn) {
+        padding: 0;
+        border: 0;
+      }
+
+      :where(.cms-item__remove) {
+        color: var(--cms-danger);
+      }
+
+      :where(.cms-item__grip) {
+        cursor: grab;
+        touch-action: none;
+      }
+
+      :where(.cms-item--dragging) {
+        opacity: 0.6;
+      }
+
+      :where(.cms-item--dragging) > .cms-item__band {
+        background: color-mix(in srgb, var(--cms-accent) 16%, transparent);
+      }
+
+      :where(.cms-btn[aria-disabled="true"]) {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      :where(.cms-item__chip) {
+        display: none;
+        padding: 0 var(--cms-space-3);
+        border: thin solid var(--cms-border);
+        font-size: var(--cms-size-sm);
+      }
+
+      :where(.cms-item__chip-open) {
+        display: none;
+      }
+
+      :where(.cms-item[data-cms-open] .cms-item__chip-closed) {
+        display: none;
+      }
+
+      :where(.cms-item[data-cms-open] .cms-item__chip-open) {
+        display: inline;
+      }
+
+      /* Without hover (touch), each item shows a chip on its line; tapping it opens the toolbar. */
+      @media (hover: none) {
+        :where(.cms-item__tools) {
+          opacity: 1;
+          pointer-events: auto;
+          background: transparent;
+          box-shadow: none;
+        }
+
+        :where(.cms-item__chip) {
+          display: inline-flex;
+          background: var(--cms-bg);
+        }
+
+        :where(.cms-item__tools > .cms-btn:not(.cms-item__chip)) {
+          display: none;
+        }
+
+        :where(.cms-item[data-cms-open]) > .cms-item__tools {
+          background: var(--cms-bg);
+          box-shadow: var(--cms-shadow);
+        }
+
+        :where(.cms-item[data-cms-open] > .cms-item__tools > .cms-btn) {
+          display: inline-flex;
+        }
+
+        :where(.cms-item:hover:not([data-cms-open], :focus-within)) > .cms-item__band {
+          background: none;
+        }
+      }
+
+      /* The Add row: the list's last row, under the last line. A solid button: a dashed one would be a box in the outline. */
+      :where(.cms-list__add) {
+        position: relative;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      :where(.cms-list__add-line) {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--cms-space-2) var(--cms-space-3);
+      }
+
+      :where(.cms-list__add-button) {
+        color: var(--cms-accent);
+      }
+
+      :where(.cms-list__empty) {
+        margin: 0 0 var(--cms-space-3);
+        color: var(--cms-muted);
+      }
+
+      :where(.cms-list__reason) {
+        color: var(--cms-muted);
+        font-size: var(--cms-size-sm);
+      }
+
+      /* ---------- Motion ---------- */
+
+      :where(.cms-item__tools) {
+        transition: opacity 120ms linear;
+      }
+
+      :where(.cms-toast, .cms-sheet, .cms-badge) {
+        transition:
+          opacity 160ms ease,
+          transform 200ms ease;
+      }
+
+      /* Not its transform, which holds it inside the window: it would slide when the phone is turned. */
+      :where(.cms-popover) {
+        transition: opacity 160ms ease;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        :where(.cms-toast, .cms-sheet, .cms-popover, .cms-badge) {
+          transition: opacity 120ms linear;
+        }
+      }
+
+      /* ==========================================================================================================
+         2. PROTOTYPE PAGE ONLY. Not chrome output. Layout of this document, the stand-in host site (the portfolio's
+            projects grid), and the few stand-ins marked "PROTOTYPE STAND-IN" below.
+         ========================================================================================================== */
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 32px 20px 96px;
+        background: #f4f5f8;
+        color: #16181d;
+        font:
+          16px/1.5 ui-sans-serif,
+          system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+      }
+      main {
+        max-width: 1280px;
+        margin: 0 auto;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 1.75rem;
+      }
+      h2 {
+        margin: 56px 0 8px;
+        font-size: 1.35rem;
+      }
+      h3 {
+        margin: 0 0 8px;
+        font-size: 1rem;
+      }
+      p {
+        margin: 0 0 12px;
+        max-width: 70ch;
+      }
+      code,
+      pre {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 0.8125rem;
+      }
+      a:focus-visible,
+      button:focus-visible,
+      input:focus-visible {
+        outline: 3px solid #2557d6;
+        outline-offset: 2px;
+      }
+      .lede {
+        color: #3d4252;
+      }
+      .meta {
+        color: #5b6170;
+        font-size: 0.875rem;
+      }
+      .rec {
+        display: inline-block;
+        padding: 1px 8px;
+        border-radius: 99px;
+        background: #1f7a45;
+        color: #fff;
+        font-size: 0.75rem;
+        font-weight: 600;
+        vertical-align: middle;
+      }
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 20px;
+        margin: 16px 0;
+        font-size: 0.875rem;
+      }
+      .controls label {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 32px;
+      }
+      .controls button {
+        min-height: 32px;
+        padding: 0 12px;
+        border: 1px solid #878c98;
+        border-radius: 6px;
+        background: #fff;
+        font: inherit;
+        font-size: 0.875rem;
+        cursor: pointer;
+      }
+
+      /* The demo: the host's grid on the left, the stored array on the right. */
+      .demo {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 23rem;
+        gap: 40px;
+        align-items: start;
+      }
+      @media (max-width: 1100px) {
+        .demo {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      .site {
+        padding: 36px;
+        border: 1px solid #d5d8e0;
+        border-radius: 10px;
+        background: #fbfbfd;
+      }
+      .site__head {
+        display: flex;
+        justify-content: space-between;
+        margin: 0 0 40px;
+        font-size: 0.875rem;
+        color: #5b6170;
+      }
+
+      /* ---- Stand-in host: the portfolio's grid and card (ProjectGrid.astro, ProjectCard.astro). The host's own CSS. ---- */
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 44px 28px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .card {
+        position: relative;
+        min-width: 0;
+      }
+      .card__cover {
+        position: relative;
+        aspect-ratio: 4 / 3;
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      .card__cover::after {
+        content: "";
+        position: absolute;
+        inset: 22% 18% 0 18%;
+        border-radius: 10px 10px 0 0;
+        background: rgb(255 255 255 / 85%);
+        box-shadow: 0 6px 18px rgb(15 18 30 / 18%);
+      }
+      .c1 {
+        background: linear-gradient(135deg, #1d3b6f, #4b7be5);
+      }
+      .c2 {
+        background: linear-gradient(135deg, #8a3b12, #f2a65a);
+      }
+      .c3 {
+        background: linear-gradient(135deg, #174f45, #5cc8a8);
+      }
+      .c4 {
+        background: linear-gradient(135deg, #4a2a7a, #b48cf0);
+      }
+      .c5 {
+        background: linear-gradient(135deg, #7a1f3d, #f08cac);
+      }
+      .c6 {
+        background: linear-gradient(135deg, #3d4252, #a3aabd);
+      }
+      .card__text {
+        padding: 12px 2px 0;
+      }
+      .fmt {
+        color: #5b6170;
+        font-size: 0.75rem;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+      .row {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .card__name {
+        margin: 0;
+        font-size: 1.05rem;
+      }
+      .card__name a {
+        color: inherit;
+        text-decoration: none;
+      }
+      .yr {
+        color: #5b6170;
+        font-size: 0.875rem;
+      }
+      .card__outcome {
+        margin: 2px 0 0;
+        color: #3d4252;
+        font-size: 0.875rem;
+      }
+      /* The portfolio's card: a button wrapping the cover opens the card in place; the name is a plain link. */
+      .card__open {
+        display: block;
+        width: 100%;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        border-radius: 10px;
+        background: none;
+        font: inherit;
+        text-align: inherit;
+        cursor: pointer;
+      }
+      .card:hover .card__name a {
+        text-decoration: underline;
+      }
+      .card__open:focus-visible {
+        outline: 3px solid #16181d;
+        outline-offset: 2px;
+      }
+      /* The portfolio's filter: out of the filter, dimmed and inert. */
+      .card[inert] {
+        opacity: 0.4;
+      }
+      .empty {
+        min-height: 48px;
+      }
+
+      /* PROTOTYPE STAND-IN: the chrome sets these custom properties from the rendered boxes (docs/chrome.md). Here they are
+         fixed for the portfolio's 44px 28px grid gap: each band reaches half the gap, so frame and bands tile with no gap. */
+      .cms-list {
+        --cms-list-pad: 14px;
+        --cms-frame-top: -22px;
+        --cms-frame-height: calc(100% + 44px);
+      }
+      .cms-item {
+        --cms-band-top: -22px;
+        --cms-band-bottom: -22px;
+        --cms-band-left: -14px;
+        --cms-band-width: calc(100% + 28px);
+        --cms-tools-right: auto;
+        --cms-tools-left: 0;
+        --cms-tools-above: 22px;
+      }
+      /* PROTOTYPE STAND-IN: the drop target while dragging, in the existing hover tint. */
+      .cms-item--target > .cms-item__band {
+        background: color-mix(in srgb, var(--cms-accent) 16%, transparent);
+      }
+      /* PROTOTYPE STAND-IN: lets a reviewer see every toolbar at once; the chrome shows one, on hover or focus. */
+      .show-tools .cms-item__tools {
+        opacity: 1;
+        pointer-events: auto;
+      }
+      .note {
+        position: absolute;
+        top: 8px;
+        right: 8px;
+        z-index: 1;
+        padding: 2px 8px;
+        border-radius: 99px;
+        background: #16181d;
+        color: #fff;
+        font-size: 0.6875rem;
+        pointer-events: none;
+      }
+      .notes-off .note {
+        display: none;
+      }
+      .reason-line {
+        min-height: 1.5em;
+        margin: 28px 0 0;
+      }
+      .linklog {
+        margin: 16px 0 0;
+        font-size: 0.875rem;
+      }
+
+      /* The side panel. */
+      .panel {
+        position: sticky;
+        top: 16px;
+        padding: 16px;
+        border: 1px solid #d5d8e0;
+        border-radius: 10px;
+        background: #fff;
+        font-size: 0.875rem;
+      }
+      .panel h3 {
+        margin-top: 12px;
+      }
+      .panel h3:first-child {
+        margin-top: 0;
+      }
+      .echo {
+        min-height: 3em;
+        padding: 8px 10px;
+        border-radius: 6px;
+        background: #f4f5f8;
+      }
+      .arr-title {
+        margin: 8px 0 4px;
+        font-weight: 600;
+      }
+      .arr {
+        margin: 0 0 8px;
+        padding: 0;
+        list-style: none;
+      }
+      .arr li {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 2px 8px;
+        padding: 3px 6px;
+        border-radius: 4px;
+      }
+      .arr li:nth-child(odd) {
+        background: #f4f5f8;
+      }
+      .arr .i {
+        color: #5b6170;
+        width: 1.5em;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      .arr .tag {
+        padding: 0 6px;
+        border: 1px solid #878c98;
+        border-radius: 99px;
+        color: #3d4252;
+        font-size: 0.6875rem;
+      }
+      .arr .tag--moved {
+        border-color: #2557d6;
+        background: #2557d6;
+        color: #fff;
+      }
+      .ok {
+        color: #1f7a45;
+        font-weight: 600;
+      }
+      .bad {
+        color: #b42318;
+        font-weight: 600;
+      }
+
+      /* States strip. */
+      .states {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 24px;
+      }
+      @media (max-width: 1100px) {
+        .states {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      .state {
+        padding: 16px;
+        border: 1px solid #d5d8e0;
+        border-radius: 10px;
+        background: #fbfbfd;
+      }
+      .mini {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 44px;
+        margin: 52px 0 8px;
+        padding: 0;
+        list-style: none;
+      }
+      .mini .card__cover {
+        aspect-ratio: 21 / 6;
+      }
+      .mini .card__text {
+        padding-top: 6px;
+      }
+      .mini .cms-list__reason {
+        grid-column: 1 / -1;
+        margin: 0;
+      }
+      .state .cms-toast {
+        position: static;
+        transform: none;
+        margin-top: 8px;
+      }
+      /* PROTOTYPE STAND-IN: chrome.css shows the chip under @media (hover: none). Same rules, forced by a class so a
+         desktop browser can show them. Kept in step with the media block in section 1. */
+      .force-touch .cms-item__tools {
+        opacity: 1;
+        pointer-events: auto;
+        background: transparent;
+        box-shadow: none;
+      }
+      .force-touch .cms-item__chip {
+        display: inline-flex;
+        background: var(--cms-bg);
+      }
+      .force-touch .cms-item__tools > .cms-btn:not(.cms-item__chip) {
+        display: none;
+      }
+      .force-touch .cms-item[data-cms-open] > .cms-item__tools {
+        background: var(--cms-bg);
+        box-shadow: var(--cms-shadow);
+      }
+      .force-touch .cms-item[data-cms-open] > .cms-item__tools > .cms-btn {
+        display: inline-flex;
+      }
+      .force-touch .cms-item:hover:not([data-cms-open], :focus-within) > .cms-item__band {
+        background: none;
+      }
+
+      /* Decision panels. */
+      .cols {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 24px;
+        align-items: start;
+      }
+      .cols--3 {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      @media (max-width: 1100px) {
+        .cols,
+        .cols--3 {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      .opt {
+        padding: 16px;
+        border: 1px solid #d5d8e0;
+        border-radius: 10px;
+        background: #fff;
+      }
+      .opt--rec {
+        border: 2px solid #1f7a45;
+      }
+      pre {
+        margin: 8px 0;
+        padding: 12px;
+        overflow: auto;
+        border-radius: 6px;
+        background: #16181d;
+        color: #e8eaf0;
+        line-height: 1.5;
+      }
+      .opt ul,
+      .check ol,
+      .check ul {
+        margin: 4px 0 8px;
+        padding-left: 1.3em;
+      }
+      .check li {
+        margin-bottom: 8px;
+        max-width: 90ch;
+      }
+      table {
+        border-collapse: collapse;
+        font-size: 0.875rem;
+        background: #fff;
+      }
+      th,
+      td {
+        padding: 6px 10px;
+        border: 1px solid #d5d8e0;
+        text-align: left;
+        vertical-align: top;
+      }
+      .sketch {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px;
+        min-height: 96px;
+        padding: 16px;
+        border-radius: 6px;
+        background: #f4f5f8;
+      }
+      .sketch .cms-item__tools {
+        position: static;
+        opacity: 1;
+        pointer-events: auto;
+      }
+
+      /* PROTOTYPE STAND-IN: page-only labels. */
+      .newtext {
+        display: inline-block;
+        padding: 1px 8px;
+        border-radius: 99px;
+        background: #a15c07;
+        color: #fff;
+        font-size: 0.75rem;
+        font-weight: 600;
+        vertical-align: middle;
+      }
+      .rej {
+        display: inline-block;
+        padding: 1px 8px;
+        border-radius: 99px;
+        background: #b42318;
+        color: #fff;
+        font-size: 0.75rem;
+        font-weight: 600;
+        vertical-align: middle;
+      }
+      .opt--rej {
+        border: 2px dashed #b42318;
+      }
+      .qs li {
+        margin-bottom: 6px;
+        max-width: 90ch;
+      }
+      .qs {
+        padding: 12px 16px 12px 36px;
+        border: 1px solid #d5d8e0;
+        border-radius: 10px;
+        background: #fff;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>#68 · Reorder an array of document slugs in place (contract v2)</h1>
+      <p class="lede">
+        Prototype for Yassine to rule on the look and the host contract, from
+        <code>docs/specs/artefacts/2026-12-value-lists-contract.md</code> (v2, after the plan review). The chrome is the
+        current list chrome, copied from <code>chrome.css</code> and <code>strings.ts</code>, with no new visual
+        language. There is one new chrome string, <code>itemMoveGone</code> (D6), marked
+        <span class="newtext">NEW TEXT</span> where it appears. Everything outside the outlined list and its toolbars is
+        this page's commentary or the stand-in host site.
+      </p>
+      <p class="meta">
+        Case: <code>settings.project_order: string[]</code>. The projects index renders
+        <code>[lead, ...stored order without the lead, ...unlisted projects, newest first]</code>. Membership comes from
+        the project documents, not from the list.
+      </p>
+
+      <h2 id="questions">Questions for Yassine</h2>
+      <ol class="qs">
+        <li>
+          <a href="#d3">D3</a>: the stored array as the base, one <code>move</code> by shown neighbour (recommended), or
+          v1's "order you see"?
+        </li>
+        <li>
+          <a href="#demo">Unlisted values</a> (Ember): the chrome orders only what is stored and the host stores new
+          keys on publish (recommended, as the issue says), or the chrome joins them?
+        </li>
+        <li>
+          <a href="#st-filter">Filtered cards</a>: an <code>inert</code> item gets no toolbar, and the host lifts
+          CSS-only filters in edit mode (recommended)?
+        </li>
+        <li>
+          <a href="#c3">Dense grids</a>: the host turns <code>dense</code> off in edit mode, documented (recommended)?
+        </li>
+        <li><a href="#d1">uniqueItems</a> optional, no dedupe helper for now (recommended)?</li>
+        <li>
+          <a href="#c5">Host scripts after a swap</a>: document event delegation (recommended, no new public surface) or
+          add a swap event?
+        </li>
+        <li><a href="#d6">The new announcement itemMoveGone</a> (D6): wording as shown?</li>
+        <li>
+          <a href="#demo">Counts</a>: the tag and "position N of M" count only the items the chrome orders
+          (recommended), not every card shown?
+        </li>
+        <li>
+          <a href="#d5">D5</a>: keep picking the lead out of #68 (recommended), and which option for the follow-up?
+        </li>
+      </ol>
+
+      <h2 id="demo">1. The projects grid in edit mode</h2>
+      <p>
+        Six cards in three columns. The pinned lead (Atlas) is the host's own markup with no <code>edit.item</code>: no
+        chrome, and the outline encloses it. Scout, Harbor, Lumen and Orchard are stored in <code>project_order</code>,
+        so they are value items. <b>Ember is new</b>: published since the order was saved, so it is not stored and it
+        gets no toolbar (the chrome orders only what is stored). Each card is the portfolio's: a
+        <code>&lt;button&gt;</code> that wraps the cover and opens the card in place, and a plain link on the name.
+        Hover or focus a card to show its toolbar. Tab reaches Move up; Left and Right move along the toolbar; Up and
+        Down on the drag handle move the item and keep focus on the handle.
+      </p>
+      <p>
+        Orchard is the last item the chrome orders, so its Move down is inert (<code>itemIsLast</code>): Ember is
+        skipped as a neighbour because it is not stored. Dropping onto or next to Ember places by the nearest orderable
+        item. The tag and "position N of M" count orderable items only, so the tag reads "Projects · 4" until Ember's
+        key is stored.
+      </p>
+      <div class="controls">
+        <label><input type="checkbox" id="pin" /> Show every toolbar (the chrome shows one, on hover or focus)</label>
+        <label><input type="checkbox" id="notes" checked /> Prototype notes on cards</label>
+        <label><input type="checkbox" id="slow" /> Slow write (2 s, shows the busy state)</label>
+        <label><input type="checkbox" id="conflict" /> Saved order changed (next move)</label>
+        <button type="button" id="publish">Host stores Ember's key (publish)</button>
+        <button type="button" id="reset">Reset the prototype</button>
+      </div>
+
+      <div class="demo">
+        <div class="site" id="site">
+          <div class="site__head"><span>Stand-in host: Projects</span><span>edit mode</span></div>
+          <div class="cms-list grid" id="grid" role="list" aria-label="Projects"></div>
+          <p class="reason-line cms-list__reason" id="reason"></p>
+          <p class="linklog">
+            Opened in place by the card button: <b id="linkcount">0</b> time(s). Last: <span id="linklast">none</span>.
+            <span class="meta"
+              >(A click on a cover opens the card. A click on a toolbar button must not: the toolbar is a sibling above
+              the card.)</span
+            >
+          </p>
+        </div>
+
+        <aside class="panel" aria-label="Stored order">
+          <h3>Announced (polite live region)</h3>
+          <div class="echo" id="echo" aria-hidden="true">Nothing yet.</div>
+          <h3>Stored <code>project_order</code></h3>
+          <p class="meta" id="writeinfo">
+            No write yet. A move writes one <code>move</code> on the stored array, placed by its shown neighbour (D3).
+          </p>
+          <div id="before"></div>
+          <div id="after"></div>
+          <h3>Result</h3>
+          <p id="verdict" class="meta">The host renders the lead, then the stored order, then unlisted projects.</p>
+        </aside>
+      </div>
+      <div class="cms-root cms-live" id="live" role="status" aria-live="polite"></div>
+
+      <h2 id="states">2. States</h2>
+      <p>The same chrome in the states that change what the editor can do.</p>
+      <div class="states">
+        <section class="state" aria-labelledby="st-touch">
+          <h3 id="st-touch">Touch layout (no hover)</h3>
+          <p class="meta">Each item shows a chip; tapping it opens the toolbar. Lumen is open.</p>
+          <div id="touchDemo"></div>
+        </section>
+        <section class="state" aria-labelledby="st-busy">
+          <h3 id="st-busy">List busy</h3>
+          <p class="meta">While a move write or a swap is on its way, the buttons are inert and give this reason.</p>
+          <div id="busyDemo"></div>
+        </section>
+        <section class="state" aria-labelledby="st-conf">
+          <h3 id="st-conf">Conflict</h3>
+          <p class="meta">The document changed since the page loaded: nothing is written, the page catches up.</p>
+          <div id="confDemo"></div>
+        </section>
+        <section class="state" aria-labelledby="st-gone">
+          <h3 id="st-gone">Move resolves to nothing <span class="newtext">NEW TEXT</span></h3>
+          <p class="meta">
+            The moved value or its neighbour is no longer stored. Announced in the polite live region, then a catch-up
+            swap. <code>itemMoveGone</code>, for Yassine to approve.
+          </p>
+          <div id="goneDemo"></div>
+        </section>
+        <section class="state" aria-labelledby="st-filter">
+          <h3 id="st-filter">Filtered card</h3>
+          <p class="meta">
+            The host's filter marks Harbor <code>inert</code> and dims it. Markup decides: it gets no toolbar and no
+            band, with one console warning.
+          </p>
+          <div id="filterDemo"></div>
+        </section>
+        <section class="state" aria-labelledby="st-empty">
+          <h3 id="st-empty">Empty list</h3>
+          <p class="meta">The outline and the tag only: nothing to do.</p>
+          <div id="emptyDemo"></div>
+        </section>
+        <section class="state" aria-labelledby="st-one">
+          <h3 id="st-one">One item</h3>
+          <p class="meta">The toolbar shows with both moves inert. A press gives the reason shown below.</p>
+          <div id="oneDemo"></div>
+        </section>
+      </div>
+
+      <h2 id="decisions">3. Decisions</h2>
+
+      <h3 id="d1">D1 · How the markup names a value item (public surface)</h3>
+      <div class="cols">
+        <div class="opt opt--rec">
+          <h3>A · No new path grammar <span class="rec">Recommended</span></h3>
+          <pre><code>&lt;!-- edit.list("project_order", { keyBy: "value", label: "Projects" }) --&gt;
+&lt;div class="grid"
+     data-edit-list="settings:project_order"
+     data-edit-list-key-by="value"
+     data-edit-list-label="Projects"&gt;
+
+  &lt;!-- edit.item("project_order", slug, index, { label: "Scout" }) --&gt;
+  &lt;article class="card"
+           data-edit-item="settings:project_order.2"
+           data-edit-item-value="projects/scout"
+           data-edit-item-label="Scout"&gt;
+    &lt;button type="button" class="card__open"&gt;
+      &lt;div class="card__cover"&gt;&hellip;&lt;/div&gt;
+    &lt;/button&gt;
+    &lt;h2 class="card__name"&gt;&lt;a href="/projects/scout"&gt;Scout&lt;/a&gt;&lt;/h2&gt;
+  &lt;/article&gt;
+&lt;/div&gt;</code></pre>
+          <ul>
+            <li>
+              <code>data-edit-item</code> keeps today's positional address. Existing string lists (<code>tags</code>)
+              keep their markup and behaviour: not Breaking. A <code>data-edit-item-value</code> in a list without
+              <code>keyBy</code> is ignored with a warning.
+            </li>
+            <li>The chrome finds the stored index by value when the write goes out.</li>
+            <li>
+              Interactive content inside the item (the card button) is fine: the toolbar comes first. Only an item
+              element that is itself a link or button is refused.
+            </li>
+            <li>
+              Optional <code>uniqueItems(z.string())</code>: the store refuses a duplicate or empty value naming it, and
+              a draft read of stored duplicates fails until <code>migrate</code> fixes them, as with
+              <code>keyedItems</code>. The chrome works without it (duplicates resolve to the first match).
+            </li>
+          </ul>
+        </div>
+        <div class="opt">
+          <h3>B · A path segment, as the issue sketched</h3>
+          <pre><code>&lt;article class="card"
+         data-edit-item="settings:project_order[=projects/scout]"&gt;
+  &hellip;
+&lt;/article&gt;</code></pre>
+          <ul>
+            <li>
+              Slugs hold <code>/</code> and may hold <code>.</code>: bracket-aware splitting, a new
+              <code>Segment</code> kind, and changes to <code>getAt</code>, <code>setAt</code>,
+              <code>applyArrayOp</code>, <code>formatPath</code>, the wire and every store.
+            </li>
+            <li>Nothing needs a field path <em>into</em> a string, so this buys nothing A does not.</li>
+          </ul>
+        </div>
+      </div>
+
+      <h3 style="margin-top: 32px">D2 · Membership</h3>
+      <p>
+        No Add, Duplicate, Remove or Undo: membership comes from the documents. The toolbar is the drag handle, Move up
+        and Move down. <code>min</code>, <code>max</code>, <code>duplicate</code>, <code>newItem</code> on a value list
+        are ignored, with one warning per list. <code>order: "data"</code> with <code>keyBy: "value"</code>: no toolbar,
+        one warning. An empty list and a one-item list are in the states strip.
+      </p>
+
+      <h3 id="d3" style="margin-top: 32px">D3 · What a move writes: one <code>move</code> on the stored array</h3>
+      <p>
+        The stored array is the base. The page only names the moved value and its new shown neighbour, by value, as a
+        keyed drop names a neighbour's <code>_key</code> today: after the shown item it now follows (before the shown
+        item it now precedes when first). Move up goes before the previous shown item, Move down after the next shown
+        item. A &ldquo;shown item&rdquo; is one the chrome orders (on the page, stored, not <code>inert</code>):
+        unstored and inert items are skipped as neighbours, so Move down on the last orderable item is inert
+        (<code>itemIsLast</code>), not a write that resolves to nothing. The tag count and &ldquo;position N of M&rdquo;
+        count orderable items only. The write is one <code>array</code> <code>move</code> (from, to) resolved by value
+        on the stored array when it goes out, through the list write chain with <code>expectedVersion</code>. Values the
+        page does not show never move.
+      </p>
+      <p>
+        Worked example, computed live by the same functions as the demo. Stored:
+        <code>[atlas, scout, harbor, old-pilot, lumen, orchard]</code>. The page shows scout, harbor, lumen, orchard
+        (Atlas is the pinned lead, old-pilot was deleted, Ember and Fable are new, unstored, no toolbar). Meanwhile
+        another editor saved, so the stored array is now <code>[atlas, harbor, scout, old-pilot, orchard, lumen]</code>,
+        but this page is stale. The editor presses Move up on Lumen.
+      </p>
+      <div class="cols" id="d3panel"></div>
+
+      <h3 style="margin-top: 32px">D4 · Item names in announcements</h3>
+      <p>
+        <code>edit.item(..., { label: "Scout" })</code> writes <code>data-edit-item-label</code>, read on value lists
+        only (keyed lists keep <code>itemLabel</code>). Without it: "{noun} {position}". It is the host's text at render
+        time; a name edited in place updates it at the next render. Announcements reuse <code>itemMoved</code>.
+      </p>
+
+      <h3 id="d5" style="margin-top: 32px">D5 · The pinned lead and picking it</h3>
+      <p>
+        A pinned card is rendered without <code>edit.item</code>: no toolbar, it stays put, its stored value keeps its
+        place, and the outline encloses it. Picking the lead is not in this ticket. Options for a follow-up:
+      </p>
+      <div class="cols cols--3" id="d5opts"></div>
+      <p style="margin-top: 12px">
+        <span class="rec">Recommended</span> Keep it out of #68. File (a) or (b) as its own <code>design</code> ticket
+        once you pick; portfolio keeps its panel for the lead until then.
+      </p>
+
+      <h3 id="d6" style="margin-top: 32px">
+        D6 · Outcomes that write nothing say so <span class="newtext">NEW TEXT</span>
+      </h3>
+      <p>
+        Today a move that resolves to nothing announces nothing. New <code>defaultStrings</code> key
+        <code>itemMoveGone</code>, in the polite live region, followed by a catch-up as a conflict does. A drag
+        cancelled by a swap announces <code>listBusy</code>. This is the only new chrome text:
+      </p>
+      <div class="opt" style="max-width: 46rem" id="d6box"></div>
+
+      <h2 id="contract">4. Host contract checklist</h2>
+      <div class="check">
+        <ol>
+          <li>
+            <b>Source of truth.</b> Markup: <code>data-edit-list-key-by</code>, <code>data-edit-item-value</code>,
+            <code>inert</code>, read at scan, attach, list swap and refresh. Layout never decides.
+          </li>
+          <li>
+            <b>What the chrome adds.</b> As keyed lists: <code>.cms-list</code> (+
+            <code>--row</code>/<code>--grid</code>), <code>.cms-item</code>, <code>.cms-root</code> children (frame,
+            tag, per-item tools/band/sep). No Add or Undo row. Done and <code>destroy()</code> restore exactly.
+          </li>
+          <li id="c3">
+            <b>Host CSS and markup.</b>
+            <ul>
+              <li>
+                Visual order different from markup order (<code>grid-auto-flow: dense</code>, <code>order</code>,
+                <code>*-reverse</code>, explicit placement): unsupported; the host turns it off in edit mode (portfolio:
+                <code>.cms-list.grid { grid-auto-flow: row; }</code>).
+              </li>
+              <li>
+                Filtered items: an <code>inert</code> item gets no toolbar (markup decides), one warning. Items hidden
+                by CSS only: the host lifts the filter in edit mode; documented.
+              </li>
+              <li>
+                Item element that is itself interactive (<code>&lt;a&gt;</code>, <code>&lt;button&gt;</code>,
+                <code>&lt;label&gt;</code>): no actions, warning; put <code>edit.item</code> on a wrapper. Interactive
+                content inside the item (portfolio's <code>.card__open</code> button): fine, the toolbar comes first.
+              </li>
+              <li>
+                Wrapped items (<code>&lt;li&gt;</code> around a card): supported; after a move the page is re-requested
+                (swap).
+              </li>
+            </ul>
+          </li>
+          <li>
+            <b>Arrange after a move</b> (value arrange): the shown, stored items' elements go in stored order among
+            themselves; stored-not-shown values are skipped; shown-not-stored items stay where they are; markup between
+            items stays. Falls back to a swap only when items do not share one parent.
+          </li>
+          <li id="c5">
+            <b>Swaps</b> (conflict, Discard, Restore, wrapped items, <code>itemMoveGone</code>): they replace the whole
+            list element. The host binds card listeners by delegation (or re-binds on a swap event: question 6). Another
+            list of the same document (portfolio <code>settings.ticker</code>) swaps this one too. A swap that brings a
+            card for a document the session has not loaded loads it before dressing its fields (today they come in
+            locked).
+          </li>
+          <li>
+            <b>Interactions.</b> Fields inside an item belong to other documents and save there; they stay cells of the
+            item. A field on the list path itself (a <code>tags</code> field on <code>settings:project_order</code>) is
+            a second writer: no actions, warning. Nested lists: no list chrome (as now). A list rendered twice gets
+            chrome on every copy; a move in one copy moves only by its shown neighbour, so the other copy's hidden
+            values are untouched.
+          </li>
+          <li><b>Lifecycle.</b> The table below.</li>
+          <li>
+            <b>Warnings</b> (once per list per mount): ignored attrs (D2); <code>order:"data"</code> +
+            <code>keyBy</code>; two items with the same value or an empty value in one copy (no actions); an item
+            without <code>data-edit-item-value</code> (no actions); an interactive item element (no actions); a field on
+            the list path (no actions); <code>data-edit-item-value</code> without <code>keyBy</code>; an
+            <code>inert</code> item (no toolbar on it); at write time, no array at the path or a non-string entry.
+          </li>
+          <li id="c9">
+            <b>Known limits.</b> Strings only. No featured pick (D5). No undo for a move (Move back is the undo; the
+            issue's Done-when line to be amended). Visual order must follow markup order. Stale values (renamed or
+            deleted documents) stay stored until the host prunes them; they never block a move. In a grid, an open
+            toolbar on the second row sits in the row gap: at portfolio's 44px it is flush with the last line of the
+            card above, and a smaller gap overlaps it, as for keyed lists (see the next paragraph).
+          </li>
+        </ol>
+      </div>
+      <p id="overlap" class="meta" style="max-width: 90ch"></p>
+
+      <h3 style="margin-top: 32px">Does anything finish later, or get shared?</h3>
+      <p>
+        Yes: the move write lands after the press. It reuses the keyed list's write chain and <code>listBusy</code>;
+        what it shares (the document's write chain, the swap queue) keeps its current owners. Mechanisms needed: none
+        new. The move is resolved by value when the write goes out, so a queued Discard, Restore or another editor's
+        write can only make it resolve to nothing (D6), never overwrite.
+      </p>
+      <div style="overflow: auto">
+        <table>
+          <thead>
+            <tr>
+              <th>Move write</th>
+              <th>Done</th>
+              <th><code>destroy()</code></th>
+              <th>Discard / Restore</th>
+              <th>Publish</th>
+              <th>conflict (stale)</th>
+              <th><code>refresh()</code></th>
+              <th>access lost</th>
+              <th>another move</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>dragging, none written</td>
+              <td>drag cancelled, element put back</td>
+              <td>cancelled, put back</td>
+              <td>n/a (buttons inert while dragging)</td>
+              <td>n/a</td>
+              <td>n/a</td>
+              <td>drag cancelled</td>
+              <td>n/a</td>
+              <td>n/a</td>
+            </tr>
+            <tr>
+              <td>queued / on the wire</td>
+              <td>lands; items arranged (content write)</td>
+              <td>lands; no chrome re-added</td>
+              <td>runs after it; swap shows the result</td>
+              <td>publishes after it</td>
+              <td><code>actionConflict</code> + catch-up</td>
+              <td>rescans at once</td>
+              <td><code>actionFailed</code>, chrome stays</td>
+              <td>refused, busy</td>
+            </tr>
+            <tr>
+              <td>landed</td>
+              <td>n/a</td>
+              <td>n/a</td>
+              <td>swap (never-published: detach)</td>
+              <td>n/a</td>
+              <td>n/a</td>
+              <td>rescans</td>
+              <td>n/a</td>
+              <td>allowed</td>
+            </tr>
+            <tr>
+              <td>resolved to nothing</td>
+              <td>nothing</td>
+              <td>nothing</td>
+              <td>n/a</td>
+              <td>n/a</td>
+              <td><code>itemMoveGone</code> + catch-up</td>
+              <td>n/a</td>
+              <td>n/a</td>
+              <td>allowed after</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="meta" style="margin-top: 8px">
+        Pre-existing bug in this area, fixed in the same PR: <code>destroy()</code> with a list write on the wire
+        re-dresses the list when it lands (<code>rescanWithin</code> has no destroyed guard).
+      </p>
+
+      <h3 style="margin-top: 32px">Testing (one layer per claim)</h3>
+      <div class="check">
+        <ul>
+          <li>
+            Pure core <code>resolveValueMove(stored, shown, moved, place) → { from, to } | nothing-and-why</code>:
+            table-driven rows (move up/down, drop first/last, neighbour gone, moved gone, hidden values, duplicates,
+            non-strings) plus a property test: no stored value lost or added, hidden values keep relative order.
+          </li>
+          <li>
+            happy-dom shell: markup scan and warnings, value arrange, restore on Done/<code>destroy()</code>, the D6
+            announcement.
+          </li>
+          <li>
+            Contract suite: an <code>array</code> <code>move</code> on a string array, and with a stale
+            <code>expectedVersion</code> (store behaviour unchanged).
+          </li>
+          <li>e2e: drag and keyboard on a value grid in the demo, focus, axe.</li>
+        </ul>
+      </div>
+    </main>
+
+    <script>
+      "use strict";
+      // The chrome's default strings, copied from src/chrome/strings.ts. itemMoveGone is the one new string (D6).
+      const S = {
+        listTagNoMax: "{label} · {count}",
+        itemChip: "⋯ {position} of {count}",
+        itemChipOpen: "✕",
+        itemToolbar: "{item}, {position} of {count}: actions",
+        itemActions: "Actions for {item}, {position} of {count}",
+        itemDrag: "Drag to reorder {item}, or use the move buttons",
+        itemMoveUp: "Move {item} up",
+        itemMoveDown: "Move {item} down",
+        itemIsFirst: "{item} is already first.",
+        itemIsLast: "{item} is already last.",
+        itemMoved: "{item} moved to position {position} of {count}.",
+        itemMoveGone: "{item} couldn't move: the saved order has changed. The page now shows the latest version.",
+        actionConflict:
+          "{action} did nothing: {key} has changed since this page loaded. The page now shows the latest version.",
+        listBusy: "Updating the list…",
+      };
+      const fmt = (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => values[key]);
+      const ICONS = {
+        grip: ["M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"],
+        up: ["m6 15 6-6 6 6"],
+        down: ["m6 9 6 6 6-6"],
+        star: ["m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"],
+      };
+      const icon = (name) =>
+        `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${ICONS[name].map((d) => `<path d="${d}"/>`).join("")}</svg>`;
+      const h = (tag, attrs = {}, html = "") => {
+        const node = document.createElement(tag);
+        for (const [key, value] of Object.entries(attrs))
+          if (value !== undefined && value !== false) node.setAttribute(key, value);
+        node.innerHTML = html;
+        return node;
+      };
+      const $ = (id) => document.getElementById(id);
+
+      // ---- The data: the stand-in host's projects and the settings document ----
+      const P = {
+        "projects/atlas": {
+          name: "Atlas",
+          fmt: "Web · Lead",
+          year: 2025,
+          outcome: "Onboarding time cut in half.",
+          c: "c1",
+        },
+        "projects/scout": {
+          name: "Scout",
+          fmt: "Mobile app",
+          year: 2025,
+          outcome: "Field teams file reports offline.",
+          c: "c2",
+        },
+        "projects/harbor": {
+          name: "Harbor",
+          fmt: "Web",
+          year: 2024,
+          outcome: "One booking flow for six venues.",
+          c: "c3",
+        },
+        "projects/lumen": {
+          name: "Lumen",
+          fmt: "Identity",
+          year: 2024,
+          outcome: "A brand that reads at 16 pixels.",
+          c: "c4",
+        },
+        "projects/orchard": {
+          name: "Orchard",
+          fmt: "Web",
+          year: 2023,
+          outcome: "Growers sell direct, no middlemen.",
+          c: "c5",
+        },
+        "projects/ember": {
+          name: "Ember",
+          fmt: "Mobile app",
+          year: 2026,
+          outcome: "Recipes that follow your pantry.",
+          c: "c6",
+        },
+        "projects/fable": {
+          name: "Fable",
+          fmt: "Web",
+          year: 2026,
+          outcome: "Stories read aloud by the kitchen.",
+          c: "c2",
+        },
+      };
+      const LEAD = "projects/atlas";
+      const DOC = "settings";
+      const START = {
+        stored: [
+          "projects/atlas",
+          "projects/scout",
+          "projects/harbor",
+          "projects/old-pilot",
+          "projects/lumen",
+          "projects/orchard",
+        ],
+        members: ["projects/scout", "projects/harbor", "projects/lumen", "projects/orchard", "projects/ember"],
+        newest: ["projects/ember"],
+      };
+      const name = (slug) => (P[slug] ? P[slug].name : slug);
+
+      // ---- The rules ----
+      // The host's render: the lead, then the stored order without it (only values it shows), then unlisted values newest first.
+      function derive(stored, members, lead, newest) {
+        const uniq = [...new Set(stored)];
+        const listed = uniq.filter((v) => v !== lead && members.includes(v));
+        return listed.concat(newest.filter((v) => members.includes(v) && !uniq.includes(v) && v !== lead));
+      }
+      // D3 (v2): the moved value and its shown neighbour, resolved by value on the stored array when the write goes out.
+      function resolveMove(stored, moved, rel, neighbour) {
+        const from = stored.indexOf(moved);
+        if (from < 0) return { gone: "moved" };
+        const rest = stored.filter((_, i) => i !== from);
+        const at = rest.indexOf(neighbour);
+        if (at < 0) return { gone: "neighbour" };
+        return { from, to: rel === "after" ? at + 1 : at };
+      }
+      const applyMove = (stored, { from, to }) => {
+        const next = stored.slice();
+        next.splice(to, 0, next.splice(from, 1)[0]);
+        return next;
+      };
+      // v1 (rejected): one `set` of "the order you see", merged with the stored array.
+      function writeSeen(stored, seen) {
+        const uniq = [...new Set(stored)];
+        const shown = new Set(seen);
+        const out = [...seen];
+        uniq.forEach((value, index) => {
+          if (shown.has(value)) return;
+          out.splice(index === 0 ? 0 : out.indexOf(uniq[index - 1]) + 1, 0, value);
+        });
+        return out;
+      }
+      const without = (array, value) => array.filter((v) => v !== value);
+      const sameOrder = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+      // ---- The chrome's pieces, built as lists.ts builds them ----
+      function buildTools(slug, position, count, flags = {}) {
+        const placement = { item: name(slug), position, count };
+        const button = (action, label, inert, reason) =>
+          h(
+            "button",
+            {
+              type: "button",
+              class: `cms-btn cms-btn--ghost cms-item__${action}`,
+              "aria-label": label,
+              "aria-disabled": inert ? "true" : undefined,
+              "data-action": action,
+              "data-reason": inert ? reason : undefined,
+              tabindex: "-1",
+            },
+            icon(action),
+          );
+        const busy = flags.busy;
+        const grip = button("grip", fmt(S.itemDrag, placement), busy, S.listBusy);
+        grip.setAttribute("aria-keyshortcuts", "ArrowUp ArrowDown");
+        const up = button(
+          "up",
+          fmt(S.itemMoveUp, placement),
+          busy || flags.first,
+          busy ? S.listBusy : fmt(S.itemIsFirst, placement),
+        );
+        const down = button(
+          "down",
+          fmt(S.itemMoveDown, placement),
+          busy || flags.last,
+          busy ? S.listBusy : fmt(S.itemIsLast, placement),
+        );
+        up.tabIndex = 0;
+        const chip = h(
+          "button",
+          {
+            type: "button",
+            class: "cms-btn cms-item__chip",
+            "aria-expanded": "false",
+            "aria-label": fmt(S.itemActions, placement),
+          },
+          `<span class="cms-item__chip-closed" aria-hidden="true">${fmt(S.itemChip, placement)}</span><span class="cms-item__chip-open" aria-hidden="true">${S.itemChipOpen}</span>`,
+        );
+        const tools = h("div", {
+          class: "cms-root cms-item__tools",
+          role: "toolbar",
+          "aria-label": fmt(S.itemToolbar, placement),
+        });
+        tools.append(chip, grip, up, down);
+        return { tools, chip, grip, up, down };
+      }
+      // The host's card, as the portfolio renders it: a button on the cover opens it in place, the name is a plain link.
+      function buildCard(slug, { lead = false, out = false } = {}) {
+        const p = P[slug];
+        return h(
+          "article",
+          {
+            class: "card",
+            role: "listitem",
+            "data-project": slug,
+            "data-lead": lead ? "" : undefined,
+            "data-out": out ? "" : undefined,
+            inert: out ? "" : undefined,
+          },
+          `<button type="button" class="card__open" aria-label="${p.name}: ${p.outcome}"><div class="card__cover ${p.c}"></div></button><div class="card__text"><span class="fmt">${p.fmt}</span><div class="row"><h2 class="card__name"><a href="/${slug}">${p.name}</a></h2><span class="yr">${p.year}</span></div><p class="card__outcome">${p.outcome}</p></div>`,
+        );
+      }
+      const note = (card, text) => card.append(h("span", { class: "note" }, text));
+      const band = () => h("span", { class: "cms-root cms-item__band", "aria-hidden": "true" });
+      const frameOf = (count) => {
+        const frame = h("div", { class: "cms-root cms-list__frame", "aria-hidden": "true" });
+        frame.append(h("span", { class: "cms-root cms-list__tag" }, fmt(S.listTagNoMax, { label: "Projects", count })));
+        return frame;
+      };
+
+      // ---- The demo ----
+      const grid = $("grid");
+      const site = $("site");
+      let stored, members, newest, page, busy, focusBack, lead;
+      const items = new Map(); // slug -> { card, band, tools, chip, grip, up, down }
+      let opened = 0;
+
+      function say(text) {
+        const live = $("live");
+        live.textContent = "";
+        requestAnimationFrame(() => {
+          live.textContent = text;
+        });
+        $("echo").textContent = text;
+      }
+
+      function toast(message, kind) {
+        document.querySelectorAll("body > .cms-toast").forEach((node) => node.remove());
+        const node = h("div", { class: "cms-root cms-toast", "data-kind": kind }, '<p class="cms-toast__message"></p>');
+        node.firstChild.textContent = message;
+        document.body.append(node);
+        clearTimeout(toast.timer);
+        toast.timer = setTimeout(() => node.remove(), 7000);
+      }
+
+      function arrayView(title, array, ctx) {
+        const rows = array
+          .map((value, index) => {
+            const tags = [];
+            if (value === lead) tags.push('<span class="tag">pinned lead, not shown</span>');
+            else if (!members.includes(value)) tags.push('<span class="tag">stored, not shown</span>');
+            if (value === ctx.moved) tags.push('<span class="tag tag--moved">moved</span>');
+            return `<li><span class="i">${index}</span><code>${value}</code>${tags.join(" ")}</li>`;
+          })
+          .join("");
+        return `<p class="arr-title">${title}</p><ol class="arr" style="list-style:none">${rows}</ol>`;
+      }
+
+      const isItem = (slug) => stored.includes(slug); // the host marks no card inert here
+      const orderable = () => page.filter(isItem);
+
+      function paintButtons() {
+        const ord = orderable();
+        const n = ord.length;
+        ord.forEach((slug, i) => {
+          const item = items.get(slug);
+          const placement = { item: name(slug), position: i + 1, count: n };
+          const set = (node, label, inert, reason) => {
+            node.setAttribute("aria-label", label);
+            if (inert) {
+              node.setAttribute("aria-disabled", "true");
+              node.dataset.reason = reason;
+            } else {
+              node.removeAttribute("aria-disabled");
+              delete node.dataset.reason;
+            }
+          };
+          item.tools.setAttribute("aria-label", fmt(S.itemToolbar, placement));
+          set(item.grip, fmt(S.itemDrag, placement), busy, S.listBusy);
+          set(
+            item.up,
+            fmt(S.itemMoveUp, placement),
+            busy || i === 0,
+            busy ? S.listBusy : fmt(S.itemIsFirst, placement),
+          );
+          set(
+            item.down,
+            fmt(S.itemMoveDown, placement),
+            busy || i === n - 1,
+            busy ? S.listBusy : fmt(S.itemIsLast, placement),
+          );
+          item.chip.setAttribute("aria-label", fmt(S.itemActions, placement));
+          item.chip.firstChild.textContent = fmt(S.itemChip, placement);
+          const cell = page.indexOf(slug) + 1; // the lead holds cell 0
+          item.band.classList.toggle("cms-item__band--top", cell >= 3);
+          item.band.classList.toggle("cms-item__band--left", cell % 3 !== 0);
+        });
+        $("reason").textContent = busy ? S.listBusy : "";
+        grid.setAttribute("aria-busy", String(Boolean(busy)));
+      }
+
+      // Dress the stored items; leave the others as the host rendered them.
+      function dressAll() {
+        for (const [slug, item] of items) {
+          if (slug === LEAD) continue;
+          const on = isItem(slug);
+          item.card.classList.toggle("cms-item", on);
+          if (on) {
+            item.card.dataset.editItem = `settings:project_order.${stored.indexOf(slug)}`;
+            item.card.dataset.editItemValue = slug;
+            item.card.dataset.editItemLabel = name(slug);
+            if (!item.tools.isConnected) item.card.append(item.band, item.tools);
+          } else {
+            for (const attr of ["editItem", "editItemValue", "editItemLabel"]) delete item.card.dataset[attr];
+            item.band.remove();
+            item.tools.remove();
+          }
+        }
+      }
+
+      function render() {
+        const active = document.activeElement;
+        dressAll();
+        grid.replaceChildren(items.get(LEAD).card, ...page.map((slug) => items.get(slug).card), grid.frame);
+        grid.frame.firstChild.textContent = fmt(S.listTagNoMax, { label: "Projects", count: orderable().length });
+        paintButtons();
+        if (focusBack) {
+          const target = items.get(focusBack.slug)[focusBack.action];
+          focusBack = undefined;
+          if (target?.isConnected) target.focus({ preventScroll: true });
+        } else if (active && active !== document.body && grid.contains(active)) {
+          active.focus({ preventScroll: true });
+        }
+      }
+
+      function step(slug, direction, node, via) {
+        if (node.getAttribute("aria-disabled") === "true") {
+          say(node.dataset.reason);
+          return;
+        }
+        const ord = orderable();
+        const neighbour = ord[ord.indexOf(slug) + (direction === "up" ? -1 : 1)];
+        write(slug, direction === "up" ? "before" : "after", neighbour, {
+          slug,
+          action: via === "grip" ? "grip" : direction,
+        });
+      }
+
+      // One write per move: a `move` on the stored array, resolved by value when the write goes out.
+      async function write(slug, rel, neighbour, focus) {
+        if (busy) {
+          say(S.listBusy);
+          return;
+        }
+        busy = true;
+        focusBack = undefined;
+        paintButtons();
+        $("writeinfo").textContent = `Writing the move of ${name(slug)} ${rel} ${name(neighbour)}…`;
+        await new Promise((resolve) => setTimeout(resolve, $("slow").checked ? 2000 : 0));
+        busy = false;
+        const before = stored;
+        if ($("conflict").checked) {
+          $("conflict").checked = false;
+          // Another editor saved first: the neighbour is no longer in the stored order.
+          stored = without(stored, neighbour);
+        }
+        const result = resolveMove(stored, slug, rel, neighbour);
+        if (result.gone) {
+          const message = fmt(S.itemMoveGone, { item: name(slug) });
+          toast(message);
+          say(message);
+          $("writeinfo").innerHTML =
+            `Resolved to nothing: ${result.gone === "moved" ? "the moved value" : `the neighbour (<code>${neighbour}</code>)`} is not in the stored array. Nothing written. Catch-up swap follows. <span class="newtext">NEW TEXT</span>`;
+          $("before").innerHTML = arrayView("Stored when you pressed", before, {});
+          $("after").innerHTML = arrayView("Stored now (after catch-up)", stored, {});
+          $("verdict").textContent = "The page shows the latest stored order. Values not stored have no toolbar.";
+          page = derive(stored, members, lead, newest);
+          focusBack = focus;
+          render();
+          return;
+        }
+        stored = applyMove(stored, result);
+        const hidden = (array) => array.filter((v) => v === lead || !members.includes(v));
+        const hiddenKept = sameOrder(hidden(before), hidden(stored));
+        page = derive(stored, members, lead, newest);
+        $("writeinfo").innerHTML =
+          `One <code>move</code> on the stored array, resolved by value: <b>from ${result.from} to ${result.to}</b> (${name(slug)} ${rel} ${name(neighbour)}, its shown neighbour).`;
+        $("before").innerHTML = arrayView("Stored before", before, { moved: slug });
+        $("after").innerHTML = arrayView("Stored after", stored, { moved: slug });
+        $("verdict").innerHTML =
+          `${hiddenKept ? '<span class="ok">Hidden values did not move:</span>' : '<span class="bad">A hidden value moved:</span>'} the pinned lead and old-pilot keep their relative order. The page shows lead first, then the stored order, then unlisted.`;
+        focusBack = focus;
+        render();
+        say(fmt(S.itemMoved, { item: name(slug), position: orderable().indexOf(slug) + 1, count: orderable().length }));
+      }
+
+      // Pointer drag: the handle takes the press, the item follows it, the drop names one shown neighbour.
+      function startDrag(event, slug) {
+        if (event.button !== 0 || busy) return;
+        event.preventDefault();
+        const card = items.get(slug).card;
+        card.classList.add("cms-item--dragging");
+        grid.setPointerCapture(event.pointerId);
+        let target;
+        const nearest = (x, y) => {
+          let best;
+          let bestDistance = Infinity;
+          for (const other of orderable()) {
+            if (other === slug) continue;
+            const rect = items.get(other).card.getBoundingClientRect();
+            const inside = x >= rect.left - 12 && x <= rect.right + 12 && y >= rect.top - 12 && y <= rect.bottom + 12;
+            const distance = inside
+              ? -1
+              : Math.hypot(x - (rect.left + rect.width / 2), y - (rect.top + rect.height / 2));
+            if (distance < bestDistance) {
+              best = other;
+              bestDistance = distance;
+            }
+          }
+          return best;
+        };
+        const mark = (next) => {
+          if (target) items.get(target).card.classList.remove("cms-item--target");
+          target = next;
+          if (target) items.get(target).card.classList.add("cms-item--target");
+        };
+        const onMove = (move) => mark(nearest(move.clientX, move.clientY));
+        const finish = (commit) => {
+          grid.removeEventListener("pointermove", onMove);
+          document.removeEventListener("pointerup", onUp, true);
+          document.removeEventListener("pointercancel", onCancel, true);
+          document.removeEventListener("keydown", onKey, true);
+          try {
+            grid.releasePointerCapture(event.pointerId);
+          } catch {}
+          card.classList.remove("cms-item--dragging");
+          const chosen = target;
+          mark(undefined);
+          if (!commit || !chosen) return;
+          const ord = orderable();
+          const from = ord.indexOf(slug);
+          const rest = ord.filter((v) => v !== slug);
+          const at = rest.indexOf(chosen) + (ord.indexOf(chosen) > from ? 1 : 0);
+          if (at === from) return;
+          if (at === 0) write(slug, "before", rest[0]);
+          else write(slug, "after", rest[at - 1]);
+        };
+        const onUp = () => finish(true);
+        const onCancel = () => finish(false);
+        const onKey = (key) => {
+          if (key.key === "Escape") finish(false);
+        };
+        grid.addEventListener("pointermove", onMove);
+        document.addEventListener("pointerup", onUp, true);
+        document.addEventListener("pointercancel", onCancel, true);
+        document.addEventListener("keydown", onKey, true);
+      }
+
+      function prepare(slug) {
+        const card = buildCard(slug);
+        const b = band();
+        const parts = buildTools(slug, 1, 1);
+        const buttons = [parts.grip, parts.up, parts.down];
+        parts.up.addEventListener("click", () => step(slug, "up", parts.up));
+        parts.down.addEventListener("click", () => step(slug, "down", parts.down));
+        parts.grip.addEventListener("pointerdown", (event) => startDrag(event, slug));
+        parts.chip.addEventListener("click", () => {
+          const opening = !card.hasAttribute("data-cms-open");
+          for (const other of items.values()) other.card.removeAttribute("data-cms-open");
+          if (opening) card.setAttribute("data-cms-open", "");
+          parts.chip.setAttribute("aria-expanded", String(opening));
+        });
+        parts.tools.addEventListener("keydown", (event) => {
+          const target = event.target;
+          if (!(target instanceof HTMLButtonElement) || target === parts.chip) {
+            if (event.key === "Escape" && card.hasAttribute("data-cms-open")) parts.chip.click();
+            return;
+          }
+          if (target === parts.grip && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+            event.preventDefault();
+            const direction = event.key === "ArrowUp" ? "up" : "down";
+            step(slug, direction, direction === "up" ? parts.up : parts.down, "grip");
+            return;
+          }
+          const at = buttons.indexOf(target);
+          const to =
+            event.key === "ArrowRight"
+              ? (at + 1) % buttons.length
+              : event.key === "ArrowLeft"
+                ? (at - 1 + buttons.length) % buttons.length
+                : event.key === "Home"
+                  ? 0
+                  : event.key === "End"
+                    ? buttons.length - 1
+                    : -1;
+          if (to >= 0) {
+            event.preventDefault();
+            buttons[to].focus();
+          }
+        });
+        items.set(slug, {
+          card,
+          band: b,
+          tools: parts.tools,
+          chip: parts.chip,
+          grip: parts.grip,
+          up: parts.up,
+          down: parts.down,
+        });
+        if (slug === "projects/ember") note(card, "New: the host stores new keys on publish. No toolbar until then.");
+      }
+
+      function reset() {
+        stored = START.stored.slice();
+        members = START.members.slice();
+        newest = START.newest.slice();
+        lead = LEAD;
+        busy = false;
+        focusBack = undefined;
+        page = derive(stored, members, lead, newest);
+        $("before").innerHTML = "";
+        $("after").innerHTML = arrayView("Stored now", stored, {});
+        $("writeinfo").innerHTML =
+          "No write yet. A move writes one <code>move</code> on the stored array, placed by its shown neighbour (D3).";
+        $("verdict").textContent = "The host renders the lead, then the stored order, then unlisted projects.";
+        $("echo").textContent = "Nothing yet.";
+        $("live").textContent = "";
+        render();
+      }
+
+      {
+        const leadCard = buildCard(LEAD, { lead: true });
+        note(leadCard, "Pinned by the host: no item chrome");
+        items.set(LEAD, { card: leadCard });
+        for (const slug of START.members) prepare(slug);
+        grid.frame = frameOf(5);
+        grid.addEventListener("click", (event) => {
+          const open = event.target.closest?.(".card__open");
+          if (open) {
+            opened += 1;
+            $("linkcount").textContent = String(opened);
+            $("linklast").textContent = open.closest(".card").querySelector(".card__name").textContent;
+          }
+          if (event.target.closest?.(".card__name a")) event.preventDefault();
+        });
+        $("pin").addEventListener("change", (event) => site.classList.toggle("show-tools", event.target.checked));
+        $("notes").addEventListener("change", (event) => site.classList.toggle("notes-off", !event.target.checked));
+        $("publish").addEventListener("click", () => {
+          if (!stored.includes("projects/ember")) {
+            stored = [...stored, "projects/ember"];
+            $("writeinfo").innerHTML =
+              "The host stored <code>projects/ember</code> on publish. Its card is dressed at the next scan.";
+            $("after").innerHTML = arrayView("Stored now", stored, {});
+            render();
+          }
+        });
+        $("reset").addEventListener("click", reset);
+        reset();
+      }
+
+      // ---- States strip ----
+      function miniList(
+        target,
+        {
+          force = "",
+          openSlug,
+          busyState,
+          flagsFor = () => ({}),
+          slugs = ["projects/scout", "projects/harbor", "projects/lumen"],
+          count = 5,
+        },
+      ) {
+        const list = h("div", { class: `cms-list mini ${force}`, role: "list", "aria-label": "Projects" });
+        slugs.forEach((slug, index) => {
+          const flags = { busy: busyState, ...flagsFor(slug, index) };
+          if (flags.out) {
+            const card = buildCard(slug, { out: true });
+            list.append(card);
+            return;
+          }
+          const card = buildCard(slug);
+          const parts = buildTools(slug, index + 1, count, flags);
+          const b = band();
+          if (index > 0) b.classList.add("cms-item__band--top");
+          card.classList.add("cms-item");
+          card.append(b, parts.tools);
+          if (slug === openSlug) {
+            card.setAttribute("data-cms-open", "");
+            parts.chip.setAttribute("aria-expanded", "true");
+          }
+          list.append(card);
+        });
+        if (busyState) list.append(h("p", { class: "cms-list__reason" }, S.listBusy));
+        target.append(list);
+        return list;
+      }
+      miniList($("touchDemo"), {
+        force: "force-touch",
+        openSlug: "projects/lumen",
+        flagsFor: (_, i) => ({ first: false }),
+      });
+      miniList($("busyDemo"), { force: "show-tools", busyState: true });
+      {
+        const node = h(
+          "div",
+          { class: "cms-root cms-toast", "data-kind": "error" },
+          '<p class="cms-toast__message"></p>',
+        );
+        node.firstChild.textContent = fmt(S.actionConflict, {
+          action: fmt(S.itemMoveDown, { item: "Scout" }),
+          key: DOC,
+        });
+        $("confDemo").append(node);
+        const gone = h("div", { class: "cms-root cms-toast" }, '<p class="cms-toast__message"></p>');
+        gone.firstChild.textContent = fmt(S.itemMoveGone, { item: "Scout" });
+        $("goneDemo").append(gone);
+      }
+      miniList($("filterDemo"), {
+        force: "show-tools",
+        slugs: ["projects/scout", "projects/harbor"],
+        flagsFor: (slug) => (slug === "projects/harbor" ? { out: true } : { first: true }),
+      });
+      {
+        const list = h("div", { class: "cms-list mini empty", role: "list", "aria-label": "Projects" });
+        list.append(frameOf(0));
+        $("emptyDemo").append(list);
+      }
+      miniList($("oneDemo"), {
+        force: "show-tools",
+        slugs: ["projects/scout"],
+        count: 1,
+        flagsFor: () => ({ first: true, last: true }),
+      });
+      $("oneDemo").append(
+        h(
+          "p",
+          { class: "meta" },
+          `Press Move up: "${fmt(S.itemIsFirst, { item: "Scout" })}" Press Move down: "${fmt(S.itemIsLast, { item: "Scout" })}"`,
+        ),
+      );
+
+      // ---- D3 panel: v2 against v1, computed on one worked example ----
+      {
+        const S0 = [
+          "projects/atlas",
+          "projects/scout",
+          "projects/harbor",
+          "projects/old-pilot",
+          "projects/lumen",
+          "projects/orchard",
+        ];
+        const S1 = [
+          "projects/atlas",
+          "projects/harbor",
+          "projects/scout",
+          "projects/old-pilot",
+          "projects/orchard",
+          "projects/lumen",
+        ];
+        const mem = [
+          "projects/scout",
+          "projects/harbor",
+          "projects/lumen",
+          "projects/orchard",
+          "projects/ember",
+          "projects/fable",
+        ];
+        const stalePage = derive(S0, mem, LEAD, ["projects/ember", "projects/fable"]);
+        const moved = "projects/lumen";
+        const at = stalePage.indexOf(moved);
+        const neighbour = stalePage[at - 1];
+        const seen = stalePage.slice();
+        seen.splice(at, 1);
+        seen.splice(at - 1, 0, moved);
+        const res = resolveMove(S1, moved, "before", neighbour);
+        const v2 = applyMove(S1, res);
+        const v1 = writeSeen(
+          S1,
+          seen.filter((v) => S0.includes(v)),
+        );
+        const tagFor = (v) => (v === LEAD ? "pinned lead, not shown" : !mem.includes(v) ? "stored, not shown" : "");
+        const rows = (array) =>
+          array
+            .map(
+              (v, i) =>
+                `<li><span class="i">${i}</span><code>${v}</code>${tagFor(v) ? ` <span class="tag">${tagFor(v)}</span>` : ""}${v === moved ? ' <span class="tag tag--moved">moved</span>' : ""}</li>`,
+            )
+            .join("");
+        const keeps = (array) => sameOrder(without(array, moved), without(S1, moved));
+        const card = (cls, title, badge, text, array, extra) =>
+          `<div class="opt ${cls}"><h3>${title} ${badge}</h3><p>${text}</p><p class="arr-title">Stored after Lumen's Move up</p><ol class="arr" style="list-style:none">${rows(array)}</ol><p>${keeps(array) ? '<span class="ok">The other editor\'s order is kept.</span>' : '<span class="bad">The other editor\'s order is overwritten.</span>'}</p><p class="meta">${extra}</p></div>`;
+        $("d3panel").innerHTML =
+          card(
+            "opt--rec",
+            "One <code>move</code> on the stored array, placed by its shown neighbour",
+            '<span class="rec">Recommended</span>',
+            `The page names Lumen and its shown neighbour, ${name(neighbour)}. On the saved array that is move from ${res.from} to ${res.to}. Everything else stays as the other editor left it.`,
+            v2,
+            "No merge rule, no stale-page check, no implicit Add, no dedupe. A value or neighbour that is gone resolves to nothing (D6).",
+          ) +
+          card(
+            "opt--rej",
+            "v1: one <code>set</code> of the order you see",
+            '<span class="rej">Rejected</span>',
+            "The array becomes the page's items in their new order, with hidden values merged back in. The page here is stale, so it becomes the source of truth.",
+            v1,
+            "Any stale page (a Discard or Restore ahead on the chain, <code>refresh()</code> after another editor's write, Keep mine / Take theirs, a failed swap) silently overwrote the whole order. It also needed a merge rule, a stale-page check, an implicit Add and a dedupe.",
+          );
+      }
+
+      // ---- Known limit: measured from the rendered boxes, here at the portfolio's 44px row gap ----
+      function measureOverlap() {
+        const above = items.get(LEAD).card;
+        const tools = items.get(page[2]).tools;
+        const text = above.querySelector(".card__outcome").getBoundingClientRect();
+        const box = tools.getBoundingClientRect();
+        const lap = Math.round(text.bottom - box.top);
+        $("overlap").textContent =
+          lap > 0
+            ? `Measured in this page (turn on "Show every toolbar"): the open toolbar of ${name(page[2])}, first card of the second row, reaches ${lap}px into the last line of ${name(LEAD)} above it.`
+            : `Measured in this page (turn on "Show every toolbar"): the open toolbar of ${name(page[2])}, first card of the second row, sits flush under the last line of ${name(LEAD)} above it (${-lap}px between them): it just fits the 44px row gap. A smaller row gap overlaps it, as the contract says.`;
+      }
+      measureOverlap();
+      addEventListener("resize", measureOverlap);
+
+      // ---- D5: the lead, three ways to pick it later ----
+      {
+        const parts = buildTools("projects/scout", 1, 5, { first: true });
+        const starred = h(
+          "button",
+          { type: "button", class: "cms-btn cms-btn--ghost", "aria-label": "[label to be decided]" },
+          icon("star"),
+        );
+        parts.tools.append(starred);
+        parts.chip.remove();
+        const a = h("div", { class: "opt" }, "<h3>(a) A button in the item toolbar</h3>");
+        const sketchA = h("div", { class: "sketch" });
+        sketchA.append(parts.tools);
+        a.append(
+          sketchA,
+          h(
+            "p",
+            { class: "meta" },
+            "A fourth button writes another path (<code>lead_project</code>). New copy and icon, so a design ticket of its own.",
+          ),
+        );
+        const b = h("div", { class: "opt" }, "<h3>(b) A <code>select</code> with labelled options</h3>");
+        b.append(
+          h(
+            "div",
+            { class: "sketch" },
+            `<label>Today: raw values<br /><select class="cms-input"><option>projects/scout</option><option>projects/harbor</option></select></label><label>Labelled<br /><select class="cms-input"><option>Scout</option><option>Harbor</option></select></label>`,
+          ),
+          h("p", { class: "meta" }, "A new option shape for <code>select</code>; the portfolio's panel would use it."),
+        );
+        const c = h("div", { class: "opt" }, "<h3>(c) The host makes the lead the first item</h3>");
+        c.append(
+          h(
+            "div",
+            { class: "sketch" },
+            `<div class="card__cover c1" style="width:30%;aspect-ratio:16/9"></div><div class="card__cover c2" style="width:30%;aspect-ratio:16/9"></div><div class="card__cover c3" style="width:30%;aspect-ratio:16/9"></div>`,
+          ),
+          h(
+            "p",
+            { class: "meta" },
+            "No new surface: the first card is an item like the rest and Move up on the second makes it the lead. The host drops its separate lead field.",
+          ),
+        );
+        $("d5opts").append(a, b, c);
+      }
+
+      // ---- D6: the new text ----
+      $("d6box").innerHTML =
+        `<h3>itemMoveGone <span class="newtext">NEW TEXT</span></h3><p style="margin:0"><code></code></p>`;
+      $("d6box").querySelector("code").textContent = S.itemMoveGone;
+    </script>
+  </body>
+</html>

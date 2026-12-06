@@ -3578,6 +3578,37 @@ describe("a slow GET documents", () => {
   });
 });
 
+describe("a document a load drops (value lists contract, ruled in review round 1, D)", () => {
+  test("its cached read goes with it, so the document is read afresh when it comes back", async () => {
+    const answers: Record<string, unknown>[] = [
+      { "pages/home": summary("pages/home", true, true) },
+      {},
+      { "pages/home": summary("pages/home", true, true) },
+    ];
+    let reads = 0;
+    const client = {
+      documents: () => Promise.resolve(answers.shift()),
+      document: async (key: string) => {
+        reads += 1;
+        return wireDocument(key, 3, { title: `Read ${reads}` });
+      },
+    } as unknown as ContentClient;
+    const session = new Session(
+      client,
+      { stateChanged() {}, saved() {}, failed() {}, conflicted() {}, took() {} },
+      "/api/content",
+    );
+    await session.load(["pages/home"]);
+    await session.document("pages/home");
+    await session.load(["pages/home"]);
+    expect(session.documents.has("pages/home")).toBe(false);
+    await session.load(["pages/home"]);
+    expect((await session.document("pages/home")).payload).toEqual({ title: "Read 2" });
+    expect(reads).toBe(2);
+    expect(session.documents.get("pages/home")?.payload).toEqual({ title: "Read 2" });
+  });
+});
+
 describe("two reads of one row's diff", () => {
   async function conflictWhileTheFirstReadIsSlow() {
     const server = serve({ "pages/home": { publishedPayload: { title: "Hello" }, payload: { title: "Hello" } } });

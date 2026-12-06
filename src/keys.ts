@@ -35,6 +35,30 @@ export function keyedItems<Shape extends z.ZodRawShape>(item: z.ZodObject<Shape>
 }
 
 /**
+ * An array of unique, non-empty strings (`uniqueItems(z.string())`), for a value list (`keyBy: "value"`, docs/chrome.md
+ * → Lists → Value lists). A value used twice, or an empty one, fails validation with a message naming it, so the store
+ * refuses it, and a draft read of stored duplicates fails until the entry's `migrate` removes them. Optional: the
+ * chrome works without it (duplicates resolve to the first match).
+ */
+export function uniqueItems<Item extends z.ZodType<string>>(item: Item) {
+  return z.array(item).superRefine((values, ctx) => {
+    const seen = new Set<string>();
+    values.forEach((value: string, index) => {
+      if (value === "") {
+        ctx.addIssue({ code: "custom", path: [index], message: "Each value must be a non-empty string." });
+      } else if (seen.has(value)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [index],
+          message: `Each value must be unique in its list: ${value} is used twice.`,
+        });
+      }
+      seen.add(value);
+    });
+  });
+}
+
+/**
  * Gives every item of the arrays at `paths` a `_key` where it has none, for a registry entry's `migrate`: bump the
  * entry's `version` and return `addListKeys(payload, [...])` for older versions. It is pure, as `migrate` must be:
  * the keys come from the item's place (`k0`, `k1`, …, skipping any already used), so every read before the first save
