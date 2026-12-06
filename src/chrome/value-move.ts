@@ -50,9 +50,27 @@ export function resolveValueMove(
   moved: string,
   place: ValuePlace,
 ): ValueMove {
-  void stored;
-  void orderable;
-  void moved;
-  void place;
-  throw new Error("not implemented");
+  if (!Array.isArray(stored)) return { nothing: "no-array" };
+  if (!stored.every((entry) => typeof entry === "string")) return { nothing: "not-strings" };
+  let neighbour: string | undefined;
+  let after: boolean;
+  if (place === "up" || place === "down") {
+    const at = orderable.indexOf(moved);
+    neighbour = at < 0 ? undefined : orderable[place === "up" ? at - 1 : at + 1];
+    after = place === "down";
+  } else if ("after" in place) {
+    neighbour = place.after;
+    after = true;
+  } else {
+    neighbour = place.before;
+    after = false;
+  }
+  if (neighbour === undefined || neighbour === moved) return { nothing: "no-neighbour" };
+  const from = stored.indexOf(moved);
+  if (from < 0) return { nothing: "moved-gone" };
+  // `move` takes the index the value ends at, counted once it is out of the array.
+  const at = stored.filter((_, index) => index !== from).indexOf(neighbour);
+  if (at < 0) return { nothing: "neighbour-gone" };
+  const to = after ? at + 1 : at;
+  return to === from ? { nothing: "in-place" } : { from, to };
 }

@@ -320,6 +320,19 @@ describe("a move (D3, checklist item 4)", () => {
     expect(arrayCalls.map((call) => call.op)).toEqual([{ kind: "move", from: 5, to: 1 }]);
     expect(names()).toEqual(["Atlas", "Orchard", "Scout", "Harbor", "Lumen"]);
   });
+
+  test.skip("a drag cancelled by a swap writes nothing and announces listBusy (D6)", async () => {
+    await mount();
+    const announce = vi.spyOn(Toast.prototype, "announce");
+    const grip = tool("Orchard", "grip");
+    grip.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, buttons: 1 }));
+    expect(cardOf("Orchard").classList.contains("cms-item--dragging")).toBe(true);
+    void handle?.api.discard(KEY);
+    await settle();
+    expect(announce.mock.calls.map((call) => call[0])).toContain("Updating the list…");
+    expect(arrayCalls).toEqual([]);
+    expect(cardOf("Orchard").classList.contains("cms-item--dragging")).toBe(false);
+  });
 });
 
 describe("a move that resolves to nothing (D6)", () => {
@@ -336,7 +349,10 @@ describe("a move that resolves to nothing (D6)", () => {
       "Harbor couldn't move: the saved order has changed. The page now shows the latest version.",
     );
     expect(pageRequests).toBeGreaterThan(0);
-    expect(names()).toEqual(["Atlas", "Scout", "Harbor", "Orchard"]);
+    // The page's latest version: Lumen is no longer stored, so the host lists it last and the chrome doesn't order it.
+    expect(names()).toEqual(["Atlas", "Scout", "Harbor", "Orchard", "Lumen"]);
+    expect(cardOf("Lumen").querySelector(".cms-item__tools")).toBeNull();
+    expect(list().querySelector(".cms-list__tag")?.textContent).toBe("Projects · 3");
   });
 });
 

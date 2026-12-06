@@ -129,13 +129,22 @@ export function editable(docKey: string | undefined): Editable {
     if (attrs.order !== undefined) result["data-edit-list-order"] = attrs.order;
     if (attrs.duplicate === true) result["data-edit-list-duplicate"] = "";
     if (attrs.itemLabel !== undefined) result["data-edit-list-item-label"] = attrs.itemLabel;
+    if (attrs.keyBy === "value") result["data-edit-list-key-by"] = "value";
     return result;
   };
-  const item = (listPath: string, value: unknown, index: number): Record<string, string> => {
+  const item = (
+    listPath: string,
+    value: unknown,
+    index: number,
+    attrs: EditableItemAttrs = {},
+  ): Record<string, string> => {
     if (docKey === undefined) return {};
     const path = itemPath(listPath, value, index);
     parsePath(path);
-    return { "data-edit-item": `${docKey}:${path}` };
+    const result: Record<string, string> = { "data-edit-item": `${docKey}:${path}` };
+    if (typeof value === "string") result["data-edit-item-value"] = value;
+    if (attrs.label !== undefined) result["data-edit-item-label"] = attrs.label;
+    return result;
   };
   const itemFields = (listPath: string, value: unknown, index: number) => {
     const base = itemPath(listPath, value, index);

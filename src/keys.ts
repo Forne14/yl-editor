@@ -41,9 +41,20 @@ export function keyedItems<Shape extends z.ZodRawShape>(item: z.ZodObject<Shape>
  * chrome works without it (duplicates resolve to the first match).
  */
 export function uniqueItems<Item extends z.ZodType<string>>(item: Item) {
-  void item;
-  return z.array(item).superRefine(() => {
-    throw new Error("not implemented");
+  return z.array(item).superRefine((values, ctx) => {
+    const seen = new Set<string>();
+    values.forEach((value: string, index) => {
+      if (value === "") {
+        ctx.addIssue({ code: "custom", path: [index], message: "Each value must be a non-empty string." });
+      } else if (seen.has(value)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [index],
+          message: `Each value must be unique in its list: ${value} is used twice.`,
+        });
+      }
+      seen.add(value);
+    });
   });
 }
 

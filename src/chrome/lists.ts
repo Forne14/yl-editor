@@ -19,6 +19,10 @@ export interface ListInfo {
   duplicate: boolean;
   /** Field name, relative to an item, whose text names the item. */
   itemLabel: string | undefined;
+  /** `"value"`: a value list (#68), whose items are unique strings named by `data-edit-item-value`. */
+  keyBy: "value" | undefined;
+  /** The attributes the host set that a value list ignores (`min`, `max`, `duplicate`): it warns once. */
+  ignored: string[];
 }
 
 export interface ItemRecord {
@@ -27,6 +31,10 @@ export interface ItemRecord {
   path: string;
   /** The `_key` the path names, if keyed. */
   itemKey: string | undefined;
+  /** `data-edit-item-value` as written (empty included): what a value list orders by. */
+  value: string | undefined;
+  /** `data-edit-item-label`: a value list's name for the item in labels and messages. */
+  label: string | undefined;
 }
 
 export type ItemAction = "grip" | "up" | "down" | "duplicate" | "remove";
@@ -59,9 +67,18 @@ export interface ListHandlers {
    * can't.
    */
   drop(item: ItemRecord, place: DropPlace, putBack: () => boolean): Promise<boolean>;
+  /**
+   * A value list's items the chrome orders (on the page, stored, not `inert`), in page order. Only these get a
+   * toolbar, take part in a drag, and count in the tag and in "position N of M"; the list has no Add or Undo row.
+   * Undefined for a keyed list.
+   */
+  orderable?: readonly ItemRecord[];
 }
 
-/** Where a drop left an item: after the item with this `_key`, or before it when the dropped item is now first. */
+/**
+ * Where a drop left an item: after the item with this id, or before it when the dropped item is now first. The id is
+ * the neighbour's `_key`, or its value in a value list (`itemId`).
+ */
 export type DropPlace = { after: string } | { before: string };
 
 export interface ListRecord {
@@ -77,6 +94,8 @@ export interface ListRecord {
   nested: boolean;
   /** Redraws the lines; a no-op until attached. */
   paint: () => void;
+  /** A value list's orderable items (`ListHandlers.orderable`), as its last dressing decided them. */
+  orderable?: readonly ItemRecord[];
   /** The chrome's Add button, while attached and offered. */
   addButton?: HTMLButtonElement;
   /** Undo in the Add row, right after the items, so Tab from the list reaches it. Hidden when nothing is undoable. */
@@ -109,7 +128,18 @@ export function parseList(target: HTMLElement): ListInfo | null {
     order: set.editListOrder === "data" ? "data" : "manual",
     duplicate: set.editListDuplicate !== undefined,
     itemLabel: set.editListItemLabel,
+    keyBy: set.editListKeyBy === "value" ? "value" : undefined,
+    ignored: [
+      ...(set.editListMin !== undefined ? ["min"] : []),
+      ...(set.editListMax !== undefined ? ["max"] : []),
+      ...(set.editListDuplicate !== undefined ? ["duplicate"] : []),
+    ],
   };
+}
+
+/** What names an item in its list: its value in a value list, else its `_key`. */
+export function itemId(info: ListInfo, item: ItemRecord): string | undefined {
+  return info.keyBy === "value" ? item.value : item.itemKey;
 }
 
 /** The list's items: elements whose `data-edit-item` names an element of this list, in page order. */
@@ -123,7 +153,13 @@ function scanItems(list: HTMLElement, info: ListInfo): ItemRecord[] {
     if (!address.path.startsWith(info.path) || !ITEM_REST.test(rest)) continue;
     // A forbidden id is no key at all: the item counts as unkeyed, so the list gets no list actions.
     const itemKey = KEYED_ITEM.exec(address.path)?.[1];
-    items.push({ element: target, path: address.path, itemKey: isItemKey(itemKey) ? itemKey : undefined });
+    items.push({
+      element: target,
+      path: address.path,
+      itemKey: isItemKey(itemKey) ? itemKey : undefined,
+      value: target.dataset.editItemValue,
+      label: target.dataset.editItemLabel,
+    });
   }
   return items;
 }
@@ -153,8 +189,16 @@ export function scanLists(root: HTMLElement): ListRecord[] {
   return records;
 }
 
-/** The item's name in messages: its label field's text, else "{noun} {position}". */
+/**
+ * The item's name in messages: its label field's text (in a value list, its `data-edit-item-label`), else
+ * "{noun} {position}", counted among the items a value list orders.
+ */
 export function itemName(list: ListRecord, item: ItemRecord, strings: Strings): string {
+  if (list.info.keyBy === "value") {
+    if (item.label) return item.label;
+    const position = (list.orderable ?? list.items).indexOf(item) + 1;
+    return format(strings.itemFallback, { noun: list.info.noun, position });
+  }
   const position = list.items.indexOf(item) + 1;
   const name = list.info.itemLabel;
   if (name !== undefined) {
@@ -407,7 +451,11 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
   const added: Element[] = [];
   /** The items this attach put `cms-item` on. */
   const dressedItems: HTMLElement[] = [];
-  const total = items.length;
+  // A value list dresses, drags and counts only its orderable items, and has no Add or Undo row (#68, D2).
+  const byValue = handlers.orderable !== undefined;
+  const ordered = handlers.orderable ?? items;
+  record.orderable = handlers.orderable;
+  const total = ordered.length;
   const full = info.max !== undefined && total >= info.max;
   const atMin = total <= info.min;
   const fullReason = format(strings.listFull, { max: info.max ?? 0, plural: info.plural });
@@ -415,7 +463,7 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
 
   addHostClass(host, "cms-list");
   const tag = element("span", { class: "cms-list__tag" }, [
-    info.max === undefined
+    info.max === undefined || byValue
       ? format(strings.listTagNoMax, { label: info.label, count: total })
       : format(strings.listTag, { label: info.label, count: total, max: info.max }),
   ]);
@@ -425,7 +473,8 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
   added.push(frame);
 
   const toolbars: (HTMLElement | undefined)[] = [];
-  const bands: HTMLElement[] = [];
+  /** Per item, in `items` order: undefined for an item a value list doesn't order, which stays undressed. */
+  const bands: (HTMLElement | undefined)[] = [];
   // The drag. Invariants:
   // - Claim: at most one drag per list at a time. `endDrag` is set exactly while one runs; a pointerdown while it is
   //   set, or one `dragStart` refuses (the list waits for the page), starts nothing.
@@ -467,7 +516,7 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
     const parent = node.parentNode;
     // The host's node it sat before: the chrome's rows (the Add row after the last item) are replaced by a re-dress.
     const next = hostSibling(node);
-    const from = items.indexOf(item);
+    const from = ordered.indexOf(item);
     node.classList.add("cms-item--dragging");
     try {
       host.setPointerCapture(pointer);
@@ -477,7 +526,8 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
     const ours = (other: PointerEvent) => other.pointerId === pointer;
     const onMove = (move: PointerEvent) => {
       if (!ours(move)) return;
-      const others = items.filter((other) => other !== item).map((other) => other.element);
+      // Only items the list orders: a value list's unstored and inert items are never neighbours.
+      const others = ordered.filter((other) => other !== item).map((other) => other.element);
       let before: HTMLElement | undefined;
       if (axis === "column") {
         before = others.find((other) => {
@@ -536,18 +586,14 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
     };
     /** What the drag comes to once its listeners are gone: a put-back, or one drop write. */
     const settleDrop = (outcome: "drop" | "cancel") => {
-      const order = [...items].sort((a, b) =>
+      const order = [...ordered].sort((a, b) =>
         a.element.compareDocumentPosition(b.element) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
       );
       const to = order.indexOf(item);
       // The page can show fewer items than are stored: the drop names its neighbour, which the write finds by key.
       const neighbour = to > 0 ? order[to - 1] : order[1];
-      const place: DropPlace | undefined =
-        neighbour?.itemKey === undefined
-          ? undefined
-          : to > 0
-            ? { after: neighbour.itemKey }
-            : { before: neighbour.itemKey };
+      const id = neighbour === undefined ? undefined : itemId(info, neighbour);
+      const place: DropPlace | undefined = id === undefined ? undefined : to > 0 ? { after: id } : { before: id };
       if (outcome === "cancel" || to === from || !place || !host.isConnected) {
         putBack();
         record.paint();
@@ -586,7 +632,14 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
       settleDrop(outcome);
     };
   };
-  items.forEach((item, index) => {
+  items.forEach((item) => {
+    const index = ordered.indexOf(item);
+    if (index < 0) {
+      // Not ordered (a value list's unstored or inert item): the host's, as rendered.
+      toolbars.push(undefined);
+      bands.push(undefined);
+      return;
+    }
     if (!handlers.actions) {
       // Still a row of the grid: a band for its line and the tint, but nothing to act with.
       const band = element("span", { class: "cms-root cms-item__band", "aria-hidden": "true" });
@@ -631,9 +684,9 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
         ),
       );
     }
-    if (info.duplicate)
+    if (info.duplicate && !byValue)
       buttons.push(toolButton("duplicate", format(strings.itemDuplicate, placement), full, fullReason));
-    buttons.push(toolButton("remove", format(strings.itemRemove, placement), atMin, minReason));
+    if (!byValue) buttons.push(toolButton("remove", format(strings.itemRemove, placement), atMin, minReason));
     // The handle acts only on a pointer or the arrow keys: Tab lands on the first button that does something on Enter.
     const first = buttons.find((button) => button.dataset.action !== "grip") ?? buttons[0];
     if (first) first.tabIndex = 0;
@@ -723,9 +776,9 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
   record.addButton = undefined;
   record.undoButton = undefined;
   const addChildren: (Node | null)[] = [];
-  if (total === 0)
+  if (total === 0 && !byValue)
     addChildren.push(element("p", { class: "cms-list__empty" }, [format(strings.listEmpty, { plural: info.plural })]));
-  if (handlers.actions && handlers.canAdd) {
+  if (handlers.actions && handlers.canAdd && !byValue) {
     const add = element("button", {
       type: "button",
       class: "cms-btn cms-list__add-button",
@@ -738,7 +791,7 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
     record.addButton = add;
     addChildren.push(element("div", { class: "cms-list__add-line" }, [add, reason, tagCopy]));
   }
-  if (handlers.actions) {
+  if (handlers.actions && !byValue) {
     const undo = element("button", { type: "button", class: "cms-btn cms-list__undo", hidden: !handlers.canUndo }, [
       strings.undo,
     ]);
@@ -747,9 +800,10 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
     addChildren.push(undo);
   }
   const addBand = element("span", { class: "cms-item__band", "aria-hidden": "true" });
-  const addRow = handlers.actions
-    ? element(childTag, { class: "cms-root cms-list__add" }, [...addChildren, addBand])
-    : undefined;
+  const addRow =
+    handlers.actions && !byValue
+      ? element(childTag, { class: "cms-root cms-list__add" }, [...addChildren, addBand])
+      : undefined;
   if (addRow) {
     host.append(addRow);
     added.push(addRow);
