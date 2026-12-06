@@ -1231,21 +1231,19 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       attachValueList(list);
       return;
     }
-    if (list.items.some((item) => item.value !== undefined)) {
-      warnList(
-        list,
-        "value-without-key-by",
-        `${list.id} has items with data-edit-item-value but no keyBy: "value", so their values are ignored. Give the list edit.list(path, { keyBy: "value" }) to order it by value. See docs/chrome.md → Lists → Value lists.`,
-      );
-    }
     const unkeyed = list.items.some((item) => item.itemKey === undefined);
     const byPosition = unkeyed ? undefined : fieldByPosition(list);
     if (unkeyed || byPosition !== undefined) {
       if (!warned.has(list.id)) {
         warned.add(list.id);
+        // One warning per list (ruled in review round 1, E): items that carry a value (a list of strings) get the
+        // value-list hint in this one, never a second warning.
+        const byValue = list.items.some((item) => item.value !== undefined)
+          ? ` For a list of unique strings, give it edit.list(path, { keyBy: "value" }) instead: see docs/chrome.md → Lists → Value lists.`
+          : "";
         console.warn(
           unkeyed
-            ? `[yl-editor] ${list.id} has no Add, Remove or Move: its items have no _key, so an edit can't be tied to an item. Give each item a _key to turn them on. See docs/chrome.md → Lists.`
+            ? `[yl-editor] ${list.id} has no Add, Remove or Move: its items have no _key, so an edit can't be tied to an item. Give each item a _key to turn them on. See docs/chrome.md → Lists.${byValue}`
             : `[yl-editor] ${list.id} has no Add, Remove or Move: its field ${byPosition} is addressed by position inside a keyed item. Render an item's fields with editable(docKey).itemFields(path, item, index). See docs/chrome.md → Lists.`,
         );
       }
@@ -1541,8 +1539,13 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     return true;
   }
 
-  /** A rearranged list's records go (by element: a rescan may already have made a newer one), and it is scanned anew. */
+  /**
+   * A rearranged list's records go (by element: a rescan may already have made a newer one), and it is scanned anew.
+   * After `destroy()` the arrangement was a content write: the records stay, so a later write still finds its copies,
+   * and nothing is scanned or dressed.
+   */
   function rescanArranged(list: ListRecord, nested: readonly ListRecord[]): void {
+    if (destroyed) return;
     lists = lists.filter(
       (other) => other.element !== list.element && !nested.some((inner) => inner.element === other.element),
     );
@@ -1582,22 +1585,24 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     return true;
   }
 
-  /** After a Move, Remove or Undo: every copy shows the stored order, from its own markup or from the page. */
+  /**
+   * After a Move, Remove or Undo: every copy shows the stored order, from its own markup or from the page. After
+   * `destroy()` only from its own markup: arranging it is a content write and dresses nothing, and no page is fetched
+   * into the host's markup (ruled in review round 1, C).
+   */
   async function settleCopies(
     id: string,
     key: string,
     stored: readonly unknown[] | null,
     restores?: Map<HTMLElement, Restore>,
   ) {
-    // After destroy the markup is the host's: a write that lands then arranges nothing and dresses nothing.
-    if (destroyed) return;
     let needsPage = stored === null;
     if (stored !== null) {
       for (const copy of copiesOf(id)) {
         if (!arrangeList(copy, stored, restores?.get(copy.element))) needsPage = true;
       }
     }
-    if (needsPage) await swapLists(key);
+    if (needsPage && !destroyed) await swapLists(key);
   }
 
   /**
@@ -1676,18 +1681,24 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     ]);
   }
 
-  /** How long a list's page fetch may take before the chrome gives up and offers Reload. */
+  /**
+   * How long a list swap may take, its page fetch and the load of the documents that page brings in together
+   * (`loadArriving`), before the chrome gives up: no page offers Reload; no load dresses those fields locked.
+   */
   const SWAP_TIMEOUT_MS = 15000;
 
-  /** The page as it is now, never a cached copy (it would lack the write just made); undefined when it can't be had. */
-  async function fetchPage(): Promise<Document | undefined> {
+  /**
+   * The page as it is now, never a cached copy (it would lack the write just made); undefined when it can't be had, or
+   * once `signal` aborts.
+   */
+  async function fetchPage(signal = AbortSignal.timeout(SWAP_TIMEOUT_MS)): Promise<Document | undefined> {
     try {
       // A page that never answers frees whoever waits on it after 15 s.
       const response = await fetch(location.href, {
         credentials: "same-origin",
         cache: "no-store",
         headers: { Accept: "text/html" },
-        signal: AbortSignal.timeout(SWAP_TIMEOUT_MS),
+        signal,
       });
       return response.ok ? new DOMParser().parseFromString(await response.text(), "text/html") : undefined;
     } catch {
@@ -1751,9 +1762,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
 
   async function swapOnce(keys: ReadonlySet<string>): Promise<void> {
     if (!lists.some((list) => keys.has(list.info.key))) return;
-    const page = await fetchPage();
+    // One budget for the whole swap: the page and the documents it brings in.
+    const signal = AbortSignal.timeout(SWAP_TIMEOUT_MS);
+    const page = await fetchPage(signal);
     if (destroyed) return;
-    await loadArriving(page);
+    await loadArriving(page, signal);
     if (destroyed) return;
     // Read after the fetch: the lists on the page now.
     const { pairs, missing } = matchSwap(page, swapTargets(keys));
@@ -1763,16 +1776,17 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
 
   /**
    * The documents a fetched page's lists name that the session hasn't loaded (a card of a project published since), so
-   * their fields come in editable rather than locked (#68, checklist item 5). One load per swap; a failure leaves them
-   * locked, as before.
+   * their fields come in editable rather than locked (#68, checklist item 5). One load per swap, bounded by the swap's
+   * own `signal` (`SWAP_TIMEOUT_MS`): on a timeout or a failure the session takes nothing from it, so they come in
+   * locked, as before, and the swap goes on and releases its locks (ruled in review round 1, B).
    */
-  async function loadArriving(page: Document | undefined): Promise<void> {
+  async function loadArriving(page: Document | undefined, signal: AbortSignal): Promise<void> {
     const keys = new Set<string>();
     for (const node of page?.querySelectorAll("[data-edit-list], [data-edit-list] [data-edit-field]") ?? []) {
       const address = splitAddress(node.getAttribute("data-edit-list") ?? node.getAttribute("data-edit-field") ?? "");
       if (address && !session.documents.has(address.key)) keys.add(address.key);
     }
-    if (keys.size > 0) await session.load([...keys]).catch(() => undefined);
+    if (keys.size > 0) await session.load([...keys], signal).catch(() => undefined);
   }
 
   /**
@@ -2267,6 +2281,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       onWritten,
     );
     if (!outcome.written) return false;
+    // After `destroy()` the write only arranged the page: no announcement, no focus.
+    if (destroyed) return true;
     const fresh = copiesOf(list.id)[copy];
     const moved = itemByKey(fresh, item.itemKey);
     if (!fresh || !moved) return true;
@@ -2294,10 +2310,15 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const up = "before" in place || order.findIndex((other) => itemId(list.info, other) === place.after) < from;
     const placement = { item: itemName(list, item, strings), position: from + 1, count: order.length };
     const label = format(up ? strings.itemMoveUp : strings.itemMoveDown, placement);
+    // Put back before the copies are arranged, so a drop leaves the markup a move does. Not after `destroy()`: a copy
+    // that can't be arranged then keeps the order the editor dropped, never the one before it (review round 1, C).
+    const beforeArrange = () => {
+      if (!destroyed) putBack();
+    };
     const written =
       list.info.keyBy === "value"
-        ? await valueMove(list, item, place, label, "grip", putBack)
-        : await moveItem(list, item, place, label, "grip", putBack);
+        ? await valueMove(list, item, place, label, "grip", beforeArrange)
+        : await moveItem(list, item, place, label, "grip", beforeArrange);
     if (written || destroyed || putBack() || locks.has(list.info.key)) return written;
     // By element: a re-dress since the drag may have made a newer record for the same list.
     const current = lists.find((entry) => entry.element === list.element);
@@ -2481,7 +2502,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         dropped.push(...stopped.map((entry) => entry.path));
       },
     );
-    if (!outcome.written || !removed) return;
+    // After `destroy()` the write only took the item off the page: no Undo, toast or focus.
+    if (!outcome.written || !removed || destroyed) return;
     const entry: Removal = {
       listId: list.id,
       key: list.info.key,
@@ -2576,6 +2598,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       last.places,
     );
     if (!outcome.written) {
+      if (destroyed) return;
       if (outcome.conflict) {
         // Another editor changed the list: putting the item back at its old place would land in their content.
         clearTimeout(last.timer);
@@ -2589,6 +2612,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       return;
     }
     clearTimeout(last.timer);
+    // After `destroy()` the write only put the item back on the page: no announcement, toast or focus.
+    if (destroyed) return;
     const fresh = copiesOf(last.listId)[copy];
     const restored = itemByKey(fresh, itemKey);
     if (fresh && restored) {

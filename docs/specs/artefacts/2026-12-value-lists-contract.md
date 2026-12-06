@@ -107,6 +107,29 @@ a catch-up, as a conflict does. A drag cancelled by a swap announces `listBusy`.
    when line to be amended). Visual order must follow markup order. Stale values (renamed or deleted documents) stay
    stored until the host prunes them; they never block a move. In a grid, an open toolbar on the second row sits in the row gap: at portfolio's 44px it is flush with the last line of the card above, and a smaller gap overlaps it, as for keyed lists.
 
+### Ruled in review round 1
+
+These close gaps in the lines above; where they differ, they win.
+
+- **A. Outline.** The outline and the item lines cover every item element in the list: orderable, unstored, inert and
+  an item with no band alike, plus the host's children that hold no item (the pinned lead, a card rendered without
+  `edit.item`, D5). Only bands and toolbars are skipped for items that aren't orderable. An all-unstored list is still
+  outlined around its items. A card with no box (`display: none`) takes no place.
+- **B. Swap load.** Loading the documents a swap brings in (item 5) is bounded by the swap's own `SWAP_TIMEOUT_MS`,
+  shared with its page request. On timeout or failure their fields dress exactly as they did before #68 (locked), the
+  session takes nothing from a late answer, and the lock is released.
+- **C. After `destroy()`.** A move that lands after `destroy()` arranges the items in the stored order. That is a
+  content write, so no chrome is added; Done does the same. The page must never show an order that is neither the
+  stored one nor the one the editor dropped. After `destroy()` no page is requested, so a drop's element is not put
+  back first: a copy that can't be arranged (wrapped items) keeps the dropped order. Open for Yassine: Move up or
+  down on wrapped items that lands after `destroy()` still leaves the order from before the press, because only the
+  page could show the new one and the existing rule is that no page lands in host markup after `destroy()`.
+- **D. Session cache.** When the session drops a document's state, it drops that document's cached read too, so a
+  later `document(key)` fetches afresh.
+- **E. One warning per list.** A list without `keyBy` whose items carry `data-edit-item-value` logs only the existing
+  unkeyed warning, extended with a hint to add `keyBy: "value"` for a list of unique strings. The separate
+  "`data-edit-item-value` without `keyBy`" warning (D1, item 8) is removed.
+
 ## Gate: does anything finish later, or get shared?
 
 Yes: the move write lands after the press. It reuses the keyed list's write chain and `listBusy`; what it shares (the

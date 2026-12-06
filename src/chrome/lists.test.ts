@@ -270,6 +270,8 @@ describe("a list while editing", () => {
     release();
     await settle();
     expect(arrayCalls).toHaveLength(1);
+    // A content write (value lists contract, ruled in review round 1, C): the page shows the stored order.
+    expect(names()).toEqual(["Tobias", "Mara"]);
     expect(list().querySelector(".cms-root")).toBeNull();
     expect(list().classList.contains("cms-list")).toBe(false);
     expect(items().some((item) => item.classList.contains("cms-item"))).toBe(false);
