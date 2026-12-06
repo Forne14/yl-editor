@@ -270,183 +270,57 @@ describe("scan: what a value list dresses (D2, checklist items 1 and 2)", () => 
   });
 });
 
-describe("the outline is the list element's own box (ruled in review round 1, A; revised in round 2)", () => {
-  const frame = () => list().querySelector<HTMLElement>(".cms-list__frame") as HTMLElement;
-  /** The list's padding box, at 0,0 in the viewport. */
-  const sized = (width: number, height: number) => {
-    Object.defineProperty(list(), "clientWidth", { configurable: true, get: () => width });
-    Object.defineProperty(list(), "clientHeight", { configurable: true, get: () => height });
-  };
-  /** Each named card's border box, [left, top, width, height]; a card not named gets no box (`display: none`). */
-  const place = (boxes: Record<string, readonly [number, number, number, number]>) => {
+describe("geometry (option B, ruled after review round 3)", () => {
+  // The rule is value-bands.ts's (value-bands.test.ts); this proves only that the shell measures the rendered boxes and
+  // writes the custom properties.
+  test("writes each orderable card's band and toolbar and the outline from the boxes, with no axis class or line", async () => {
+    await mount();
+    // The list's padding box at 0,0; a three-column grid with a 60px row gap; each card with a 1px border.
+    Object.defineProperty(list(), "clientWidth", { configurable: true, get: () => 940 });
+    Object.defineProperty(list(), "clientHeight", { configurable: true, get: () => 260 });
+    const boxes: Record<string, readonly [number, number]> = {
+      Atlas: [0, 0],
+      Scout: [320, 0],
+      Harbor: [640, 0],
+      Lumen: [0, 160],
+      Orchard: [320, 160],
+    };
     for (const node of cards()) {
-      const box = boxes[node.querySelector("h3")?.textContent ?? ""];
-      node.getBoundingClientRect = () => (box ? new DOMRect(...box) : new DOMRect());
+      const [left, top] = boxes[node.querySelector("h3")?.textContent ?? ""] ?? [0, 0];
+      node.getBoundingClientRect = () => new DOMRect(left, top, 300, 100);
+      for (const [name, value] of Object.entries({ clientLeft: 1, clientTop: 1, clientWidth: 298, clientHeight: 98 }))
+        Object.defineProperty(node, name, { configurable: true, get: () => value });
     }
-  };
-  /** One card per line, 300 wide, 100 tall and 20 apart from `top`, skipping `hidden`. */
-  const stack = (top: number, hidden: readonly string[] = []) =>
-    place(
-      Object.fromEntries(
-        cards()
-          .map((node, index) => [node.querySelector("h3")?.textContent ?? "", index] as const)
-          .filter(([name]) => !hidden.includes(name))
-          .map(([name, index]) => [name, [0, top + index * 120, 300, 100] as const]),
-      ),
-    );
-  const repaint = async () => {
     window.dispatchEvent(new Event("resize"));
     await settle();
-  };
-
-  test("the pinned lead, an inert item and an unstored one are inside it, with no band or toolbar", async () => {
-    members = [...members, "projects/ember"];
-    inert = new Set(["projects/lumen"]);
-    rerender();
-    await mount();
-    // Atlas (lead), Scout, Harbor, Lumen (inert, display: none), Orchard, Ember (unstored).
-    sized(300, 800);
-    stack(50, ["Lumen"]);
-    await repaint();
-    // The list's padding box, 800 tall, with the pad (12) above and below.
-    expect(frame().style.getPropertyValue("--cms-frame-top")).toBe("-12px");
-    expect(frame().style.getPropertyValue("--cms-frame-height")).toBe("824px");
-    for (const name of ["Atlas", "Lumen", "Ember"]) expect(cardOf(name).querySelector(".cms-root")).toBeNull();
-  });
-
-  test("an all-unstored list is outlined around its own box", async () => {
-    stored = ["projects/old-pilot"];
-    members = ["projects/scout", "projects/harbor"];
-    lead = undefined;
-    rerender();
-    await mount();
-    expect(list().querySelector(".cms-list__tag")?.textContent).toBe("Projects · 0");
-    sized(300, 300);
-    stack(50);
-    await repaint();
-    expect(frame().style.getPropertyValue("--cms-frame-top")).toBe("-12px");
-    expect(frame().style.getPropertyValue("--cms-frame-height")).toBe("324px");
-  });
-
-  test("a lead without edit.item in a wrapper inside the list is inside it", async () => {
-    // section[data-edit-list] > div.grid > article.lead, items…
-    markup = () =>
-      `<section${attrs(editable(KEY).list("project_order", listAttrs))}><div class="grid">${card("projects/atlas", undefined)}${card("projects/scout", 1)}${card("projects/harbor", 2)}</div></section>`;
-    rerender();
-    await mount();
-    sized(300, 340);
-    stack(0);
-    await repaint();
-    // From the list's top, above the lead (0), to its bottom (340), each with the pad: not from Scout's top (120).
-    expect(frame().style.getPropertyValue("--cms-frame-top")).toBe("-12px");
-    expect(frame().style.getPropertyValue("--cms-frame-height")).toBe("364px");
-    expect(cardOf("Atlas").querySelector(".cms-root")).toBeNull();
-  });
-
-  test("a lead spanning two grid rows beside four cards: the cards make two lines of a grid, each with its own bands and toolbars", async () => {
-    await mount();
-    // Atlas (lead) holds the first column over both rows; Scout and Harbor are the first row, Lumen and Orchard the second.
-    sized(940, 220);
-    place({
-      Atlas: [0, 0, 300, 220],
-      Scout: [320, 0, 300, 100],
-      Harbor: [640, 0, 300, 100],
-      Lumen: [320, 120, 300, 100],
-      Orchard: [640, 120, 300, 100],
-    });
-    await repaint();
-    expect(list().classList.contains("cms-list--grid")).toBe(true);
-    expect(list().classList.contains("cms-list--row")).toBe(false);
-    expect(band("Scout").classList.contains("cms-item__band--top")).toBe(false);
-    expect(band("Lumen").classList.contains("cms-item__band--top")).toBe(true);
-    expect(band("Orchard").classList.contains("cms-item__band--left")).toBe(true);
-    // Lumen's line starts halfway up the 20px gap above it, 10px above its top: the toolbar sits on that line.
-    expect(toolsOf("Lumen").style.getPropertyValue("--cms-tools-above")).toBe("10px");
-    expect(frame().style.getPropertyValue("--cms-frame-top")).toBe("-12px");
-    expect(frame().style.getPropertyValue("--cms-frame-height")).toBe("244px");
-    expect(cardOf("Atlas").querySelector(".cms-root")).toBeNull();
-  });
-});
-
-describe("bands and toolbars stop at cards the chrome doesn't order (value lists contract, rule A2)", () => {
-  const sized = (width: number, height: number) => {
-    Object.defineProperty(list(), "clientWidth", { configurable: true, get: () => width });
-    Object.defineProperty(list(), "clientHeight", { configurable: true, get: () => height });
-  };
-  const place = (boxes: Record<string, readonly [number, number, number, number]>) => {
-    for (const node of cards()) {
-      const box = boxes[node.querySelector("h3")?.textContent ?? ""];
-      node.getBoundingClientRect = () => (box ? new DOMRect(...box) : new DOMRect());
-    }
-  };
-  const repaint = async () => {
-    window.dispatchEvent(new Event("resize"));
-    await settle();
-  };
-  /** The band's left and right edges in the list's padding box, from the card's own left (`at`). */
-  const edges = (name: string, at: number) => {
-    const node = band(name);
-    const left = at + Number.parseFloat(node.style.getPropertyValue("--cms-band-left"));
-    return { left, right: left + Number.parseFloat(node.style.getPropertyValue("--cms-band-width")) };
-  };
-
-  test("a lead first in row 1: the next card's band starts halfway across the gap, with a line on that edge", async () => {
-    await mount();
-    // Three columns, 300 wide, 20 apart: [Atlas (lead), Scout, Harbor], then [Lumen, Orchard].
-    sized(940, 220);
-    place({
-      Atlas: [0, 0, 300, 100],
-      Scout: [320, 0, 300, 100],
-      Harbor: [640, 0, 300, 100],
-      Lumen: [0, 120, 300, 100],
-      Orchard: [320, 120, 300, 100],
-    });
-    await repaint();
-    expect(list().classList.contains("cms-list--grid")).toBe(true);
-    expect(edges("Scout", 320).left).toBe(310);
-    expect(band("Scout").classList.contains("cms-item__band--left")).toBe(true);
-    // Scout's toolbar sits on its band's left edge, past the lead: the pad (12) less the 10 back to the band's edge.
-    expect(toolsOf("Scout").style.getPropertyValue("--cms-tools-left")).toBe("2px");
-    // Row 2 has nothing beside Lumen: its band reaches the outline, with no line on its left.
-    expect(band("Lumen").classList.contains("cms-item__band--left")).toBe(false);
-    expect(edges("Lumen", 0).left).toBeLessThan(0);
-  });
-
-  test("a lead spanning two rows: both rows' first cards stop halfway across the gap to it", async () => {
-    await mount();
-    sized(940, 220);
-    place({
-      Atlas: [0, 0, 300, 220],
-      Scout: [320, 0, 300, 100],
-      Harbor: [640, 0, 300, 100],
-      Lumen: [320, 120, 300, 100],
-      Orchard: [640, 120, 300, 100],
-    });
-    await repaint();
+    const frame = list().querySelector<HTMLElement>(".cms-list__frame") as HTMLElement;
+    expect(frame.style.getPropertyValue("--cms-frame-top")).toBe("-12px");
+    expect(frame.style.getPropertyValue("--cms-frame-height")).toBe("284px");
+    const properties = (node: HTMLElement, names: readonly string[]) =>
+      Object.fromEntries(names.map((property) => [property, node.style.getPropertyValue(property)]));
     for (const name of ["Scout", "Lumen"]) {
-      expect(edges(name, 320).left).toBe(310);
-      expect(band(name).classList.contains("cms-item__band--left")).toBe(true);
+      expect(
+        properties(band(name), ["--cms-band-top", "--cms-band-bottom", "--cms-band-left", "--cms-band-width"]),
+      ).toEqual({
+        "--cms-band-top": "-13px",
+        "--cms-band-bottom": "-13px",
+        "--cms-band-left": "-13px",
+        "--cms-band-width": "324px",
+      });
+      expect(properties(toolsOf(name), ["--cms-tools-above", "--cms-tools-left", "--cms-tools-right"])).toEqual({
+        "--cms-tools-above": "13px",
+        "--cms-tools-left": "-1px",
+        "--cms-tools-right": "auto",
+      });
     }
-  });
-
-  test("an unstored card between two orderable ones: each band stops halfway across the gap to it", async () => {
-    members = ["projects/scout", "projects/ember", "projects/harbor"];
-    markup = () =>
-      `<div${attrs(editable(KEY).list("project_order", listAttrs))}>${card("projects/scout", 1)}${card("projects/ember", 9)}${card("projects/harbor", 2)}</div>`;
-    rerender();
-    await mount();
-    sized(940, 100);
-    place({ Scout: [0, 0, 300, 100], Ember: [320, 0, 300, 100], Harbor: [640, 0, 300, 100] });
-    await repaint();
-    expect(list().classList.contains("cms-list--row")).toBe(true);
-    expect(edges("Scout", 0).right).toBe(310);
-    expect(edges("Harbor", 640).left).toBe(630);
-    expect(band("Harbor").classList.contains("cms-item__band--left")).toBe(true);
-    expect(cardOf("Ember").querySelector(".cms-root")).toBeNull();
+    expect(list().className).not.toMatch(/cms-list--(row|grid)/);
+    expect(list().querySelector(".cms-item__band--top, .cms-item__band--left, .cms-item__sep")).toBeNull();
   });
 });
 
 describe("a move that lands after destroy() (ruled in review round 1, C)", () => {
+  // The rule (mount state × landing → effects) is list-landing.ts's, proved in list-landing.test.ts. Here, one test per
+  // kind of effect the shell holds back or carries out: words (toast, announcement), a page request, a content arrange.
   const hold = () => {
     let release: () => void = () => undefined;
     arrayGate = new Promise<void>((resolve) => {
@@ -455,7 +329,7 @@ describe("a move that lands after destroy() (ruled in review round 1, C)", () =>
     return () => release();
   };
 
-  test("a move answered with a conflict after destroy() requests no page (review round 2)", async () => {
+  test("a write refused after destroy() shows no toast and says nothing", async () => {
     await mount();
     const release = hold();
     arrayConflict = true;
@@ -463,12 +337,13 @@ describe("a move that lands after destroy() (ruled in review round 1, C)", () =>
     await settle();
     handle?.destroy();
     handle = undefined;
-    const before = document.querySelector("main")?.innerHTML;
+    const show = vi.spyOn(Toast.prototype, "show");
+    const announce = vi.spyOn(Toast.prototype, "announce");
     release();
     await settle();
     expect(arrayCalls).toHaveLength(1);
-    expect(pageRequests).toBe(0);
-    expect(document.querySelector("main")?.innerHTML).toBe(before);
+    expect(show).not.toHaveBeenCalled();
+    expect(announce).not.toHaveBeenCalled();
   });
 
   test("a swap queued behind a running one requests no page after destroy() (review round 2)", async () => {
@@ -508,35 +383,6 @@ describe("a move that lands after destroy() (ruled in review round 1, C)", () =>
     expect(names()).toEqual(["Atlas", "Scout", "Lumen", "Harbor", "Orchard"]);
     expect(list().querySelector(".cms-root")).toBeNull();
     expect(list().classList.contains("cms-list")).toBe(false);
-  });
-
-  test("a drop: the page shows the stored order, never the order before the drop", async () => {
-    await mount();
-    cards().forEach((node, index) => {
-      node.getBoundingClientRect = () => new DOMRect(0, index * 100, 300, 100);
-    });
-    const release = hold();
-    const pointer = (type: string, target: Element, clientY = 0) =>
-      target.dispatchEvent(
-        new MouseEvent(type, {
-          bubbles: true,
-          cancelable: true,
-          button: 0,
-          buttons: type === "pointerup" ? 0 : 1,
-          clientY,
-        }),
-      );
-    pointer("pointerdown", tool("Orchard", "grip"));
-    pointer("pointermove", list(), 120);
-    pointer("pointerup", list());
-    await settle();
-    handle?.destroy();
-    handle = undefined;
-    release();
-    await settle();
-    expect(arrayCalls.map((call) => call.op)).toEqual([{ kind: "move", from: 5, to: 1 }]);
-    expect(names()).toEqual(["Atlas", "Orchard", "Scout", "Harbor", "Lumen"]);
-    expect(list().querySelector(".cms-root")).toBeNull();
   });
 });
 

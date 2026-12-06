@@ -32,6 +32,13 @@ async function box(node: Locator) {
   return found;
 }
 
+/** The list's outline box, and the pad as drawn: how far the outline reaches left of the list's box. */
+async function outline(page: Page) {
+  const list = page.locator("#project-list");
+  const frame = await box(list.locator(":scope > .cms-list__frame"));
+  return { frame, pad: (await box(list)).x - frame.x };
+}
+
 test.describe("a value list", () => {
   test("Move up and Move down keep focus on a button that still works", async ({ page, demo }) => {
     await demo.openEditor({ valuelist: true });
@@ -146,16 +153,61 @@ test.describe("a value list", () => {
     await expect.poll(() => titles(page)).toEqual(["Lantern", "Atlas Two", "Scout", "Harbor", "Kiln", "Moss"]);
   });
 
-  // Value lists contract, rule A2: a band stops halfway across the gap to a card the chrome doesn't order.
-  test("the first ordered card's band stops short of the pinned lead beside it", async ({ page, demo }) => {
+  // Geometry, option B (ruled after review round 3): each ordered card's band is its own box plus the pad, its toolbar
+  // sits on the band's top edge at the card's left, and the outline is the list's box plus the pad. The rule is the
+  // unit layer's (value-bands.test.ts); these are the boxes a real browser draws.
+  test("each ordered card's band is the card's own box plus the pad", async ({ page, demo }) => {
     await demo.openEditor({ valuelist: true });
+    const { pad } = await outline(page);
+    expect(pad).toBeGreaterThan(0);
+    for (const slug of ["scout", "atlas", "harbor"]) {
+      const own = await box(card(page, slug));
+      const band = await box(card(page, slug).locator(".cms-item__band"));
+      expect(band.x).toBeCloseTo(own.x - pad, 0);
+      expect(band.y).toBeCloseTo(own.y - pad, 0);
+      expect(band.width).toBeCloseTo(own.width + 2 * pad, 0);
+      expect(band.height).toBeCloseTo(own.height + 2 * pad, 0);
+    }
+  });
+
+  test("at the demo's wide row gap, the first row's band and toolbar stay inside the outline", async ({
+    page,
+    demo,
+  }) => {
+    await demo.openEditor({ valuelist: true });
+    const { frame, pad } = await outline(page);
+    const scout = card(page, "scout");
+    // The case round 3 found: a row gap wider than twice the pad (Scout is in row 1, Harbor in row 2).
+    const gap = (await box(card(page, "harbor"))).y - ((await box(scout)).y + (await box(scout)).height);
+    expect(gap).toBeGreaterThan(2 * pad);
+    await scout.hover();
+    const band = await box(scout.locator(".cms-item__band"));
+    const tools = await box(scout.locator(".cms-item__tools"));
+    expect(band.y).toBeGreaterThanOrEqual(frame.y - 0.5);
+    expect(band.x).toBeGreaterThanOrEqual(frame.x - 0.5);
+    expect(band.x + band.width).toBeLessThanOrEqual(frame.x + frame.width + 0.5);
+    // The toolbar is centred on the band's top edge, which is on or inside the outline; it starts at the card's left.
+    expect(tools.y + tools.height / 2).toBeCloseTo(band.y, 0);
+    expect(tools.x).toBeGreaterThanOrEqual(frame.x - 0.5);
+    expect(tools.x).toBeCloseTo((await box(scout)).x, 0);
+  });
+
+  test("with one stored card in its row, its toolbar sits on that card", async ({ page, demo }) => {
+    // Only Scout is stored: round 3 found its toolbar at the list's right edge, over Moss's column.
+    const written = await demo.content("POST", "field", {
+      key: ORDER,
+      path: "project_order",
+      value: ["pages/scout"],
+    });
+    expect(written.status).toBe(200);
+    await demo.openEditor({ valuelist: true });
+    await expect(page.locator("#project-list .cms-list__tag")).toHaveText("Projects · 1");
     const scout = card(page, "scout");
     await scout.hover();
-    const lead = await box(card(page, "lantern"));
-    const band = await box(scout.locator(".cms-item__band"));
-    // Same line: the lead holds the first cell of row 1, Scout the second.
-    expect(band.y).toBeLessThan(lead.y + lead.height);
-    expect(band.x).toBeGreaterThanOrEqual(lead.x + lead.width - 0.5);
+    const own = await box(scout);
+    const tools = await box(scout.locator(".cms-item__tools"));
+    expect(tools.x).toBeCloseTo(own.x, 0);
+    expect(tools.x + tools.width).toBeLessThanOrEqual(own.x + own.width);
   });
 
   test("the list chrome passes axe, light and dark", async ({ page, demo, browserName }) => {
