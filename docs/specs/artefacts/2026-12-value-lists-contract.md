@@ -119,7 +119,8 @@ These close gaps in the lines above; where they differ, they win.
   or all-unstored list is outlined around its own box. Keyed lists are unchanged. (Round 1 laid out every host child
   holding no item; that missed a lead nested in a wrapper, and a lead spanning two grid rows merged them into one
   line.)
-- **A2. Bands stop at cards the chrome doesn't order (round 2).** A non-orderable box is an element sibling of an
+- **A2. Bands stop at cards the chrome doesn't order (round 2). Replaced by option B** (ruled after review round 3,
+  last section): kept here as the record of what was ruled then. A non-orderable box is an element sibling of an
   orderable item (same parent) that is not itself orderable: an unstored or inert item, or host markup with no
   `edit.item` such as a pinned lead. When one overlaps a line vertically (a lead spanning two rows overlaps both), the
   neighbouring cell's band and toolbar end halfway across the gap to it, as between two cells, and a box on the cell's

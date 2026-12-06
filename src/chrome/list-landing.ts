@@ -21,10 +21,34 @@ export type LandingEffect =
   | "timer"
   | "warn";
 
+/**
+ * The table. Mounted, each landing does what the list's rules say (the contract's lifecycle table). After `destroy()`
+ * the markup is the host's again, so a late write may only write content: arrange the copies in the stored order (a
+ * written move, as Done does), put a drop's element back when nothing was written, render a catch-up's content. Never a
+ * page request or swap, chrome dressed again, a field state, an announcement, a toast, focus, a timer or a warning; and
+ * a written drop is not put back first, so a copy that can't be arranged keeps the order the editor dropped.
+ */
+const TABLE: Readonly<Record<MountState, Readonly<Record<Landing, readonly LandingEffect[]>>>> = {
+  mounted: {
+    written: ["put-back", "arrange", "dress", "announce", "focus", "toast", "timer", "warn"],
+    "needs-page": ["page", "dress", "toast"],
+    nothing: ["put-back", "arrange", "page", "announce", "focus", "warn"],
+    refused: ["put-back", "arrange", "toast"],
+    "caught-up": ["render", "field-state", "page"],
+  },
+  destroyed: {
+    written: ["arrange"],
+    "needs-page": [],
+    nothing: ["put-back"],
+    refused: ["put-back"],
+    "caught-up": ["render"],
+  },
+};
+
 export function landingEffects(state: MountState, landing: Landing): readonly LandingEffect[] {
-  throw new Error(`not implemented: ${state} ${landing}`);
+  return TABLE[state][landing];
 }
 
 export function allows(state: MountState, landing: Landing, effect: LandingEffect): boolean {
-  throw new Error(`not implemented: ${state} ${landing} ${effect}`);
+  return TABLE[state][landing].includes(effect);
 }

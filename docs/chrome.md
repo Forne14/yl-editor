@@ -435,14 +435,18 @@ with `keyedItems`. Without it, duplicates resolve to the first match.
 - The chrome orders only the items that are on the page, stored at the path and not `inert`. Each one gets the handle,
   Move up and Move down. Every other item (the pinned lead, a project not stored yet, a filtered card) keeps the markup
   you rendered, gets no toolbar and is never a neighbour for a move. The tag ("Projects · 4") and "position N of M"
-  count orderable items only. The outline is drawn around the list element's own box, padded by `--cms-list-pad`
-  above and below, so every card in it is inside, ordered or not and however deeply nested: the pinned lead, unstored
-  and inert cards, and cards rendered without `edit.item`, in a wrapper of yours or not. The lines between items, the
-  row or grid axis, the bands and the toolbars come from the orderable items alone, so a lead spanning two grid rows
-  leaves them two lines. A card beside an orderable one (same parent) that the chrome doesn't order, such as the
-  pinned lead or an unstored card, stops that card's band and toolbar halfway across the gap to it, with a line on
-  the edge facing a card to its left. An empty list shows the outline around its box and the tag; one item shows its toolbar with
-  both moves inert.
+  count orderable items only. An empty list shows the outline around its box and the tag; one item shows its toolbar
+  with both moves inert.
+- **The look** (option B, ruled after review round 3; the decision record is
+  `docs/specs/artefacts/2026-12-value-list-geometry.html`). The outline is drawn around the list element's own box,
+  padded by `--cms-list-pad` above and below, so every card in it is inside, ordered or not and however deeply nested:
+  the pinned lead, unstored and inert cards, and cards rendered without `edit.item`, in a wrapper of yours or not.
+  Each orderable card gets a band: its own border box plus `--cms-list-pad` on every side, tinted on hover and focus,
+  with its toolbar centred on the band's top edge at the card's left. Nothing else is drawn: no dashed lines between
+  cards or between the fields of a card, and the list gets no `cms-list--row` or `cms-list--grid` class. Each band
+  depends on its own card's box only, so no other card (a lead spanning two rows, one stored card per row) moves it.
+  The chrome measures the list and its orderable cards and watches only those for size changes. Keyed lists keep their
+  lines, axis and bands.
 - A move is one `array` `move`. The press names the moved value and its new neighbour among the orderable items: Move
   up goes before the previous one, Move down after the next one, a drop after the item it now follows (or before the
   one it now precedes when first). The index pair is resolved by value on the stored array when the write goes out,
@@ -490,9 +494,11 @@ with `keyedItems`. Without it, duplicates resolve to the first match.
 - No array at the path, or a stored entry that isn't a string: nothing moves.
 
 **Known limits.** Strings only. No featured pick: a pinned card is the host's. There is no undo for a move; Move back
-is the undo. The visual order must follow the markup order. In a grid, an open toolbar on the second row sits in the row
-gap, as for keyed lists. A row holding only cards the chrome doesn't order, between rows it does, doesn't stop the
-bands above and below it.
+is the undo. The visual order must follow the markup order. With a row or column gap under twice `--cms-list-pad`,
+neighbouring bands touch or overlap; it shows only as a larger tint on the hovered card and is not guarded, so give the
+list a gap of at least twice the pad while editing. The toolbar sits in the gap above its card: with a row gap under the
+toolbar's height (`--cms-control-h`, 44px) an open toolbar covers the last line of the card above, as for keyed lists. A
+band follows the card's border box: a card's own margin shows as a gap inside its band.
 
 ### Groups
 

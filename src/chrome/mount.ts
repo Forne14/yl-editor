@@ -71,6 +71,7 @@ import type {
   WireDocument,
 } from "./types.ts";
 import { Sheet, Toast } from "./ui.ts";
+import { allows, type Landing, type LandingEffect } from "./list-landing.ts";
 import { resolveValueMove, type NothingReason, type ValuePlace } from "./value-move.ts";
 import { createDefaultWidgets, missingWidget, provideStatus, provideStrings } from "./widgets.ts";
 
@@ -328,6 +329,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   /** Warns when two dashed outlines cross; quiet while not editing. */
   const outlines = createOutlineWatch(scanRoot, () => editing);
   let destroyed = false;
+  /**
+   * Whether what a list write came to may still do `effect` (list-landing.ts): after `destroy()` only content is written
+   * (an arrange, a drop's put-back, a catch-up's render). Every list-write branch on `destroyed` asks here.
+   */
+  const may = (landing: Landing, effect: LandingEffect) => allows(destroyed ? "destroyed" : "mounted", landing, effect);
   let openTicket = 0;
   /** The toast that reported the last failed load, hidden once a load succeeds. */
   let loadFailureToast: number | undefined;
@@ -582,7 +588,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    * `destroy()` the markup is the host's: no state is written, whatever path asks (#68, review round 2).
    */
   function showField(record: FieldRecord, base: SaveState): void {
-    if (destroyed) return;
+    if (!may("caught-up", "field-state")) return;
     const entry = tasks.get(record.id);
     showState(record, shownFieldState(base, entry ? tasks.phase(entry) : undefined));
     describeMedia(record);
@@ -1549,7 +1555,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    * and nothing is scanned or dressed.
    */
   function rescanArranged(list: ListRecord, nested: readonly ListRecord[]): void {
-    if (destroyed) return;
+    if (!may("written", "dress")) return;
     lists = lists.filter(
       (other) => other.element !== list.element && !nested.some((inner) => inner.element === other.element),
     );
@@ -1606,7 +1612,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         if (!arrangeList(copy, stored, restores?.get(copy.element))) needsPage = true;
       }
     }
-    if (needsPage && !destroyed) await swapLists(key);
+    if (needsPage && may("needs-page", "page")) await swapLists(key);
   }
 
   /**
@@ -1672,7 +1678,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
 
   function swapLists(key: string): Promise<void> {
     // The markup is the host's: no page lands in it, and no lock is taken that nothing would ask for.
-    if (destroyed) return Promise.resolve();
+    if (!may("needs-page", "page")) return Promise.resolve();
     lock(key);
     swapWanted.set(key, (swapWanted.get(key) ?? 0) + 1);
     // A swap that failed must not take the ones queued behind it down with it.
@@ -1683,7 +1689,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       try {
         await swapOnce(new Set(taken.keys()));
       } catch {
-        if (!destroyed) showListReload();
+        if (may("needs-page", "toast")) showListReload();
       } finally {
         for (const [taker, count] of taken) for (let index = 0; index < count; index += 1) unlock(taker);
       }
@@ -1779,13 +1785,13 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
 
   async function swapOnce(keys: ReadonlySet<string>): Promise<void> {
     // Queued behind a run that `destroy()` overtook: no page request.
-    if (destroyed || !lists.some((list) => keys.has(list.info.key))) return;
+    if (!may("needs-page", "page") || !lists.some((list) => keys.has(list.info.key))) return;
     // One budget for the whole swap: the page and the documents it brings in.
     const signal = AbortSignal.timeout(SWAP_TIMEOUT_MS);
     const page = await fetchPage(signal);
-    if (destroyed) return;
+    if (!may("needs-page", "page")) return;
     await loadArriving(page, signal);
-    if (destroyed) return;
+    if (!may("needs-page", "page")) return;
     // Read after the fetch: the lists on the page now.
     const { pairs, missing } = matchSwap(page, swapTargets(keys));
     if (missing) showListReload();
@@ -1813,7 +1819,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    */
   function rescanWithin(nodes: readonly HTMLElement[]): void {
     // After destroy the markup is the host's: nothing is scanned or dressed again (#68, pre-existing).
-    if (destroyed) return;
+    if (!may("needs-page", "dress")) return;
     if (active && !active.record.element.isConnected) closeActive(false, true);
     for (const record of fields) {
       if (record.element.isConnected) continue;
@@ -2300,7 +2306,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     );
     if (!outcome.written) return false;
     // After `destroy()` the write only arranged the page: no announcement, no focus.
-    if (destroyed) return true;
+    if (!may("written", "announce")) return true;
     const fresh = copiesOf(list.id)[copy];
     const moved = itemByKey(fresh, item.itemKey);
     if (!fresh || !moved) return true;
@@ -2331,13 +2337,14 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     // Put back before the copies are arranged, so a drop leaves the markup a move does. Not after `destroy()`: a copy
     // that can't be arranged then keeps the order the editor dropped, never the one before it (review round 1, C).
     const beforeArrange = () => {
-      if (!destroyed) putBack();
+      if (may("written", "put-back")) putBack();
     };
     const written =
       list.info.keyBy === "value"
         ? await valueMove(list, item, place, label, "grip", beforeArrange)
         : await moveItem(list, item, place, label, "grip", beforeArrange);
-    if (written || destroyed || putBack() || locks.has(list.info.key)) return written;
+    // Nothing written: back where it was (after `destroy()` too, a content write); arranged only while mounted.
+    if (written || putBack() || !may("nothing", "arrange") || locks.has(list.info.key)) return written;
     // By element: a re-dress since the drag may have made a newer record for the same list.
     const current = lists.find((entry) => entry.element === list.element);
     if (!current?.element.isConnected) return written;
@@ -2405,16 +2412,17 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       );
       if (done.written) await settleCopies(list.id, key, done.stored);
       else if (
-        !destroyed &&
-        (result.nothing === "moved-gone" || result.nothing === "neighbour-gone" || result.nothing === "in-place")
+        result.nothing === "moved-gone" ||
+        result.nothing === "neighbour-gone" ||
+        result.nothing === "in-place"
       ) {
-        toast.announce(format(strings.itemMoveGone, { item: name }));
-        await swapLists(key);
+        if (may("nothing", "announce")) toast.announce(format(strings.itemMoveGone, { item: name }));
+        if (may("nothing", "page")) await swapLists(key);
       }
       return done;
     });
-    if (destroyed) return outcome.written;
-    if (result.nothing === "no-array" || result.nothing === "not-strings") {
+    const landed: Landing = outcome.written ? "written" : result.nothing === undefined ? "refused" : "nothing";
+    if (may(landed, "warn") && (result.nothing === "no-array" || result.nothing === "not-strings")) {
       warnList(
         list,
         result.nothing,
@@ -2426,13 +2434,13 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const fresh = copiesOf(list.id)[copy];
     const shown = fresh?.items.find((entry) => entry.value === moved);
     if (!fresh || !shown) return outcome.written;
-    if (outcome.written) {
+    if (outcome.written && may("written", "announce")) {
       const ordered = fresh.orderable ?? fresh.items;
       toast.announce(
         format(strings.itemMoved, { item: name, position: ordered.indexOf(shown) + 1, count: ordered.length }),
       );
     }
-    if ((outcome.written || result.nothing !== undefined) && focusIsFree(fresh)) focusTools(shown, focusOn);
+    if (may(landed, "focus") && focusIsFree(fresh)) focusTools(shown, focusOn);
     return outcome.written;
   }
 
@@ -2521,7 +2529,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       },
     );
     // After `destroy()` the write only took the item off the page: no Undo, toast or focus.
-    if (!outcome.written || !removed || destroyed) return;
+    if (!outcome.written || !removed || !may("written", "timer")) return;
     const entry: Removal = {
       listId: list.id,
       key: list.info.key,
@@ -2616,7 +2624,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       last.places,
     );
     if (!outcome.written) {
-      if (destroyed) return;
+      // After `destroy()`: no toast, and no Undo window offered again (list-landing.ts).
+      if (!may("refused", "toast")) return;
       if (outcome.conflict) {
         // Another editor changed the list: putting the item back at its old place would land in their content.
         clearTimeout(last.timer);
@@ -2631,7 +2640,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     }
     clearTimeout(last.timer);
     // After `destroy()` the write only put the item back on the page: no announcement, toast or focus.
-    if (destroyed) return;
+    if (!may("written", "announce")) return;
     const fresh = copiesOf(last.listId)[copy];
     const restored = itemByKey(fresh, itemKey);
     if (fresh && restored) {
@@ -3580,7 +3589,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     try {
       return await session.run(key, task);
     } catch (error) {
-      toast.show(failureText(action, key, error, conflict), "error");
+      // After `destroy()` nothing is said (list-landing.ts): the toast would also start the live region's timer.
+      if (may("refused", "toast")) toast.show(failureText(action, key, error, conflict), "error");
       throw error;
     }
   }
@@ -3630,7 +3640,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     for (const record of fields) {
       if (record.info.key !== key || session.committedValue(key, record.info.path)) continue;
       // After `destroy()` only the content: no widget, field state or page request (#68, review round 2).
-      if (destroyed) {
+      if (!may("caught-up", "field-state")) {
         render(record, valueAtPath(payload, record.info.path), true);
         continue;
       }
@@ -3642,7 +3652,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       showField(record, "idle");
     }
     // A list's items may have come or gone with the content: only the page can draw them. Never after `destroy()`.
-    if (!destroyed) void swapLists(key);
+    if (may("caught-up", "page")) void swapLists(key);
   }
 
   /**

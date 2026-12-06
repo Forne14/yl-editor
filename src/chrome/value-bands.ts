@@ -30,6 +30,27 @@ export interface ValueGeometry {
   bands: ValueBand[];
 }
 
+/**
+ * The rule. Each band is its own item's border box grown by the pad on every side, so it depends on nothing else: no
+ * neighbour, no line, no axis, no card the chrome doesn't order. Its toolbar is centred on the band's top edge and starts
+ * where the band does, plus the pad: at the item's own left. The outline is the list's padding box grown by the pad
+ * above and below (its sides are the CSS's), so it holds every child of the list. A gap under twice the pad lets two
+ * bands overlap: documented, not guarded.
+ */
 export function valueBands(listBox: { height: number }, itemBoxes: readonly ItemBoxes[], pad: number): ValueGeometry {
-  throw new Error(`not implemented: ${listBox.height} ${itemBoxes.length} ${pad}`);
+  return {
+    frame: { top: 0 - pad, height: listBox.height + 2 * pad },
+    bands: itemBoxes.map(({ border, padding }) => {
+      const top = border.t - pad;
+      const left = border.l - pad;
+      return {
+        top: top - padding.t,
+        bottom: padding.b - (border.b + pad),
+        left: left - padding.l,
+        width: border.r - border.l + 2 * pad,
+        toolsAbove: padding.t - top,
+        toolsLeft: left + pad - padding.l,
+      };
+    }),
+  };
 }

@@ -7,19 +7,22 @@
 // Invariants of the area (each detailed where it is kept):
 // - What is dressed is decided from the markup at scan, attach, swap and refresh, never from layout. A value list
 //   dresses, counts and drags only its orderable items (`ListHandlers.orderable`); every other node in it is the host's.
-// - Layout reads boxes only: lines, the axis classes, bands, toolbars and field separators come from the drawn cells'
-//   boxes (orderable or keyed items, the Add row). Nothing else in the list is a cell.
-// - Bounds of a band (rule A2): in a value list a band and its toolbar never reach past halfway across the gap to an
-//   element beside it that the chrome doesn't order (a sibling of an orderable item overlapping its line), and that
-//   edge gets a line. Such an element never joins a line, sets the axis or gets a band.
-// - The outline: a keyed list's spans its lines; a value list's is its own padding box plus the pad (rule A, revised in
-//   review round 2), so it holds every child of the list without walking them.
+// - Layout reads rendered boxes only, and positions only through custom properties. A keyed list's lines, axis classes,
+//   bands, toolbars and field separators come from its drawn cells' boxes (its items, the Add row).
+// - A value list (option B, ruled after review round 3; the rule is `valueBands` in value-bands.ts): each orderable
+//   item's band is its own border box plus the pad, its toolbar on the band's top edge at the item's left, and the
+//   outline is the list's padding box plus the pad, so it holds every child of the list without walking them. Nothing
+//   else is read or drawn: no lines, midpoints, axis classes, separators or neighbours, and an item the chrome doesn't
+//   order is never measured. A gap under twice the pad lets two bands overlap (documented known limit, not guarded).
+// - Bounds: one observer per attach; it watches the list element and the items it dresses (a keyed list's fields too,
+//   for its separators), never anything else. One window resize listener, for a pad a media query changes.
 // - Claims and releases: one drag per list (`endDrag`, cleared before it runs); one paint per animation frame
 //   (`frameRequest`); `detach` releases the drag, the observer, the resize listener, the frame request, every node and
 //   host class it added, and runs at most once per attach.
 import { KEY_ID, addHostClass, element, isItemKey, removeHostClass, uniqueId } from "./dom.ts";
 import { splitAddress } from "./fields.ts";
 import { format, type Strings } from "./strings.ts";
+import { valueBands } from "./value-bands.ts";
 
 export interface ListInfo {
   key: string;
@@ -546,8 +549,16 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
       if (!ours(move)) return;
       // Only items the list orders: a value list's unstored and inert items are never neighbours.
       const others = ordered.filter((other) => other !== item).map((other) => other.element);
+      // Where the pointer drops, not what is drawn: a value list paints no axis, so its drag reads one from the boxes of
+      // the items it orders, as the keyed paint does.
+      const along = byValue
+        ? layOut(
+            ordered.map((other) => boxOf(other.element, VIEWPORT)),
+            [],
+          ).axis
+        : axis;
       let before: HTMLElement | undefined;
-      if (axis === "column") {
+      if (along === "column") {
         before = others.find((other) => {
           const box = other.getBoundingClientRect();
           return move.clientY < box.top + box.height / 2;
@@ -835,19 +846,11 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
   //   frame's rect against that padding box (its `left` is -pad); the frame's border is its computed
   //   `border-left-width` / `border-right-width` (real properties, so px). Only an unreadable value (a frame with no
   //   box, an empty style: an engine without layout) takes the fallback.
-  // - What is laid out: only the cells the chrome draws on (banded items, and the Add row). The lines, the axis classes,
-  //   bands, toolbars and field separators come from their boxes alone; an item a value list doesn't order, and any
-  //   host markup in the list, is never a cell, so it can neither merge two lines nor flip the axis.
-  // - Stops (value lists contract, rule A2): in a value list, every element sibling of an orderable item that isn't
-  //   orderable itself (a pinned lead, an unstored or inert item) and has a box is a stop. A stop overlapping a line by
-  //   more than a pixel bounds each cell beside it on that line, as a neighbouring cell would: its band, toolbar and
-  //   field lines end halfway across the gap to the stop, and a stop on its left gives it a left line, as in the
-  //   approved prototype. A stop above or below a line bounds nothing; a nearer cell wins over a farther stop.
-  // - What the outline encloses (value lists contract, rule A, revised in review round 2): in a keyed list, the first
-  //   line's top less the lead to the last line's bottom plus the pad. In a value list, the list element's own padding
-  //   box plus the pad above and below, so every child of the list however deeply nested (a pinned lead, a card
-  //   rendered without `edit.item`, an unstored or inert card) is inside it with no walking of children. The host
-  //   element is observed, so a change to its box repaints the outline.
+  // - Two painters, chosen at attach. A keyed list's (`paintKeyed`) lays out lines from its cells' boxes (its items and
+  //   the Add row): halfway between neighbours, the axis classes, the separators between an item's fields, and an
+  //   outline from the first line's top less the lead to the last line's bottom plus the pad. A value list's
+  //   (`paintValues`, option B) measures the list's padding box and each orderable item's border and padding boxes, and
+  //   writes what `valueBands` gives: nothing else is read, and it writes no class, line or separator.
   // - Measure after styling: `cms-list` and the frame are on the host before the first paint, so host CSS keyed on
   //   `.cms-list` is in every box a paint reads. The axis classes are set from the boxes a paint read; no chrome rule
   //   keyed on them moves a box.
@@ -860,7 +863,7 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
   //   any number of requests into one paint per animation frame.
   const separators: HTMLElement[] = [];
   let axis: Axis = "column";
-  const paint = () => {
+  const paintKeyed = () => {
     for (const node of separators.splice(0)) node.remove();
     // Everything in the padding box, where the frame, bands and tools are positioned.
     const origin = paddingBox(host);
@@ -883,25 +886,12 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
       return next ? Math.max((next.top - line.bottom) / 2, 0) : pad;
     });
     const lead = Math.max(halves[0] ?? pad, pad);
-    // A value list's outline is its own padding box, padded: whatever the list holds is inside it (rule A, round 2).
-    const firstTop = byValue ? -pad : (lines[0]?.top ?? 0) - lead;
-    const lastBottom = byValue ? origin.height + pad : (lines.at(-1)?.bottom ?? 0) + pad;
+    const firstTop = (lines[0]?.top ?? 0) - lead;
     frame.style.setProperty("--cms-frame-top", px(firstTop));
-    frame.style.setProperty("--cms-frame-height", px(lastBottom - firstTop));
+    frame.style.setProperty("--cms-frame-height", px((lines.at(-1)?.bottom ?? 0) + pad - firstTop));
     // Inside the outline's border on each side.
     const innerLeft = -pad + border.left;
     const innerRight = origin.width + pad - border.right;
-    // Value lists (rule A2): the boxes of the elements beside the orderable items (same parent) that the chrome doesn't
-    // order, a pinned lead or an unstored or inert card. Never cells: they only stop the bands beside them. Read from
-    // the page each paint, since a drag moves items; one with no box (`display: none`) stops nothing.
-    const orderedElements = new Set<Element>(ordered.map((item) => item.element));
-    const stops = byValue
-      ? [...new Set(ordered.map((item) => item.element.parentElement))]
-          .flatMap((parent) => (parent ? [...parent.children] : []))
-          .filter((child) => !orderedElements.has(child) && !isChrome(child))
-          .map((child) => boxOf(child, origin))
-          .filter((stop) => stop.r > stop.l && stop.b > stop.t)
-      : [];
     lines.forEach((line, lineIndex) => {
       const above = lineIndex === 0 ? lead : (halves[lineIndex - 1] ?? 0);
       const below = halves[lineIndex] ?? pad;
@@ -911,18 +901,10 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
         const { box, band, row, tools } = cell;
         const previous = line.cells[at - 1];
         const next = line.cells[at + 1];
-        // Halfway to the next cell on each side, or to a stop overlapping the line when that is nearer.
-        const beside = stops.filter((stop) => Math.min(stop.b, line.bottom) - Math.max(stop.t, line.top) > 1);
-        const stopLeft = Math.max(...beside.filter((stop) => stop.r <= box.l + 1).map((stop) => (stop.r + box.l) / 2));
-        const stopRight = Math.min(...beside.filter((stop) => stop.l >= box.r - 1).map((stop) => (box.r + stop.l) / 2));
-        const nearLeft = previous ? (previous.box.r + box.l) / 2 : innerLeft;
-        const nearRight = next ? (box.r + next.box.l) / 2 : innerRight;
-        const left = Math.max(nearLeft, stopLeft);
-        const right = Math.min(nearRight, stopRight);
+        const left = previous ? (previous.box.r + box.l) / 2 : innerLeft;
+        const right = next ? (box.r + next.box.l) / 2 : innerRight;
         const hasTop = lineIndex > 0;
-        // A line on the left edge whenever something is beside it there, a cell or a stop (the approved prototype draws
-        // one between the pinned lead and the card after it).
-        const hasLeft = at > 0 || stopLeft > nearLeft;
+        const hasLeft = at > 0;
         // The band, tools and separators are the row's absolutely positioned children: placed in its padding box, which
         // an item border moves in from the border box the lines were laid out from. Here in the host's padding box.
         const own = paddingBox(row);
@@ -973,6 +955,41 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
       });
     });
   };
+  /** The items a value list dresses (its orderable ones), with their band and toolbar. */
+  const drawn = items.flatMap((item, index) => {
+    const band = bands[index];
+    return band ? [{ row: item.element, band, tools: toolbars[index] }] : [];
+  });
+  const paintValues = () => {
+    // The frame in the list's padding box; each band and toolbar in its own item's padding box (`valueBands`).
+    const origin = paddingBox(host);
+    const geometry = valueBands(
+      { height: origin.height },
+      drawn.map(({ row }) => {
+        const own = paddingBox(row);
+        return {
+          border: boxOf(row, VIEWPORT),
+          padding: { l: own.left, t: own.top, r: own.left + own.width, b: own.top + own.height },
+        };
+      }),
+      framePad(frame, origin),
+    );
+    frame.style.setProperty("--cms-frame-top", px(geometry.frame.top));
+    frame.style.setProperty("--cms-frame-height", px(geometry.frame.height));
+    drawn.forEach(({ band, tools }, index) => {
+      const placed = geometry.bands[index];
+      if (!placed) return;
+      band.style.setProperty("--cms-band-top", px(placed.top));
+      band.style.setProperty("--cms-band-bottom", px(placed.bottom));
+      band.style.setProperty("--cms-band-left", px(placed.left));
+      band.style.setProperty("--cms-band-width", px(placed.width));
+      if (!tools) return;
+      tools.style.setProperty("--cms-tools-above", px(placed.toolsAbove));
+      tools.style.setProperty("--cms-tools-left", px(placed.toolsLeft));
+      tools.style.setProperty("--cms-tools-right", "auto");
+    });
+  };
+  const paint = byValue ? paintValues : paintKeyed;
   let frameRequest: number | undefined;
   // Coalesced into one paint per frame. The observer's first report still counts: boxes can change between the paint
   // below and its delivery (a nested list dressed after this one, a web font arriving).
@@ -986,9 +1003,13 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
   const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(schedule);
   if (observer) {
     observer.observe(host);
-    for (const item of items) {
-      observer.observe(item.element);
-      for (const node of item.element.querySelectorAll("[data-edit-field]")) observer.observe(node);
+    // A value list: the list element and the items it dresses, nothing else (option B reads no other box).
+    if (byValue) for (const { row } of drawn) observer.observe(row);
+    else {
+      for (const item of items) {
+        observer.observe(item.element);
+        for (const node of item.element.querySelectorAll("[data-edit-field]")) observer.observe(node);
+      }
     }
   }
   // A viewport change can move `--cms-list-pad` through a media query without resizing any observed box.
