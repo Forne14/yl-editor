@@ -94,6 +94,8 @@ export interface ListRecord {
   nested: boolean;
   /** Redraws the lines; a no-op until attached. */
   paint: () => void;
+  /** Whether a drag is running in it: a swap that ends one says `listBusy`. False until attached. */
+  dragging: () => boolean;
   /** A value list's orderable items (`ListHandlers.orderable`), as its last dressing decided them. */
   orderable?: readonly ItemRecord[];
   /** The chrome's Add button, while attached and offered. */
@@ -184,6 +186,7 @@ export function scanLists(root: HTMLElement): ListRecord[] {
       // Decided when the list is dressed, from the outer list's access.
       nested: false,
       paint: () => undefined,
+      dragging: () => false,
     });
   }
   return records;
@@ -942,6 +945,7 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
   // A viewport change can move `--cms-list-pad` through a media query without resizing any observed box.
   window.addEventListener("resize", schedule);
   record.paint = paint;
+  record.dragging = () => endDrag !== undefined;
   paint();
 
   record.detach = () => {
@@ -960,5 +964,6 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
     record.addButton = undefined;
     record.undoButton = undefined;
     record.paint = () => undefined;
+    record.dragging = () => false;
   };
 }

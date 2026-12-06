@@ -1736,6 +1736,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
 
   /** Puts the fetched markup in, every place matched before any is replaced, then dresses only what is new. */
   function applySwap(pairs: readonly [ListRecord, Element][]): void {
+    // A drag the swap ends is put back and writes nothing: the editor hears why (#68, D6).
+    if (lists.some((list) => list.dragging() && pairs.some(([target]) => target.element.contains(list.element))))
+      toast.announce(strings.listBusy);
     const swapped: HTMLElement[] = [];
     for (const [list, node] of pairs) {
       list.detach?.();
