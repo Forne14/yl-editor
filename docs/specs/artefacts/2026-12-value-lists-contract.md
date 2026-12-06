@@ -119,6 +119,13 @@ These close gaps in the lines above; where they differ, they win.
   or all-unstored list is outlined around its own box. Keyed lists are unchanged. (Round 1 laid out every host child
   holding no item; that missed a lead nested in a wrapper, and a lead spanning two grid rows merged them into one
   line.)
+- **A2. Bands stop at cards the chrome doesn't order (round 2).** A non-orderable box is an element sibling of an
+  orderable item (same parent) that is not itself orderable: an unstored or inert item, or host markup with no
+  `edit.item` such as a pinned lead. When one overlaps a line vertically (a lead spanning two rows overlaps both), the
+  neighbouring cell's band and toolbar end halfway across the gap to it, as between two cells, and a box on the cell's
+  left gives that edge a line, as in the prototype's row with the pinned Atlas. These boxes never join lines, never set
+  the axis and get no band. Known limit: a row of only non-orderable cards between two rows of orderable ones doesn't
+  stop the bands above and below it.
 - **B. Swap load.** Loading the documents a swap brings in (item 5) is bounded by the swap's own `SWAP_TIMEOUT_MS`,
   shared with its page request. On timeout or failure their fields dress exactly as they did before #68 (locked), the
   session takes nothing from a late answer, and the lock is released.

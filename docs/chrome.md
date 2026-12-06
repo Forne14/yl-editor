@@ -439,7 +439,9 @@ with `keyedItems`. Without it, duplicates resolve to the first match.
   above and below, so every card in it is inside, ordered or not and however deeply nested: the pinned lead, unstored
   and inert cards, and cards rendered without `edit.item`, in a wrapper of yours or not. The lines between items, the
   row or grid axis, the bands and the toolbars come from the orderable items alone, so a lead spanning two grid rows
-  leaves them two lines. An empty list shows the outline around its box and the tag; one item shows its toolbar with
+  leaves them two lines. A card beside an orderable one (same parent) that the chrome doesn't order, such as the
+  pinned lead or an unstored card, stops that card's band and toolbar halfway across the gap to it, with a line on
+  the edge facing a card to its left. An empty list shows the outline around its box and the tag; one item shows its toolbar with
   both moves inert.
 - A move is one `array` `move`. The press names the moved value and its new neighbour among the orderable items: Move
   up goes before the previous one, Move down after the next one, a drop after the item it now follows (or before the
@@ -489,7 +491,8 @@ with `keyedItems`. Without it, duplicates resolve to the first match.
 
 **Known limits.** Strings only. No featured pick: a pinned card is the host's. There is no undo for a move; Move back
 is the undo. The visual order must follow the markup order. In a grid, an open toolbar on the second row sits in the row
-gap, as for keyed lists.
+gap, as for keyed lists. A row holding only cards the chrome doesn't order, between rows it does, doesn't stop the
+bands above and below it.
 
 ### Groups
 

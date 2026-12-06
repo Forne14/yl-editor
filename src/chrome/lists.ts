@@ -9,6 +9,9 @@
 //   dresses, counts and drags only its orderable items (`ListHandlers.orderable`); every other node in it is the host's.
 // - Layout reads boxes only: lines, the axis classes, bands, toolbars and field separators come from the drawn cells'
 //   boxes (orderable or keyed items, the Add row). Nothing else in the list is a cell.
+// - Bounds of a band (rule A2): in a value list a band and its toolbar never reach past halfway across the gap to an
+//   element beside it that the chrome doesn't order (a sibling of an orderable item overlapping its line), and that
+//   edge gets a line. Such an element never joins a line, sets the axis or gets a band.
 // - The outline: a keyed list's spans its lines; a value list's is its own padding box plus the pad (rule A, revised in
 //   review round 2), so it holds every child of the list without walking them.
 // - Claims and releases: one drag per list (`endDrag`, cleared before it runs); one paint per animation frame
@@ -835,6 +838,11 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
   // - What is laid out: only the cells the chrome draws on (banded items, and the Add row). The lines, the axis classes,
   //   bands, toolbars and field separators come from their boxes alone; an item a value list doesn't order, and any
   //   host markup in the list, is never a cell, so it can neither merge two lines nor flip the axis.
+  // - Stops (value lists contract, rule A2): in a value list, every element sibling of an orderable item that isn't
+  //   orderable itself (a pinned lead, an unstored or inert item) and has a box is a stop. A stop overlapping a line by
+  //   more than a pixel bounds each cell beside it on that line, as a neighbouring cell would: its band, toolbar and
+  //   field lines end halfway across the gap to the stop, and a stop on its left gives it a left line, as in the
+  //   approved prototype. A stop above or below a line bounds nothing; a nearer cell wins over a farther stop.
   // - What the outline encloses (value lists contract, rule A, revised in review round 2): in a keyed list, the first
   //   line's top less the lead to the last line's bottom plus the pad. In a value list, the list element's own padding
   //   box plus the pad above and below, so every child of the list however deeply nested (a pinned lead, a card
@@ -883,6 +891,17 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
     // Inside the outline's border on each side.
     const innerLeft = -pad + border.left;
     const innerRight = origin.width + pad - border.right;
+    // Value lists (rule A2): the boxes of the elements beside the orderable items (same parent) that the chrome doesn't
+    // order, a pinned lead or an unstored or inert card. Never cells: they only stop the bands beside them. Read from
+    // the page each paint, since a drag moves items; one with no box (`display: none`) stops nothing.
+    const orderedElements = new Set<Element>(ordered.map((item) => item.element));
+    const stops = byValue
+      ? [...new Set(ordered.map((item) => item.element.parentElement))]
+          .flatMap((parent) => (parent ? [...parent.children] : []))
+          .filter((child) => !orderedElements.has(child) && !isChrome(child))
+          .map((child) => boxOf(child, origin))
+          .filter((stop) => stop.r > stop.l && stop.b > stop.t)
+      : [];
     lines.forEach((line, lineIndex) => {
       const above = lineIndex === 0 ? lead : (halves[lineIndex - 1] ?? 0);
       const below = halves[lineIndex] ?? pad;
@@ -892,10 +911,18 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
         const { box, band, row, tools } = cell;
         const previous = line.cells[at - 1];
         const next = line.cells[at + 1];
-        const left = previous ? (previous.box.r + box.l) / 2 : innerLeft;
-        const right = next ? (box.r + next.box.l) / 2 : innerRight;
+        // Halfway to the next cell on each side, or to a stop overlapping the line when that is nearer.
+        const beside = stops.filter((stop) => Math.min(stop.b, line.bottom) - Math.max(stop.t, line.top) > 1);
+        const stopLeft = Math.max(...beside.filter((stop) => stop.r <= box.l + 1).map((stop) => (stop.r + box.l) / 2));
+        const stopRight = Math.min(...beside.filter((stop) => stop.l >= box.r - 1).map((stop) => (box.r + stop.l) / 2));
+        const nearLeft = previous ? (previous.box.r + box.l) / 2 : innerLeft;
+        const nearRight = next ? (box.r + next.box.l) / 2 : innerRight;
+        const left = Math.max(nearLeft, stopLeft);
+        const right = Math.min(nearRight, stopRight);
         const hasTop = lineIndex > 0;
-        const hasLeft = at > 0;
+        // A line on the left edge whenever something is beside it there, a cell or a stop (the approved prototype draws
+        // one between the pinned lead and the card after it).
+        const hasLeft = at > 0 || stopLeft > nearLeft;
         // The band, tools and separators are the row's absolutely positioned children: placed in its padding box, which
         // an item border moves in from the border box the lines were laid out from. Here in the host's padding box.
         const own = paddingBox(row);

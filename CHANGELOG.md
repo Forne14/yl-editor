@@ -13,7 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `data-edit-list-key-by="value"`, and the chrome orders that array of unique strings in place with the drag handle,
   Move up and Move down (no Add, Duplicate, Remove or Undo). Only items that are shown, stored and not `inert` are
   ordered and counted; the outline is drawn around the list element's own box, so every card in it is inside, the
-  pinned lead and unstored or inert cards included, however deeply nested. A move is one `array` `move` resolved by value on the stored array when the write goes out, so values the
+  pinned lead and unstored or inert cards included, however deeply nested, and the bands beside those cards stop short of them. A move is one `array` `move` resolved by value on the stored array when the write goes out, so values the
   page doesn't show never move. One that lands after Done or `destroy()` still puts the items in the stored order. Hosts store new values themselves, turn `grid-auto-flow: dense` off in edit
   mode, lift CSS-only filters and bind card listeners by delegation. See `docs/chrome.md` → Lists → Value lists.
 - `edit.item(path, item, index, attrs?)` takes `{ label }` (`data-edit-item-label`), and a string item now also carries
