@@ -321,7 +321,7 @@ describe("a move (D3, checklist item 4)", () => {
     expect(names()).toEqual(["Atlas", "Orchard", "Scout", "Harbor", "Lumen"]);
   });
 
-  test.skip("a drag cancelled by a swap writes nothing and announces listBusy (D6)", async () => {
+  test("a drag cancelled by a swap writes nothing and announces listBusy (D6)", async () => {
     await mount();
     const announce = vi.spyOn(Toast.prototype, "announce");
     const grip = tool("Orchard", "grip");
