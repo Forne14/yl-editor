@@ -1,6 +1,6 @@
 // The demo site's content model: two document types, their schemas, the default seed, and who may do what.
 import { createAccessEngine, documentAccess, type Catalogue } from "@yl/editor/access";
-import { keyedItems, mediaValue, richText, type RegistryEntry, type SchemaRegistry } from "@yl/editor";
+import { keyedItems, mediaValue, richText, uniqueItems, type RegistryEntry, type SchemaRegistry } from "@yl/editor";
 import { z } from "zod";
 
 export const STATUS_OPTIONS = ["draft", "live", "archived"] as const;
@@ -21,10 +21,22 @@ export const pageSchema = z.object({
   team: keyedItems(z.object({ name: z.string(), role: z.string().optional() })).optional(),
   // A second keyed list, laid out as a row that wraps into a grid (`?rowlist=1`).
   crew: keyedItems(z.object({ name: z.string(), role: z.string().optional() })).optional(),
+  // A value list (`?valuelist=1`): the keys of the project documents, in the order the page shows them.
+  project_order: uniqueItems(z.string()).optional(),
   // Media fields (`?media=1`): a hero in a wrapper, which may be emptied, and a card that is the <img> itself.
   hero: mediaValue().nullable().optional(),
   card: mediaValue().optional(),
 });
+
+/**
+ * The project cards of `?valuelist=1`, each its own `pages/<slug>` document with a title. `pages/projects` stores the
+ * order: `ghost` is stored but has no card, `moss` has a card but isn't stored, and `kiln` is stored but rendered
+ * `inert`, as a host's filter would.
+ */
+export const PROJECTS_DOC = "pages/projects";
+export const PROJECT_CARDS = { scout: "Scout", atlas: "Atlas", harbor: "Harbor", kiln: "Kiln", moss: "Moss" } as const;
+export const INERT_PROJECT = "kiln";
+export const PROJECT_ORDER = ["pages/scout", "pages/ghost", "pages/atlas", "pages/harbor", "pages/kiln"] as const;
 
 /** The ids the demo's media store holds from the start, in the order it stores them (see server.ts). */
 export const SEEDED_MEDIA = { hero: "m1", card: "m2" } as const;
@@ -97,6 +109,8 @@ export const defaultSeed: readonly SeedContent[] = [
       ],
     },
   },
+  { type: "page", slug: "projects", payload: { title: "Projects", project_order: [...PROJECT_ORDER] } },
+  ...Object.entries(PROJECT_CARDS).map(([slug, title]) => ({ type: "page", slug, payload: { title } })),
   {
     type: "page",
     slug: "gallery",
