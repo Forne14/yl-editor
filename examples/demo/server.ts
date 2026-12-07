@@ -237,6 +237,7 @@ async function renderHome(request: Request, tenant: Tenant): Promise<Response> {
   const lists = url.searchParams.get("lists") === "1";
   const rowlist = url.searchParams.get("rowlist") === "1";
   const valuelist = url.searchParams.get("valuelist") === "1";
+  const nolead = url.searchParams.get("nolead") === "1";
   const groups = url.searchParams.get("groups") === "1";
   const media = url.searchParams.get("media") === "1";
   // The only accepted value; it picks a stylesheet from a fixed list and is never put into the page as given.
@@ -278,6 +279,7 @@ async function renderHome(request: Request, tenant: Tenant): Promise<Response> {
         lists,
         rowlist,
         valuelist,
+        nolead,
         groups,
         media,
         ...(theme ? { theme } : {}),

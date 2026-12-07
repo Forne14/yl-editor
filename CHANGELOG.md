@@ -52,6 +52,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The list tag ("Team · 2 of 4") moved from the outline's top-left corner to its bottom edge, at the right (#74). It
+  covered the first item's drag handle and Move up in a row, a grid or a value list, and on touch hid its chip for
+  good. Toolbars and touch chips now also paint above the outline and the lines between items, which ran through
+  them, and the line above the Add row now shows across a list with a background. **Breaking** for host CSS: while
+  editing, the list is its own stacking context, so a host element positioned inside it no longer rises above content
+  after the list, and its items get `z-index: 1` (2 while hovered or focused, 3 while open or dragged, 2 at rest on a
+  touch screen): a host `z-index` below 1 on items brings the line back. A tag wider than its list cuts its label and keeps its count: the label is in a new stable class,
+  `.cms-list__tag-label`, and the rest of the tag's text is in spans (the tag no longer holds one text node). See
+  `docs/chrome.md` → Lists.
 - `destroy()` with a list write on the wire no longer dresses the list again when the write lands: the markup stays the
   host's, as it does for a field save that lands after `destroy()`, and a move still puts the items in the stored
   order. A Remove or Undo that lands after `destroy()` no longer shows a toast or starts an Undo timer, and nothing that

@@ -2934,3 +2934,51 @@ describe("a host's class attribute that the host empties while the chrome is on 
     expect(node.getAttribute("class")).toBe("");
   });
 });
+
+// Ruling on #74 (the list tag covers the first item's toolbar): a tag wider than its list cuts its label, never its
+// count. Only the label's own span takes the ellipsis, so the template is split around `{label}` wherever a host
+// string puts it.
+describe("the list tag's label", () => {
+  const tag = () => list().querySelector<HTMLElement>(".cms-list__tag");
+  const label = () => tag()?.querySelector(".cms-list__tag-label") ?? null;
+
+  test("sits in its own span, while the tag and Add's description read the whole string", async () => {
+    await mount();
+    expect(tag()?.textContent).toBe("Artists · 2 of 3");
+    expect(label()?.textContent).toBe("Artists");
+    expect(tag()?.firstChild).toBe(label());
+    // The tag is a flex container, which drops a text run that is only white space: no bare text runs in it.
+    expect([...(tag()?.childNodes ?? [])].every((node) => node.nodeType === Node.ELEMENT_NODE)).toBe(true);
+    const described = addButton()?.getAttribute("aria-describedby") ?? "";
+    expect(document.getElementById(described.split(" ")[0] ?? "")?.textContent).toBe("Artists · 2 of 3");
+  });
+
+  test("stays in its span when a host string puts it last", async () => {
+    await mount({ strings: { listTag: "{count}/{max} {label}" } });
+    expect(tag()?.textContent).toBe("2/3 Artists");
+    expect(label()?.textContent).toBe("Artists");
+    expect(tag()?.lastChild).toBe(label());
+  });
+
+  test("has no span when a host string leaves it out", async () => {
+    await mount({ strings: { listTag: "{count} of {max}" } });
+    expect(tag()?.textContent).toBe("2 of 3");
+    expect(label()).toBeNull();
+  });
+
+  test("is one line whatever whitespace a host string holds", async () => {
+    await mount({ strings: { listTag: "{label}\n\t{count}\u2028of  {max}" } });
+    expect(tag()?.textContent).toBe("Artists 2 of 3");
+  });
+
+  test("keeps a no-break space a host string chose", async () => {
+    await mount({ strings: { listTag: "{label}\u202F: {count} sur {max}" } });
+    expect(tag()?.textContent).toBe("Artists\u202F: 2 sur 3");
+  });
+
+  test("keeps a space that is all the text on one side of it", async () => {
+    await mount({ strings: { listTag: "{label} " } });
+    expect(tag()?.textContent).toBe("Artists ");
+    expect(tag()?.lastElementChild?.textContent).toBe(" ");
+  });
+});

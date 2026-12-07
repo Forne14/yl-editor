@@ -322,7 +322,12 @@ chrome creates (see docs/paths.md).
 
 **How it behaves.**
 
-- In edit mode the list gets one dashed outline, with a tag on its top edge ("Artists · 3 of 6"). A thin dashed line
+- In edit mode the list gets one dashed outline, with a tag on its bottom edge at the end of the line ("Artists · 3 of
+  6"; the right, or the left in a right-to-left page). Toolbars, chips and field badges sit on top lines and above
+  fields, so they rarely meet it, and where they do (a small `--cms-list-pad`, a very short last line) the control
+  paints over the tag, never under it; an item at rest (a card's shadow, a small pad) paints under it, except on a touch screen, where every item sits above
+  it (#74). A tag wider than the list cuts its label with an ellipsis and keeps its
+  count. A thin dashed line
   separates each item from the next, and each field from the next inside an item; fields in a list lose their own
   outline. Nothing nests or crosses. A field's hover, editing and focus states are solid and drawn inside it. The lines
   are placed from the boxes on the page, through custom properties, and redrawn when the list or a field resizes.
@@ -389,7 +394,23 @@ chrome creates (see docs/paths.md).
 - A list whose document the editor can't edit gets no list chrome; its fields show as locked.
 - The chrome adds `.cms-list` to the list and `.cms-item` to each item, and its own `.cms-root` children:
   `.cms-list__frame` (the outline and `.cms-list__tag`), `.cms-list__add`, and in each item `.cms-item__tools`,
-  `.cms-item__band` and `.cms-item__sep`. A border on an item is allowed too: its band, toolbar and lines sit inside it.
+  `.cms-item__band` and `.cms-item__sep`. While editing, the list is its own stacking context (`isolation: isolate`)
+  and each item gets `z-index: 1` (2 while hovered or focused, 3 while open or dragged; 2 at rest on a touch screen,
+  where every chip shows), so toolbars and chips paint
+  above the outline, the lines and the other items. The active item wins: an open toolbar wider than its cell covers
+  part of the next item's chip while it is open, and its band's tint can lie over half of a neighbour's control (it
+  never takes a tap). These rules have zero specificity, so a `z-index` of your own on
+  items wins: keep it at 1 or more while editing, or the outline is drawn through the toolbar again. A host element
+  positioned inside the list, between items, needs `z-index: 2` to rise above items at rest (3 on a touch screen), 3 above a hovered or focused one, and 4 above an
+  open or dragged one, and
+  nothing inside the list rises above content after it. A list element with `display: contents` is not supported.
+  The tag reaches about 25px below the list's box, so an ancestor with `overflow: hidden` that ends closer than that
+  clips it, and a positioned element with a background just below the list can cover its lower half. Known limits:
+  leave about 4rem between a list and a list below it, or the lower list's first toolbar (or touch chip) can sit over
+  the upper list's tag; a list that ends the page can have its tag behind the editing bar; and in a host string that
+  mixes text directions, the tag's pieces (the label and the text around it) are laid out in the tag's direction, not
+  reordered as one run of text. A border on an item is
+  allowed too: its band, toolbar and lines sit inside it.
   An inline item (a `display: inline` `<a>` or `<span>`) on one line is measured from its border box less its borders.
   An inline item that wraps onto a second line, and an inline item's own size changes (only the list's resize or the
   window's repaints it), are not supported: give items `display: block` or `inline-block` in edit mode. In a column,
@@ -1404,7 +1425,7 @@ All prefixed `cms-`. A field's save state is also on `data-cms-state`, and the t
 
 ### Stable classes
 
-Surfaces: `cms-badge`, `cms-bar`, `cms-bar__actions`, `cms-bar__actor`, `cms-bar__changes`, `cms-bar__schedule`, `cms-bar__scheduled`, `cms-bar__state`, `cms-btn`, `cms-chip`, `cms-chips`, `cms-diff`, `cms-enter`, `cms-error`, `cms-field`, `cms-field-label`, `cms-group`, `cms-group__frame`, `cms-input`, `cms-item`, `cms-item__chip`, `cms-item__grip`, `cms-item__remove`, `cms-item__tools`, `cms-list`, `cms-list__add`, `cms-list__add-button`, `cms-list__empty`, `cms-list__frame`, `cms-list__reason`, `cms-list__tag`, `cms-list__undo`, `cms-media`, `cms-media-veil`, `cms-media-veil__text`, `cms-media__drop`, `cms-media__drop-hint`, `cms-media__file`, `cms-media__meta`, `cms-media__name`, `cms-media__preview`, `cms-media__status`, `cms-media__thumb`, `cms-muted`, `cms-panel`, `cms-popover`, `cms-popover__actions`, `cms-popover__title`, `cms-progress`, `cms-revisions`, `cms-richtext`, `cms-root`, `cms-sheet`, `cms-sheet__actions`, `cms-sheet__body`, `cms-sheet__header`, `cms-sheet__title`, `cms-switch`, `cms-tags`, `cms-toast`, `cms-toast__actions`, `cms-toast__message`, `cms-toggle`, `cms-toolbar`, `cms-toolbar__actions`, `cms-toolbar__btn`, `cms-toolbar__group`, `cms-toolbar__italic`, `cms-toolbar__link`, `cms-toolbar__link-row`, `cms-toolbar__paste`, `cms-toolbar__sep`, `cms-tooltip`.
+Surfaces: `cms-badge`, `cms-bar`, `cms-bar__actions`, `cms-bar__actor`, `cms-bar__changes`, `cms-bar__schedule`, `cms-bar__scheduled`, `cms-bar__state`, `cms-btn`, `cms-chip`, `cms-chips`, `cms-diff`, `cms-enter`, `cms-error`, `cms-field`, `cms-field-label`, `cms-group`, `cms-group__frame`, `cms-input`, `cms-item`, `cms-item__chip`, `cms-item__grip`, `cms-item__remove`, `cms-item__tools`, `cms-list`, `cms-list__add`, `cms-list__add-button`, `cms-list__empty`, `cms-list__frame`, `cms-list__reason`, `cms-list__tag`, `cms-list__tag-label`, `cms-list__undo`, `cms-media`, `cms-media-veil`, `cms-media-veil__text`, `cms-media__drop`, `cms-media__drop-hint`, `cms-media__file`, `cms-media__meta`, `cms-media__name`, `cms-media__preview`, `cms-media__status`, `cms-media__thumb`, `cms-muted`, `cms-panel`, `cms-popover`, `cms-popover__actions`, `cms-popover__title`, `cms-progress`, `cms-revisions`, `cms-richtext`, `cms-root`, `cms-sheet`, `cms-sheet__actions`, `cms-sheet__body`, `cms-sheet__header`, `cms-sheet__title`, `cms-switch`, `cms-tags`, `cms-toast`, `cms-toast__actions`, `cms-toast__message`, `cms-toggle`, `cms-toolbar`, `cms-toolbar__actions`, `cms-toolbar__btn`, `cms-toolbar__group`, `cms-toolbar__italic`, `cms-toolbar__link`, `cms-toolbar__link-row`, `cms-toolbar__paste`, `cms-toolbar__sep`, `cms-tooltip`.
 
 States and variants: `cms-badge--locked`, `cms-badge--ready`, `cms-badge--warning`, `cms-btn--danger`, `cms-btn--ghost`, `cms-btn--primary`, `cms-field--drop`, `cms-field--editing`, `cms-field--failed`, `cms-field--locked`, `cms-field--saved`, `cms-field--saving`, `cms-group--locked`, `cms-item--dragging`, `cms-media__status--warn`, `cms-popover--note`.
 

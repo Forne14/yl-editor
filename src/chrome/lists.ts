@@ -485,11 +485,30 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
   const minReason = format(strings.listAtMin, { min: info.min, noun: info.noun });
 
   addHostClass(host, "cms-list");
-  const tag = element("span", { class: "cms-list__tag" }, [
+  const [tagTemplate, tagValues] =
     info.max === undefined || byValue
-      ? format(strings.listTagNoMax, { label: info.label, count: total })
-      : format(strings.listTag, { label: info.label, count: total, max: info.max }),
-  ]);
+      ? [strings.listTagNoMax, { label: info.label, count: total }]
+      : [strings.listTag, { label: info.label, count: total, max: info.max }];
+  // The label in a span of its own, so a tag wider than its list cuts the label and never the count (#74). Split
+  // around the first `{label}`, wherever a host string puts it; a string without one gets no label span. The text on
+  // either side is in a span too: the tag is a flex container, which would drop a text run that is only white space.
+  // On one line, as `nowrap` drew it: `pre` on the tag keeps spaces, so any line break or tab in a host string becomes
+  // a space and a run of spaces becomes one. A no-break space a host chose (U+00A0, U+202F) stays.
+  const [beforeLabel = "", ...afterLabel] = tagTemplate
+    .replace(/[\t\n\r\f\v\u0085\u2028\u2029]/g, " ")
+    .replace(/ {2,}/g, " ")
+    .split("{label}");
+  const tag = element(
+    "span",
+    { class: "cms-list__tag" },
+    afterLabel.length === 0
+      ? [element("span", {}, [format(beforeLabel, tagValues)])]
+      : [
+          beforeLabel ? element("span", {}, [format(beforeLabel, tagValues)]) : null,
+          element("span", { class: "cms-list__tag-label" }, [info.label]),
+          afterLabel.join("{label}") ? element("span", {}, [format(afterLabel.join("{label}"), tagValues)]) : null,
+        ],
+  );
   const frame = element(childTag, { class: "cms-root cms-list__frame", "aria-hidden": "true" }, [tag]);
   // Appended, after the items and before the Add row: host `:first-child` rules keep matching the first item.
   host.append(frame);
@@ -835,7 +854,7 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
     record.undoButton = undo;
     addChildren.push(undo);
   }
-  const addBand = element("span", { class: "cms-item__band", "aria-hidden": "true" });
+  const addBand = element("span", { class: "cms-root cms-item__band", "aria-hidden": "true" });
   const addRow =
     handlers.actions && !byValue
       ? element(childTag, { class: "cms-root cms-list__add" }, [...addChildren, addBand])

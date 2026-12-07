@@ -1,0 +1,617 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>The list tag and the first toolbar (#74)</title>
+    <style>
+      :root {
+        --fg: #16181d;
+        --muted: #5b6170;
+        --line: #d5d8e0;
+        --accent: #2557d6;
+        --good: #1f7a45;
+        --bad: #b42318;
+        --warn: #a15c07;
+        --paper: #fbfaf7;
+        font:
+          16px/1.55 ui-sans-serif,
+          system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+        color: var(--fg);
+        background: var(--paper);
+      }
+      body {
+        margin: 0;
+      }
+      main {
+        max-width: 1120px;
+        margin: 0 auto;
+        padding: 40px 24px 96px;
+      }
+      h1 {
+        font-size: 1.9rem;
+        line-height: 1.2;
+        margin: 0 0 8px;
+      }
+      h2 {
+        font-size: 1.35rem;
+        margin: 56px 0 12px;
+        padding-top: 16px;
+        border-top: 1px solid var(--line);
+      }
+      h3 {
+        font-size: 1.1rem;
+        margin: 28px 0 8px;
+      }
+      p,
+      li {
+        max-width: 72ch;
+      }
+      .lede {
+        color: var(--muted);
+        font-size: 1.05rem;
+      }
+      code {
+        font:
+          0.88em ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+        background: #eef0f4;
+        padding: 1px 4px;
+        border-radius: 4px;
+      }
+      .shots {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(440px, 1fr));
+        gap: 20px;
+        margin: 16px 0;
+      }
+      .shots--wide {
+        grid-template-columns: repeat(auto-fill, minmax(480px, 1fr));
+      }
+      figure {
+        margin: 0;
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 12px;
+      }
+      figure img {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+      figcaption {
+        margin-top: 8px;
+        font-size: 0.9rem;
+        color: var(--muted);
+      }
+      figcaption strong {
+        color: var(--fg);
+      }
+      .opt {
+        margin: 24px 0;
+        padding: 20px 24px;
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+      }
+      .opt--rec {
+        border: 2px solid var(--accent);
+      }
+      .opt h3 {
+        margin-top: 0;
+      }
+      .pill {
+        display: inline-block;
+        font-size: 0.78rem;
+        font-weight: 600;
+        padding: 2px 8px;
+        border-radius: 999px;
+        vertical-align: middle;
+        margin-left: 8px;
+      }
+      .pill--rec {
+        background: var(--accent);
+        color: #fff;
+      }
+      .pros,
+      .cons {
+        margin: 8px 0;
+        padding-left: 20px;
+      }
+      .pros li::marker {
+        content: "+  ";
+        color: var(--good);
+        font-weight: 700;
+      }
+      .cons li::marker {
+        content: "–  ";
+        color: var(--bad);
+        font-weight: 700;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        background: #fff;
+        font-size: 0.95rem;
+      }
+      th,
+      td {
+        border: 1px solid var(--line);
+        padding: 8px 10px;
+        text-align: left;
+        vertical-align: top;
+      }
+      th {
+        background: #f1f2f6;
+      }
+      .y {
+        color: var(--good);
+        font-weight: 600;
+      }
+      .n {
+        color: var(--bad);
+        font-weight: 600;
+      }
+      .m {
+        color: var(--warn);
+        font-weight: 600;
+      }
+      pre {
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 12px 14px;
+        overflow-x: auto;
+        font:
+          0.85rem/1.5 ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+      }
+      .q {
+        background: #fff;
+        border-left: 4px solid var(--accent);
+        padding: 12px 16px;
+        margin: 16px 0;
+        border-radius: 0 8px 8px 0;
+      }
+      .q p {
+        margin: 4px 0;
+      }
+      .note {
+        color: var(--muted);
+        font-size: 0.92rem;
+      }
+      dl.contract dt {
+        font-weight: 700;
+        margin-top: 14px;
+      }
+      dl.contract dd {
+        margin: 4px 0 0 0;
+        max-width: 80ch;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>The list tag and the first item's toolbar</h1>
+      <p class="lede">
+        Issue #74 (Chrome: the list tag covers the first item's toolbar in a row, grid or value list). Every picture
+        below is the real chrome on the demo site in Chromium, 2× pixels. The options were drawn by adding their CSS to
+        the real <code>chrome.css</code>; option C also moves the first toolbar by script, the way the chrome would.
+        Nothing here is built yet.
+      </p>
+
+      <h2 id="today">1. Today</h2>
+      <p>
+        The tag ("Crew · 4 of 6") sits on the outline's top-left corner, above everything (<code>z-index: 2</code>). In
+        a keyed row or grid, and in a value list whose first card is one the chrome orders, the first item's toolbar
+        sits in the same place. The tag covers the grip and half of Move up. A focused control hidden under the tag
+        fails WCAG 2.2 2.4.11 (Focus not obscured). The probe found three more problems than the issue lists:
+      </p>
+      <ol>
+        <li>
+          <strong>Touch.</strong> Without hover, each item shows its chip ("⋯ 1 of 4") all the time. The tag covers the
+          first chip completely, in a grid and in a value list, so it can't be seen or tapped.
+        </li>
+        <li>
+          <strong>The field badge.</strong> Hovering the first field shows its badge ("Name · text") in the same corner,
+          over the tag, in <em>every</em> list kind, column lists included.
+        </li>
+        <li>
+          <strong>The outline runs through the toolbar and the chips.</strong> The outline is appended after the items,
+          so its dashed line and the separators between cells are painted over the toolbar and the touch chips ("⋯ 1 of
+          3" is struck through). It reads as an accident of paint order, not a choice.
+        </li>
+      </ol>
+      <div class="shots">
+        <figure>
+          <img
+            src="2026-12-list-tag-today-grid-focus.png"
+            alt="Keyed grid, grip of Ana focused: the Crew tag covers the grip and Move up."
+          />
+          <figcaption>
+            <strong>Keyed grid, grip focused.</strong> The tag covers the focused grip and Move up.
+          </figcaption>
+        </figure>
+        <figure>
+          <img
+            src="2026-12-list-tag-today-values-focus.png"
+            alt="Value list with no pinned lead: the Projects tag covers the grip of Scout."
+          />
+          <figcaption>
+            <strong>Value list, no pinned lead first.</strong> Same overlap. (The demo pins Lantern first; it was
+            removed here.)
+          </figcaption>
+        </figure>
+        <figure>
+          <img
+            src="2026-12-list-tag-today-grid-touch.png"
+            alt="Keyed grid on touch: the tag hides Ana's chip; the outline line runs through the other chips."
+          />
+          <figcaption>
+            <strong>Touch, keyed grid.</strong> Ana's chip is under the tag. The dashed line strikes through the others.
+          </figcaption>
+        </figure>
+        <figure>
+          <img
+            src="2026-12-list-tag-today-column-badge.png"
+            alt="Keyed column list, first field hovered: its badge sits over the Team tag."
+          />
+          <figcaption><strong>Column list, first field hovered.</strong> The badge lands on the tag.</figcaption>
+        </figure>
+      </div>
+      <p class="note">
+        Measured (Chromium, demo): tag 26 px tall, centred on the top line; toolbar buttons 44 × 44, also centred on it;
+        both start at the list's content edge. Column lists put the toolbar at the right, so only the badge hits the tag
+        there.
+      </p>
+
+      <h2 id="options">2. Options</h2>
+      <p>
+        Every option also fixes problem 3: the toolbar and the chips paint above the outline and the separators, and an
+        item with an open toolbar paints above the other items. Options A, B and C differ only in what happens to the
+        tag.
+      </p>
+
+      <section class="opt" aria-labelledby="oa">
+        <h3 id="oa">A · The open toolbar goes over the tag</h3>
+        <p>
+          The tag stays where it is. While an item's toolbar shows (hover, focus, open), that item is raised above the
+          tag. On touch, every item is raised, because its chip shows all the time.
+        </p>
+        <div class="shots">
+          <figure>
+            <img
+              src="2026-12-list-tag-a-grid-focus.png"
+              alt="Option A, keyed grid: the toolbar covers the tag completely."
+            />
+            <figcaption>Keyed grid, grip focused: the toolbar hides the whole tag.</figcaption>
+          </figure>
+          <figure>
+            <img
+              src="2026-12-list-tag-a-values-touch.png"
+              alt="Option A on touch: the first chip covers most of the Projects tag; only a sliver shows."
+            />
+            <figcaption>Touch: the first chip covers the tag all the time; a sliver of it shows.</figcaption>
+          </figure>
+          <figure>
+            <img
+              src="2026-12-list-tag-a-grid-badge.png"
+              alt="Option A, first field hovered: the badge still covers the toolbar corner."
+            />
+            <figcaption>First field hovered: the badge is still in that corner.</figcaption>
+          </figure>
+        </div>
+        <ul class="pros">
+          <li>Smallest change: stacking only, no geometry.</li>
+          <li>The tag keeps its place, like a fieldset legend.</li>
+        </ul>
+        <ul class="cons">
+          <li>On touch the tag is hidden for good in a row, grid or value list: the list's name and count are lost.</li>
+          <li>The tag vanishes and comes back as the pointer crosses the first item.</li>
+          <li>The badge still lands on the tag.</li>
+        </ul>
+      </section>
+
+      <section class="opt opt--rec" aria-labelledby="ob">
+        <h3 id="ob">
+          B · The tag moves to the outline's bottom edge, at the right <span class="pill pill--rec">Recommended</span>
+        </h3>
+        <p>
+          The same tag, on the bottom line, at its right end. Toolbars and chips sit on an item's <em>top</em> line, and
+          badges sit <em>above</em> a field. Nothing the chrome draws ever sits on the bottom line, in any list kind, so
+          this holds whatever the layout, and it is CSS only.
+        </p>
+        <div class="shots">
+          <figure>
+            <img
+              src="2026-12-list-tag-b-grid-focus.png"
+              alt="Option B, keyed grid: toolbar clear at the top, Crew tag at the bottom right."
+            />
+            <figcaption>Keyed grid, grip focused.</figcaption>
+          </figure>
+          <figure>
+            <img
+              src="2026-12-list-tag-b-values-focus.png"
+              alt="Option B, value list: toolbar at the top left, Projects tag at the bottom right."
+            />
+            <figcaption>Value list, no pinned lead, grip focused.</figcaption>
+          </figure>
+          <figure>
+            <img
+              src="2026-12-list-tag-b-phone-touch.png"
+              alt="Option B on a 390 px touch screen: all three chips are whole and clear; the tag sits at the bottom right."
+            />
+            <figcaption>Touch, 390 px wide: every chip is whole, and the line no longer runs through them.</figcaption>
+          </figure>
+          <figure>
+            <img
+              src="2026-12-list-tag-b-column-focus.png"
+              alt="Option B, keyed column list: Team tag at the bottom right, under the Add row."
+            />
+            <figcaption>Column list: the tag moves too, so every list looks the same.</figcaption>
+          </figure>
+          <figure>
+            <img
+              src="2026-12-list-tag-b-team-full.png"
+              alt="Option B, full list: Add disabled with its reason, tag 'Team · 4 of 4' at the bottom right next to it."
+            />
+            <figcaption>A full list: the count sits next to the reason Add is off.</figcaption>
+          </figure>
+          <figure>
+            <img
+              src="2026-12-list-tag-b-team-undo.png"
+              alt="Option B after a removal: Add and Undo at the left, the tag at the bottom right."
+            />
+            <figcaption>After a removal: Add and Undo at the left, the tag clear of both.</figcaption>
+          </figure>
+          <figure>
+            <img
+              src="2026-12-list-tag-b-grid-badge.png"
+              alt="Option B, first field hovered: the badge no longer meets the tag; it still sits over the toolbar's corner."
+            />
+            <figcaption>First field hovered: the badge no longer meets the tag (see question 4).</figcaption>
+          </figure>
+        </div>
+        <ul class="pros">
+          <li>No toolbar, chip or badge can meet the tag, by construction, in every list kind, on touch too.</li>
+          <li>The count sits next to Add, where it matters ("4 of 4" beside "Maximum of 4 members").</li>
+          <li>CSS only: no measuring, nothing to recompute on a swap, a refresh or a resize.</li>
+          <li>The tag no longer covers the first field's badge (problem 2).</li>
+        </ul>
+        <ul class="cons">
+          <li>
+            The list's name is at the end, not the start. In a list taller than the window you meet it after the items
+            (today you meet it before them and lose it at the end).
+          </li>
+          <li>
+            Like the top tag today, it reaches about 25 px past the list's box, now below it. A badge of a field right
+            under the list can sit over it while shown.
+          </li>
+        </ul>
+        <p class="note">
+          Why the right end: at the left, the tag (13 px half-height) would touch the Add button, whose row ends 12 px
+          (<code>--cms-list-pad</code>) above the line.
+        </p>
+      </section>
+
+      <section class="opt" aria-labelledby="oc">
+        <h3 id="oc">C · The first toolbar starts after the tag</h3>
+        <p>
+          The tag stays. When the first item's toolbar (or chip) would meet it, the chrome measures the tag's box and
+          starts that toolbar 8 px after it.
+        </p>
+        <div class="shots">
+          <figure>
+            <img
+              src="2026-12-list-tag-c-grid-focus.png"
+              alt="Option C, keyed grid: Ana's toolbar starts after the tag and spans over Ben's cell."
+            />
+            <figcaption>Keyed grid: Ana's toolbar now hangs over Ben's cell.</figcaption>
+          </figure>
+          <figure>
+            <img
+              src="2026-12-list-tag-c-values-focus.png"
+              alt="Option C, value list: Scout's toolbar starts after the Projects tag."
+            />
+            <figcaption>Value list: the toolbar is pushed off its card's corner.</figcaption>
+          </figure>
+          <figure>
+            <img
+              src="2026-12-list-tag-c-phone-touch.png"
+              alt="Option C on a 390 px touch screen: the first chip is squeezed into a narrow column, 1 / of / 3."
+            />
+            <figcaption>Touch, 390 px: the first chip has no room and wraps ("1 / of / 3").</figcaption>
+          </figure>
+          <figure>
+            <img
+              src="2026-12-list-tag-c-grid-badge.png"
+              alt="Option C, first field hovered: the badge lands on the tag."
+            />
+            <figcaption>First field hovered: the badge still lands on the tag.</figcaption>
+          </figure>
+        </div>
+        <ul class="pros">
+          <li>The tag keeps its place.</li>
+        </ul>
+        <ul class="cons">
+          <li>The first toolbar no longer starts at its item, so in a grid it reads as the next item's toolbar.</li>
+          <li>On narrow cards there is no room: the chip wraps or runs off the card.</li>
+          <li>
+            New geometry: the tag's box is measured at every paint, swap and resize, and the tag's width changes with
+            the count and with string overrides.
+          </li>
+          <li>The badge still lands on the tag.</li>
+        </ul>
+      </section>
+
+      <h3>Considered, not drawn</h3>
+      <ul>
+        <li>
+          <strong>The tag at the top right.</strong> Column lists put their toolbar there. In a narrow grid or a value
+          list, the last card's toolbar (236 px with five buttons) starts at its own left and reaches the right end too.
+        </li>
+        <li>
+          <strong>Hide the tag while the first toolbar shows.</strong> On touch the chip always shows, so the tag would
+          never show. Without touch it is option A with a fade.
+        </li>
+        <li>
+          <strong>The tag above the outline, clear of the toolbar.</strong> It would float about 26 px above the line
+          and cover more of the host's content above the list.
+        </li>
+      </ul>
+
+      <h2 id="compare">3. At a glance</h2>
+      <table>
+        <thead>
+          <tr>
+            <th></th>
+            <th>A · over the tag</th>
+            <th>B · bottom right</th>
+            <th>C · toolbar steps right</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th>Focused grip or Move up covered</th>
+            <td class="y">Never</td>
+            <td class="y">Never</td>
+            <td class="y">Never</td>
+          </tr>
+          <tr>
+            <th>Touch: chip and tag both readable</th>
+            <td class="n">No: the tag is hidden for good</td>
+            <td class="y">Yes</td>
+            <td class="m">Wide cards only: the chip wraps on a phone</td>
+          </tr>
+          <tr>
+            <th>Badge meets the tag</th>
+            <td class="n">Yes</td>
+            <td class="y">No</td>
+            <td class="n">Yes</td>
+          </tr>
+          <tr>
+            <th>Toolbar at its own item's corner</th>
+            <td class="y">Yes</td>
+            <td class="y">Yes</td>
+            <td class="n">No, for the first item</td>
+          </tr>
+          <tr>
+            <th>Same place in every list kind</th>
+            <td class="y">Yes</td>
+            <td class="y">Yes</td>
+            <td class="y">Yes</td>
+          </tr>
+          <tr>
+            <th>Mechanism</th>
+            <td>Stacking (CSS)</td>
+            <td>Position (CSS)</td>
+            <td>Measure the tag in JS at every paint</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h2 id="contract">4. Host contract (for B, the recommendation)</h2>
+      <dl class="contract">
+        <dt>1 · Source of truth</dt>
+        <dd>
+          Unchanged. Whether a list has a tag, and its words, come from the markup and the content at attach, swap and
+          refresh. The tag's place is pure CSS, the same in every list kind. Layout decides nothing.
+        </dd>
+        <dt>2 · What the chrome adds to host markup</dt>
+        <dd>
+          Nothing new. The tag is already a child of the chrome's own <code>.cms-list__frame</code> node, which Done and
+          <code>destroy()</code> remove. The new stacking rules hang off classes the chrome already adds
+          (<code>cms-list</code>, <code>cms-item</code>), so they end when Done takes the classes off. While editing,
+          the host's list element becomes its own stacking context (<code>isolation: isolate</code>), and items get
+          <code>z-index: 1</code>, or 2 while one's toolbar shows. Items already isolate today.
+        </dd>
+        <dt>3 · Host CSS it can't support</dt>
+        <dd>
+          An ancestor with <code>overflow: hidden</code> that ends within about 25 px of the list's bottom clips the
+          tag, as it clips today's tag at the top. Documented, no warning. The stacking context means a host element
+          positioned inside the list can no longer rise above content after the list. Items already did this, so only
+          host nodes that sit between items, outside any item, change.
+        </dd>
+        <dt>4 · Interactions</dt>
+        <dd>
+          Add row, reason and Undo sit at the left of the last line, and the tag at the right. A long reason that runs
+          past the Add row's right edge wraps first (the row is <code>flex-wrap</code>). A field or group right under
+          the list: its badge can sit over the tag while it shows (the badge wins). Groups have no tag. Plain fields are
+          unchanged.
+        </dd>
+        <dt>5 · Lifecycle</dt>
+        <dd>
+          The count changes as today (Add, Remove, Undo, Duplicate, swap, refresh, catch-up), and the CSS keeps the tag
+          at the bottom whatever the frame's height. Done, <code>destroy()</code> and Discard remove the frame as today.
+          Nothing finishes later or is shared: no timers, no listeners.
+        </dd>
+        <dt>6 · Warnings</dt>
+        <dd>None.</dd>
+        <dt>7 · Known limits (rulings for the review)</dt>
+        <dd>
+          The badge of a field right under a list can cover the tag while it shows. A list taller than the window shows
+          its tag only at its end. A clipping ancestor (3) can cut the tag. The first field's badge over the toolbar
+          corner (question 4) unless ruled otherwise.
+        </dd>
+      </dl>
+
+      <h2 id="questions">5. Questions</h2>
+      <p><strong>Ruled by Yassine on 2026-12-07: B, and every recommendation below.</strong></p>
+      <div class="q">
+        <p><strong>1 · Which option?</strong> A, B or C. <strong>Recommended: B.</strong></p>
+      </div>
+      <div class="q">
+        <p>
+          <strong>2 · B's end of the bottom line.</strong> Right (drawn), or left (it touches the Add button).
+          <strong>Recommended: right.</strong>
+        </p>
+      </div>
+      <div class="q">
+        <p>
+          <strong>3 · Fold in the outline fix?</strong> The toolbar and chips paint above the outline and separators,
+          and the item with an open toolbar paints above other items (problem 3, in every picture above).
+          <strong>Recommended: yes, in this ticket.</strong> It is the same stacking change as option A's and touches
+          the same rules as B's.
+        </p>
+      </div>
+      <div class="q">
+        <p>
+          <strong>4 · The first field's badge over the toolbar's corner.</strong> Hovering the first field in a row,
+          grid or value list puts its badge over the grip. It exists today and is not the tag. Keyboard alone never
+          meets it: the badge follows the focused field, and a focused grip shows no badge unless the pointer also rests
+          on the field. <strong>Recommended: a known limit, not fixed here.</strong> If you want it fixed, it needs its
+          own prototype (where the badge goes in a list).
+        </p>
+      </div>
+
+      <h2 id="build">6. Build notes (after the ruling)</h2>
+      <pre>
+/* B, added to chrome.css (Lists section) */
+:where(.cms-list) { position: relative; isolation: isolate; }
+:where(.cms-item) { position: relative; isolation: isolate; z-index: 1; }
+:where(.cms-item:hover, .cms-item:focus-within, .cms-item[data-cms-open]) { z-index: 2; }
+:where(.cms-list__tag) { top: 100%; right: var(--cms-list-pad); left: auto; }   /* was top: 0; left: pad */</pre>
+      <ul>
+        <li>
+          e2e, three engines, <code>e2e/lists-layout.spec.ts</code>: in a keyed column, a keyed row, a keyed grid and a
+          value list with its first card ordered (a demo flag that drops the pinned lead), the tag's box meets no
+          <code>.cms-item__tools</code> box and no button in it, at rest and with each first item's grip focused. Plus a
+          full list, where the tag meets neither Add nor its reason.
+        </li>
+        <li>
+          Stacking (problem 3): an e2e check that the topmost element at the grip's centre is the grip, with the frame's
+          <code>pointer-events</code> set back to auto for the check only, so the hit test sees what is painted.
+        </li>
+        <li>Docs: <code>docs/chrome.md</code> (where the tag sits, the stacking context); a changelog entry.</li>
+      </ul>
+    </main>
+  </body>
+</html>

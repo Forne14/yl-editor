@@ -669,13 +669,41 @@
  * (.cms-item__sep). A value list (`keyBy: "value"`, option B) draws no lines: each orderable item gets its own band,
  * its border box plus the pad, and no separators. Nothing nests or crosses: fields in a list lose their own outline,
  * and their states are solid and inset, inside their cell. Every position comes from custom properties the chrome sets
- * from the boxes on the page. */
+ * from the boxes on the page.
+ *
+ * The tag and the stacking (#74, option B: docs/specs/artefacts/2026-12-list-tag.html). Invariants:
+ * - The tag sits on the outline's bottom edge, at its inline end. That edge is free by construction: toolbars and
+ *   chips sit on an item's top line, badges above a field, and the Add row ends --cms-list-pad above the line, at the
+ *   inline start. CSS only: nothing is measured for it, so no swap, refresh or resize can leave it in a stale place.
+ * - Where a control and the chrome's drawing meet anyway (a pad of 0, a dense last line, a large font), the control
+ *   wins; where an item at rest meets the tag (a card's shadow, a small pad), the tag wins. While dressed, the list is
+ *   its own stacking context (isolation), so every order below is settled inside it, ties in tree order (items, then
+ *   the outline, then the Add row):
+ *     z auto (0)  the outline (.cms-list__frame);
+ *     z 1         each item at rest, then the tag (later in the tree, so above them), then the Add row (so Add, its
+ *                 reason and Undo paint above the tag). On touch (hover: none) every chip shows at rest, so every
+ *                 item is at z 2 there;
+ *     z 2         a hovered item and an item with focus inside, so its toolbar paints above its neighbours. One
+ *                 tier for both: with one item focused and another hovered, tree order decides, as before #74 (a
+ *                 focus tier above hover would paint the focused item's band over the hovered one's toolbar);
+ *     z 3         an open item ([data-cms-open]) and the one being dragged, so a drag doesn't depend on an engine
+ *                 keeping :hover under pointer capture.
+ *   The active item wins (ruled on #74): its toolbar stays whole where it covers a neighbour at rest, and its band's
+ *   tint may lie over half of a neighbour's control (bands take no pointer events, so never a tap).
+ *   Each item and the Add row is a stacking context of its own, so its band (z -1), separators and toolbar (z 2) are
+ *   ordered inside it and never against another item's.
+ * - The tag never grows past the outline less the pad on each side; a longer one cuts its label
+ *   (.cms-list__tag-label), never its count. Text it can't cut (a count wider than the list, a host string with no
+ *   {label}) is clipped at the pill's edge, never drawn outside it.
+ * - All of it hangs off classes the chrome adds (cms-list, cms-item) and its own nodes, so Done takes it off. A host
+ *   element positioned inside the list but outside any item can no longer rise above content after the list. */
 
 :where(.cms-list) {
   position: relative;
+  isolation: isolate;
 }
 
-:where(.cms-list__frame) {
+:where(.cms-root.cms-list__frame) {
   position: absolute;
   top: var(--cms-frame-top, 0);
   right: calc(-1 * var(--cms-list-pad));
@@ -689,30 +717,61 @@
   pointer-events: none;
 }
 
-/* The list's name and count sit on the outline's top edge, like a fieldset legend. */
-:where(.cms-list__tag) {
+/* The list's name and count sit on the outline's bottom edge, at its inline end (see the invariants above). z 1: above
+ * items at rest, under an item showing its toolbar and under the Add row. Flex, so only the label shrinks; the text
+ * around the label is in spans of its own (a flex container drops a text run that is only white space), and `pre`
+ * keeps the spaces at their edges. */
+:where(.cms-root .cms-list__tag) {
   position: absolute;
-  top: 0;
-  left: var(--cms-list-pad);
-  z-index: 2;
+  top: 100%;
+  inset-inline-start: auto;
+  inset-inline-end: var(--cms-list-pad);
+  display: flex;
+  max-width: calc(100% - 2 * var(--cms-list-pad));
   transform: translateY(-50%);
   padding: var(--cms-space-1) var(--cms-space-2);
   border-radius: var(--cms-radius);
   background: var(--cms-accent);
   color: var(--cms-accent-fg);
   font-size: var(--cms-size-sm);
+  white-space: pre;
+  overflow: hidden;
+  z-index: 1;
+}
+
+:where(.cms-root .cms-list__tag-label) {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 :where(.cms-item) {
   position: relative;
   isolation: isolate;
+  z-index: 1;
+}
+
+:where(.cms-item:hover, .cms-item:focus-within) {
+  z-index: 2;
+}
+
+/* Without hover (touch) every chip shows at rest, so every item sits above the tag (see the stacking invariants). Before
+ * the open and dragging tier: the rules have the same (zero) specificity, so the later one wins. */
+@media (hover: none) {
+  :where(.cms-item) {
+    z-index: 2;
+  }
+}
+
+:where(.cms-item[data-cms-open], .cms-item--dragging) {
+  z-index: 3;
 }
 
 /* The item's cell. In a keyed list: from the line above it to the line below, and from the line on its left to the one
  * on its right (the outline's edge at the ends); a column's cells are the full width of the outline. In a value list:
  * the item's own border box plus the pad. */
-:where(.cms-item__band) {
+:where(.cms-root.cms-item__band) {
   box-sizing: border-box;
   position: absolute;
   top: var(--cms-band-top, 0);
@@ -726,31 +785,31 @@
 /* Keyed lists only. The chrome sets these from the boxes: --top on every cell below the first line, --left on every
  * cell but the first of its line. A cell's two borders meet at its corner and cells tile, so no line doubles or crosses
  * another. A value list's bands never get them. */
-:where(.cms-item__band--top) {
+:where(.cms-root.cms-item__band--top) {
   border-top: var(--cms-list-line);
 }
 
-:where(.cms-item__band--left) {
+:where(.cms-root.cms-item__band--left) {
   border-left: var(--cms-list-line);
 }
 
-:where(.cms-item:hover, .cms-item:focus-within, .cms-item[data-cms-open]) > .cms-item__band {
+:where(.cms-item:hover, .cms-item:focus-within, .cms-item[data-cms-open]) > :where(.cms-root).cms-item__band {
   background: var(--cms-list-tint);
 }
 
-:where(.cms-item__sep) {
+:where(.cms-root.cms-item__sep) {
   position: absolute;
   top: var(--cms-sep-top);
   left: var(--cms-sep-x);
   pointer-events: none;
 }
 
-:where(.cms-item__sep--v) {
+:where(.cms-root.cms-item__sep--v) {
   height: var(--cms-sep-length);
   border-left: var(--cms-list-line);
 }
 
-:where(.cms-item__sep--h) {
+:where(.cms-root.cms-item__sep--h) {
   width: var(--cms-sep-length);
   border-top: var(--cms-list-line);
 }
@@ -892,7 +951,7 @@
 /* An item's toolbar sits on its top line, centred on it. A keyed list puts it at the right of the outline in a column,
  * and at the item's top left in a row or grid. A value list (option B) puts it on its band's top edge at the item's
  * left, whatever the layout. At the left the chrome sets `left`, and `right: auto`. */
-:where(.cms-item__tools) {
+:where(.cms-root.cms-item__tools) {
   position: absolute;
   right: var(--cms-tools-right, 0);
   left: var(--cms-tools-left, auto);
@@ -907,21 +966,21 @@
   pointer-events: none;
 }
 
-:where(.cms-item:hover, .cms-item:focus-within, .cms-item[data-cms-open]) > .cms-item__tools {
+:where(.cms-item:hover, .cms-item:focus-within, .cms-item[data-cms-open]) > :where(.cms-root).cms-item__tools {
   opacity: 1;
   pointer-events: auto;
 }
 
-:where(.cms-item__tools .cms-btn) {
+:where(.cms-root.cms-item__tools .cms-btn) {
   padding: 0;
   border: 0;
 }
 
-:where(.cms-item__remove) {
+:where(.cms-root .cms-item__remove) {
   color: var(--cms-danger);
 }
 
-:where(.cms-item__grip) {
+:where(.cms-root .cms-item__grip) {
   cursor: grab;
   touch-action: none;
 }
@@ -930,7 +989,7 @@
   opacity: 0.6;
 }
 
-:where(.cms-item--dragging) > .cms-item__band {
+:where(.cms-item--dragging) > :where(.cms-root).cms-item__band {
   background: color-mix(in srgb, var(--cms-accent) 16%, transparent);
 }
 
@@ -939,82 +998,85 @@
   cursor: not-allowed;
 }
 
-:where(.cms-item__chip) {
+:where(.cms-root .cms-item__chip) {
   display: none;
   padding: 0 var(--cms-space-3);
   border: thin solid var(--cms-border);
   font-size: var(--cms-size-sm);
 }
 
-:where(.cms-item__chip-open) {
+:where(.cms-root .cms-item__chip-open) {
   display: none;
 }
 
-:where(.cms-item[data-cms-open] .cms-item__chip-closed) {
+:where(.cms-item[data-cms-open] .cms-root .cms-item__chip-closed) {
   display: none;
 }
 
-:where(.cms-item[data-cms-open] .cms-item__chip-open) {
+:where(.cms-item[data-cms-open] .cms-root .cms-item__chip-open) {
   display: inline;
 }
 
 /* Without hover (touch), each item shows a chip on its line; tapping it opens the toolbar. */
 @media (hover: none) {
-  :where(.cms-item__tools) {
+  :where(.cms-root.cms-item__tools) {
     opacity: 1;
     pointer-events: auto;
     background: transparent;
     box-shadow: none;
   }
 
-  :where(.cms-item__chip) {
+  :where(.cms-root .cms-item__chip) {
     display: inline-flex;
     background: var(--cms-bg);
   }
 
-  :where(.cms-item__tools > .cms-btn:not(.cms-item__chip)) {
+  :where(.cms-root.cms-item__tools > .cms-btn:not(.cms-item__chip)) {
     display: none;
   }
 
-  :where(.cms-item[data-cms-open]) > .cms-item__tools {
+  :where(.cms-item[data-cms-open]) > :where(.cms-root).cms-item__tools {
     background: var(--cms-bg);
     box-shadow: var(--cms-shadow);
   }
 
-  :where(.cms-item[data-cms-open] > .cms-item__tools > .cms-btn) {
+  :where(.cms-item[data-cms-open] > .cms-root.cms-item__tools > .cms-btn) {
     display: inline-flex;
   }
 
-  :where(.cms-item:hover:not([data-cms-open], :focus-within)) > .cms-item__band {
+  :where(.cms-item:hover:not([data-cms-open], :focus-within)) > :where(.cms-root).cms-item__band {
     background: none;
   }
 }
 
-/* The Add row: the list's last row, under the last line. A solid button: a dashed one would be a box in the outline. */
-:where(.cms-list__add) {
+/* The Add row: the list's last row, under the last line. A solid button: a dashed one would be a box in the outline.
+ * Above the outline and its tag (z 1, after the outline in tree order), and a stacking context, so its band (z -1)
+ * stays inside it. */
+:where(.cms-root.cms-list__add) {
   position: relative;
+  z-index: 1;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-:where(.cms-list__add-line) {
+:where(.cms-root .cms-list__add-line) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--cms-space-2) var(--cms-space-3);
 }
 
-:where(.cms-list__add-button) {
+:where(.cms-root .cms-list__add-button) {
   color: var(--cms-accent);
 }
 
-:where(.cms-list__empty) {
+:where(.cms-root .cms-list__empty) {
   margin: 0 0 var(--cms-space-3);
   color: var(--cms-muted);
 }
 
-:where(.cms-list__reason) {
+:where(.cms-root .cms-list__reason) {
   color: var(--cms-muted);
   font-size: var(--cms-size-sm);
 }
@@ -1253,7 +1315,7 @@
 
 /* ---------- Motion ---------- */
 
-:where(.cms-item__tools) {
+:where(.cms-root.cms-item__tools) {
   transition: opacity 120ms linear;
 }
 
