@@ -322,8 +322,11 @@ chrome creates (see docs/paths.md).
 
 **How it behaves.**
 
-- In edit mode the list gets one dashed outline, with a tag on its bottom edge at the right ("Artists · 3 of 6"), where
-  no toolbar, chip or field badge ever sits, so it never covers one (#74). A thin dashed line
+- In edit mode the list gets one dashed outline, with a tag on its bottom edge at the end of the line ("Artists · 3 of
+  6"; the right, or the left in a right-to-left page). Toolbars, chips and field badges sit on top lines and above
+  fields, so they rarely meet it, and where they do (a small `--cms-list-pad`, a very short last line) the control
+  paints over the tag, never under it (#74). A tag wider than the list cuts its label with an ellipsis and keeps its
+  count. A thin dashed line
   separates each item from the next, and each field from the next inside an item; fields in a list lose their own
   outline. Nothing nests or crosses. A field's hover, editing and focus states are solid and drawn inside it. The lines
   are placed from the boxes on the page, through custom properties, and redrawn when the list or a field resizes.
@@ -391,10 +394,16 @@ chrome creates (see docs/paths.md).
 - The chrome adds `.cms-list` to the list and `.cms-item` to each item, and its own `.cms-root` children:
   `.cms-list__frame` (the outline and `.cms-list__tag`), `.cms-list__add`, and in each item `.cms-item__tools`,
   `.cms-item__band` and `.cms-item__sep`. While editing, the list is its own stacking context (`isolation: isolate`)
-  and each item gets `z-index: 1`, or 2 while its toolbar shows, so toolbars and chips paint above the outline, the
-  lines and the other items; a host element positioned inside the list stays inside that context. The tag reaches
-  about 25px below the list's box, so an ancestor with `overflow: hidden` that ends closer than that clips it. A
-  border on an item is allowed too: its band, toolbar and lines sit inside it.
+  and each item gets `z-index: 1` (2 while hovered, 3 while focused, open or dragged), so toolbars and chips paint
+  above the outline, the lines and the other items. These rules have zero specificity, so a `z-index` of your own on
+  items wins: keep it at 1 or more while editing, or the outline is drawn through the toolbar again. A host element
+  positioned inside the list, between items, needs `z-index: 2` (3 to beat a focused item) to rise above them, and
+  nothing inside the list rises above content after it. A list element with `display: contents` is not supported.
+  The tag reaches about 25px below the list's box, so an ancestor with `overflow: hidden` that ends closer than that
+  clips it, and a positioned element with a background just below the list can cover its lower half. Known limits:
+  leave about 4rem between a list and a list below it, or the lower list's first toolbar (or touch chip) can sit over
+  the upper list's tag; and a list that ends the page can have its tag behind the editing bar. A border on an item is
+  allowed too: its band, toolbar and lines sit inside it.
   An inline item (a `display: inline` `<a>` or `<span>`) on one line is measured from its border box less its borders.
   An inline item that wraps onto a second line, and an inline item's own size changes (only the list's resize or the
   window's repaints it), are not supported: give items `display: block` or `inline-block` in edit mode. In a column,

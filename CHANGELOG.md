@@ -55,7 +55,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The list tag ("Team · 2 of 4") moved from the outline's top-left corner to its bottom edge, at the right (#74). It
   covered the first item's drag handle and Move up in a row, a grid or a value list, and on touch hid its chip for
   good. Toolbars and touch chips now also paint above the outline and the lines between items, which ran through
-  them. While editing, the list is its own stacking context and its items get `z-index: 1` (2 while a toolbar shows).
+  them, and the line above the Add row now shows across a list with a background. While editing, the list is its own
+  stacking context and its items get `z-index: 1` (2 while hovered, 3 while focused, open or dragged): a host
+  `z-index` below 1 on items brings the line back. A tag wider than its list cuts its label and keeps its count. See
+  `docs/chrome.md` → Lists.
 - `destroy()` with a list write on the wire no longer dresses the list again when the write lands: the markup stays the
   host's, as it does for a field save that lands after `destroy()`, and a move still puts the items in the stored
   order. A Remove or Undo that lands after `destroy()` no longer shows a toast or starts an Undo timer, and nothing that
