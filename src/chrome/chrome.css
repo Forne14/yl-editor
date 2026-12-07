@@ -669,10 +669,30 @@
  * (.cms-item__sep). A value list (`keyBy: "value"`, option B) draws no lines: each orderable item gets its own band,
  * its border box plus the pad, and no separators. Nothing nests or crosses: fields in a list lose their own outline,
  * and their states are solid and inset, inside their cell. Every position comes from custom properties the chrome sets
- * from the boxes on the page. */
+ * from the boxes on the page.
+ *
+ * The tag and the stacking (#74, option B: docs/specs/artefacts/2026-12-list-tag.html). Invariants:
+ * - The tag sits on the outline's bottom edge, at its inline end. That edge is free by construction: toolbars and
+ *   chips sit on an item's top line, badges above a field, and the Add row ends --cms-list-pad above the line, at the
+ *   inline start. CSS only: nothing is measured for it, so no swap, refresh or resize can leave it in a stale place.
+ * - Where a control and the chrome's drawing meet anyway (a pad of 0, a dense last line, a large font), the control
+ *   wins. While dressed, the list is its own stacking context (isolation), so every order below is settled inside it:
+ *     z auto (0)  the outline (.cms-list__frame) and its tag, in tree order;
+ *     z 1         each item at rest, and the Add row (so Add, its reason and Undo paint above the tag);
+ *     z 2         a hovered item, so its toolbar paints above its neighbours;
+ *     z 3         an item with focus inside, an open one ([data-cms-open]) and the one being dragged: the keyboard's
+ *                 toolbar beats a merely hovered neighbour, and a drag doesn't depend on an engine keeping :hover
+ *                 under pointer capture.
+ *   Each item and the Add row is a stacking context of its own, so its band (z -1), separators and toolbar (z 2) are
+ *   ordered inside it and never against another item's.
+ * - The tag never grows past the outline less the pad on each side; a longer one cuts its label
+ *   (.cms-list__tag-label), never its count.
+ * - All of it hangs off classes the chrome adds (cms-list, cms-item) and its own nodes, so Done takes it off. A host
+ *   element positioned inside the list but outside any item can no longer rise above content after the list. */
 
 :where(.cms-list) {
   position: relative;
+  isolation: isolate;
 }
 
 :where(.cms-list__frame) {
@@ -689,24 +709,44 @@
   pointer-events: none;
 }
 
-/* The list's name and count sit on the outline's top edge, like a fieldset legend. */
+/* The list's name and count sit on the outline's bottom edge, at its inline end (see the invariants above). No z-index
+ * of its own: it paints with the outline, under every item and the Add row. Flex, so only the label shrinks; `pre`
+ * keeps the spaces at the edges of the text around the label, which a flex item would otherwise drop. */
 :where(.cms-list__tag) {
   position: absolute;
-  top: 0;
-  left: var(--cms-list-pad);
-  z-index: 2;
+  top: 100%;
+  inset-inline-start: auto;
+  inset-inline-end: var(--cms-list-pad);
+  display: flex;
+  max-width: calc(100% - 2 * var(--cms-list-pad));
   transform: translateY(-50%);
   padding: var(--cms-space-1) var(--cms-space-2);
   border-radius: var(--cms-radius);
   background: var(--cms-accent);
   color: var(--cms-accent-fg);
   font-size: var(--cms-size-sm);
+  white-space: pre;
+}
+
+:where(.cms-list__tag-label) {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 :where(.cms-item) {
   position: relative;
   isolation: isolate;
+  z-index: 1;
+}
+
+:where(.cms-item:hover) {
+  z-index: 2;
+}
+
+:where(.cms-item:focus-within, .cms-item[data-cms-open], .cms-item--dragging) {
+  z-index: 3;
 }
 
 /* The item's cell. In a keyed list: from the line above it to the line below, and from the line on its left to the one
@@ -990,9 +1030,11 @@
   }
 }
 
-/* The Add row: the list's last row, under the last line. A solid button: a dashed one would be a box in the outline. */
+/* The Add row: the list's last row, under the last line. A solid button: a dashed one would be a box in the outline.
+ * Above the outline and its tag (z 1), and a stacking context, so its band (z -1) stays inside it. */
 :where(.cms-list__add) {
   position: relative;
+  z-index: 1;
   margin: 0;
   padding: 0;
   list-style: none;

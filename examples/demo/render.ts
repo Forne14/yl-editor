@@ -58,6 +58,8 @@ export interface RenderOptions {
   rowlist?: boolean;
   /** Render the project cards, a value list ordered by `pages/projects:project_order` (`?valuelist=1`). */
   valuelist?: boolean;
+  /** Leave the pinned lead card (Lantern) out of the value list, so its first card is one the chrome orders (`?nolead=1`). */
+  nolead?: boolean;
   /** Wrap the hero and the facts in field groups (`?groups=1`). */
   groups?: boolean;
   /** Leave `richtext` to the default widget, the plain-text fallback, instead of `@yl/editor/richtext`. */
@@ -169,7 +171,7 @@ export function renderPage(documents: PageDocuments, options: RenderOptions): st
   // chrome never orders it, and the bands of the cards beside it stop short of it.
   const leadCard = `<article class="project project--lead" id="project-lantern"><h3 class="project__title">Lantern</h3></article>`;
   const projectCards = [
-    leadCard,
+    ...(options.nolead ? [] : [leadCard]),
     ...storedSlugs.map((slug) => projectCard(slug, true)),
     ...unstoredSlugs.map((slug) => projectCard(slug, false)),
   ].join("");
