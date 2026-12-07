@@ -116,10 +116,10 @@ test.describe("the list tag sits clear of every control", () => {
   test("a keyed row: the first toolbar with its grip focused", async ({ page, demo }) => {
     await demo.openEditor({ rowlist: true });
     await expect(page.locator(CREW)).toHaveClass(/cms-list--row/);
-    await expectControlsOnTop(page, CREW, { minimum: 1 });
 
+    // The crew list offers no Add, so its toolbar's buttons are all there is to probe.
     const buttons = await focusGrip(page.locator(`${CREW} .crew__member`).first());
-    await expectControlsOnTop(page, CREW, { minimum: buttons + 1, focused: true });
+    await expectControlsOnTop(page, CREW, { minimum: buttons, focused: true });
   });
 
   test("a narrow grid: the first toolbar reaches over its neighbour and still wins", async ({ page, demo }) => {
@@ -132,7 +132,7 @@ test.describe("the list tag sits clear of every control", () => {
     // The case this guards: five 44px buttons are wider than a cell, so the last ones sit over the next item.
     const lastButton = await box(members.first().locator(".cms-item__tools .cms-btn:not(.cms-item__chip)").last());
     expect(lastButton.x + lastButton.width).toBeGreaterThan((await box(members.nth(1))).x);
-    await expectControlsOnTop(page, CREW, { minimum: buttons + 1, focused: true });
+    await expectControlsOnTop(page, CREW, { minimum: buttons, focused: true });
   });
 
   test("a value list whose first card is ordered: its toolbar with the grip focused", async ({ page, demo }) => {
@@ -221,7 +221,7 @@ test.describe("on a touch screen, every chip is on top", () => {
     await expect(page.locator(CREW)).toHaveClass(/cms-list--grid/);
     const chips = await page.locator(`${CREW} .cms-item__chip`).count();
     expect(chips).toBeGreaterThan(1);
-    await expectControlsOnTop(page, CREW, { minimum: chips + 1 });
+    await expectControlsOnTop(page, CREW, { minimum: chips });
   });
 
   test("a value list whose first card is ordered", async ({ page, demo }) => {
