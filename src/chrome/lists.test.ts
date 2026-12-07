@@ -2967,7 +2967,7 @@ describe("the list tag's label", () => {
   });
 
   test("is one line whatever whitespace a host string holds", async () => {
-    await mount({ strings: { listTag: "{label}\n\t{count} of {max}" } });
+    await mount({ strings: { listTag: "{label}\n\t{count}\u2028of  {max}" } });
     expect(tag()?.textContent).toBe("Artists 2 of 3");
   });
 

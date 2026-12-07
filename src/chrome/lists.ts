@@ -492,9 +492,12 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
   // The label in a span of its own, so a tag wider than its list cuts the label and never the count (#74). Split
   // around the first `{label}`, wherever a host string puts it; a string without one gets no label span. The text on
   // either side is in a span too: the tag is a flex container, which would drop a text run that is only white space.
-  // On one line: `pre` on the tag keeps spaces, so a line break or tab in a host string would otherwise show. Only
-  // those: a no-break space a host chose (U+00A0, U+202F) stays.
-  const [beforeLabel = "", ...afterLabel] = tagTemplate.replace(/[\t\n\r\f\v]+/g, " ").split("{label}");
+  // On one line, as `nowrap` drew it: `pre` on the tag keeps spaces, so any line break or tab in a host string becomes
+  // a space and a run of spaces becomes one. A no-break space a host chose (U+00A0, U+202F) stays.
+  const [beforeLabel = "", ...afterLabel] = tagTemplate
+    .replace(/[\t\n\r\f\v\u0085\u2028\u2029]/g, " ")
+    .replace(/ {2,}/g, " ")
+    .split("{label}");
   const tag = element(
     "span",
     { class: "cms-list__tag" },
