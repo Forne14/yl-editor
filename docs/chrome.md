@@ -325,7 +325,7 @@ chrome creates (see docs/paths.md).
 - In edit mode the list gets one dashed outline, with a tag on its bottom edge at the end of the line ("Artists · 3 of
   6"; the right, or the left in a right-to-left page). Toolbars, chips and field badges sit on top lines and above
   fields, so they rarely meet it, and where they do (a small `--cms-list-pad`, a very short last line) the control
-  paints over the tag, never under it (#74). A tag wider than the list cuts its label with an ellipsis and keeps its
+  paints over the tag, never under it; an item at rest (a card's shadow, a small pad) paints under it (#74). A tag wider than the list cuts its label with an ellipsis and keeps its
   count. A thin dashed line
   separates each item from the next, and each field from the next inside an item; fields in a list lose their own
   outline. Nothing nests or crosses. A field's hover, editing and focus states are solid and drawn inside it. The lines
@@ -397,7 +397,7 @@ chrome creates (see docs/paths.md).
   and each item gets `z-index: 1` (2 while hovered or focused, 3 while open or dragged), so toolbars and chips paint
   above the outline, the lines and the other items. These rules have zero specificity, so a `z-index` of your own on
   items wins: keep it at 1 or more while editing, or the outline is drawn through the toolbar again. A host element
-  positioned inside the list, between items, needs `z-index: 2` (3 to beat a hovered or focused item) to rise above them, and
+  positioned inside the list, between items, needs `z-index: 2` to rise above items at rest, 3 above a hovered or focused one, and 4 above an open or dragged one, and
   nothing inside the list rises above content after it. A list element with `display: contents` is not supported.
   The tag reaches about 25px below the list's box, so an ancestor with `overflow: hidden` that ends closer than that
   clips it, and a positioned element with a background just below the list can cover its lower half. Known limits:

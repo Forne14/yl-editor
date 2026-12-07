@@ -2966,6 +2966,11 @@ describe("the list tag's label", () => {
     expect(label()).toBeNull();
   });
 
+  test("is one line whatever whitespace a host string holds", async () => {
+    await mount({ strings: { listTag: "{label}\n\t{count} of {max}" } });
+    expect(tag()?.textContent).toBe("Artists 2 of 3");
+  });
+
   test("keeps a space that is all the text on one side of it", async () => {
     await mount({ strings: { listTag: "{label} " } });
     expect(tag()?.textContent).toBe("Artists ");

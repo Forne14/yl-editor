@@ -492,12 +492,13 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
   // The label in a span of its own, so a tag wider than its list cuts the label and never the count (#74). Split
   // around the first `{label}`, wherever a host string puts it; a string without one gets no label span. The text on
   // either side is in a span too: the tag is a flex container, which would drop a text run that is only white space.
-  const [beforeLabel = "", ...afterLabel] = tagTemplate.split("{label}");
+  // On one line: `pre` on the tag keeps spaces, so a line break or tab in a host string would otherwise show.
+  const [beforeLabel = "", ...afterLabel] = tagTemplate.replace(/\s+/g, " ").split("{label}");
   const tag = element(
     "span",
     { class: "cms-list__tag" },
     afterLabel.length === 0
-      ? [element("span", {}, [format(tagTemplate, tagValues)])]
+      ? [element("span", {}, [format(beforeLabel, tagValues)])]
       : [
           beforeLabel ? element("span", {}, [format(beforeLabel, tagValues)]) : null,
           element("span", { class: "cms-list__tag-label" }, [info.label]),
@@ -849,7 +850,7 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
     record.undoButton = undo;
     addChildren.push(undo);
   }
-  const addBand = element("span", { class: "cms-item__band", "aria-hidden": "true" });
+  const addBand = element("span", { class: "cms-root cms-item__band", "aria-hidden": "true" });
   const addRow =
     handlers.actions && !byValue
       ? element(childTag, { class: "cms-root cms-list__add" }, [...addChildren, addBand])

@@ -190,7 +190,9 @@ test.describe("the list tag sits clear of every control", () => {
     await page.evaluate((selector) => {
       const list = document.querySelector<HTMLElement>(selector);
       if (!list) throw new Error(`no ${selector}`);
-      list.style.setProperty("--cms-list-pad", "0px");
+      // The token is declared on every chrome node (`.cms-root`), as a host theme sets it, not on the list.
+      for (const node of list.querySelectorAll<HTMLElement>(".cms-root"))
+        node.style.setProperty("--cms-list-pad", "0px");
       for (const member of list.querySelectorAll<HTMLElement>(".team__member")) {
         member.style.setProperty("font-size", "6px");
         member.style.setProperty("line-height", "1");
@@ -199,6 +201,37 @@ test.describe("the list tag sits clear of every control", () => {
 
     const buttons = await focusGrip(page.locator(`${TEAM} .team__member`).last());
     await expectControlsOnTop(page, TEAM, { minimum: buttons + 2, focused: true });
+  });
+
+  test("an item at rest never covers the tag", async ({ page, demo }) => {
+    await demo.openEditor({ valuelist: true, extra: "&nolead=1" });
+    const tag = page.locator(`${PROJECTS} .cms-list__tag`);
+    await expect(tag).toHaveText("Projects · 3");
+    // No pad, and the cards the chrome doesn't order hidden, so the last line is ordered cards meeting the tag's top half.
+    await page.locator(PROJECTS).evaluate((list) => {
+      for (const node of list.querySelectorAll<HTMLElement>(".cms-root"))
+        node.style.setProperty("--cms-list-pad", "0px");
+      for (const card of list.querySelectorAll<HTMLElement>(".project:not(.cms-item)")) {
+        card.style.setProperty("display", "none");
+      }
+    });
+    await page.mouse.move(0, 0);
+    await expect
+      .poll(() =>
+        tag.evaluate((node) => {
+          const frame = node.closest<HTMLElement>(".cms-list__frame");
+          frame?.style.setProperty("pointer-events", "auto");
+          const box = node.getBoundingClientRect();
+          const cards = [...document.querySelectorAll(".project.cms-item")].map((card) => card.getBoundingClientRect());
+          const met = cards.some((card) => card.bottom > box.top + 4 && card.left < box.right && card.right > box.left);
+          const hit = document.elementFromPoint(box.left + box.width / 2, box.top + 4);
+          frame?.style.removeProperty("pointer-events");
+          return met && hit !== null && node.contains(hit)
+            ? "tag on top"
+            : `met ${met}, hit ${hit?.className ?? "nothing"}`;
+        }),
+      )
+      .toBe("tag on top");
   });
 
   test("a tag wider than its list cuts its label, never its count", async ({ page, demo }) => {
