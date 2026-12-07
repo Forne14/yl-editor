@@ -485,11 +485,24 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
   const minReason = format(strings.listAtMin, { min: info.min, noun: info.noun });
 
   addHostClass(host, "cms-list");
-  const tag = element("span", { class: "cms-list__tag" }, [
+  const [tagTemplate, tagValues] =
     info.max === undefined || byValue
-      ? format(strings.listTagNoMax, { label: info.label, count: total })
-      : format(strings.listTag, { label: info.label, count: total, max: info.max }),
-  ]);
+      ? [strings.listTagNoMax, { label: info.label, count: total }]
+      : [strings.listTag, { label: info.label, count: total, max: info.max }];
+  // The label in a span of its own, so a tag wider than its list cuts the label and never the count (#74). Split
+  // around the first `{label}`, wherever a host string puts it; a string without one gets no label span.
+  const [beforeLabel = "", ...afterLabel] = tagTemplate.split("{label}");
+  const tag = element(
+    "span",
+    { class: "cms-list__tag" },
+    afterLabel.length === 0
+      ? [format(tagTemplate, tagValues)]
+      : [
+          format(beforeLabel, tagValues) || null,
+          element("span", { class: "cms-list__tag-label" }, [info.label]),
+          format(afterLabel.join("{label}"), tagValues) || null,
+        ],
+  );
   const frame = element(childTag, { class: "cms-root cms-list__frame", "aria-hidden": "true" }, [tag]);
   // Appended, after the items and before the Add row: host `:first-child` rules keep matching the first item.
   host.append(frame);
