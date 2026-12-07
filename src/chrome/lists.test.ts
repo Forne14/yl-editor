@@ -2947,6 +2947,8 @@ describe("the list tag's label", () => {
     expect(tag()?.textContent).toBe("Artists · 2 of 3");
     expect(label()?.textContent).toBe("Artists");
     expect(tag()?.firstChild).toBe(label());
+    // The tag is a flex container, which drops a text run that is only white space: no bare text runs in it.
+    expect([...(tag()?.childNodes ?? [])].every((node) => node.nodeType === Node.ELEMENT_NODE)).toBe(true);
     const described = addButton()?.getAttribute("aria-describedby") ?? "";
     expect(document.getElementById(described.split(" ")[0] ?? "")?.textContent).toBe("Artists · 2 of 3");
   });
@@ -2962,5 +2964,11 @@ describe("the list tag's label", () => {
     await mount({ strings: { listTag: "{count} of {max}" } });
     expect(tag()?.textContent).toBe("2 of 3");
     expect(label()).toBeNull();
+  });
+
+  test("keeps a space that is all the text on one side of it", async () => {
+    await mount({ strings: { listTag: "{label} " } });
+    expect(tag()?.textContent).toBe("Artists ");
+    expect(tag()?.lastElementChild?.textContent).toBe(" ");
   });
 });

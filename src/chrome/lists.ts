@@ -490,17 +490,18 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
       ? [strings.listTagNoMax, { label: info.label, count: total }]
       : [strings.listTag, { label: info.label, count: total, max: info.max }];
   // The label in a span of its own, so a tag wider than its list cuts the label and never the count (#74). Split
-  // around the first `{label}`, wherever a host string puts it; a string without one gets no label span.
+  // around the first `{label}`, wherever a host string puts it; a string without one gets no label span. The text on
+  // either side is in a span too: the tag is a flex container, which would drop a text run that is only white space.
   const [beforeLabel = "", ...afterLabel] = tagTemplate.split("{label}");
   const tag = element(
     "span",
     { class: "cms-list__tag" },
     afterLabel.length === 0
-      ? [format(tagTemplate, tagValues)]
+      ? [element("span", {}, [format(tagTemplate, tagValues)])]
       : [
-          format(beforeLabel, tagValues) || null,
+          beforeLabel ? element("span", {}, [format(beforeLabel, tagValues)]) : null,
           element("span", { class: "cms-list__tag-label" }, [info.label]),
-          format(afterLabel.join("{label}"), tagValues) || null,
+          afterLabel.join("{label}") ? element("span", {}, [format(afterLabel.join("{label}"), tagValues)]) : null,
         ],
   );
   const frame = element(childTag, { class: "cms-root cms-list__frame", "aria-hidden": "true" }, [tag]);

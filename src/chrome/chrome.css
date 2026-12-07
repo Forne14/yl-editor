@@ -679,14 +679,16 @@
  *   wins. While dressed, the list is its own stacking context (isolation), so every order below is settled inside it:
  *     z auto (0)  the outline (.cms-list__frame) and its tag, in tree order;
  *     z 1         each item at rest, and the Add row (so Add, its reason and Undo paint above the tag);
- *     z 2         a hovered item, so its toolbar paints above its neighbours;
- *     z 3         an item with focus inside, an open one ([data-cms-open]) and the one being dragged: the keyboard's
- *                 toolbar beats a merely hovered neighbour, and a drag doesn't depend on an engine keeping :hover
- *                 under pointer capture.
+ *     z 2         a hovered item and an item with focus inside, so its toolbar paints above its neighbours. One
+ *                 tier for both: with one item focused and another hovered, tree order decides, as before #74 (a
+ *                 focus tier above hover would paint the focused item's band over the hovered one's toolbar);
+ *     z 3         an open item ([data-cms-open]) and the one being dragged, so a drag doesn't depend on an engine
+ *                 keeping :hover under pointer capture.
  *   Each item and the Add row is a stacking context of its own, so its band (z -1), separators and toolbar (z 2) are
  *   ordered inside it and never against another item's.
  * - The tag never grows past the outline less the pad on each side; a longer one cuts its label
- *   (.cms-list__tag-label), never its count.
+ *   (.cms-list__tag-label), never its count. Text it can't cut (a count wider than the list, a host string with no
+ *   {label}) is clipped at the pill's edge, never drawn outside it.
  * - All of it hangs off classes the chrome adds (cms-list, cms-item) and its own nodes, so Done takes it off. A host
  *   element positioned inside the list but outside any item can no longer rise above content after the list. */
 
@@ -710,9 +712,10 @@
 }
 
 /* The list's name and count sit on the outline's bottom edge, at its inline end (see the invariants above). No z-index
- * of its own: it paints with the outline, under every item and the Add row. Flex, so only the label shrinks; `pre`
- * keeps the spaces at the edges of the text around the label, which a flex item would otherwise drop. */
-:where(.cms-list__tag) {
+ * of its own: it paints with the outline, under every item and the Add row. Flex, so only the label shrinks; the text
+ * around the label is in spans of its own (a flex container drops a text run that is only white space), and `pre`
+ * keeps the spaces at their edges. */
+:where(.cms-root .cms-list__tag) {
   position: absolute;
   top: 100%;
   inset-inline-start: auto;
@@ -726,9 +729,10 @@
   color: var(--cms-accent-fg);
   font-size: var(--cms-size-sm);
   white-space: pre;
+  overflow: hidden;
 }
 
-:where(.cms-list__tag-label) {
+:where(.cms-root .cms-list__tag-label) {
   overflow: hidden;
   min-width: 0;
   text-overflow: ellipsis;
@@ -741,11 +745,11 @@
   z-index: 1;
 }
 
-:where(.cms-item:hover) {
+:where(.cms-item:hover, .cms-item:focus-within) {
   z-index: 2;
 }
 
-:where(.cms-item:focus-within, .cms-item[data-cms-open], .cms-item--dragging) {
+:where(.cms-item[data-cms-open], .cms-item--dragging) {
   z-index: 3;
 }
 

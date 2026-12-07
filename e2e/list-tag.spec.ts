@@ -5,7 +5,7 @@
 //
 // The check is a hit test, not a box comparison: the outline, bands and separators are `pointer-events: none`, so for
 // the check only they are set to auto (through CSSOM: the demo's CSP refuses a style tag), and `elementFromPoint` at
-// each visible control's centre, and 4px inside its bottom edge, must find the control itself. The tag inherits the
+// each visible control's centre, and 4px inside its top and bottom edges, must find the control itself. The tag inherits the
 // frame's value, so a tag painted over a control fails too.
 import { expect, test } from "./fixtures.ts";
 import type { Locator, Page } from "@playwright/test";
@@ -53,6 +53,7 @@ async function probe(page: Page, list: string): Promise<Probe> {
         const box = control.getBoundingClientRect();
         const x = box.left + box.width / 2;
         const points: [string, number][] = [
+          ["top", box.top + 4],
           ["centre", box.top + box.height / 2],
           ["bottom", box.bottom - 4],
         ];
@@ -83,10 +84,16 @@ async function expectControlsOnTop(
 ): Promise<void> {
   // Off every list, so no hover adds a toolbar the test didn't ask for.
   await page.mouse.move(0, 0);
-  await expect.poll(async () => (await probe(page, list)).misses).toEqual([]);
-  const { probed, focusedProbed } = await probe(page, list);
-  expect(probed.length, probed.join("\n")).toBeGreaterThanOrEqual(minimum);
-  if (focused) expect(focusedProbed, probed.join("\n")).toBe(true);
+  // Misses and counts from one probe: a scroll inside it can put an item under the pointer and change the controls.
+  await expect
+    .poll(async () => {
+      const { probed, focusedProbed, misses } = await probe(page, list);
+      if (misses.length > 0) return misses;
+      if (probed.length < minimum) return [`probed ${probed.length} of at least ${minimum}:`, ...probed];
+      if (focused && !focusedProbed) return ["the focused control wasn't probed:", ...probed];
+      return [];
+    })
+    .toEqual([]);
 }
 
 /** Focuses the item's grip and waits until its toolbar has faded in. */
@@ -111,6 +118,18 @@ test.describe("the list tag sits clear of every control", () => {
 
     const buttons = await focusGrip(page.locator(`${TEAM} .team__member`).first());
     await expectControlsOnTop(page, TEAM, { minimum: buttons + 1, focused: true });
+  });
+
+  test("one item focused, the next hovered: the hovered toolbar is whole", async ({ page, demo }) => {
+    await demo.openEditor({ lists: true });
+    const members = page.locator(`${TEAM} .team__member`);
+    const buttons = await focusGrip(members.first());
+    // Its toolbar sits on the line it shares with the focused item, half inside that item's band.
+    await members.nth(1).hover({ position: { x: 8, y: 8 } });
+    await expect(members.nth(1).locator(".cms-item__tools")).toHaveCSS("opacity", "1");
+    const { probed, misses } = await probe(page, TEAM);
+    expect(misses).toEqual([]);
+    expect(probed.length).toBeGreaterThanOrEqual(2 * buttons);
   });
 
   test("a keyed row: the first toolbar with its grip focused", async ({ page, demo }) => {
