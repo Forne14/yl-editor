@@ -688,6 +688,8 @@
  *                 focus tier above hover would paint the focused item's band over the hovered one's toolbar);
  *     z 3         an open item ([data-cms-open]) and the one being dragged, so a drag doesn't depend on an engine
  *                 keeping :hover under pointer capture.
+ *   The active item wins (ruled on #74): its toolbar stays whole where it covers a neighbour at rest, and its band's
+ *   tint may lie over half of a neighbour's control (bands take no pointer events, so never a tap).
  *   Each item and the Add row is a stacking context of its own, so its band (z -1), separators and toolbar (z 2) are
  *   ordered inside it and never against another item's.
  * - The tag never grows past the outline less the pad on each side; a longer one cuts its label
@@ -752,6 +754,14 @@
 
 :where(.cms-item:hover, .cms-item:focus-within) {
   z-index: 2;
+}
+
+/* Without hover (touch) every chip shows at rest, so every item sits above the tag (see the stacking invariants). Before
+ * the open and dragging tier: the rules have the same (zero) specificity, so the later one wins. */
+@media (hover: none) {
+  :where(.cms-item) {
+    z-index: 2;
+  }
 }
 
 :where(.cms-item[data-cms-open], .cms-item--dragging) {
@@ -941,7 +951,7 @@
 /* An item's toolbar sits on its top line, centred on it. A keyed list puts it at the right of the outline in a column,
  * and at the item's top left in a row or grid. A value list (option B) puts it on its band's top edge at the item's
  * left, whatever the layout. At the left the chrome sets `left`, and `right: auto`. */
-:where(.cms-item__tools) {
+:where(.cms-root.cms-item__tools) {
   position: absolute;
   right: var(--cms-tools-right, 0);
   left: var(--cms-tools-left, auto);
@@ -956,21 +966,21 @@
   pointer-events: none;
 }
 
-:where(.cms-item:hover, .cms-item:focus-within, .cms-item[data-cms-open]) > .cms-item__tools {
+:where(.cms-item:hover, .cms-item:focus-within, .cms-item[data-cms-open]) > :where(.cms-root).cms-item__tools {
   opacity: 1;
   pointer-events: auto;
 }
 
-:where(.cms-item__tools .cms-btn) {
+:where(.cms-root.cms-item__tools .cms-btn) {
   padding: 0;
   border: 0;
 }
 
-:where(.cms-item__remove) {
+:where(.cms-root .cms-item__remove) {
   color: var(--cms-danger);
 }
 
-:where(.cms-item__grip) {
+:where(.cms-root .cms-item__grip) {
   cursor: grab;
   touch-action: none;
 }
@@ -988,54 +998,49 @@
   cursor: not-allowed;
 }
 
-:where(.cms-item__chip) {
+:where(.cms-root .cms-item__chip) {
   display: none;
   padding: 0 var(--cms-space-3);
   border: thin solid var(--cms-border);
   font-size: var(--cms-size-sm);
 }
 
-:where(.cms-item__chip-open) {
+:where(.cms-root .cms-item__chip-open) {
   display: none;
 }
 
-:where(.cms-item[data-cms-open] .cms-item__chip-closed) {
+:where(.cms-item[data-cms-open] .cms-root .cms-item__chip-closed) {
   display: none;
 }
 
-:where(.cms-item[data-cms-open] .cms-item__chip-open) {
+:where(.cms-item[data-cms-open] .cms-root .cms-item__chip-open) {
   display: inline;
 }
 
 /* Without hover (touch), each item shows a chip on its line; tapping it opens the toolbar. */
 @media (hover: none) {
-  /* Every chip shows at rest, so every item sits above the tag (see the stacking invariants). */
-  :where(.cms-item) {
-    z-index: 2;
-  }
-
-  :where(.cms-item__tools) {
+  :where(.cms-root.cms-item__tools) {
     opacity: 1;
     pointer-events: auto;
     background: transparent;
     box-shadow: none;
   }
 
-  :where(.cms-item__chip) {
+  :where(.cms-root .cms-item__chip) {
     display: inline-flex;
     background: var(--cms-bg);
   }
 
-  :where(.cms-item__tools > .cms-btn:not(.cms-item__chip)) {
+  :where(.cms-root.cms-item__tools > .cms-btn:not(.cms-item__chip)) {
     display: none;
   }
 
-  :where(.cms-item[data-cms-open]) > .cms-item__tools {
+  :where(.cms-item[data-cms-open]) > :where(.cms-root).cms-item__tools {
     background: var(--cms-bg);
     box-shadow: var(--cms-shadow);
   }
 
-  :where(.cms-item[data-cms-open] > .cms-item__tools > .cms-btn) {
+  :where(.cms-item[data-cms-open] > .cms-root.cms-item__tools > .cms-btn) {
     display: inline-flex;
   }
 
@@ -1055,14 +1060,14 @@
   list-style: none;
 }
 
-:where(.cms-list__add-line) {
+:where(.cms-root .cms-list__add-line) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--cms-space-2) var(--cms-space-3);
 }
 
-:where(.cms-list__add-button) {
+:where(.cms-root .cms-list__add-button) {
   color: var(--cms-accent);
 }
 
@@ -1071,7 +1076,7 @@
   color: var(--cms-muted);
 }
 
-:where(.cms-list__reason) {
+:where(.cms-root .cms-list__reason) {
   color: var(--cms-muted);
   font-size: var(--cms-size-sm);
 }
@@ -1310,7 +1315,7 @@
 
 /* ---------- Motion ---------- */
 
-:where(.cms-item__tools) {
+:where(.cms-root.cms-item__tools) {
   transition: opacity 120ms linear;
 }
 

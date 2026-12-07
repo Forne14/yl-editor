@@ -24,53 +24,67 @@ interface Probe {
 }
 
 /** Hit-tests every visible control in the list with the chrome's drawing made hit-testable for the check only. */
-async function probe(page: Page, list: string): Promise<Probe> {
-  return page.evaluate((selector) => {
-    const root = document.querySelector(selector);
-    if (!root) throw new Error(`no ${selector}`);
-    const name = (node: Element | null): string => {
-      if (!node) return "nothing";
-      const label = node.getAttribute("aria-label");
-      return `${node.tagName.toLowerCase()}.${[...node.classList].join(".")}${label ? ` "${label}"` : ""}`;
-    };
-    const drawn = [...root.querySelectorAll<HTMLElement>(".cms-list__frame, .cms-item__band, .cms-item__sep")];
-    for (const node of drawn) node.style.setProperty("pointer-events", "auto");
-    try {
-      const controls = [
-        ...root.querySelectorAll<HTMLElement>(
-          ".cms-item__tools .cms-btn, .cms-list__add-button, .cms-list__reason, .cms-list__undo",
-        ),
-      ].filter((control) => {
-        const box = control.getBoundingClientRect();
-        if (box.width === 0 || box.height === 0) return false;
-        // A toolbar at rest is transparent and takes no pointer: nothing to win there.
-        const tools = control.closest(".cms-item__tools");
-        return !tools || getComputedStyle(tools).pointerEvents !== "none";
-      });
-      const misses: string[] = [];
-      for (const control of controls) {
-        control.scrollIntoView({ block: "center", inline: "nearest" });
-        const box = control.getBoundingClientRect();
-        const x = box.left + box.width / 2;
-        const points: [string, number][] = [
-          ["top", box.top + 4],
-          ["centre", box.top + box.height / 2],
-          ["bottom", box.bottom - 4],
-        ];
-        for (const [point, y] of points) {
-          const hit = document.elementFromPoint(x, y);
-          if (!hit || !control.contains(hit)) misses.push(`${name(control)} at its ${point}: ${name(hit)}`);
-        }
-      }
-      return {
-        probed: controls.map(name),
-        focusedProbed: controls.some((control) => control === document.activeElement),
-        misses,
+async function probe(page: Page, list: string, scroll = true): Promise<Probe> {
+  return page.evaluate(
+    ([selector, scroll]) => {
+      const root = document.querySelector(String(selector));
+      if (!root) throw new Error(`no ${selector}`);
+      const name = (node: Element | null): string => {
+        if (!node) return "nothing";
+        const label = node.getAttribute("aria-label");
+        return `${node.tagName.toLowerCase()}.${[...node.classList].join(".")}${label ? ` "${label}"` : ""}`;
       };
-    } finally {
-      for (const node of drawn) node.style.removeProperty("pointer-events");
-    }
-  }, list);
+      const drawn = [...root.querySelectorAll<HTMLElement>(".cms-list__frame, .cms-item__band, .cms-item__sep")];
+      for (const node of drawn) node.style.setProperty("pointer-events", "auto");
+      try {
+        const controls = [
+          ...root.querySelectorAll<HTMLElement>(
+            ".cms-item__tools .cms-btn, .cms-list__add-button, .cms-list__reason, .cms-list__undo",
+          ),
+        ].filter((control) => {
+          const box = control.getBoundingClientRect();
+          if (box.width === 0 || box.height === 0) return false;
+          // A toolbar at rest is transparent and takes no pointer: nothing to win there.
+          const tools = control.closest(".cms-item__tools");
+          return !tools || getComputedStyle(tools).pointerEvents !== "none";
+        });
+        const ACTIVE = "[data-cms-open], .cms-item--dragging, :focus-within, :hover";
+        const misses: string[] = [];
+        for (const control of controls) {
+          // Centred, clear of the fixed editing bar. A test that holds a hover passes `scroll: false` and scrolls first:
+          // a scroll moves the page under a resting pointer, which can end the hover.
+          if (scroll) control.scrollIntoView({ block: "center", inline: "nearest" });
+          const box = control.getBoundingClientRect();
+          const x = box.left + box.width / 2;
+          const points: [string, number][] = [
+            ["top", box.top + 4],
+            ["centre", box.top + box.height / 2],
+            ["bottom", box.bottom - 4],
+          ];
+          for (const [point, y] of points) {
+            const hit = document.elementFromPoint(x, y);
+            if (hit && control.contains(hit)) continue;
+            // Ruled on #74: an active item (open, dragged, focused, hovered) paints above its neighbours, so a control of
+            // an item at rest may sit under it. An active item's own controls must always win.
+            const coveringItem = hit?.closest(".cms-item");
+            const ownItem = control.closest(".cms-item");
+            if (coveringItem && coveringItem !== ownItem && coveringItem.matches(ACTIVE) && !ownItem?.matches(ACTIVE)) {
+              continue;
+            }
+            misses.push(`${name(control)} at its ${point}: ${name(hit)}`);
+          }
+        }
+        return {
+          probed: controls.map(name),
+          focusedProbed: controls.some((control) => control === document.activeElement),
+          misses,
+        };
+      } finally {
+        for (const node of drawn) node.style.removeProperty("pointer-events");
+      }
+    },
+    [list, scroll] as const,
+  );
 }
 
 /**
@@ -123,13 +137,17 @@ test.describe("the list tag sits clear of every control", () => {
   test("one item focused, the next hovered: the hovered toolbar is whole", async ({ page, demo }) => {
     await demo.openEditor({ lists: true });
     const members = page.locator(`${TEAM} .team__member`);
+    await page.locator(TEAM).evaluate((list) => list.scrollIntoView({ block: "center" }));
     const buttons = await focusGrip(members.first());
     // Its toolbar sits on the line it shares with the focused item, half inside that item's band.
     await members.nth(1).hover({ position: { x: 8, y: 8 } });
     await expect(members.nth(1).locator(".cms-item__tools")).toHaveCSS("opacity", "1");
-    const { probed, misses } = await probe(page, TEAM);
-    expect(misses).toEqual([]);
-    expect(probed.length).toBeGreaterThanOrEqual(2 * buttons);
+    await expect
+      .poll(async () => {
+        const { probed, misses } = await probe(page, TEAM, false);
+        return misses.length > 0 ? misses : probed.length >= 2 * buttons ? [] : [`probed ${probed.length}`];
+      })
+      .toEqual([]);
   });
 
   test("a keyed row: the first toolbar with its grip focused", async ({ page, demo }) => {
@@ -274,6 +292,20 @@ test.describe("on a touch screen, every chip is on top", () => {
     const chips = await page.locator(`${CREW} .cms-item__chip`).count();
     expect(chips).toBeGreaterThan(1);
     await expectControlsOnTop(page, CREW, { minimum: chips });
+  });
+
+  test("an open toolbar reaching over the next item stays on top", async ({ page, demo }) => {
+    await demo.openEditor({ rowlist: true });
+    await expectHoverless(page);
+    const members = page.locator(`${CREW} .crew__member`);
+    await members.first().locator(".cms-item__chip").tap();
+    await expect(members.first()).toHaveAttribute("data-cms-open", /.*/);
+    const tools = members.first().locator(".cms-item__tools .cms-btn:not(.cms-item__chip)");
+    await expect(tools.last()).toBeVisible();
+    // The case this guards: the open toolbar is wider than its cell, so its last buttons sit over the next item.
+    const last = await box(tools.last());
+    expect(last.x + last.width).toBeGreaterThan((await box(members.nth(1))).x);
+    await expectControlsOnTop(page, CREW, { minimum: (await tools.count()) + 1 });
   });
 
   test("a value list whose first card is ordered", async ({ page, demo }) => {

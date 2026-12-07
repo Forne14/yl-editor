@@ -2971,6 +2971,11 @@ describe("the list tag's label", () => {
     expect(tag()?.textContent).toBe("Artists 2 of 3");
   });
 
+  test("keeps a no-break space a host string chose", async () => {
+    await mount({ strings: { listTag: "{label}\u202F: {count} sur {max}" } });
+    expect(tag()?.textContent).toBe("Artists\u202F: 2 sur 3");
+  });
+
   test("keeps a space that is all the text on one side of it", async () => {
     await mount({ strings: { listTag: "{label} " } });
     expect(tag()?.textContent).toBe("Artists ");

@@ -395,7 +395,9 @@ chrome creates (see docs/paths.md).
   `.cms-list__frame` (the outline and `.cms-list__tag`), `.cms-list__add`, and in each item `.cms-item__tools`,
   `.cms-item__band` and `.cms-item__sep`. While editing, the list is its own stacking context (`isolation: isolate`)
   and each item gets `z-index: 1` (2 while hovered or focused, 3 while open or dragged), so toolbars and chips paint
-  above the outline, the lines and the other items. These rules have zero specificity, so a `z-index` of your own on
+  above the outline, the lines and the other items. The active item wins: an open toolbar wider than its cell covers
+  part of the next item's chip while it is open, and its band's tint can lie over half of a neighbour's control (it
+  never takes a tap). These rules have zero specificity, so a `z-index` of your own on
   items wins: keep it at 1 or more while editing, or the outline is drawn through the toolbar again. A host element
   positioned inside the list, between items, needs `z-index: 2` to rise above items at rest, 3 above a hovered or focused one, and 4 above an open or dragged one, and
   nothing inside the list rises above content after it. A list element with `display: contents` is not supported.
