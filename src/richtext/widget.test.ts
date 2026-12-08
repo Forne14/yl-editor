@@ -487,6 +487,17 @@ describe("keyboard", () => {
       expect(node?.style.getPropertyValue("--cms-tooltip-centre")).toBe("136px");
       expect(node?.style.getPropertyValue("--cms-tooltip-bar-left")).toBe("103px");
     });
+
+    test("a placement after its button's row hides takes it away instead of measuring a hidden button", () => {
+      handle = richTextWidget.mount(context("").ctx);
+      editorOf(host).view.pasteHTML("<p>Rye <strong>daily</strong></p>");
+      hover(button("Plain text"), "mouseover");
+      expect(tip()?.isConnected).toBe(true);
+      // The pointer stays where the button was, so no mouseout comes: the row's own hide must take the tooltip.
+      button("Bulleted list").click();
+      expect(toolbar().querySelector<HTMLElement>(".cms-toolbar__paste")?.hidden).toBe(true);
+      expect(tip()).toBeNull();
+    });
   });
 });
 
