@@ -639,7 +639,7 @@ function mountRichText(ctx: WidgetContext, strings: Strings): WidgetHandle {
     const box = node.getBoundingClientRect();
     tooltip.style.setProperty("--cms-tooltip-centre", `${box.left + box.width / 2}px`);
     tooltip.style.setProperty("--cms-tooltip-bar-left", `${bar.left + toolbar.clientLeft}px`);
-    tooltip.style.setProperty("--cms-tooltip-top", `${box.bottom - bar.top}px`);
+    tooltip.style.setProperty("--cms-tooltip-top", `${box.bottom - bar.top - toolbar.clientTop}px`);
   }
 
   /** Where the field is. The CSS puts the toolbar over its top edge, holds it inside the window, or docks it under 40em. */
