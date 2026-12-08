@@ -646,27 +646,28 @@ async function expectFirstAndLastTooltipsInside(page: Page, insets: Insets): Pro
 /** A host theme that borders the toolbar: the tooltip is placed from its padding box, inside the border. */
 const BORDERED_TOOLBAR = ".cms-toolbar { border: 12px solid currentColor; }";
 
-test("under 40em the docked toolbar's first and last tooltips stay inside the window and the insets", async ({
-  page,
-  demo,
-}) => {
-  for (const screen of NARROW) {
+// One test per screen: each opens the editor four times, and all of them in one test ran close to the time limit.
+for (const screen of NARROW) {
+  test(`under 40em the docked toolbar's first and last tooltips stay inside the window and the insets: ${screen.name}`, async ({
+    page,
+    demo,
+  }) => {
     for (const theme of ["", BORDERED_TOOLBAR]) {
-      await test.step(`${screen.name}${theme ? ", bordered toolbar" : ""}`, async () => {
+      await test.step(theme ? "bordered toolbar" : "plain toolbar", async () => {
         await openOn(page, demo, screen, {}, theme);
         await expectFirstAndLastTooltipsInside(page, screen.insets);
       });
     }
-  }
-});
+  });
+}
 
-test("over 40em the floating toolbar's first and last tooltips stay inside the window and the insets at either edge", async ({
-  page,
-  demo,
-}) => {
-  for (const screen of [...WIDE, DESKTOP]) {
+for (const screen of [...WIDE, DESKTOP]) {
+  test(`over 40em the floating toolbar's first and last tooltips stay inside the window and the insets at either edge: ${screen.name}`, async ({
+    page,
+    demo,
+  }) => {
     for (const theme of ["", BORDERED_TOOLBAR]) {
-      await test.step(`${screen.name}${theme ? ", bordered toolbar" : ""}`, async () => {
+      await test.step(theme ? "bordered toolbar" : "plain toolbar", async () => {
         await openOn(page, demo, screen, {}, theme);
         for (const left of [0, screen.width - 100]) {
           await moveTo(lede(page), { left, top: 200 });
@@ -674,8 +675,8 @@ test("over 40em the floating toolbar's first and last tooltips stay inside the w
         }
       });
     }
-  }
-});
+  });
+}
 
 test("a tooltip showing while the window is resized is placed again with its toolbar, inside the window", async ({
   page,
