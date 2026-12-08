@@ -605,7 +605,8 @@ function mountRichText(ctx: WidgetContext, strings: Strings): WidgetHandle {
   /*
    * Tooltip invariants:
    * - Showing means `tooltipFor` is set and the tooltip is in the toolbar; `showTooltip` sets both, `hideTooltip`
-   *   clears both (hover out, focus out, Escape, the link row, toToolbar), and `destroy()` removes the toolbar with it.
+   *   clears both (hover out, focus out, Escape, the link row, toToolbar, a placement after its button's row hid), and
+   *   `destroy()` removes the toolbar with it.
    * - Only `placeTooltip` writes its position, from `tooltipFor`'s box and the toolbar's padding box, after the
    *   toolbar's own properties are written. It runs on show and at the end of every `place()` while one shows.
    * - It is stale when a button or the toolbar moves without a `place()`: a web font loading, say. The next scroll,
@@ -635,6 +636,9 @@ function mountRichText(ctx: WidgetContext, strings: Strings): WidgetHandle {
    * window x: the CSS centres the tooltip under the button and slides it inward from an edge.
    */
   function placeTooltip(node: HTMLElement): void {
+    // A button in a row that has just hidden (the paste or link row) has no box: the tooltip goes with it, since the
+    // pointer that showed it gets no mouseout from a button that is gone.
+    if (node.closest("[hidden]")) return hideTooltip();
     const bar = toolbar.getBoundingClientRect();
     const box = node.getBoundingClientRect();
     tooltip.style.setProperty("--cms-tooltip-centre", `${box.left + box.width / 2}px`);

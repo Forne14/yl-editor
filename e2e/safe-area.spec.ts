@@ -252,6 +252,16 @@ test("the toast keeps its gap or the inset at the top, and is never wider than t
           node.textContent = "x".repeat(400);
         });
       await expectToastAtCap(page, screen);
+      // ...and wraps inside it, rather than running past its edge.
+      expect(
+        await toast(page)
+          .locator(".cms-toast__message")
+          .evaluate((node) => {
+            const toastNode = node.closest(".cms-toast") as HTMLElement;
+            const padding = parseFloat(getComputedStyle(toastNode).paddingRight);
+            return node.getBoundingClientRect().right - (toastNode.getBoundingClientRect().right - padding);
+          }),
+      ).toBeLessThanOrEqual(1);
     });
   }
 });

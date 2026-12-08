@@ -302,7 +302,7 @@
 
 /* ---------- Toast ---------- */
 
-:where(.cms-toast) {
+:where(.cms-root .cms-toast) {
   position: fixed;
   top: max(var(--cms-space-4), env(safe-area-inset-top));
   left: 50%;
@@ -326,20 +326,22 @@
   box-shadow: var(--cms-shadow);
 }
 
-:where(.cms-toast[data-kind="saving"]) {
+:where(.cms-root .cms-toast[data-kind="saving"]) {
   border-inline-start-color: var(--cms-warning);
 }
 
-:where(.cms-toast[data-kind="saved"]) {
+:where(.cms-root .cms-toast[data-kind="saved"]) {
   border-inline-start-color: var(--cms-success);
 }
 
-:where(.cms-toast[data-kind="error"]) {
+:where(.cms-root .cms-toast[data-kind="error"]) {
   border-inline-start-color: var(--cms-danger);
 }
 
-:where(.cms-toast__message) {
+:where(.cms-root .cms-toast__message) {
   margin: 0;
+  /* A word wider than the cap (a URL, a path) wraps rather than running out of the toast. */
+  overflow-wrap: anywhere;
 }
 
 :where(.cms-toast__actions, .cms-popover__actions, .cms-sheet__actions) {
@@ -656,7 +658,7 @@
 /* Centred under its button, slid inward only as far as keeps it max(8px, the side's inset) from the window's edges.
  * The script passes the button's centre and the toolbar's padding box left, both in window x; percentages in the
  * translate are the tooltip's own width. Wider than the window less its gaps, it wraps. */
-:where(.cms-tooltip) {
+:where(.cms-root .cms-tooltip) {
   position: absolute;
   top: calc(var(--cms-tooltip-top, 100%) + var(--cms-space-2));
   left: 0;
@@ -684,7 +686,7 @@
   pointer-events: none;
 }
 
-:where(.cms-tooltip kbd) {
+:where(.cms-root .cms-tooltip kbd) {
   margin-inline-start: var(--cms-space-2);
   font: inherit;
   white-space: nowrap;

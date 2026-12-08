@@ -56,14 +56,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   as wide as the half of the window right of its centre, so on a 390px phone an error toast wrapped into a 195px column
   and its buttons wrapped inside. It is now as wide as its content, up to the window less its gaps, capped by a new
   token `--cms-toast-max-w` (`40rem`); before, the cap was half the window (640px at 1280px). A long message wraps at
-  the cap, and when its buttons wrap onto their own row the toast keeps the cap's width. A toast with no buttons no
-  longer keeps an empty actions row (a 12px gap beside "Saved"). A host that sets `max-width` on `.cms-toast` replaces
-  the window clamp too; set `--cms-toast-max-w` instead.
+  the cap, and when its buttons wrap onto their own row the toast keeps the cap's width. A word wider than the cap (a
+  URL, a path) wraps instead of running out of it. A toast with no buttons no longer keeps an empty actions row (a 12px
+  gap beside "Saved"). **Breaking** for host CSS: the toast now sets `width: max-content`, so a theme that stretched it
+  with `left` and `right` must also set `width: auto`; a theme that sets `max-width` on `.cms-toast` replaces the window
+  clamp too, so set `--cms-toast-max-w` instead, as a length (`none` or a keyword drops the clamp; use `100vw` for no
+  cap). The toast and tooltip rules are now scoped to `.cms-root`.
 - Rich text toolbar tooltips stay inside the window and the safe-area insets (#71). Each is centred under its button
   and slides inward where that would cross an edge, keeping `--cms-space-2` (8px) or the inset, whichever is larger. It
   is placed again whenever the toolbar is (scroll, resize, the link or paste row), and wraps if it is wider than the
-  window. **Breaking** for host CSS: the tooltip is placed with `transform` from `--cms-tooltip-centre` and
-  `--cms-tooltip-bar-left`; `--cms-tooltip-left` is gone, and its `white-space` is no longer `nowrap`.
+  window. On a toolbar with a top border it now sits `--cms-space-2` under its button, not that plus the border.
+  **Breaking** for host CSS: the tooltip is placed with `transform` from `--cms-tooltip-centre`,
+  `--cms-tooltip-bar-left` and `--cms-tooltip-top`; `--cms-tooltip-left` is gone, and its `white-space` is no longer
+  `nowrap`.
 - The list tag ("Team · 2 of 4") moved from the outline's top-left corner to its bottom edge, at the right (#74). It
   covered the first item's drag handle and Move up in a row, a grid or a value list, and on touch hid its chip for
   good. Toolbars and touch chips now also paint above the outline and the lines between items, which ran through

@@ -1164,7 +1164,8 @@ field's position comes in through `--cms-toolbar-top` and `--cms-toolbar-left`, 
 no inline styles; the stylesheet keeps the toolbar inside the window and the safe area. The design is `docs/specs/artefacts/2026-11-richtext-toolbar.html`.
 A button with a shortcut shows a tooltip (`.cms-tooltip`, a child of the toolbar) under it on hover and keyboard
 focus. It is centred on its button and slides inward where that would cross the window's edge or a safe-area inset
-(see Theming → Safe area); the script passes `--cms-tooltip-centre` and `--cms-tooltip-bar-left`, and places it again
+(see Theming → Safe area); the script passes `--cms-tooltip-centre`, `--cms-tooltip-bar-left` and `--cms-tooltip-top`
+(each measured from the toolbar's padding box), and places it again
 whenever the toolbar moves. The design is `docs/specs/artefacts/2026-12-toast-tooltip.html`.
 
 **Committing.** Done, Ctrl/⌘+Enter and leaving the field and toolbar (a click elsewhere, or focus moving out of both)
@@ -1419,6 +1420,9 @@ theme replaces the `@media` block: delete the `@media` block and uncomment these
 `--cms-input-border` is the edge of a text input or select, the only thing that shows where an empty field is, so it
 must reach 3:1 on `--cms-bg` (WCAG 1.4.11). A host that sets its own `--cms-bg` should set it too. `--cms-border` draws
 the edges of buttons, chips, separators and the drop zone, which carry their own labels, and is not held to 3:1.
+
+`--cms-toast-max-w` must be a length: `none` or a keyword makes the toast's `max-width` invalid, which drops the
+window clamp too. Use `100vw` for no cap.
 
 `--cms-font-mono` is used for the document paths in a diff. `--cms-list-pad`, `--cms-list-line` and `--cms-list-tint`
 dress lists, groups and the media field: the room between a frame and its content, the line between items, and the
