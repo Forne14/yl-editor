@@ -438,6 +438,56 @@ describe("keyboard", () => {
     expect(tip?.parentElement).toBe(toolbar());
     expect(tip?.textContent).toMatch(/^Italic(⌘I|Ctrl\+I)$/);
   });
+
+  // The CSS holds the tooltip inside the window from these two numbers: e2e/safe-area.spec.ts proves the geometry.
+  describe("tooltip placement", () => {
+    /** The toolbar's border box at `barLeft` with a `border` wide left border, and Bold's box at `boldLeft`. */
+    const boxes = (barLeft: number, border: number, boldLeft: number) => {
+      vi.spyOn(toolbar(), "getBoundingClientRect").mockReturnValue(new DOMRect(barLeft, 10, 300, 40));
+      Object.defineProperty(toolbar(), "clientLeft", { configurable: true, value: border });
+      vi.spyOn(button("Bold"), "getBoundingClientRect").mockReturnValue(new DOMRect(boldLeft, 14, 32, 32));
+    };
+    const tip = () => document.querySelector<HTMLElement>(".cms-tooltip");
+    const property = (name: string) => tip()?.style.getPropertyValue(name);
+    const hover = (node: Element, type: "mouseover" | "mouseout") =>
+      node.dispatchEvent(new Event(type, { bubbles: true }));
+
+    test("on show it gets its button's centre and the toolbar's padding box left, both in window x", () => {
+      handle = richTextWidget.mount(context().ctx);
+      boxes(100, 3, 120);
+      hover(button("Bold"), "mouseover");
+      expect(property("--cms-tooltip-centre")).toBe("136px");
+      expect(property("--cms-tooltip-bar-left")).toBe("103px");
+      expect(property("--cms-tooltip-top")).toBe("36px");
+      expect(property("--cms-tooltip-left")).toBe("");
+    });
+
+    test("a toolbar placement while it shows re-places it from the new boxes", async () => {
+      handle = richTextWidget.mount(context().ctx);
+      boxes(100, 3, 120);
+      hover(button("Bold"), "mouseover");
+      boxes(40, 0, 60);
+      window.dispatchEvent(new Event("resize"));
+      await nextFrame();
+      expect(tip()?.isConnected).toBe(true);
+      expect(property("--cms-tooltip-centre")).toBe("76px");
+      expect(property("--cms-tooltip-bar-left")).toBe("40px");
+    });
+
+    test("a toolbar placement after it hides neither shows nor re-places it", async () => {
+      handle = richTextWidget.mount(context().ctx);
+      boxes(100, 3, 120);
+      hover(button("Bold"), "mouseover");
+      const node = tip();
+      hover(button("Bold"), "mouseout");
+      boxes(40, 0, 60);
+      window.dispatchEvent(new Event("resize"));
+      await nextFrame();
+      expect(tip()).toBeNull();
+      expect(node?.style.getPropertyValue("--cms-tooltip-centre")).toBe("136px");
+      expect(node?.style.getPropertyValue("--cms-tooltip-bar-left")).toBe("103px");
+    });
+  });
 });
 
 describe("helpers", () => {
