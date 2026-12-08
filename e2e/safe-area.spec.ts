@@ -300,6 +300,12 @@ test("a toast with no buttons has no empty actions row", async ({ page, demo, gu
   await failedSaveToast(page);
   const actions = toast(page).locator(".cms-toast__actions");
   await actions.evaluate((node) => node.replaceChildren());
+  // Long enough to wrap: an empty actions row would then wrap below it, with the row gap above it.
+  await toast(page)
+    .locator(".cms-toast__message")
+    .evaluate((node) => {
+      node.textContent = "A message long enough to fill the toast's width and wrap. ".repeat(4);
+    });
   await expect(actions).toBeHidden();
   // The message and the toast's padding, --cms-space-2 above and below: no row gap, no row.
   const message = await edges(toast(page).locator(".cms-toast__message"));
