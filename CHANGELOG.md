@@ -61,7 +61,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   gap beside "Saved"). **Breaking** for host CSS: the toast now sets `width: max-content`, so a theme that stretched it
   with `left` and `right` must also set `width: auto`; a theme that sets `max-width` on `.cms-toast` replaces the window
   clamp too, so set `--cms-toast-max-w` instead, as a length (`none` or a keyword drops the clamp; use `100vw` for no
-  cap). The toast and tooltip rules are now scoped to `.cms-root`.
+  cap). The toast's own rules and the tooltip's are now scoped to `.cms-root` (the action-row and motion rules it shares with
+  sheets and popovers are unchanged).
 - Rich text toolbar tooltips stay inside the window and the safe-area insets (#71). Each is centred under its button
   and slides inward where that would cross an edge, keeping `--cms-space-2` (8px) or the inset, whichever is larger. It
   is placed again whenever the toolbar is (scroll, resize, the link or paste row), and wraps if it is wider than the

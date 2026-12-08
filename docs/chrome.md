@@ -1164,9 +1164,12 @@ field's position comes in through `--cms-toolbar-top` and `--cms-toolbar-left`, 
 no inline styles; the stylesheet keeps the toolbar inside the window and the safe area. The design is `docs/specs/artefacts/2026-11-richtext-toolbar.html`.
 A button with a shortcut shows a tooltip (`.cms-tooltip`, a child of the toolbar) under it on hover and keyboard
 focus. It is centred on its button and slides inward where that would cross the window's edge or a safe-area inset
-(see Theming → Safe area); the script passes `--cms-tooltip-centre`, `--cms-tooltip-bar-left` and `--cms-tooltip-top`
-(each measured from the toolbar's padding box), and places it again
-whenever the toolbar moves. The design is `docs/specs/artefacts/2026-12-toast-tooltip.html`.
+(see Theming → Safe area). The script passes `--cms-tooltip-centre` (the button's centre) and `--cms-tooltip-bar-left`
+(where the toolbar's padding box starts), both in window x, and `--cms-tooltip-top` (the button's bottom, from the top of
+the toolbar's padding box), and places it again whenever the toolbar moves. Known limits: it is held inside the window
+sideways only, and stays under its button; a web font that loads while it shows leaves it where it was until the next
+scroll, resize or focus move; a tap on a touch screen shows it until focus moves; right-to-left pages are untested. The
+design is `docs/specs/artefacts/2026-12-toast-tooltip.html`.
 
 **Committing.** Done, Ctrl/⌘+Enter and leaving the field and toolbar (a click elsewhere, or focus moving out of both)
 commit. Cancel and Esc in the text put the field back as it was and write nothing. Leaving untouched writes nothing,
