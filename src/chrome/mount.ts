@@ -172,6 +172,23 @@ function changeCount(state: DocumentState): number {
   return state.touched ? Math.max(state.touchedPaths.size, 1) : 0;
 }
 
+/**
+ * Starts the editor on the page. It scans `root` for `[data-edit-field]`, loads those documents in one request, and
+ * adds the
+ * outlines and the bar. You need to call it only for a signed-in editor, with `chrome.css` loaded, on a page
+ * rendered with
+ * `editable()` attributes. `destroy()` gives your markup back as it found it.
+ *
+ * @example
+ * ```ts
+ * import "@yl/editor/chrome/chrome.css";
+ * import { mountEditor } from "@yl/editor/chrome";
+ *
+ * const editor = mountEditor({ actorLabel: "Editing as Maya (Editor)" });
+ * await editor.ready; // the first load has finished
+ * ```
+ * @see docs/chrome.md → Mounting it
+ */
 export function mountEditor(options: EditorOptions = {}): EditorHandle {
   const strings: Strings = mergeStrings(options.strings);
   const base = options.base ?? "/api/content";

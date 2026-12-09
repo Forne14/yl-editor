@@ -6,8 +6,10 @@
 // Safety comes from the output side, not the parser: the input is parsed loosely, then the result is written from
 // scratch with every piece of text escaped and only the tags and `href` below. However a browser would have read the
 // input, the output can only contain the stored shape.
+/** A heading level a rich text field can allow: 2 or 3. */
 export type RichTextHeading = 2 | 3;
 
+/** Options of `sanitizeRichText` and the `richText` schema. */
 export interface RichTextOptions {
   /** Heading levels the field allows. Default none: headings become paragraphs. */
   headings?: readonly RichTextHeading[];

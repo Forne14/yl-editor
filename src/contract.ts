@@ -42,6 +42,7 @@ export type ReopenStore = (
   hooks: { onReadIssue: (key: string, issues: z.core.$ZodIssue[]) => void },
 ) => Promise<ContentStore> | ContentStore;
 
+/** Options of `runContentStoreContract`. */
 export interface ContentStoreContractOptions {
   /** The registry the store under test was built with. Defaults to `contractRegistry`. */
   registry?: SchemaRegistry;
@@ -75,6 +76,21 @@ const noteTightened: RegistryEntry = {
 /**
  * Registers the full ContentStore lifecycle as vitest `describe`/`test` blocks. `makeStore` runs before every test
  * and must return a store over empty storage whose registry carries the contract's `note` type.
+ *
+ * Call it from a vitest file next to your store. It needs a `note` type in the registry, which `contractRegistry`
+ * has.
+ *
+ * @example
+ * ```ts
+ * import { contractRegistry, runContentStoreContract } from "@yl/editor/contract";
+ *
+ * runContentStoreContract(
+ *   "postgres",
+ *   async () => createPostgresContentStore(await freshTestDatabase(), contractRegistry),
+ *   { registry: contractRegistry },
+ * );
+ * ```
+ * @see docs/store.md → Running the contract against your own store
  */
 export function runContentStoreContract(
   name: string,
@@ -1012,6 +1028,7 @@ export interface MediaContractSample {
   filename: string;
 }
 
+/** Options of `runMediaStoreContract`. `sample` is required, the rest switch on more checks. */
 export interface MediaStoreContractOptions {
   /** A file the store accepts and stores, such as a small PNG. */
   sample: MediaContractSample;
@@ -1074,6 +1091,18 @@ function erroringStream(bytes: Uint8Array): ReadableStream<Uint8Array> {
 /**
  * Registers the `MediaStore` contract as vitest tests. `makeStore` runs before every test and must return a store over
  * empty storage. The contract never reads `variants`.
+ *
+ * Call it from a vitest file next to your store. `sample` is a small file your store accepts.
+ *
+ * @example
+ * ```ts
+ * import { runMediaStoreContract } from "@yl/editor/contract";
+ *
+ * runMediaStoreContract("s3 media", () => createS3MediaStore(testBucket()), {
+ *   sample: { bytes: readFileSync("fixtures/dot.png"), type: "image/png", filename: "dot.png" },
+ * });
+ * ```
+ * @see docs/store.md → Running the media contract
  */
 export function runMediaStoreContract<V>(
   name: string,

@@ -12,6 +12,7 @@ import { contextStrings, fieldLabel, once, trackLeaving } from "../chrome/widget
 import { headingLevels, parseRichText } from "./render.ts";
 import { isAllowedHref, sanitizeRichText } from "./sanitize.ts";
 
+/** Options of `createRichTextWidget`. */
 export interface RichTextWidgetOptions {
   /** Overrides for this widget's words, on top of the strings `mountEditor` was given. */
   strings?: Partial<Strings>;
@@ -113,6 +114,20 @@ function hasFormatting(slice: Slice): boolean {
 /** Classes ProseMirror and this widget add to the host element; the chrome's own `cms-` classes are left alone. */
 const BORROWED_CLASSES = ["tiptap", "ProseMirror", "ProseMirror-focused", "cms-richtext"];
 
+/**
+ * Builds the rich text widget. Use it to override this widget's words; otherwise register `richTextWidget`. You need
+ * to
+ * bundle TipTap, an optional peer dependency, and load this only where editors load the chrome.
+ *
+ * @example
+ * ```ts
+ * import { mountEditor } from "@yl/editor/chrome";
+ * import { createRichTextWidget } from "@yl/editor/richtext";
+ *
+ * mountEditor({ widgets: { richtext: createRichTextWidget({ strings: { done: "Save" } }) } });
+ * ```
+ * @see docs/chrome.md → Rich text
+ */
 export function createRichTextWidget(options: RichTextWidgetOptions = {}): Widget {
   return {
     mount(ctx: WidgetContext): WidgetHandle {
@@ -122,7 +137,19 @@ export function createRichTextWidget(options: RichTextWidgetOptions = {}): Widge
   };
 }
 
-/** The rich text widget with the editor's strings. */
+/**
+ * The rich text widget, with the words from the strings `mountEditor` was given. Register it for `richtext`, or those
+ * fields fall back to a plain-text input. You need to bundle TipTap, an optional peer dependency.
+ *
+ * @example
+ * ```ts
+ * import { mountEditor } from "@yl/editor/chrome";
+ * import { richTextWidget } from "@yl/editor/richtext";
+ *
+ * mountEditor({ widgets: { richtext: richTextWidget } });
+ * ```
+ * @see docs/chrome.md → Rich text
+ */
 export const richTextWidget: Widget = createRichTextWidget();
 
 function mountRichText(ctx: WidgetContext, strings: Strings): WidgetHandle {
