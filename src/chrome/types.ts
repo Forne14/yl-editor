@@ -33,6 +33,9 @@ export interface DocumentState {
   touchedPaths: ReadonlySet<string>;
 }
 
+/**
+ * What the chrome knows about one editable field, read from its `data-edit-*` attributes. `key` is the document key.
+ */
 export interface FieldInfo {
   key: string;
   path: string;
@@ -68,6 +71,7 @@ export interface BackgroundTask<Value = unknown> {
   subscribe?(listener: () => void): () => void;
 }
 
+/** What the chrome hands a widget when it opens: the field's element, its value, and the calls that finish the edit. */
 export interface WidgetContext {
   /** The host element carrying `data-edit-field`. */
   element: HTMLElement;
@@ -96,6 +100,7 @@ export interface WidgetContext {
   readonly background: BackgroundTask | undefined;
 }
 
+/** What a widget gives back from `mount`. The chrome calls `destroy` when the widget closes. */
 export interface WidgetHandle {
   destroy(): void;
   focus?(): void;
@@ -103,12 +108,24 @@ export interface WidgetHandle {
   commit?(): void;
 }
 
+/**
+ * An editor for one field type. Register yours under that type in `mountEditor({ widgets })`. It owns the DOM it
+ * adds
+ * and puts it back in `destroy`.
+ *
+ * @see docs/chrome.md → Widgets
+ */
 export interface Widget {
   mount(ctx: WidgetContext): WidgetHandle;
 }
 
+/** The tone of a status message in the bar: `info`, `saving`, `saved` or `error`. */
 export type StatusKind = "info" | "saving" | "saved" | "error";
 
+/**
+ * What the chrome lets a panel or the host do: read documents, publish, discard, unpublish, restore, refresh and say
+ * something in the bar.
+ */
 export interface EditorApi {
   documents(): ReadonlyMap<string, DocumentState>;
   /**
@@ -125,6 +142,7 @@ export interface EditorApi {
   status(message: string, kind?: StatusKind): void;
 }
 
+/** A surface the host adds to the bar. It becomes a button that opens `mount`'s root in the shared sheet. */
 export interface Panel {
   id: string;
   label: string;
@@ -139,6 +157,11 @@ export interface ListOptions {
   focusField?: string;
 }
 
+/**
+ * Options of `mountEditor`. All are optional.
+ *
+ * @see docs/chrome.md → Options
+ */
 export interface EditorOptions {
   /** Where the content API lives. Default `/api/content`. */
   base?: string;
@@ -165,6 +188,7 @@ export interface EditorOptions {
   onExit?: () => void;
 }
 
+/** What `mountEditor` returns: the `api`, a `ready` promise, and `destroy` to give the page back as found. */
 export interface EditorHandle {
   api: EditorApi;
   /** Resolves once the first `GET documents` has settled and the highlights are attached. */

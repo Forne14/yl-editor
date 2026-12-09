@@ -1,16 +1,20 @@
 import { z } from "zod";
 
+/** One step of a parsed path: a property name or an array index. */
 export type PathSegment = string | number;
 
 const index = z.number().int().nonnegative();
 
+/** The zod schema of an array operation: `insert` at an index, `move` between indexes, or `remove` an index. */
 export const ArrayOpSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("insert"), index, value: z.unknown() }),
   z.object({ kind: z.literal("move"), from: index, to: index }),
   z.object({ kind: z.literal("remove"), index }),
 ]);
+/** An array operation as `ContentStore.arrayOp` and the `array` route take it: `insert`, `move` or `remove`. */
 export type ArrayOp = z.infer<typeof ArrayOpSchema>;
 
+/** One document type: its name, the collection its keys live under, and the zod schema its payload must match. */
 export interface RegistryEntry {
   type: string;
   collection: string;
@@ -24,6 +28,11 @@ export interface RegistryEntry {
   migrate?(fromVersion: number, payload: unknown): unknown;
 }
 
+/**
+ * The host's list of document types. The store and the handlers look entries up by type or by collection.
+ *
+ * @see docs/store.md → Schema evolution
+ */
 export interface SchemaRegistry {
   entry(type: string): RegistryEntry | undefined;
   byCollection(collection: string): RegistryEntry | undefined;
@@ -39,8 +48,10 @@ export interface DocumentRef {
   key: string;
 }
 
+/** The answer to an access question: allowed, or denied with a short reason an editor can read. */
 export type AccessVerdict = { allowed: true } | { allowed: false; reason: string };
 
+/** A value, or a promise of it. Lets a host callback be sync or async. */
 export type MaybePromise<T> = T | Promise<T>;
 
 /** Trailing argument on every write. */
@@ -51,6 +62,7 @@ export interface WriteContext {
   expectedVersion?: number;
 }
 
+/** A document as a store keeps it: its identity, payload, publish state and version. `WireDocument` mirrors it. */
 export interface StoredDocument {
   id: number;
   key: string;
@@ -68,6 +80,7 @@ export interface StoredDocument {
   scheduledAt: string | null;
 }
 
+/** The zod schema of a `Revision`. */
 export const RevisionSchema = z.object({
   id: z.number().int(),
   action: z.enum(["publish", "retire", "restore", "rename", "restore_revision", "unpublish"]),
@@ -76,8 +89,13 @@ export const RevisionSchema = z.object({
   createdAt: z.string(),
   actor: z.string().nullable(),
 });
+/**
+ * One entry of a document's history, written by publish, retire, restore, rename, restore of a revision and
+ * unpublish.
+ */
 export type Revision = z.infer<typeof RevisionSchema>;
 
+/** How a read looks at a document. Without options a read returns the published view only. */
 export interface ReadOptions {
   /** Return the draft when one exists (editor reads). Default: published only. */
   draft?: boolean;
@@ -100,6 +118,14 @@ export interface PublishDueContext extends WriteContext {
   onFailure?: (key: string, error: unknown) => void;
 }
 
+/**
+ * Where documents live. Your own store implements this interface, and `runContentStoreContract` checks it. The
+ * shipped
+ * SQLite store is `createSqliteContentStore` from `@yl/editor/sqlite`. Every method is async, and writes take a
+ * `WriteContext` that names the actor and the version the caller last read.
+ *
+ * @see docs/store.md → The seam
+ */
 export interface ContentStore {
   create(type: string, slug: string, payload: unknown, context?: WriteContext): Promise<StoredDocument>;
   get(key: string, opts?: ReadOptions): Promise<StoredDocument | null>;
@@ -185,6 +211,7 @@ export type MediaJobState<V = unknown> =
   | { status: "ready"; media: ResolvedMedia<V> }
   | { status: "failed"; reason: string; message?: string };
 
+/** Why a media store refused a file: `too_large`, `unsupported`, `invalid` or `busy`. */
 export type MediaRefusalCode = "too_large" | "unsupported" | "invalid" | "busy";
 
 /**
@@ -260,8 +287,10 @@ export function mediaValue(): z.ZodType<MediaValue> {
     });
 }
 
+/** A hook called with the document after a publish. Optional wherever a store takes one. */
 export type OnPublish = (doc: StoredDocument) => Promise<void> | void;
 
+/** Thrown when a payload does not match its schema. `issues` holds the zod issues, with paths from the payload root. */
 export class ContentValidationError extends Error {
   constructor(
     readonly key: string,
@@ -274,10 +303,12 @@ export class ContentValidationError extends Error {
   }
 }
 
+/** Thrown for a malformed path, a forbidden segment, or a path that does not fit the payload. */
 export class PathError extends Error {
   override name = "PathError";
 }
 
+/** Thrown when no document has the key, or a revision does not belong to it. */
 export class DocumentNotFoundError extends Error {
   constructor(readonly key: string) {
     super(`No document ${key}`);
@@ -285,6 +316,7 @@ export class DocumentNotFoundError extends Error {
   }
 }
 
+/** Thrown when the document is in the wrong state for the call, such as unpublishing a document never published. */
 export class DocumentStateError extends Error {
   override name = "DocumentStateError";
 }

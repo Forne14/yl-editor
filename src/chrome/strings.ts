@@ -236,6 +236,7 @@ export const defaultStrings = {
   mediaThisFile: "This file",
 };
 
+/** Every visible word of the chrome. Override any key with `mountEditor({ strings })`. */
 export type Strings = typeof defaultStrings;
 
 /**

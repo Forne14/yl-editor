@@ -6,6 +6,7 @@ export type Atom = string;
 /** The atom that confers every other atom. */
 export const ALL = "*";
 
+/** An atom taken apart: its family, the rest after the family, and whether it is a wildcard. */
 export interface ParsedAtom {
   /** The family, or `"*"` for the all-wildcard. */
   family: string;

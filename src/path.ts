@@ -119,6 +119,7 @@ function requireKeyed(node: unknown, seg: Segment): void {
   if (isKeySegment(seg) && keyedIndex(node, seg.key) === -1) throw new PathError(`No item with _key=${seg.key}`);
 }
 
+/** The value at `path` in `root`, or `undefined` when any step is missing, malformed or forbidden. Never throws. */
 export function getAt(root: unknown, path: Segment[]): unknown {
   let node: unknown = root;
   for (const seg of path) {
@@ -148,6 +149,10 @@ function parentOf<T>(root: T, path: Segment[]): [T, unknown, Segment] {
   return [clone, node, path[path.length - 1] as Segment];
 }
 
+/**
+ * A copy of `root` with `value` at `path`. Throws `PathError` when the parent does not exist or the index is out of
+ * range.
+ */
 export function setAt<T>(root: T, path: Segment[], value: unknown): T {
   const [clone, parent, last] = parentOf(root, path);
   if (isKeySegment(last)) {
@@ -165,6 +170,10 @@ export function setAt<T>(root: T, path: Segment[], value: unknown): T {
   return clone;
 }
 
+/**
+ * A copy of `root` with `op` applied to the array at `path`. Throws `PathError` when `path` is not an array or an
+ * index is out of range.
+ */
 export function applyArrayOp<T>(root: T, path: Segment[], op: ArrayOp): T {
   const [clone, parent, last] = parentOf(root, path);
   requireKeyed(parent, last);

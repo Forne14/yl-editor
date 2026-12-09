@@ -5,8 +5,13 @@
 
 /** The header every request must carry. A browser cannot send it cross-origin without passing a CORS preflight. */
 export const REQUESTED_WITH_HEADER = "X-Requested-With";
+/**
+ * The value `X-Requested-With` needs. The handlers refuse a request that has the header with any other value, or
+ * lacks it.
+ */
 export const REQUESTED_WITH_VALUE = "yl-editor";
 
+/** Where the handlers and the client look for the routes unless told otherwise. */
 export const DEFAULT_BASE = "/api/content";
 
 /** A `StoredDocument` as it travels as JSON. Kept structurally identical to `StoredDocument` (checked in `wire.ts`). */
@@ -31,6 +36,10 @@ export type WireArrayOp =
   | { kind: "move"; from: number; to: number }
   | { kind: "remove"; index: number };
 
+/**
+ * One document in the `GET documents` answer: its version, state and what the caller may do with it. It carries no
+ * payload.
+ */
 export interface DocumentSummary {
   key: string;
   type: string;
@@ -41,6 +50,7 @@ export interface DocumentSummary {
   access: { edit: boolean; publish: boolean };
 }
 
+/** Body of `GET documents`: a summary for each requested key the server found, by key. */
 export interface DocumentsResponse {
   documents: Record<string, DocumentSummary>;
 }
@@ -70,10 +80,12 @@ export interface PublishDueResponse {
   failed: PublishDueFailure[];
 }
 
+/** Body of `discard`. `document` is null when discarding deleted the document. */
 export interface DiscardResponse {
   document: WireDocument | null;
 }
 
+/** A `Revision` as it travels as JSON. */
 export interface WireRevision {
   id: number;
   action: "publish" | "retire" | "restore" | "rename" | "restore_revision" | "unpublish";
@@ -83,6 +95,7 @@ export interface WireRevision {
   createdAt: string;
 }
 
+/** Body of `GET revisions`. */
 export interface RevisionsResponse {
   revisions: WireRevision[];
 }
@@ -143,6 +156,7 @@ export interface MediaResolveResponse {
   media: Record<string, WireMediaRender>;
 }
 
+/** The `code` of an error envelope. `ERROR_STATUS` gives each one's HTTP status. */
 export type ErrorCode =
   | "forbidden"
   | "not_found"
@@ -159,6 +173,7 @@ export type ErrorCode =
   | "busy"
   | "internal";
 
+/** The HTTP status of each `ErrorCode`. */
 export const ERROR_STATUS: Readonly<Record<ErrorCode, number>> = {
   forbidden: 403,
   not_found: 404,
@@ -176,6 +191,7 @@ export const ERROR_STATUS: Readonly<Record<ErrorCode, number>> = {
   internal: 500,
 };
 
+/** The JSON body of every non-2xx answer from the handlers. */
 export interface ErrorEnvelope {
   error: {
     code: ErrorCode;

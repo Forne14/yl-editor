@@ -1,3 +1,8 @@
+/**
+ * One change between two payloads: where, what kind, and the values before and after.
+ *
+ * @see docs/diff.md → diffPayloads
+ */
 export type DiffEntry = {
   path: string;
   kind: "added" | "removed" | "changed";

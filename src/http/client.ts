@@ -66,6 +66,7 @@ export interface UploadXhr extends UploadXhrTarget {
   readonly upload: UploadXhrTarget;
 }
 
+/** Options of `createContentClient`. All are optional; tests pass their own `fetch` and `xhr`. */
 export interface ContentClientOptions {
   /** Where the handlers are mounted. Default `/api/content`. */
   base?: string;
@@ -78,6 +79,7 @@ export interface ContentClientOptions {
 /** A file to upload: a `File`, or any `Blob` with a name. */
 export type MediaUploadFile = Blob & { readonly name: string };
 
+/** Options of `ContentClient.uploadMedia`: progress callbacks and an abort signal. */
 export interface MediaUploadOptions {
   /** Bytes sent so far; `total` is null when the browser can't tell. */
   onProgress?: (progress: { loaded: number; total: number | null }) => void;
@@ -86,6 +88,10 @@ export interface MediaUploadOptions {
   signal?: AbortSignal;
 }
 
+/**
+ * A typed client for the content routes. Each method sends the `X-Requested-With` header and rejects with a
+ * `ContentRequestError` on a non-2xx answer.
+ */
 export interface ContentClient {
   documents(keys: string[]): Promise<Record<string, DocumentSummary>>;
   /** One document, draft view, retired included. */
@@ -263,6 +269,19 @@ function mediaChunks(key: string, ids: readonly string[]): string[][] {
 const abortReason = (signal: AbortSignal): unknown =>
   signal.reason ?? new DOMException("The upload was aborted", "AbortError");
 
+/**
+ * A client for the content handlers, for the chrome and for scripts of your own. It sends the `X-Requested-With`
+ * header
+ * every route needs.
+ *
+ * @example
+ * ```ts
+ * // createContentClient comes from @yl/editor/http
+ * const content = createContentClient(); // base "/api/content", global fetch
+ * const summaries = await content.documents(["pages/home"]);
+ * ```
+ * @see docs/http.md → Client
+ */
 export function createContentClient(options: ContentClientOptions = {}): ContentClient {
   const base = (options.base ?? DEFAULT_BASE).replace(/\/+$/, "");
   const fetcher = options.fetch ?? ((input, init) => globalThis.fetch(input, init));

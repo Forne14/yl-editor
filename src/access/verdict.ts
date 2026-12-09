@@ -2,10 +2,12 @@ import type { AccessVerdict } from "../types.ts";
 
 const ALLOWED: AccessVerdict = Object.freeze({ allowed: true });
 
+/** The allowed verdict. Frozen and shared, so compare it by `allowed`, not by identity. */
 export function allow(): AccessVerdict {
   return ALLOWED;
 }
 
+/** A denied verdict with a reason. Use a string from `reasons` when one fits, so a UI can match on it. */
 export function deny(reason: string): AccessVerdict {
   return { allowed: false, reason };
 }
