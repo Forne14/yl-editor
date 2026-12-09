@@ -224,7 +224,7 @@ export const handlers = createContentHandlers({
   registry,
   access,
   locals: (request) => sessionOf(request), // your sign-in, whichever way you resolve it; may be async
-  actor: (locals) => (locals as Session).actor, // recorded on revisions
+  actor: (locals) => (locals as Session | null)?.actor, // recorded on revisions
 });
 
 // In the route table, before your own routes:

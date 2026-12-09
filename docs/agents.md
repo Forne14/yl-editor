@@ -67,9 +67,9 @@ const handlers = createContentHandlers({ store, registry, access, locals, actor 
    returns `{}`. Decide `editing` once per request, on the server. Never hide the editor with CSS.
 2. **Map every document type in `documentAccess`.** A type with no entry in `map` is denied for everyone, the owner
    included. It looks like a permissions bug and it is a missing line.
-3. **Every write needs `X-Requested-With: yl-editor`.** The chrome's client sends it. A script of your own must set it.
-   With `sameOrigin` on (the default), behind a proxy that rewrites host or scheme, every write fails with `403` until
-   the `Request` carries the public URL. See `docs/adopting.md` → CSRF and `sameOrigin`.
+3. **Every request needs `X-Requested-With: yl-editor`, reads included.** The chrome's client sends it. A script of
+   your own must set it, or it gets `403`. With `sameOrigin` on (the default), behind a proxy that rewrites host or
+   scheme, every request fails with `403` until the `Request` carries the public URL. See `docs/adopting.md` → CSRF and `sameOrigin`.
 4. **Apply new migrations before you upgrade the code.** The package never runs `migrations/`. Never edit a file that
    shipped. A custom store ports each new file to its own dialect.
 5. **Never edit `node_modules/@yl/editor`.** A fix belongs in https://github.com/Forne14/yl-editor and comes back as a
@@ -98,7 +98,7 @@ const handlers = createContentHandlers({ store, registry, access, locals, actor 
 - **A real browser:** the package's own chrome tests run in happy-dom, which doesn't prove browser behaviour. Open your
   page in a real browser before you ship: a field, a list, Done, Discard, Publish.
 - **Access:** test a denied write returns `403` and an allowed one succeeds, for each document type you map.
-- **Console warnings** from the chrome start with `[yl-editor]` and name a section of `docs/chrome.md`. Read that
+- **Console warnings** from the chrome start with `[yl-editor]`, and most name a section of `docs/chrome.md`. Read that
   section, then fix the markup.
 
 ## Where things are in node_modules/@yl/editor
@@ -112,7 +112,8 @@ const handlers = createContentHandlers({ store, registry, access, locals, actor 
 | `migrations/`      | The SQLite schema, numbered, applied in name order                                                 |
 | `README.md`        | The overview and the list of import paths                                                          |
 
-`examples/demo/` (a working host site) and `e2e/` (the Playwright specs) live only in the repository, not in the
+`examples/` (the demo host site and the example theme, `examples/themes/editorial.css`), `e2e/` (the Playwright
+specs) and `docs/specs/` (the approved design prototypes some docs cite) live only in the repository, not in the
 package. Read them at your tag, for example
 https://github.com/Forne14/yl-editor/tree/v0.6.0/examples/demo. Swap `v0.6.0` for the tag you pinned.
 
