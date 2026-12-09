@@ -17,6 +17,8 @@ revisions sit underneath.
 
 </div>
 
+**Working as an agent in a host repo?** Start with [`docs/agents.md`](docs/agents.md): the task to API table, the rules that bite and how to check your work.
+
 ## Why
 
 - **Edit where the content lives.** Editors select a field on the page, change it, and see the result. No separate
@@ -87,6 +89,7 @@ same steps running.
 
 ## Documentation
 
+- [`docs/agents.md`](docs/agents.md): the page an agent reads first, with a task to API table and the rules that bite
 - [`docs/adopting.md`](docs/adopting.md): adopting the package in a host site, from install to upgrades
 - [`docs/store.md`](docs/store.md): the `ContentStore` lifecycle and writing your own store
 - [`docs/access.md`](docs/access.md): permission atoms, roles and the `Access` seam

@@ -4,6 +4,11 @@ This guide takes a server-rendered site from zero to in-place editing. Each sect
 know, then links the reference. Every sample is an excerpt or a reduction of the demo site in `examples/demo/`, which
 the e2e specs run against. Where the demo has no equivalent, the sample comes from `docs/` and says so.
 
+The demo and the e2e specs live in the repository only, not in the package. Read them on GitHub at your tag, for
+example [`examples/demo`](https://github.com/Forne14/yl-editor/tree/v0.6.0/examples/demo). Each sample names the file
+and the function or constant it comes from, so you can find it there. An agent working inside `node_modules/@yl/editor`
+starts with [`docs/agents.md`](agents.md).
+
 The package keeps the content model and its rules. You write the parts that touch your own world: storage, sign-in,
 roles and the page. This is what you write, and in which section:
 
@@ -59,7 +64,7 @@ The store keeps your documents, drafts and revisions. You pick one, and it meets
 describe your content with a schema registry, which maps each document type to a collection and a zod schema.
 Documents are keyed `collection/slug`, so `pages/home` is a `page`.
 
-Reduced from `examples/demo/content.ts` (lines 3-4, 9-13, 44-59):
+Reduced from `examples/demo/content.ts`, `pageSchema`, `settingsSchema`, `registry`:
 
 ```ts
 import { richText, type RegistryEntry, type SchemaRegistry } from "@yl/editor";
@@ -87,8 +92,8 @@ export const registry: SchemaRegistry = {
 ### The shipped SQLite store
 
 This store suits a site on one box. You apply the SQL in `migrations/` yourself, in name order, because the package
-never runs it. The files ship under `node_modules/@yl/editor/migrations/`. Reduced from `examples/demo/tenants.ts`
-(lines 2-15, 49-53, 63):
+never runs it. The files ship under `node_modules/@yl/editor/migrations/`. Reduced from `examples/demo/tenants.ts`,
+`createTenant`:
 
 ```ts
 import Database from "better-sqlite3";
@@ -152,8 +157,7 @@ Access decides who may edit and publish which document. The handlers check it be
 type to an edit atom and a publish atom.
 
 Write a `Catalogue` (the atoms your site has and the roles that hold them), map your site's own roles onto it, and
-resolve the signed-in person's atoms once, when you load the session. Reduced from `examples/demo/content.ts` (lines
-140-171, 179-185):
+resolve the signed-in person's atoms once, when you load the session. Reduced from `examples/demo/content.ts`, `catalogue`, `sessionFor`, `access`:
 
 ```ts
 import { createAccessEngine, documentAccess, type Catalogue } from "@yl/editor/access";
@@ -208,7 +212,7 @@ what).
 
 The content handlers put your store on the network behind `Access`. They take a Web `Request` and return a `Response`,
 so they mount in anything that speaks the Fetch API. Create them once and mount them under `/api/content`. Reduced
-from `examples/demo/tenants.ts` (lines 63-72) and `examples/demo/server.ts` (line 319):
+from `examples/demo/tenants.ts`, `createTenant`, and the route table in `examples/demo/server.ts`:
 
 ```ts
 import { createContentHandlers } from "@yl/editor/http";
@@ -232,8 +236,7 @@ The handlers own everything under `base`, so mount a catch-all. `docs/http.md` �
 ### Who signs people in
 
 You do. The handlers pass `locals` to `Access` and `actor` without looking inside. For a request with no session, return
-`locals` that `atomsOf` maps to `null`, so every verdict denies. The demo's `sessionOf` (`examples/demo/web.ts`, lines
-25-28) reads a role from a cookie. It stands in for your sign-in and isn't a model for production.
+`locals` that `atomsOf` maps to `null`, so every verdict denies. The demo's `sessionOf` (`examples/demo/web.ts`) reads a role from a cookie. It stands in for your sign-in and isn't a model for production.
 
 ### CSRF and `sameOrigin`
 
@@ -246,8 +249,7 @@ Two checks guard every route, so a hostile page can't ride your session cookie:
 
 **The proxy caveat.** The `Origin` check compares against `new URL(request.url).origin`. Behind a proxy that rewrites
 the host or the scheme, your framework can hand the handlers an internal URL, and every write then fails with `403`.
-Make the `Request` carry the public URL, as the demo does from the `Host` header in `toRequest` (`server.ts`, lines
-180-202). If you can't, set `sameOrigin: false` and rely on the header and your proxy. Test a write through the real
+Make the `Request` carry the public URL, as the demo does from the `Host` header in `toRequest` (`examples/demo/server.ts`). If you can't, set `sameOrigin: false` and rely on the header and your proxy. Test a write through the real
 proxy before you ship.
 
 ### Conflicts
@@ -262,7 +264,7 @@ two editors never overwrite each other silently. A client of your own passes it 
 - `publishDue: { authorize }` turns on `POST publish-due` for scheduled publishing. Call it from a timer or cron.
 - `media: { store, maxBytes }` turns on the upload routes. Uploads need to reach the handlers as a stream, so a server
   that buffers bodies under its own cap refuses large files first. The demo streams `POST media` and buffers the rest
-  (`server.ts`, lines 139-142 and 189-193).
+  (`examples/demo/server.ts`, `isMediaUpload`).
 
 Reference: [`docs/http.md`](http.md) (Wire contract, Gating, The CSRF and same-origin guard, Errors, `onChange`,
 Mounting, Client).
@@ -271,7 +273,7 @@ Mounting, Client).
 
 `editable(docKey)(path, type, attrs)` returns the `data-edit-*` attributes the chrome looks for. Spread them on each
 editable field, only for a signed-in editor. For everyone else pass `undefined`: `editable(undefined)` returns `{}`, so
-a visitor's HTML carries no editor markup. Excerpt from `examples/demo/render.ts` (lines 105, 247-248). The demo spreads
+a visitor's HTML carries no editor markup. Excerpt from `examples/demo/render.ts`, `homeField`. The demo spreads
 attributes with its own `attributes()` helper, which escapes each value:
 
 ```ts
@@ -283,7 +285,7 @@ const homeField = editable(editing ? "pages/home" : undefined);
 `<div${attributes(homeField("lede", "richtext", { label: "Lede", headings: [2, 3] }))}>${lede}</div>`;
 ```
 
-Decide `editing` once per request, on the server. From `examples/demo/server.ts` (lines 233-236):
+Decide `editing` once per request, on the server. From `examples/demo/server.ts`, `editing`:
 
 ```ts
 const editing = url.searchParams.get("edit") === "1" && canEditAnything(session);
@@ -299,12 +301,12 @@ const read = (key: string) => tenant.store.get(key, { draft: editing, unvalidate
   See [`docs/chrome.md`](chrome.md) (Lists, Groups, Media fields → Markup). For item paths that survive a reorder
   (`items[_key=abc].title`), see [`docs/paths.md`](paths.md).
 - A `media` field stores `{ id, alt }`. Resolve ids to URLs at page render through `MediaStore.resolve`, as the demo does
-  in `server.ts` (lines 128-137) and `render.ts` (lines 186-192).
+  in `examples/demo/server.ts`, `resolveMedia`, and `examples/demo/render.ts`, `galleryField`.
 
 ### Check that visitors get no editor
 
 Add one browser test to your own e2e suite. It catches a leak faster than anything else. This one is modelled on
-`e2e/mount.spec.ts` (lines 5-30 and 35-39) and reduced to plain Playwright. Swap `/editor.js` and `/pkg/` for the paths
+`e2e/mount.spec.ts`, `editAttributes` and `expectNoEditor`, and reduced to plain Playwright. Swap `/editor.js` and `/pkg/` for the paths
 your site serves the island and the stylesheet from, and `h1` for a heading your page always renders.
 
 ```ts
@@ -341,7 +343,7 @@ Add the same check for a signed-in editor who didn't ask to edit. The demo tests
 The chrome is the editing layer editors see on the page: outlines on each field, a widget that opens when they select a
 field, drafts that save as you go, and a bar with Done, Discard and Publish. It's a framework-free island plus one stylesheet. Load
 both only on pages served to an editor, then call `mountEditor()`. The demo loads a module script that reads its options
-from `data-*` attributes on `<body>`, so the page needs no inline script. `examples/demo/public/editor.js`, lines 4-11:
+from `data-*` attributes on `<body>`, so the page needs no inline script. `examples/demo/public/editor.js`:
 
 ```js
 import { mountEditor } from "/pkg/chrome/index.js";
@@ -354,8 +356,7 @@ const editor = mountEditor({ actorLabel, scheduling: scheduling === "1", widgets
 
 The demo serves `dist/` at `/pkg/` and imports from there. A real site bundles instead:
 `import { mountEditor } from "@yl/editor/chrome"` and `import "@yl/editor/chrome/chrome.css"`, as in the Astro sample in
-`docs/chrome.md` → Mounting it. Link the stylesheet in the page head for editors only, as the demo does (`render.ts`,
-lines 218-224).
+`docs/chrome.md` → Mounting it. Link the stylesheet in the page head for editors only, as the demo does (`examples/demo/render.ts`).
 
 `mountEditor` returns `{ api, ready, destroy }`. `ready` resolves when the first load finishes. `destroy()` gives your
 markup back as it found it.
@@ -376,7 +377,7 @@ mountEditor({ widgets: { richtext: richTextWidget } });
 `dist/richtext/` imports TipTap by bare name, and a strict CSP rules out the inline import map a page would need. So
 bundle it: install the TipTap peers and let your bundler resolve them. If you load the chrome and the widget as two
 bundles, keep one copy of the chrome, because the widget reads its strings from the copy `mountEditor` hands it. The
-demo does this with rolldown (`examples/demo/richtext-bundle.ts`, lines 20-34): it bundles
+demo does this with rolldown (`examples/demo/richtext-bundle.ts`, `build`): it bundles
 `dist/richtext/index.js` for the browser and marks the widget's `../chrome/*` imports as external, pointing at the
 served chrome.
 
@@ -384,13 +385,13 @@ served chrome.
 
 The default media widget lets editors upload and replace images in place. It needs the `media` option on the handlers
 and a `MediaStore` (see [Store](#2-store)). Give the field `accept` and `maxBytes` hints. They only help the editor
-refuse a file early, and the server decides. The demo's hero field (`render.ts`, lines 186-192):
+refuse a file early, and the server decides. The demo's hero field (`examples/demo/render.ts`, `galleryField`):
 
 ```ts
 galleryField("hero", "media", { label: "Hero image", accept: HERO_ACCEPT, maxBytes: HERO_MAX_BYTES });
 ```
 
-The handlers option, from `server.ts` (lines 72-79): `media: { store, maxBytes: MEDIA_MAX_BYTES }`.
+The handlers option, from `examples/demo/server.ts`, `MEDIA_MAX_BYTES`: `media: { store, maxBytes: MEDIA_MAX_BYTES }`.
 
 ### Panels, strings and theming
 
@@ -406,7 +407,7 @@ The handlers option, from `server.ts` (lines 72-79): `media: { store, maxBytes: 
 ### Strict CSP
 
 The chrome has no inline scripts and no inline `style=` attributes, so a strict policy works. The demo's policy
-(`examples/demo/web.ts`, lines 36-50), without its report endpoint:
+(`examples/demo/web.ts`, `contentSecurityPolicy`), without its report endpoint:
 
 ```
 default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; object-src 'none';
@@ -414,7 +415,7 @@ base-uri 'none'; frame-ancestors 'none'; form-action 'self'
 ```
 
 `img-src blob:` is for the media widget's local preview. Without it the widget shows a plain tile until the server's
-preview arrives. Serve the chrome and the stylesheet from your own origin. `Guard` in `e2e/fixtures.ts` is a model for a
+preview arrives. Serve the chrome and the stylesheet from your own origin. `e2e/fixtures.ts`, `Guard`, is a model for a
 test that fails on any CSP violation or console error.
 
 Reference: [`docs/chrome.md`](chrome.md) (Mounting it, Behaviour, Lists, Media fields, Strings, Widgets, Panels,
