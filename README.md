@@ -1,11 +1,35 @@
-# yl/editor
+<div align="center">
 
-The core of in-place editing for server-rendered sites: an editor clicks the text on the live page, changes it, and
-publishes it, with drafts and revisions underneath.
+# @yl/editor
 
-> Editing a page happens in place; anything list-shaped, person-shaped or number-shaped belongs in a back office.
+**In-place editing for server-rendered sites.** Editors change the text on the live page and publish it. Drafts and
+revisions sit underneath.
 
-## What is in the box
+[![verify](https://github.com/Forne14/yl-editor/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/Forne14/yl-editor/actions/workflows/verify.yml)
+[![tag](https://img.shields.io/github/v/tag/Forne14/yl-editor?sort=semver&label=tag)](https://github.com/Forne14/yl-editor/tags)
+[![licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
+![Node >=24](https://img.shields.io/badge/node-%3E%3D24-339933)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178c6)
+![Tested on Chromium, Firefox and WebKit](https://img.shields.io/badge/tested%20on-Chromium%20%C2%B7%20Firefox%20%C2%B7%20WebKit-555)
+![WCAG 2.2 AA target](https://img.shields.io/badge/WCAG-2.2%20AA%20target-0a7)
+
+<img src="docs/images/editing.png" width="800" alt="The editor chrome on the demo page: dashed outlines on each field, a text field open, and the bar with Done, Discard and Publish">
+
+</div>
+
+## Why
+
+- **Edit where the content lives.** Editors select a field on the page, change it, and see the result. No separate
+  admin screen for copy.
+- **Drafts and publishing.** Visitors see the published version. Editors see the draft. Every publish keeps a revision.
+- **Safe by default.** Every write is checked against the document it touches. Visitors get no editor markup, script
+  or stylesheet.
+- **Your storage, your sign-in.** The package keeps the content model. You bring the database, the roles and the page.
+- **Works under a strict CSP.** The chrome uses no inline scripts or styles.
+
+> Editing a page happens in place. Anything list-shaped, person-shaped or number-shaped belongs in a back office.
+
+## What's in the box
 
 | Import                         | What it gives you                                                                                                         |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
@@ -18,35 +42,59 @@ publishes it, with drafts and revisions underneath.
 | `@yl/editor/chrome/chrome.css` | The chrome's stylesheet                                                                                                   |
 | `@yl/editor/richtext`          | The rich text widget, built on TipTap (optional peer dependencies); see `docs/chrome.md`                                  |
 
-The core depends on zod and TypeScript only. Frameworks, databases, media storage and rich-text widgets stay the
-host's concern: the package ships the `MediaStore` interface, its contract suite (`runMediaStoreContract`) and the
-media routes, but no storage, so the host implements the store over its own storage (see `docs/store.md`).
+The core depends on zod and TypeScript only. The package ships the `MediaStore` interface, its contract suite
+(`runMediaStoreContract`) and the media routes, but no storage. You write that store over your own storage (see
+`docs/store.md`).
 
 ## How the pieces fit
 
-New to the package? [`docs/adopting.md`](docs/adopting.md) takes a host site from install to a working editor.
+The server renders each editable field with `editable()`, only for a signed-in editor. The chrome finds those fields
+and talks to the handlers you mount at `/api/content`. The handlers ask `Access` before every write, then call your
+store.
 
-The server renders each editable field with `editable(docKey)(path, type)`, and only for a signed-in editor;
-`editable(undefined)` returns `{}`, so anonymous visitors get no editor attributes and no editor bytes. The host mounts
-`createContentHandlers()` at `/api/content` with a store and an `Access` built by `documentAccess()` from
-`@yl/editor/access`, so every write is checked against the document it touches. On pages served to editors, and only
-there, the host loads `@yl/editor/chrome` and its stylesheet and calls `mountEditor()`, which finds the marked fields
-and talks to those endpoints.
+```mermaid
+flowchart LR
+  V["Visitor"] --> PV["Page: published, no editor markup"]
+  E["Editor"] --> PE["Page: draft, editable() fields"]
+  PE --> CH["Chrome island"]
+  CH -->|"/api/content"| HD["Content handlers"]
+  HD --> AC["Access"]
+  HD --> CS["ContentStore"]
+  HD --> MS["MediaStore"]
+  subgraph Pkg["The package ships"]
+    CH
+    HD
+    AC
+  end
+  subgraph Host["You write"]
+    PV
+    PE
+    CS
+    MS
+  end
+```
+
+`@yl/editor/sqlite` ships a `ContentStore` for sites on one box. Any other store you write yourself and test with the
+contract suite.
 
 ## Install
 
-Releases are git tags; nothing is published to the npm registry. Pin a tag:
+Releases are git tags, and nothing is on the npm registry. Pin a tag, never a branch. Tags carry the built `dist/`, so
+installing needs no build step and runs no install scripts.
 
 ```json
 "@yl/editor": "github:Forne14/yl-editor#v0.6.0"
 ```
 
-Tags carry the built `dist/`; branches do not. Pin a tag, never a branch: installing needs no build step and no
-install scripts. Requires Node 24 or later.
+You need Node 24 or later. `zod` is a required peer. The others are optional: `better-sqlite3` (for
+`@yl/editor/sqlite`), `vitest` (for `@yl/editor/contract`) and TipTap 3 (`@tiptap/core`, `@tiptap/pm`,
+`@tiptap/starter-kit`, for `@yl/editor/richtext`).
 
-Peer dependencies: `zod` (required), `better-sqlite3` (only for `@yl/editor/sqlite`), `vitest` (only for
-`@yl/editor/contract`) and TipTap 3 (`@tiptap/core`, `@tiptap/pm`, `@tiptap/starter-kit`; only for
-`@yl/editor/richtext`). Then follow [`docs/adopting.md`](docs/adopting.md).
+## Quick start
+
+[`docs/adopting.md`](docs/adopting.md) takes a host site from install to a working editor: store, access, server, page
+and chrome, then upgrades. It ends with a checklist for each kind of host. The demo site in `examples/demo/` shows the
+same steps running.
 
 ## Documentation
 
@@ -55,20 +103,20 @@ Peer dependencies: `zod` (required), `better-sqlite3` (only for `@yl/editor/sqli
 - [`docs/access.md`](docs/access.md): permission atoms, roles and the `Access` seam
 - [`docs/http.md`](docs/http.md): the edit endpoints and their wire format
 - [`docs/chrome.md`](docs/chrome.md): mounting the editing chrome
+- [`docs/paths.md`](docs/paths.md): the path grammar and stable item keys
 - [`docs/diff.md`](docs/diff.md): `diffPayloads`, a structural draft-vs-published diff
+- [`CHANGELOG.md`](CHANGELOG.md) and [`SECURITY.md`](SECURITY.md)
 
 ## Commands
 
 | Command                     | What it does                                         |
 | --------------------------- | ---------------------------------------------------- |
 | `npm install`               | Installs dev dependencies                            |
-| `npm run release -- vX.Y.Z` | Verifies, builds and tags a release carrying `dist/` |
+| `npm run verify`            | Lint, check and test; needs to pass before a tag     |
 | `npm run build`             | `tsc` to `dist/`, then copies stylesheets alongside  |
-| `npm run lint`              | ESLint and Prettier check                            |
+| `npm run release -- vX.Y.Z` | Verifies, builds and tags a release carrying `dist/` |
+| `npm run test:e2e`          | Builds, then runs the Playwright specs on the demo   |
 | `npm run format`            | Prettier, writing changes                            |
-| `npm run check`             | `tsc --noEmit`                                       |
-| `npm test`                  | Vitest: core, SQLite store, access, http and chrome  |
-| `npm run verify`            | Lint, check and test; must pass before a tag         |
 
 ## Releasing
 
@@ -82,17 +130,12 @@ git push
 ```
 
 `npm run release` refuses unless the tree is clean, the tag matches `package.json`, the tag is new and the changelog
-has the version's section. It runs `verify` and a clean `build`, then makes a release commit that adds `dist/` on top
-of `HEAD` and tags it, without moving the branch: `dist/` stays untracked on branches. `--dry-run` does everything
-except creating the tag. It never pushes.
+has the version's section. It runs `verify` and a clean `build`, then adds a release commit with `dist/` on top of
+`HEAD` and tags it. The branch doesn't move, and `dist/` stays untracked on branches. `--dry-run` does everything
+except create the tag. It never pushes.
 
-- Keep `version` in `package.json` equal to the latest tag.
-- A change that breaks a consumer is a major tag (the minor number while below 1.0), and the tag message says so.
-- Consumers upgrade by bumping the tag in their own `package.json`.
-
-## Security
-
-See [`SECURITY.md`](SECURITY.md).
+Keep `version` in `package.json` equal to the latest tag. A change that breaks a consumer is a minor tag while below
+1.0, and the tag message says so. Consumers upgrade by bumping the tag in their own `package.json`.
 
 ## Licence
 
