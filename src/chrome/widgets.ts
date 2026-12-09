@@ -752,8 +752,8 @@ export function missingWidget(strings: Strings, type: string): Widget {
 }
 
 /**
- * The chrome's own widget for every field type, with its words from `strings`. `mountEditor` merges your `widgets`
- * over these.
+ * The chrome's own widget for every field type, with its words from `strings`. `mountEditor` merges your `widgets` over
+ * these.
  */
 export function createDefaultWidgets(strings: Strings = defaultStrings): Record<EditFieldType, Widget> {
   return {

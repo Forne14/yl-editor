@@ -80,8 +80,7 @@ export interface ChangeEvent {
 }
 
 /**
- * Everything `createContentHandlers` needs. `store`, `registry`, `access` and `locals` are required. `publishDue`
- * and
+ * Everything `createContentHandlers` needs. `store`, `registry`, `access` and `locals` are required. `publishDue` and
  * `media` switch on more routes.
  */
 export interface ContentHandlerOptions {
@@ -637,8 +636,7 @@ function mediaRoutes(
 }
 
 /**
- * Puts your store on the network behind `Access`. You need to mount `handle` on a catch-all route under `base`
- * (default
+ * Puts your store on the network behind `Access`. You need to mount `handle` on a catch-all route under `base` (default
  * `/api/content`) and resolve the signed-in person in `locals`. Every request needs the header
  * `X-Requested-With: yl-editor`, and a cross-site request is refused unless `sameOrigin` is off.
  *
@@ -651,7 +649,7 @@ function mediaRoutes(
  *   registry,
  *   access,
  *   locals: (request) => sessionOf(request), // your sign-in; may be async
- *   actor: (locals) => (locals as Session).actor, // recorded on revisions
+ *   actor: (locals) => (locals as Session | null)?.actor, // recorded on revisions
  * });
  *
  * // In the route table: if (pathname.startsWith("/api/content/")) return handlers.handle(request);

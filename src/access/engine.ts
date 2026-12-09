@@ -17,8 +17,7 @@ export interface ManagedPerson {
 }
 
 /**
- * The decisions about roles and atoms, from `createAccessEngine`. It decides and stores nothing: you enforce the
- * answer
+ * The decisions about roles and atoms, from `createAccessEngine`. It decides and stores nothing: you enforce the answer
  * at the write.
  *
  * @see docs/access.md → The grant ceiling

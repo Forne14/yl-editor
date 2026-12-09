@@ -95,8 +95,7 @@ export type MediaTaskFailure =
   | { kind: "document-gone" };
 
 /**
- * Where an upload is: sending, finishing, waiting on a busy server, processing, ready, failed, given up on or
- * aborted.
+ * Where an upload is: sending, finishing, waiting on a busy server, processing, ready, failed, given up on or aborted.
  */
 export type MediaTaskState =
   | { phase: "uploading"; loaded: number; total: number | null }
@@ -124,8 +123,7 @@ export interface MediaTaskEnvironment {
 }
 
 /**
- * Options of `startMediaTask`: the client, the field, the file, and optional timeout, state callback and
- * environment.
+ * Options of `startMediaTask`: the client, the field, the file, and optional timeout, state callback and environment.
  */
 export interface MediaTaskOptions {
   client: Pick<ContentClient, "uploadMedia" | "mediaJob" | "cancelMediaJob">;
@@ -222,8 +220,7 @@ function terminalPollFailure(error: unknown): MediaTaskFailure | undefined {
 
 /**
  * Sends `file` for `field` and follows its job until the media is ready, failed or aborted. It sends at once and
- * reports
- * every change through `onState`. The default media widget uses it; a widget of your own can too.
+ * reports every change through `onState`. The default media widget uses it; a widget of your own can too.
  *
  * @see docs/chrome.md → Upload and poll policy
  */

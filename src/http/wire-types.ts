@@ -6,8 +6,8 @@
 /** The header every request must carry. A browser cannot send it cross-origin without passing a CORS preflight. */
 export const REQUESTED_WITH_HEADER = "X-Requested-With";
 /**
- * The value `X-Requested-With` needs. The handlers refuse a request that has the header with any other value, or
- * lacks it.
+ * The value `X-Requested-With` needs. The handlers refuse a request that has the header with any other value, or lacks
+ * it.
  */
 export const REQUESTED_WITH_VALUE = "yl-editor";
 

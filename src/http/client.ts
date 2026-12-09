@@ -270,8 +270,7 @@ const abortReason = (signal: AbortSignal): unknown =>
   signal.reason ?? new DOMException("The upload was aborted", "AbortError");
 
 /**
- * A client for the content handlers, for the chrome and for scripts of your own. It sends the `X-Requested-With`
- * header
+ * A client for the content handlers, for the chrome and for scripts of your own. It sends the `X-Requested-With` header
  * every route needs.
  *
  * @example

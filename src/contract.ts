@@ -77,8 +77,7 @@ const noteTightened: RegistryEntry = {
  * Registers the full ContentStore lifecycle as vitest `describe`/`test` blocks. `makeStore` runs before every test
  * and must return a store over empty storage whose registry carries the contract's `note` type.
  *
- * Call it from a vitest file next to your store. It needs a `note` type in the registry, which `contractRegistry`
- * has.
+ * Call it from a vitest file next to your store. It needs a `note` type in the registry, which `contractRegistry` has.
  *
  * @example
  * ```ts

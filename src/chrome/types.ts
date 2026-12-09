@@ -109,8 +109,7 @@ export interface WidgetHandle {
 }
 
 /**
- * An editor for one field type. Register yours under that type in `mountEditor({ widgets })`. It owns the DOM it
- * adds
+ * An editor for one field type. Register yours under that type in `mountEditor({ widgets })`. It owns the DOM it adds
  * and puts it back in `destroy`.
  *
  * @see docs/chrome.md → Widgets
