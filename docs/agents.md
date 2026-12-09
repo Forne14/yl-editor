@@ -84,7 +84,7 @@ const handlers = createContentHandlers({ store, registry, access, locals, actor 
 9. **Escape plain text.** Only a `richText` field is HTML, because its schema sanitises it. Item paths that must
    survive a reorder use keys: `items[_key=abc].title`.
 10. **The chrome gives your markup back as found** after Done or `destroy()`, and writes nothing to it while nobody
-    is editing. Decide which fields it dresses from the markup, never from layout.
+    is editing. Style chrome classes only from the stable list in `docs/chrome.md` → Stable classes.
 
 ## How to verify your work
 
