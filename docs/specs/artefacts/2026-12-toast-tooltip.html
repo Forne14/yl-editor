@@ -1,0 +1,480 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Toast width and toolbar tooltips (#71)</title>
+    <style>
+      :root {
+        --fg: #16181d;
+        --muted: #5b6170;
+        --line: #d5d8e0;
+        --accent: #2557d6;
+        --paper: #fbfaf7;
+        font:
+          16px/1.55 ui-sans-serif,
+          system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+        color: var(--fg);
+        background: var(--paper);
+      }
+      body {
+        margin: 0;
+      }
+      main {
+        max-width: 1320px;
+        margin: 0 auto;
+        padding: 40px 24px 96px;
+      }
+      h1 {
+        font-size: 1.9rem;
+        line-height: 1.2;
+        margin: 0 0 8px;
+      }
+      h2 {
+        font-size: 1.35rem;
+        margin: 56px 0 12px;
+        padding-top: 16px;
+        border-top: 1px solid var(--line);
+      }
+      h3 {
+        font-size: 1.05rem;
+        margin: 24px 0 8px;
+      }
+      p,
+      li {
+        max-width: 78ch;
+      }
+      .lede {
+        color: var(--muted);
+        font-size: 1.05rem;
+      }
+      code {
+        font:
+          0.88em ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+        background: #eef0f4;
+        padding: 1px 4px;
+        border-radius: 4px;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+        gap: 24px;
+        align-items: start;
+      }
+      .row.wide {
+        grid-template-columns: 1fr;
+      }
+      figure {
+        margin: 0;
+      }
+      figure img {
+        display: block;
+        max-width: 100%;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: #fff;
+      }
+      figcaption {
+        font-size: 0.9rem;
+        color: var(--muted);
+        margin-top: 6px;
+      }
+      .tag {
+        display: inline-block;
+        font-size: 0.75rem;
+        font-weight: 600;
+        padding: 1px 8px;
+        border-radius: 99px;
+        border: 1px solid var(--line);
+        margin-right: 6px;
+      }
+      .rec {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        max-width: 1100px;
+        font-size: 0.95rem;
+      }
+      th,
+      td {
+        text-align: left;
+        vertical-align: top;
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--line);
+      }
+      th {
+        width: 13rem;
+      }
+      .ask {
+        border-left: 4px solid var(--accent);
+        padding: 4px 16px;
+        background: #f1f4fc;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Toast width and toolbar tooltips</h1>
+      <p class="lede">
+        Issue #71. Two cuts the review of PR #70 found in the CSS. Every picture is the real demo in Chromium, built
+        from
+        <code>main</code>, with the proposed CSS served in <code>chrome.css</code>. The toast is the real conflict
+        toast; the other toast shots put the longest message the chrome has (<code>undoConflict</code>), a list’s Undo
+        toast and “Saved” in its node. The proposed tooltips are placed by the proposed CSS from the boxes the script
+        would measure. Updated after a plan review (section 4).
+      </p>
+
+      <div class="ask">
+        <p><strong>Rulings, Yassine</strong> (recommendation first):</p>
+        <ol>
+          <li>
+            <strong>Toast layout:</strong> <strong>B</strong>, a row that wraps as today, capped at 40rem; or
+            <strong>C</strong>, message above, buttons below, always. Recommendation: B.
+          </li>
+          <li>
+            <strong>Tooltip gap</strong> from the window’s edge: 8px or the inset, whichever is larger (shown); or 16px,
+            in line with the floating toolbar.
+          </li>
+          <li>
+            <strong>A new theme token</strong> <code>--cms-toast-max-w</code> (default <code>40rem</code>), so a host
+            can change the cap and still keep the window clamp. Recommendation: yes.
+          </li>
+          <li>
+            <strong>Right-to-left pages:</strong> both fixes work there by construction (the toast is symmetric, the
+            tooltip is placed from measured boxes), and the plan review checked it in three engines. The package has
+            never said whether it supports RTL. Recommendation: a known limit, “not tested”, and RTL as a question for
+            the 1.0 audit (#31), not this ticket.
+          </li>
+          <li>
+            <strong>Shortcut tooltips on touch:</strong> a tap on Bold shows “Bold Ctrl+B” until focus moves, as today.
+            Recommendation: keep it (a tablet with a keyboard uses the shortcuts; it is not new), as a known limit. The
+            other way is to hide them under <code>(hover: none)</code>.
+          </li>
+          <li>The host contract and the known limits in section 3.</li>
+        </ol>
+      </div>
+
+      <h2>1 · Toasts</h2>
+      <p>
+        <code>.cms-toast</code> is fixed at <code>left: 50%</code> and pulled back by half its width. With an auto width
+        it can only use the half of the window right of <code>left</code>, so on a 390px phone it wraps at about 195px
+        into a tall column, and its buttons wrap word by word. Its <code>max-width</code> is never reached unless one
+        word is longer than half the window. At 1280px the cap is half the window, 640px, by accident; at 1920px it is
+        960px.
+      </p>
+
+      <h3>Today</h3>
+      <div class="row">
+        <figure>
+          <img src="2026-12-toast-today-phone-actions.png" alt="Today, phone, conflict toast" />
+          <figcaption>390px, the conflict toast.</figcaption>
+        </figure>
+        <figure>
+          <img src="2026-12-toast-today-phone-long.png" alt="Today, phone, long message" />
+          <figcaption>390px, the longest message (undoConflict) with the same buttons.</figcaption>
+        </figure>
+      </div>
+      <div class="row wide">
+        <figure>
+          <img src="2026-12-toast-today-desk-actions.png" alt="Today, desktop, conflict toast" />
+          <figcaption>1280px, the conflict toast.</figcaption>
+        </figure>
+        <figure>
+          <img src="2026-12-toast-today-desk-long.png" alt="Today, desktop, long message" />
+          <figcaption>1280px, the longest message.</figcaption>
+        </figure>
+      </div>
+      <div class="row wide">
+        <figure>
+          <img src="2026-12-toast-today-desk-undo.png" alt="Today, desktop, short toast with Undo" />
+          <figcaption>1280px, a short toast with one action (a list’s “Removed Mara.” with Undo).</figcaption>
+        </figure>
+        <figure>
+          <img src="2026-12-toast-today-desk-saved.png" alt="Today, desktop, Saved" />
+          <figcaption>1280px, “Saved”, no actions.</figcaption>
+        </figure>
+      </div>
+
+      <h3><span class="tag rec">B · recommended</span>As wide as it needs, capped at 40rem; a row that wraps</h3>
+      <p>
+        <code>width: max-content</code>; <code>max-width: min(var(--cms-toast-max-w), the window less its gaps)</code>.
+        The layout is today’s: message and buttons on one row when they fit, buttons on the next row when not. Every
+        phone gets the full window less 16px. On a desktop a long toast wraps at 640px at the default text size, what a
+        1280px window shows today, and stays there on wider screens.
+      </p>
+      <p>
+        <strong>The cost:</strong> when the buttons drop to their own row the box stays at the cap, so there is empty
+        space right of the message and the buttons (the desktop conflict toast below: about 90px). CSS sizes a wrapping
+        row from the width of everything on one line, and can’t shrink it after the wrap.
+      </p>
+      <div class="row">
+        <figure>
+          <img src="2026-12-toast-b-phone-actions.png" alt="B, phone, conflict toast" />
+          <figcaption>390px, the conflict toast.</figcaption>
+        </figure>
+        <figure>
+          <img src="2026-12-toast-b-phone-long.png" alt="B, phone, long message" />
+          <figcaption>390px, the longest message (undoConflict) with the same buttons.</figcaption>
+        </figure>
+      </div>
+      <div class="row wide">
+        <figure>
+          <img src="2026-12-toast-b-desk-actions.png" alt="B, desktop, conflict toast" />
+          <figcaption>1280px, the conflict toast.</figcaption>
+        </figure>
+        <figure>
+          <img src="2026-12-toast-b-desk-long.png" alt="B, desktop, long message" />
+          <figcaption>1280px, the longest message.</figcaption>
+        </figure>
+      </div>
+      <div class="row wide">
+        <figure>
+          <img src="2026-12-toast-b-desk-undo.png" alt="B, desktop, short toast with Undo" />
+          <figcaption>1280px, a short toast with one action (a list’s “Removed Mara.” with Undo).</figcaption>
+        </figure>
+        <figure>
+          <img src="2026-12-toast-b-desk-saved.png" alt="B, desktop, Saved" />
+          <figcaption>1280px, “Saved”, no actions.</figcaption>
+        </figure>
+      </div>
+
+      <h3><span class="tag">C</span>Message above, buttons below, always</h3>
+      <p>
+        The same width and cap, laid out as a column: the box hugs the wider of the message and the button row, so no
+        empty space. The cost: every toast with an action is two rows, the short ones too (“Removed Mara.” over Undo).
+      </p>
+      <div class="row">
+        <figure>
+          <img src="2026-12-toast-c-phone-actions.png" alt="C, phone, conflict toast" />
+          <figcaption>390px, the conflict toast.</figcaption>
+        </figure>
+        <figure>
+          <img src="2026-12-toast-c-phone-long.png" alt="C, phone, long message" />
+          <figcaption>390px, the longest message (undoConflict) with the same buttons.</figcaption>
+        </figure>
+      </div>
+      <div class="row wide">
+        <figure>
+          <img src="2026-12-toast-c-desk-actions.png" alt="C, desktop, conflict toast" />
+          <figcaption>1280px, the conflict toast.</figcaption>
+        </figure>
+        <figure>
+          <img src="2026-12-toast-c-desk-long.png" alt="C, desktop, long message" />
+          <figcaption>1280px, the longest message.</figcaption>
+        </figure>
+      </div>
+      <div class="row wide">
+        <figure>
+          <img src="2026-12-toast-c-desk-undo.png" alt="C, desktop, short toast with Undo" />
+          <figcaption>1280px, a short toast with one action (a list’s “Removed Mara.” with Undo).</figcaption>
+        </figure>
+        <figure>
+          <img src="2026-12-toast-c-desk-saved.png" alt="C, desktop, Saved" />
+          <figcaption>1280px, “Saved”, no actions.</figcaption>
+        </figure>
+      </div>
+
+      <h3>Folded in, both options: no empty actions row</h3>
+      <p>
+        A toast with no buttons still has an empty <code>.cms-toast__actions</code>, which adds a 12px gap (“Saved” is
+        89px wide for 42px of text) or an 8px empty row under a long message. Hidden when empty, in a rule for the toast
+        alone (the popover and sheet share the actions rule). Compare the two “Saved” shots above.
+      </p>
+
+      <h2>2 · Toolbar tooltips</h2>
+      <p>
+        The tooltip is centred under its button and nothing holds it in the window. Under 40em the toolbar is docked
+        full width, so the first and last buttons sit 4px from the edges and their tooltips start or end outside the
+        window.
+      </p>
+      <h3>Today</h3>
+      <div class="row">
+        <figure>
+          <img src="2026-12-tooltip-today-phone-first.png" alt="Phone: the Bold tooltip starts left of the window." />
+          <figcaption>390px, Bold: reads “old Ctrl+B”.</figcaption>
+        </figure>
+        <figure>
+          <img src="2026-12-tooltip-today-phone-last.png" alt="Phone: the Done tooltip runs past the right edge." />
+          <figcaption>390px, Done: reads “Done Ctrl+Ent”.</figcaption>
+        </figure>
+      </div>
+      <div class="row">
+        <figure>
+          <img src="2026-12-tooltip-today-desk-first.png" alt="Desktop: the Bold tooltip touches the window's edge." />
+          <figcaption>
+            1280px, field at the left edge: the floating toolbar keeps 16px, the tooltip touches the edge.
+          </figcaption>
+        </figure>
+        <figure>
+          <img src="2026-12-tooltip-today-desk-last.png" alt="Desktop: the Done tooltip fits." />
+          <figcaption>1280px, field at the right edge: fits.</figcaption>
+        </figure>
+      </div>
+
+      <h3><span class="tag rec">Proposed</span>Centred, slid inward only as far as needed</h3>
+      <p>
+        Centred under its button as now. Where that would take it past an edge, it slides inward until it keeps 8px from
+        the window, or the side’s safe-area inset where that is larger. It still overlaps the button it names. Middle
+        buttons don’t move. A tooltip wider than the window less both gaps (very large text, a long translated string)
+        wraps instead of leaving it.
+      </p>
+      <div class="row">
+        <figure>
+          <img
+            src="2026-12-tooltip-a-phone-first.png"
+            alt="Phone, proposed: the Bold tooltip 8px from the left edge."
+          />
+          <figcaption>390px, Bold.</figcaption>
+        </figure>
+        <figure>
+          <img
+            src="2026-12-tooltip-a-phone-last.png"
+            alt="Phone, proposed: the Done tooltip 8px from the right edge."
+          />
+          <figcaption>390px, Done.</figcaption>
+        </figure>
+      </div>
+      <div class="row">
+        <figure>
+          <img
+            src="2026-12-tooltip-a-desk-first.png"
+            alt="Desktop, proposed: the Bold tooltip 8px from the left edge."
+          />
+          <figcaption>1280px, field at the left edge.</figcaption>
+        </figure>
+        <figure>
+          <img src="2026-12-tooltip-a-desk-last.png" alt="Desktop, proposed: the Done tooltip unchanged." />
+          <figcaption>1280px, field at the right edge: unchanged, it fits.</figcaption>
+        </figure>
+      </div>
+      <p>
+        <strong>How:</strong> the script measures the button and the toolbar and passes two numbers as custom
+        properties: the button’s centre in the window, and the left edge of the toolbar’s padding box in the window (its
+        box plus <code>clientLeft</code>, so a themed toolbar border doesn’t shift it). The CSS does the holding with a
+        <code>translateX</code> whose percentages are the tooltip’s own width, and <code>env(safe-area-inset-*)</code>,
+        the way #69 holds the toolbar and popover; no inset is read from script. Today the tooltip is measured once,
+        when it shows; the fix also re-measures it at the end of every toolbar placement (scroll, resize, a turned
+        phone, the link or paste row opening), while one is showing.
+      </p>
+
+      <h2>3 · Host contract</h2>
+      <table>
+        <tr>
+          <th>Source of truth</th>
+          <td>
+            Not applicable: neither surface dresses host markup. The toast is a chrome node in the chrome’s root; the
+            tooltip is a child of the toolbar.
+          </td>
+        </tr>
+        <tr>
+          <th>Added to host markup</th>
+          <td>
+            Nothing. On chrome nodes: two custom properties on the tooltip (<code>--cms-tooltip-centre</code>,
+            <code>--cms-tooltip-bar-left</code>; <code>--cms-tooltip-left</code> goes), and the theme token
+            <code>--cms-toast-max-w</code> (ruling 3).
+          </td>
+        </tr>
+        <tr>
+          <th>Host CSS</th>
+          <td>
+            Every rule is <code>:where()</code>, so a theme’s rules on <code>.cms-toast</code> or
+            <code>.cms-tooltip</code> win, as today: supported. A theme that sets a raw <code>max-width</code> on the
+            toast also drops the window clamp; the token is the supported way. A border on the toolbar: supported
+            (<code>clientLeft</code>). Larger text: both grow and still hold inside the window. No warnings.
+          </td>
+        </tr>
+        <tr>
+          <th>Interactions</th>
+          <td>
+            Toast: unchanged against the bar, sheets and popovers. Tooltip: still below its button; with the link or
+            paste row open it covers the top of that row, as today. One tooltip node shared by every button, as today.
+          </td>
+        </tr>
+        <tr>
+          <th>Lifecycle</th>
+          <td>
+            Toast: width follows its content on each <code>show</code>; a message replaced while showing re-centres, as
+            today; its transition is unchanged (the transform stays <code>translateX(-50%)</code>). Tooltip: placed on
+            show; re-placed after each toolbar placement while showing (the placement runs in an animation frame, so it
+            checks a tooltip is still showing; <code>destroy()</code> already cancels the frame); removed on hide,
+            Escape, Done, Cancel and <code>destroy()</code>, as today.
+          </td>
+        </tr>
+        <tr>
+          <th>Warnings</th>
+          <td>None.</td>
+        </tr>
+        <tr>
+          <th>Known limits</th>
+          <td>
+            <ul>
+              <li>
+                The tooltip is held horizontally only. Vertically it stays under its button: the docked toolbar is at
+                the top, and the floating one is above a field the editor is in.
+              </li>
+              <li>
+                A web font that loads while a tooltip shows moves the buttons with no event; the tooltip is re-placed at
+                the next scroll, resize or focus move.
+              </li>
+              <li>
+                <code>100vw</code> counts a classic scrollbar, as every other surface does today: on a page with one,
+                the right gap is short by the scrollbar’s width.
+              </li>
+              <li>Right-to-left pages and shortcut tooltips on touch: per rulings 4 and 5.</li>
+              <li>Toolbar tooltips only. The chrome has no other tooltips.</li>
+            </ul>
+          </td>
+        </tr>
+      </table>
+
+      <h2>4 · Plan review, folded in</h2>
+      <ul>
+        <li>
+          “Re-placed with the toolbar” was false: today the tooltip is measured once. Now a stated change (section 2,
+          How).
+        </li>
+        <li>
+          B leaves empty space when its buttons wrap; the first draft’s caption said otherwise. C added as the
+          alternative.
+        </li>
+        <li>A themed toolbar border shifted the clamp: measured from the padding box now.</li>
+        <li>
+          A raw <code>40rem</code> broke the token rule, and a theme’s <code>max-width</code> would drop the clamp:
+          <code>--cms-toast-max-w</code>.
+        </li>
+        <li>The empty actions row (pre-existing): folded in.</li>
+        <li>The first draft’s tooltip pictures used a script stand-in; these use the proposed CSS.</li>
+        <li>
+          <code>e2e/safe-area.spec.ts</code> expects a long word to take the toast to the window’s gaps; under the cap
+          it stops at 40rem on the 844px and 1024px screens. That test changes with this ticket.
+        </li>
+      </ul>
+
+      <h2>5 · Done when</h2>
+      <ul>
+        <li>
+          A long toast uses its full width up to the cap, and on a 390px phone each button stays on one line with the
+          default strings; a toast with no buttons has no empty row.
+        </li>
+        <li>
+          Every toolbar tooltip stays inside the window and the safe-area insets, on the docked and the floating
+          toolbar, including after a resize while it shows.
+        </li>
+        <li>
+          e2e on three engines: toast width at 390px and desktop, with insets; first and last tooltip at 390px, desktop,
+          with side insets, and a bordered toolbar.
+        </li>
+        <li><code>CHANGELOG.md</code> and <code>docs/chrome.md</code> (the token table) updated.</li>
+      </ul>
+    </main>
+  </body>
+</html>

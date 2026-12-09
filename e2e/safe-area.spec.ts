@@ -45,6 +45,7 @@ const TABLET: Screen = {
 const SMALL_LANDSCAPE: Screen = { ...LANDSCAPE, name: "small phone landscape", width: 600 };
 const ZERO: Screen = { ...LANDSCAPE, name: "no insets", insets: NONE };
 const ZERO_NARROW: Screen = { ...PORTRAIT, name: "no insets, narrow", insets: NONE };
+const DESKTOP: Screen = { name: "desktop", width: 1280, height: 800, insets: NONE };
 
 const WIDE = [LANDSCAPE, ONE_SIDE, TABLET, ZERO];
 const NARROW = [PORTRAIT, SMALL_LANDSCAPE, ZERO_NARROW];
@@ -52,13 +53,19 @@ const NARROW = [PORTRAIT, SMALL_LANDSCAPE, ZERO_NARROW];
 /** --cms-space-4, the gap the surfaces keep where the inset is smaller; --cms-space-1 above the toolbar. */
 const GAP = 16;
 const TOOLBAR_GAP = 4;
+/** --cms-space-2, the gap a toolbar tooltip keeps from the window's edge where the inset is smaller. */
+const TOOLTIP_GAP = 8;
 
-/** Opens the editor on `screen`, with its insets in chrome.css. Call it again for the next screen. */
+/**
+ * Opens the editor on `screen`, with its insets in chrome.css and `theme`, a host's rules, after it. Call it again for
+ * the next screen.
+ */
 async function openOn(
   page: Page,
   demo: Demo,
   screen: Screen,
   options: Parameters<Demo["openEditor"]>[0] = {},
+  theme = "",
 ): Promise<void> {
   await page.unroute("**/pkg/chrome/chrome.css");
   await page.route("**/pkg/chrome/chrome.css", async (route) => {
@@ -68,7 +75,7 @@ async function openOn(
       /env\(safe-area-inset-(top|right|bottom|left)\)/g,
       (_, side: keyof Insets) => `${screen.insets[side]}px`,
     );
-    await route.fulfill({ response, body });
+    await route.fulfill({ response, body: `${body}\n${theme}` });
   });
   await page.setViewportSize({ width: screen.width, height: screen.height });
   await demo.openEditor(options);
@@ -163,6 +170,28 @@ async function closeToolbar(page: Page): Promise<void> {
 
 const openRevisions = (page: Page) => bar(page).getByRole("button", { name: "Revisions" }).click();
 
+/** A failed save's toast, which has buttons and stays. Route the save to fail first. */
+async function failedSaveToast(page: Page): Promise<void> {
+  await openPrice(page);
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("77");
+  await page.keyboard.press("Enter");
+  await expect(toast(page)).toHaveAttribute("data-kind", "error");
+}
+
+/** `--cms-toast-max-w`'s default, 40rem, in pixels. */
+const toastCap = (page: Page) =>
+  page.evaluate(() => 40 * parseFloat(getComputedStyle(document.documentElement).fontSize));
+
+/** The toast's width: 40rem, or the window less the larger side's gap where that is less. Centred. */
+async function expectToastAtCap(page: Page, screen: Screen): Promise<void> {
+  const side = Math.max(GAP, screen.insets.left, screen.insets.right);
+  const width = Math.min(await toastCap(page), screen.width - 2 * side);
+  const box = await edges(toast(page));
+  expect(Math.abs(box.width - width), `${box.width}px wide, not ${width}px`).toBeLessThanOrEqual(1);
+  expect(Math.abs(box.left - box.right)).toBeLessThanOrEqual(1);
+}
+
 /** Larger text, as a reader may set it, so surfaces sized in em reach their caps. It moves no media query. */
 const largeText = (page: Page, size: string) =>
   page.evaluate((value) => document.documentElement.style.setProperty("font-size", value), size);
@@ -207,30 +236,90 @@ test("the toast keeps its gap or the inset at the top, and is never wider than t
   guard,
 }) => {
   guard.allowFailedRequests();
-  // A failed save's toast has controls, and stays.
   await page.route("**/api/content/field", (route) => route.fulfill({ status: 500, json: {} }));
   for (const screen of [...WIDE, ...NARROW]) {
     await test.step(screen.name, async () => {
       await openOn(page, demo, screen);
-      await openPrice(page);
-      await page.keyboard.press("ControlOrMeta+a");
-      await page.keyboard.type("77");
-      await page.keyboard.press("Enter");
-      await expect(toast(page)).toHaveAttribute("data-kind", "error");
+      await failedSaveToast(page);
       const box = await edges(toast(page));
       expect(box.top).toBe(Math.max(GAP, screen.insets.top));
       expect(Math.abs(box.left - box.right)).toBeLessThanOrEqual(1);
       expect(await controlsInInsets(toast(page), screen.insets)).toEqual([]);
-      // A word that can't wrap takes the toast to its cap.
+      // A word that can't wrap takes the toast to its cap: 40rem, or the window less its gaps where that is less.
       await toast(page)
         .locator(".cms-toast__message")
         .evaluate((node) => {
           node.textContent = "x".repeat(400);
         });
-      const side = Math.max(GAP, screen.insets.left, screen.insets.right);
-      expect(await edges(toast(page))).toMatchObject({ left: side, right: side });
+      await expectToastAtCap(page, screen);
+      // ...and wraps inside it, rather than running past its edge.
+      expect(
+        await toast(page)
+          .locator(".cms-toast__message")
+          .evaluate((node) => {
+            const toastNode = node.closest(".cms-toast") as HTMLElement;
+            const padding = parseFloat(getComputedStyle(toastNode).paddingRight);
+            return node.getBoundingClientRect().right - (toastNode.getBoundingClientRect().right - padding);
+          }),
+      ).toBeLessThanOrEqual(1);
     });
   }
+});
+
+test("a long toast uses its full width up to the cap, and on a phone each button stays on one line", async ({
+  page,
+  demo,
+  guard,
+}) => {
+  guard.allowFailedRequests();
+  await page.route("**/api/content/field", (route) => route.fulfill({ status: 500, json: {} }));
+  for (const screen of [PORTRAIT, ZERO_NARROW, SMALL_LANDSCAPE, LANDSCAPE, DESKTOP]) {
+    await test.step(screen.name, async () => {
+      await openOn(page, demo, screen);
+      await failedSaveToast(page);
+      // Each button's text on one line, with the default strings: centring once halved the room they wrap in.
+      const lines = await toast(page)
+        .locator(".cms-toast__actions button")
+        .evaluateAll((buttons) =>
+          buttons.map((node) => {
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+          }),
+        );
+      expect(lines.length).toBeGreaterThan(0);
+      expect(
+        lines.every((count) => count === 1),
+        `lines per button: ${lines.join(", ")}`,
+      ).toBe(true);
+      await toast(page)
+        .locator(".cms-toast__message")
+        .evaluate((node) => {
+          node.textContent = "Somebody else saved this field while you were editing it. ".repeat(6);
+        });
+      await expectToastAtCap(page, screen);
+      expect(await controlsInInsets(toast(page), screen.insets)).toEqual([]);
+    });
+  }
+});
+
+test("a toast with no buttons has no empty actions row", async ({ page, demo, guard }) => {
+  guard.allowFailedRequests();
+  await page.route("**/api/content/field", (route) => route.fulfill({ status: 500, json: {} }));
+  await openOn(page, demo, ZERO);
+  await failedSaveToast(page);
+  const actions = toast(page).locator(".cms-toast__actions");
+  await actions.evaluate((node) => node.replaceChildren());
+  // Long enough to wrap: an empty actions row would then wrap below it, with the row gap above it.
+  await toast(page)
+    .locator(".cms-toast__message")
+    .evaluate((node) => {
+      node.textContent = "A message long enough to fill the toast's width and wrap. ".repeat(4);
+    });
+  await expect(actions).toBeHidden();
+  // The message and the toast's padding, --cms-space-2 above and below: no row gap, no row.
+  const message = await edges(toast(page).locator(".cms-toast__message"));
+  expect(Math.abs((await edges(toast(page))).height - (message.height + 16))).toBeLessThanOrEqual(1);
 });
 
 test("over 40em the sheet rises with the bar and keeps its gap or the inset at the right", async ({ page, demo }) => {
@@ -509,6 +598,106 @@ test("under 40em the docked toolbar fills the insets, and its buttons stay out o
         left: Math.max(TOOLBAR_GAP, screen.insets.left),
       });
       expect(await controlsInInsets(toolbar(page), screen.insets)).toEqual([]);
+    });
+  }
+});
+
+const tooltip = (page: Page) => toolbar(page).locator(".cms-tooltip");
+
+/** Shows the first toolbar button's tooltip (Bold, by Alt+F10) or the last's (Done, by ArrowLeft from Bold). */
+async function showTooltip(page: Page, name: "Bold" | "Done"): Promise<Locator> {
+  await page.keyboard.press("Alt+F10");
+  await expect(toolbar(page).getByRole("button", { name: "Bold", exact: true })).toBeFocused();
+  if (name === "Done") await page.keyboard.press("ArrowLeft");
+  const button = toolbar(page).getByRole("button", { name, exact: true });
+  await expect(button).toBeFocused();
+  await expect(tooltip(page)).toHaveText(new RegExp(`^${name}`));
+  return button;
+}
+
+/** The first Esc hides the tooltip, the second goes back to the text, the third ends the edit. */
+async function closeToolbarFromButton(page: Page): Promise<void> {
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(lede(page)).toBeFocused();
+  await closeToolbar(page);
+}
+
+/** The tooltip keeps max(8px, the side's inset) from both edges of the window, and still overlaps the button it names. */
+async function expectTooltipInside(page: Page, button: Locator, insets: Insets): Promise<void> {
+  const tip = await edges(tooltip(page));
+  const box = await edges(button);
+  const label = `${await tooltip(page).textContent()}: ${tip.left} | ${tip.width} | ${tip.right}`;
+  expect(tip.left, label).toBeGreaterThanOrEqual(Math.max(TOOLTIP_GAP, insets.left));
+  expect(tip.right, label).toBeGreaterThanOrEqual(Math.max(TOOLTIP_GAP, insets.right));
+  const window = tip.left + tip.width + tip.right;
+  expect(tip.left + box.right, label).toBeLessThan(window);
+  expect(box.left + tip.right, label).toBeLessThan(window);
+}
+
+/** Bold's and Done's tooltips, on the toolbar of the lede where it is now. */
+async function expectFirstAndLastTooltipsInside(page: Page, insets: Insets): Promise<void> {
+  await openToolbar(page);
+  await expectTooltipInside(page, await showTooltip(page, "Bold"), insets);
+  await expectTooltipInside(page, await showTooltip(page, "Done"), insets);
+  await closeToolbarFromButton(page);
+}
+
+/** A host theme that borders the toolbar: the tooltip is placed from its padding box, inside the border. */
+const BORDERED_TOOLBAR = ".cms-toolbar { border: 12px solid currentColor; }";
+
+// One test per screen: each opens the editor four times, and all of them in one test ran close to the time limit.
+for (const screen of NARROW) {
+  test(`under 40em the docked toolbar's first and last tooltips stay inside the window and the insets: ${screen.name}`, async ({
+    page,
+    demo,
+  }) => {
+    for (const theme of ["", BORDERED_TOOLBAR]) {
+      await test.step(theme ? "bordered toolbar" : "plain toolbar", async () => {
+        await openOn(page, demo, screen, {}, theme);
+        await expectFirstAndLastTooltipsInside(page, screen.insets);
+      });
+    }
+  });
+}
+
+for (const screen of [...WIDE, DESKTOP]) {
+  test(`over 40em the floating toolbar's first and last tooltips stay inside the window and the insets at either edge: ${screen.name}`, async ({
+    page,
+    demo,
+  }) => {
+    for (const theme of ["", BORDERED_TOOLBAR]) {
+      await test.step(theme ? "bordered toolbar" : "plain toolbar", async () => {
+        await openOn(page, demo, screen, {}, theme);
+        for (const left of [0, screen.width - 100]) {
+          await moveTo(lede(page), { left, top: 200 });
+          await expectFirstAndLastTooltipsInside(page, screen.insets);
+        }
+      });
+    }
+  });
+}
+
+test("a tooltip showing while the window is resized is placed again with its toolbar, inside the window", async ({
+  page,
+  demo,
+}) => {
+  // Floating at the left edge, then docked; docked, then floating at the right edge.
+  for (const { name, from, to, left } of [
+    { name: "Bold" as const, from: ZERO, to: ZERO_NARROW, left: 0 },
+    { name: "Done" as const, from: ZERO_NARROW, to: ZERO, left: ZERO.width - 100 },
+  ]) {
+    await test.step(`${name}, ${from.width}px to ${to.width}px`, async () => {
+      await openOn(page, demo, from);
+      await moveTo(lede(page), { left, top: 200 });
+      await openToolbar(page);
+      const button = await showTooltip(page, name);
+      await expectTooltipInside(page, button, from.insets);
+      await page.setViewportSize({ width: to.width, height: to.height });
+      await expect(async () => {
+        await expect(button).toBeFocused();
+        await expectTooltipInside(page, button, to.insets);
+      }).toPass({ timeout: 5000 });
     });
   }
 });

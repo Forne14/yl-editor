@@ -1162,6 +1162,14 @@ Link, Bulleted list, Numbered list, H2 and H3 (only the levels the field allows,
 and Done. A button shows its state with `aria-pressed`. Under 40em the toolbar docks to the top of the viewport. The
 field's position comes in through `--cms-toolbar-top` and `--cms-toolbar-left`, set with `style.setProperty`, so it needs
 no inline styles; the stylesheet keeps the toolbar inside the window and the safe area. The design is `docs/specs/artefacts/2026-11-richtext-toolbar.html`.
+A button with a shortcut shows a tooltip (`.cms-tooltip`, a child of the toolbar) under it on hover and keyboard
+focus. It is centred on its button and slides inward where that would cross the window's edge or a safe-area inset
+(see Theming → Safe area). The script passes `--cms-tooltip-centre` (the button's centre) and `--cms-tooltip-bar-left`
+(where the toolbar's padding box starts), both in window x, and `--cms-tooltip-top` (the button's bottom, from the top of
+the toolbar's padding box), and places it again whenever the toolbar moves. Known limits: it is held inside the window
+sideways only, and stays under its button; a web font that loads while it shows leaves it where it was until the next
+scroll, resize or focus move; a tap on a touch screen shows it until focus moves; right-to-left pages are untested. The
+design is `docs/specs/artefacts/2026-12-toast-tooltip.html`.
 
 **Committing.** Done, Ctrl/⌘+Enter and leaving the field and toolbar (a click elsewhere, or focus moving out of both)
 commit. Cancel and Esc in the text put the field back as it was and write nothing. Leaving untouched writes nothing,
@@ -1407,6 +1415,7 @@ theme replaces the `@media` block: delete the `@media` block and uncomment these
 | `--cms-z`            | `1000`                                                            | same                           |
 | `--cms-control-h`    | `44px` (minimum touch target; the fixed height of a `select`)     | same                           |
 | `--cms-sheet-max-h`  | `70vh`                                                            | same                           |
+| `--cms-toast-max-w`  | `40rem` (the toast's widest, inside the window less its gaps)     | same                           |
 | `--cms-list-pad`     | `12px`                                                            | same                           |
 | `--cms-list-line`    | `thin dashed var(--cms-accent)`                                   | same                           |
 | `--cms-list-tint`    | `color-mix(in srgb, var(--cms-accent) 7%, transparent)`           | same                           |
@@ -1414,6 +1423,9 @@ theme replaces the `@media` block: delete the `@media` block and uncomment these
 `--cms-input-border` is the edge of a text input or select, the only thing that shows where an empty field is, so it
 must reach 3:1 on `--cms-bg` (WCAG 1.4.11). A host that sets its own `--cms-bg` should set it too. `--cms-border` draws
 the edges of buttons, chips, separators and the drop zone, which carry their own labels, and is not held to 3:1.
+
+`--cms-toast-max-w` must be a length: `none` or a keyword makes the toast's `max-width` invalid, which drops the
+window clamp too. Use `100vw` for no cap.
 
 `--cms-font-mono` is used for the document paths in a diff. `--cms-list-pad`, `--cms-list-line` and `--cms-list-tint`
 dress lists, groups and the media field: the room between a frame and its content, the line between items, and the
@@ -1443,6 +1455,8 @@ On a page with `viewport-fit=cover`, the Edit button, bar, toasts, panels, popov
 controls out of the phone's safe-area insets (`env(safe-area-inset-*)`), in portrait and landscape. Each keeps its usual
 gap to the window's edge, or the inset where that is larger. Without `viewport-fit=cover` the insets are zero.
 
+- A toast is as wide as its content, up to `--cms-toast-max-w` and the window less `--cms-space-4` or the larger
+  side inset, each side; it stays centred. Toolbar tooltips keep `--cms-space-2` or the inset from each side.
 - A popover starts at its field's left edge and moves sideways to stay inside the window. It finds its field again when
   the window is resized or the phone is turned.
 - Popovers scroll with the document. A page whose positioned `body` is itself the scroller isn't supported: they are off

@@ -42,6 +42,8 @@
   --cms-z: 1000;
   --cms-control-h: 44px;
   --cms-sheet-max-h: 70vh;
+  /* The toast's widest, before the window less its gaps. A theme sets this, not max-width, to keep the window clamp. */
+  --cms-toast-max-w: 40rem;
   --cms-list-pad: 12px;
   --cms-list-line: thin dashed var(--cms-accent);
   --cms-list-tint: color-mix(in srgb, var(--cms-accent) 7%, transparent);
@@ -300,7 +302,7 @@
 
 /* ---------- Toast ---------- */
 
-:where(.cms-toast) {
+:where(.cms-root .cms-toast) {
   position: fixed;
   top: max(var(--cms-space-4), env(safe-area-inset-top));
   left: 50%;
@@ -309,8 +311,13 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--cms-space-2) var(--cms-space-3);
-  /* Centred, so the larger side inset counts on both sides. */
-  max-width: calc(100vw - 2 * max(var(--cms-space-4), env(safe-area-inset-left), env(safe-area-inset-right)));
+  /* As wide as its content, so its centring doesn't halve the room it wraps in. Centred, so the larger side inset counts
+   * on both sides. */
+  width: max-content;
+  max-width: min(
+    var(--cms-toast-max-w),
+    100vw - 2 * max(var(--cms-space-4), env(safe-area-inset-left), env(safe-area-inset-right))
+  );
   padding: var(--cms-space-2) var(--cms-space-4);
   transform: translateX(-50%);
   border-radius: var(--cms-radius);
@@ -319,26 +326,33 @@
   box-shadow: var(--cms-shadow);
 }
 
-:where(.cms-toast[data-kind="saving"]) {
+:where(.cms-root .cms-toast[data-kind="saving"]) {
   border-inline-start-color: var(--cms-warning);
 }
 
-:where(.cms-toast[data-kind="saved"]) {
+:where(.cms-root .cms-toast[data-kind="saved"]) {
   border-inline-start-color: var(--cms-success);
 }
 
-:where(.cms-toast[data-kind="error"]) {
+:where(.cms-root .cms-toast[data-kind="error"]) {
   border-inline-start-color: var(--cms-danger);
 }
 
-:where(.cms-toast__message) {
+:where(.cms-root .cms-toast__message) {
   margin: 0;
+  /* A word wider than the cap (a URL, a path) wraps rather than running out of the toast. */
+  overflow-wrap: anywhere;
 }
 
 :where(.cms-toast__actions, .cms-popover__actions, .cms-sheet__actions) {
   display: flex;
   flex-wrap: wrap;
   gap: var(--cms-space-2);
+}
+
+/* A toast with no buttons has no actions row, nor the gap before it. */
+:where(.cms-root .cms-toast__actions:empty) {
+  display: none;
 }
 
 /* ---------- Sheet and panels ---------- */
@@ -641,25 +655,41 @@
   width: auto;
 }
 
-:where(.cms-tooltip) {
+/* Centred under its button, slid inward only as far as keeps it max(8px, the side's inset) from the window's edges.
+ * The script passes the button's centre and the toolbar's padding box left, both in window x; percentages in the
+ * translate are the tooltip's own width. Wider than the window less its gaps, it wraps. */
+:where(.cms-root .cms-tooltip) {
   position: absolute;
   top: calc(var(--cms-tooltip-top, 100%) + var(--cms-space-2));
-  left: var(--cms-tooltip-left, 50%);
+  left: 0;
   z-index: 1;
-  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(
+    100vw - max(var(--cms-space-2), env(safe-area-inset-left)) - max(var(--cms-space-2), env(safe-area-inset-right))
+  );
+  transform: translateX(
+    calc(
+      max(
+          var(--cms-space-2),
+          env(safe-area-inset-left),
+          min(var(--cms-tooltip-centre) - 50%, 100vw - max(var(--cms-space-2), env(safe-area-inset-right)) - 100%)
+        ) -
+        var(--cms-tooltip-bar-left)
+    )
+  );
   padding: var(--cms-space-1) var(--cms-space-2);
   border-radius: var(--cms-radius);
   background: var(--cms-fg);
   color: var(--cms-bg);
   font-size: var(--cms-size-sm);
   font-weight: 400;
-  white-space: nowrap;
   pointer-events: none;
 }
 
-:where(.cms-tooltip kbd) {
+:where(.cms-root .cms-tooltip kbd) {
   margin-inline-start: var(--cms-space-2);
   font: inherit;
+  white-space: nowrap;
   opacity: 0.75;
 }
 
