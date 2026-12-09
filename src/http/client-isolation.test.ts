@@ -5,19 +5,19 @@ import { isErrorEnvelope } from "./wire-types.ts";
 const source = (fileName: string) => readFileSync(new URL(`./${fileName}`, import.meta.url), "utf8");
 
 describe("the browser client stays free of zod and the core", () => {
-  test.each(["client.ts", "wire-types.ts"])("%s imports neither zod nor ../types.ts", (fileName) => {
+  test.each(["client.ts", "wire-types.ts", "limits.ts"])("%s imports neither zod nor ../types.ts", (fileName) => {
     const text = source(fileName);
     expect(text).not.toMatch(/from\s+["']zod["']/);
     expect(text).not.toMatch(/from\s+["']\.\.\/types\.ts["']/);
   });
 
-  test("client.ts imports only from wire-types.ts", () => {
+  test("client.ts imports only from wire-types.ts and limits.ts", () => {
     const specifiers = [...source("client.ts").matchAll(/from\s+["']([^"']+)["']/g)].map((match) => match[1]);
-    expect(specifiers).toEqual(["./wire-types.ts"]);
+    expect(specifiers).toEqual(["./wire-types.ts", "./limits.ts"]);
   });
 
-  test("wire-types.ts has no imports at all", () => {
-    expect(source("wire-types.ts")).not.toMatch(/^\s*import\s/m);
+  test.each(["wire-types.ts", "limits.ts"])("%s has no imports at all", (fileName) => {
+    expect(source(fileName)).not.toMatch(/^\s*import\s/m);
   });
 });
 

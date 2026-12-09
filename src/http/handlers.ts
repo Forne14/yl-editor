@@ -54,6 +54,7 @@ import {
   type WireMedia,
   type WireMediaRender,
 } from "./wire.ts";
+import { MAX_DOCUMENT_KEYS } from "./limits.ts";
 
 /** What a successful write did. `field` and `array` are draft edits, the rest are document lifecycle steps. */
 export type ChangeAction =
@@ -155,9 +156,6 @@ type Route = Partial<Record<Method, Run>>;
 
 /** The view an editor works on: the draft when there is one, retired documents included. */
 const DRAFT_VIEW = { draft: true, includeRetired: true };
-
-/** Most keys one `documents` request may name, after deduping. */
-const MAX_DOCUMENT_KEYS = 100;
 
 /** The wait a `busy` refusal advertises when the store names none. */
 const DEFAULT_BUSY_RETRY_MS = 5000;

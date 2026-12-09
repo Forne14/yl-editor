@@ -1,0 +1,5 @@
+// Limits the handlers enforce and the client splits its requests by. Internal: not exported from `@yl/editor/http`.
+// Kept free of zod and `src/types.ts`, because `client.ts` imports it and ships to the browser.
+
+/** Most keys one `GET documents` may name, after deduping; more is `400 bad_request`. */
+export const MAX_DOCUMENT_KEYS = 100;

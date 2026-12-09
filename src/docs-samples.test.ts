@@ -12,7 +12,8 @@ import { describe, expect, test } from "vitest";
 //   another language is skipped on purpose. An Astro sample is checked through its `---` frontmatter and `<script>`
 //   bodies, never its markup.
 // - A symbol a doc cites after a repo path counts as present only when that file declares or exports it (function,
-//   const, let, var, class, interface, type, enum, or inside an `export { }`). A name in a comment or string is not.
+//   const, let, var, class, interface, type, enum, or inside an `export { }`), at any scope: the guide cites a
+//   request-local `const editing` in the demo server. A name in a comment or string is not.
 // - A cited path that is not a readable file is a failed citation, never a crash.
 // - Paths of a host's own tree are listed in `hostExamples`; every other cited path must exist.
 // - Reading is bounded: each doc is read once and each cited file once per cited symbol; no network, no timers, no
@@ -301,7 +302,10 @@ function pointerProblem(file: string, rest: string, headings: readonly string[])
   let remaining = plain(rest);
   for (;;) {
     const heading = headings
-      .filter((candidate) => remaining.startsWith(candidate))
+      // The heading has to end where a word ends, so `Media` never stands in for `Media fields`.
+      .filter(
+        (candidate) => remaining.startsWith(candidate) && /^(?:$|[\s→;,.)|:])/.test(remaining.slice(candidate.length)),
+      )
       .sort((a, b) => b.length - a.length)[0];
     if (heading === undefined) return `${file} → ${remaining.slice(0, 60)}`;
     remaining = remaining.slice(heading.length);
@@ -341,5 +345,6 @@ describe("the doc sections the docs and doc comments point to", () => {
     expect(pointerProblem("docs/x.md", "Lists → Value lists, for slugs", headings)).toBeUndefined();
     expect(pointerProblem("docs/x.md", "Mounting\n it.", headings)).toBeUndefined();
     expect(pointerProblem("docs/x.md", "Lists → Keyed lists", headings)).toBe("docs/x.md → Keyed lists");
+    expect(pointerProblem("docs/x.md", "Listsmith", headings)).toBe("docs/x.md → Listsmith");
   });
 });

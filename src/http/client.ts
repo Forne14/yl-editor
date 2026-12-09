@@ -21,6 +21,7 @@ import {
   type WireMediaRender,
   type WireRevision,
 } from "./wire-types.ts";
+import { MAX_DOCUMENT_KEYS } from "./limits.ts";
 
 /** A non-2xx response from the content handlers, decoded from its error envelope (or, without one, from its status). */
 export class ContentRequestError extends Error {
@@ -274,9 +275,6 @@ function mediaChunks(key: string, ids: readonly string[]): string[][] {
   const base = new URLSearchParams({ key }).toString().length;
   return chunksOf(ids, base, (id) => new URLSearchParams({ id }).toString().length + 1, MAX_MEDIA_IDS);
 }
-
-/** Most keys one `GET documents` may name: the handlers refuse more with `400 bad_request`. */
-const MAX_DOCUMENT_KEYS = 100;
 
 /** `keys` split so each `GET documents` names at most 100 keys and its query stays under MAX_MEDIA_QUERY_LENGTH. */
 function documentChunks(keys: readonly string[]): string[][] {
