@@ -111,8 +111,7 @@ const warnPublishFailure = (key: string, error: unknown): void => {
  * The shipped ContentStore on better-sqlite3. The interface is async; the SQLite calls stay synchronous underneath
  * and each method simply resolves. Every mutation reads, checks and writes inside one transaction.
  *
- * You need to apply the SQL files in `migrations/` yourself and set `foreign_keys = ON` first. The package never
- * runs
+ * You need to apply the SQL files in `migrations/` yourself and set `foreign_keys = ON` first. The package never runs
  * migrations.
  *
  * @example

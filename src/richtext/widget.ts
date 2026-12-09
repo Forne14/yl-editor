@@ -115,8 +115,7 @@ function hasFormatting(slice: Slice): boolean {
 const BORROWED_CLASSES = ["tiptap", "ProseMirror", "ProseMirror-focused", "cms-richtext"];
 
 /**
- * Builds the rich text widget. Use it to override this widget's words; otherwise register `richTextWidget`. You need
- * to
+ * Builds the rich text widget. Use it to override this widget's words; otherwise register `richTextWidget`. You need to
  * bundle TipTap, an optional peer dependency, and load this only where editors load the chrome.
  *
  * @example

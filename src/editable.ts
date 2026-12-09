@@ -96,8 +96,7 @@ function limit(value: number | undefined, name: string): string | undefined {
  * stable-key segments (`items[_key=abc].title`, see docs/paths.md). Pass `undefined` outside edit mode so anonymous HTML
  * carries no editor attributes at all (spec §3.4).
  *
- * Call it once per document and spread the result on each field. For a visitor pass `undefined` and every call
- * returns
+ * Call it once per document and spread the result on each field. For a visitor pass `undefined` and every call returns
  * `{}`, so the page carries no editor markup.
  *
  * @example

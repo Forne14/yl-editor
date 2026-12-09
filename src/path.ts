@@ -150,8 +150,8 @@ function parentOf<T>(root: T, path: Segment[]): [T, unknown, Segment] {
 }
 
 /**
- * A copy of `root` with `value` at `path`. Throws `PathError` when the parent does not exist or the index is out of
- * range.
+ * A copy of `root` with `value` at `path`. Throws `PathError` when `path` is empty or has a forbidden segment, when the
+ * parent does not exist, when the index is out of range, or when a `_key` segment matches no item.
  */
 export function setAt<T>(root: T, path: Segment[], value: unknown): T {
   const [clone, parent, last] = parentOf(root, path);
@@ -171,8 +171,8 @@ export function setAt<T>(root: T, path: Segment[], value: unknown): T {
 }
 
 /**
- * A copy of `root` with `op` applied to the array at `path`. Throws `PathError` when `path` is not an array or an
- * index is out of range.
+ * A copy of `root` with `op` applied to the array at `path`. Throws `PathError` when `path` is not an array or an index
+ * is out of range.
  */
 export function applyArrayOp<T>(root: T, path: Segment[], op: ArrayOp): T {
   const [clone, parent, last] = parentOf(root, path);

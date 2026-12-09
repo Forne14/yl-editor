@@ -90,8 +90,7 @@ export const RevisionSchema = z.object({
   actor: z.string().nullable(),
 });
 /**
- * One entry of a document's history, written by publish, retire, restore, rename, restore of a revision and
- * unpublish.
+ * One entry of a document's history, written by publish, retire, restore, rename, restore of a revision and unpublish.
  */
 export type Revision = z.infer<typeof RevisionSchema>;
 
@@ -119,8 +118,7 @@ export interface PublishDueContext extends WriteContext {
 }
 
 /**
- * Where documents live. Your own store implements this interface, and `runContentStoreContract` checks it. The
- * shipped
+ * Where documents live. Your own store implements this interface, and `runContentStoreContract` checks it. The shipped
  * SQLite store is `createSqliteContentStore` from `@yl/editor/sqlite`. Every method is async, and writes take a
  * `WriteContext` that names the actor and the version the caller last read.
  *
