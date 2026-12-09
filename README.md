@@ -24,6 +24,8 @@ media routes, but no storage, so the host implements the store over its own stor
 
 ## How the pieces fit
 
+New to the package? [`docs/adopting.md`](docs/adopting.md) takes a host site from install to a working editor.
+
 The server renders each editable field with `editable(docKey)(path, type)`, and only for a signed-in editor;
 `editable(undefined)` returns `{}`, so anonymous visitors get no editor attributes and no editor bytes. The host mounts
 `createContentHandlers()` at `/api/content` with a store and an `Access` built by `documentAccess()` from
@@ -36,17 +38,19 @@ and talks to those endpoints.
 Releases are git tags; nothing is published to the npm registry. Pin a tag:
 
 ```json
-"@yl/editor": "github:Forne14/yl-editor#v0.2.0"
+"@yl/editor": "github:Forne14/yl-editor#v0.6.0"
 ```
 
 Tags carry the built `dist/`; branches do not. Pin a tag, never a branch: installing needs no build step and no
 install scripts. Requires Node 24 or later.
 
-Peer dependencies: `zod` (required), `better-sqlite3` (only for `@yl/editor/sqlite`) and `vitest` (only for
-`@yl/editor/contract`).
+Peer dependencies: `zod` (required), `better-sqlite3` (only for `@yl/editor/sqlite`), `vitest` (only for
+`@yl/editor/contract`) and TipTap 3 (`@tiptap/core`, `@tiptap/pm`, `@tiptap/starter-kit`; only for
+`@yl/editor/richtext`). Then follow [`docs/adopting.md`](docs/adopting.md).
 
 ## Documentation
 
+- [`docs/adopting.md`](docs/adopting.md): adopting the package in a host site, from install to upgrades
 - [`docs/store.md`](docs/store.md): the `ContentStore` lifecycle and writing your own store
 - [`docs/access.md`](docs/access.md): permission atoms, roles and the `Access` seam
 - [`docs/http.md`](docs/http.md): the edit endpoints and their wire format

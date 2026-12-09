@@ -9,6 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `docs/adopting.md` (#30, adoption guide for host sites): one page a host follows from install to upgrades (store,
+  access, server, page, chrome), with a checklist for each host shape. The README links it.
 - Value lists (#68, reorder an array of document slugs in place): `edit.list(path, { keyBy: "value" })` writes
   `data-edit-list-key-by="value"`, and the chrome orders that array of unique strings in place with the drag handle,
   Move up and Move down (no Add, Duplicate, Remove or Undo). Only items that are shown, stored and not `inert` are
@@ -134,6 +136,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `docs/adopting.md` (#30, adoption guide for host sites): one page a host follows from install to upgrades (store,
+  access, server, page, chrome), with a checklist for each host shape. The README links it.
 - Chrome: the default `media` widget (#3, Media: reshape MediaStore and ship a default media widget), replacing "No
   editor registered for media". A popover (a bottom sheet under 40em) with Choose file, the file's row (name, then
   `{size} · 42%`), a native progress bar, a preview, Alt text and Decorative; Replace keeps the alt text and asks
@@ -446,12 +450,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `docs/adopting.md` (#30, adoption guide for host sites): one page a host follows from install to upgrades (store,
+  access, server, page, chrome), with a checklist for each host shape. The README links it.
 - `ReadOptions.unvalidated` on `get` and `list`: the requested view as stored, with no schema validation, no `onReadIssue`, and no failure from `migrate`. Custom stores should implement it: the contract suite covers it, and without it a document failing its schema still answers `422` on every HTTP route.
 
 ## [0.4.0] - 2026-11-05
 
 ### Added
 
+- `docs/adopting.md` (#30, adoption guide for host sites): one page a host follows from install to upgrades (store,
+  access, server, page, chrome), with a checklist for each host shape. The README links it.
 - HTTP: `GET document?key=` returns `{ document, publishedPayload }`, gated by `canEdit`: one document (draft view, retired included) and the payload published now, or `null` when it has none. A published payload that fails the current schema does not fail the route. Client `document(key)` and `documentForPublish(key)`.
 - HTTP: `POST unpublish` (`canPublish`) and `POST restore-revision` (`canEdit`, draft only); client `unpublish(key)` and `restoreRevision(key, revisionId)`. `onChange` gains the `unpublish` and `restore_revision` actions.
 - HTTP: `POST publish` accepts an optional ISO `at` to schedule the draft; client `publish(key, { at })`.
@@ -491,6 +499,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `docs/adopting.md` (#30, adoption guide for host sites): one page a host follows from install to upgrades (store,
+  access, server, page, chrome), with a checklist for each host shape. The README links it.
 - Schema evolution: `RegistryEntry` takes `version` (default 1) and `migrate(fromVersion, payload)`. Migration
   `0003_payload_version.sql` adds `documents.payload_version`; apply it before upgrading a SQLite store.
 - `createSqliteContentStore` takes an `onReadIssue(key, issues)` option.
@@ -542,6 +552,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `docs/adopting.md` (#30, adoption guide for host sites): one page a host follows from install to upgrades (store,
+  access, server, page, chrome), with a checklist for each host shape. The README links it.
 - Build output on release tags: `src/` compiles to `dist/` (JavaScript, declarations and source maps), committed on
   the tag only, so the package installs as a git dependency with no install scripts. Node does not strip types inside
   `node_modules`. Pin a tag, never a branch.
@@ -561,6 +573,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `docs/adopting.md` (#30, adoption guide for host sites): one page a host follows from install to upgrades (store,
+  access, server, page, chrome), with a checklist for each host shape. The README links it.
 - First release: `ContentStore` seam, `SchemaRegistry`, path operations, `editable()` addressing, `Access` seam and the
   SQLite store.
 
