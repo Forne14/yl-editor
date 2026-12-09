@@ -16,7 +16,12 @@ function entryPoints(): Array<{ subpath: string; file: string }> {
   const out: Array<{ subpath: string; file: string }> = [];
   for (const [subpath, target] of Object.entries(pkg.exports)) {
     const js = typeof target === "string" ? target : target.import;
-    if (!js || !js.endsWith(".js")) continue;
+    // Only a stylesheet may ship without JavaScript; any other entry must be checked, so an unmapped one fails.
+    if (typeof target === "string" && target.endsWith(".css")) continue;
+    if (!js || !js.endsWith(".js")) {
+      out.push({ subpath, file: "" });
+      continue;
+    }
     out.push({ subpath, file: resolve(root, js.replace(/^\.\/dist\//, "src/").replace(/\.js$/, ".ts")) });
   }
   return out;
@@ -27,19 +32,22 @@ function undocumentedExports(): string[] {
   const config = ts.readConfigFile(resolve(root, "tsconfig.json"), ts.sys.readFile);
   const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, root);
   const program = ts.createProgram(
-    entries.map((e) => e.file),
+    entries.flatMap((e) => (e.file ? [e.file] : [])),
     parsed.options,
   );
   const checker = program.getTypeChecker();
   const missing: string[] = [];
   for (const { subpath, file } of entries) {
-    const source = program.getSourceFile(file);
+    const source = file ? program.getSourceFile(file) : undefined;
     if (!source) {
-      missing.push(`${subpath}: entry file ${file} not found`);
+      missing.push(file ? `${subpath}: entry file ${file} not found` : `${subpath}: no "import" target ending in .js`);
       continue;
     }
     const moduleSymbol = checker.getSymbolAtLocation(source);
-    if (!moduleSymbol) continue;
+    if (!moduleSymbol) {
+      missing.push(`${subpath}: entry ${file} has no module symbol, so its exports went unchecked`);
+      continue;
+    }
     for (const exported of checker.getExportsOfModule(moduleSymbol)) {
       const target = exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported;
       const doc = ts.displayPartsToString(target.getDocumentationComment(checker)).trim();

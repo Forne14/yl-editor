@@ -236,7 +236,7 @@ The handlers own everything under `base`, so mount a catch-all. `docs/http.md` �
 ### Who signs people in
 
 You do. The handlers pass `locals` to `Access` and `actor` without looking inside. For a request with no session, return
-`locals` that `atomsOf` maps to `null`, so every verdict denies. The demo's `sessionOf` (`examples/demo/web.ts`) reads a role from a cookie. It stands in for your sign-in and isn't a model for production.
+`locals` that `atomsOf` maps to `null`, so every verdict denies. The demo's sign-in (`examples/demo/web.ts`, `sessionOf`) reads a role from a cookie. It stands in for your sign-in and isn't a model for production.
 
 ### CSRF and `sameOrigin`
 
@@ -249,7 +249,7 @@ Two checks guard every route, so a hostile page can't ride your session cookie:
 
 **The proxy caveat.** The `Origin` check compares against `new URL(request.url).origin`. Behind a proxy that rewrites
 the host or the scheme, your framework can hand the handlers an internal URL, and every write then fails with `403`.
-Make the `Request` carry the public URL, as the demo does from the `Host` header in `toRequest` (`examples/demo/server.ts`). If you can't, set `sameOrigin: false` and rely on the header and your proxy. Test a write through the real
+Make the `Request` carry the public URL, as the demo does from the `Host` header (`examples/demo/server.ts`, `toRequest`). If you can't, set `sameOrigin: false` and rely on the header and your proxy. Test a write through the real
 proxy before you ship.
 
 ### Conflicts
@@ -356,7 +356,7 @@ const editor = mountEditor({ actorLabel, scheduling: scheduling === "1", widgets
 
 The demo serves `dist/` at `/pkg/` and imports from there. A real site bundles instead:
 `import { mountEditor } from "@yl/editor/chrome"` and `import "@yl/editor/chrome/chrome.css"`, as in the Astro sample in
-`docs/chrome.md` → Mounting it. Link the stylesheet in the page head for editors only, as the demo does (`examples/demo/render.ts`).
+`docs/chrome.md` → Mounting it. Link the stylesheet in the page head for editors only, as the demo does (`examples/demo/render.ts`, `renderPage`).
 
 `mountEditor` returns `{ api, ready, destroy }`. `ready` resolves when the first load finishes. `destroy()` gives your
 markup back as it found it.

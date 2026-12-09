@@ -69,7 +69,8 @@ const handlers = createContentHandlers({ store, registry, access, locals, actor 
    included. It looks like a permissions bug and it is a missing line.
 3. **Every request needs `X-Requested-With: yl-editor`, reads included.** The chrome's client sends it. A script of
    your own must set it, or it gets `403`. With `sameOrigin` on (the default), behind a proxy that rewrites host or
-   scheme, every request fails with `403` until the `Request` carries the public URL. See `docs/adopting.md` → CSRF and `sameOrigin`.
+   scheme, every write fails with `403` (it carries an `Origin` that no longer matches) until the `Request` carries the
+   public URL. Reads keep working, so the symptom is writes only. See `docs/adopting.md` → CSRF and `sameOrigin`.
 4. **Apply new migrations before you upgrade the code.** The package never runs `migrations/`. Never edit a file that
    shipped. A custom store ports each new file to its own dialect.
 5. **Never edit `node_modules/@yl/editor`.** A fix belongs in https://github.com/Forne14/yl-editor and comes back as a
