@@ -54,24 +54,13 @@ store.
 
 ```mermaid
 flowchart LR
-  V["Visitor"] --> PV["Page: published, no editor markup"]
-  E["Editor"] --> PE["Page: draft, editable() fields"]
-  PE --> CH["Chrome island"]
-  CH -->|"/api/content"| HD["Content handlers"]
-  HD --> AC["Access"]
-  HD --> CS["ContentStore"]
-  HD --> MS["MediaStore"]
-  subgraph Pkg["The package ships"]
-    CH
-    HD
-    AC
-  end
-  subgraph Host["You write"]
-    PV
-    PE
-    CS
-    MS
-  end
+  V["Visitor"] --> PV["Your page<br/>published, no editor bytes"]
+  E["Editor"] --> PE["Your page<br/>draft, editable() attributes"]
+  PE --> CH["Chrome island<br/>(package)"]
+  CH -->|"/api/content"| HD["Content handlers<br/>(package)"]
+  HD --> AC["Access<br/>(your catalogue)"]
+  HD --> CS["ContentStore<br/>(shipped SQLite, or yours)"]
+  HD --> MS["MediaStore<br/>(yours)"]
 ```
 
 `@yl/editor/sqlite` ships a `ContentStore` for sites on one box. Any other store you write yourself and test with the
