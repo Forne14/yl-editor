@@ -9,6 +9,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `docs/agents.md` (#30, agent DX): the page an agent in a host repo reads first. A task to API to doc table, the rules
+  that bite, how to verify your work, and where things are in `node_modules/@yl/editor`. The README links it.
+- Every public export carries a doc comment (#30, agent DX), so editor hover text and the `.d.ts` files explain it.
+  The entry points (`mountEditor`, `createContentHandlers`, `editable`, `documentAccess`, …) add an `@example` and a
+  `@see` naming the doc section. `src/public-docs.test.ts` fails on an export without one.
+- `src/docs-samples.test.ts` (#30): fails when a `@yl/editor` import in a doc sample names something the entry no longer
+  exports, or when a doc cites a demo, e2e or `src/` path or symbol that is gone, or when a `docs/<file>.md → Section` pointer
+  (in the docs or a `@see`) names no heading.
 - `docs/adopting.md` (#30, adoption guide for host sites): one page a host follows from install to upgrades (store,
   access, server, page, chrome), with a checklist for each host shape. The README links it.
 - Value lists (#68, reorder an array of document slugs in place): `edit.list(path, { keyBy: "value" })` writes
@@ -34,6 +42,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- The published package now carries `docs/*.md` and `CHANGELOG.md` (#30, agent DX), so an agent in
+  `node_modules/@yl/editor` can read the docs the chrome's console warnings point to. `docs/specs/` and `docs/images/`
+  stay out. The demo and the e2e specs still live in the repository only.
+- `docs/adopting.md` cites demo files by function or constant name instead of line numbers (#30).
 - Text inputs and selects draw their border with a new token, `--cms-input-border`, which reaches 3:1 on `--cms-bg`
   (WCAG 1.4.11) in light and dark: `#878c98` and `#6e7383` by default, `#93877a` and `#7a6c5f` in the Editorial example
   theme (#62, input borders below 3:1 contrast). Inputs look darker; buttons, chips and separators keep `--cms-border`.
@@ -54,6 +66,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The chrome loads a page with more than 100 editable documents (#30, found in review). `ContentClient.documents`
+  sent every key in one `GET documents`, which the handlers refuse past 100 keys with `400`, so no field became
+  editable. It now dedupes the keys and splits them into requests of at most 100 keys and about 6 kB of query, one
+  after another, and merges the answers.
+- `docs/chrome.md` corrections (#30): `onExit` runs once Done has finished (after the Finish editing sheet when
+  uploads were still going), not when Done is pressed; and a `BackgroundTask`'s `state` can also be
+  `{ phase: "ready" }`.
 - Toasts use their width (#71, toasts use their full width, and toolbar tooltips stay inside the window). A toast was
   as wide as the half of the window right of its centre, so on a 390px phone an error toast wrapped into a 195px column
   and its buttons wrapped inside. It is now as wide as its content, up to the window less its gaps, capped by a new

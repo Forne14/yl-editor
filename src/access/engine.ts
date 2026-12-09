@@ -7,6 +7,7 @@ import { allow, deny, reasons } from "./verdict.ts";
 /** A role named by its catalogue id, or a custom role's definition as the host stores it. */
 export type RoleRef = string | RoleDefinition;
 
+/** The person an actor wants to change, as `AccessEngine.canManagePerson` reads them. */
 export interface ManagedPerson {
   /** The resolved atoms of the person's role (from `atomsOfRole`). */
   atoms: ReadonlySet<Atom>;
@@ -15,6 +16,12 @@ export interface ManagedPerson {
   isSelf: boolean;
 }
 
+/**
+ * The decisions about roles and atoms, from `createAccessEngine`. It decides and stores nothing: you enforce the answer
+ * at the write.
+ *
+ * @see docs/access.md → The grant ceiling
+ */
 export interface AccessEngine {
   readonly catalogue: Catalogue;
   /** The atoms as a set. Wildcards stay members; nothing is enumerated. */
@@ -45,6 +52,16 @@ export interface AccessEngine {
  * Builds the policy decision point over a catalogue (validated here, so a bad catalogue fails at start-up). The
  * engine decides; it stores nothing and enforces nothing. The host checks its own gate atom (for instance
  * `roles.manage`) before asking these questions, and enforces the answer at the write.
+ *
+ * @example
+ * ```ts
+ * import { createAccessEngine } from "@yl/editor/access";
+ *
+ * const engine = createAccessEngine(catalogue); // throws CatalogueError when the catalogue is inconsistent
+ * // At sign-in: keep the atoms on the session.
+ * const atoms = engine.atomsOfRole("editor");
+ * ```
+ * @see docs/adopting.md → 3. Access
  */
 export function createAccessEngine(input: Catalogue): AccessEngine {
   const catalogue = validateCatalogue(input);

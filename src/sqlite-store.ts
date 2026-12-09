@@ -76,6 +76,7 @@ function warnOnce(key: string, issues: z.core.$ZodIssue[]): void {
   );
 }
 
+/** Options of `createSqliteContentStore`. */
 export interface SqliteContentStoreOptions {
   /**
    * Called when a public read (`draft: false`) finds a payload that fails the current schema. The stored payload is
@@ -109,6 +110,21 @@ const warnPublishFailure = (key: string, error: unknown): void => {
 /**
  * The shipped ContentStore on better-sqlite3. The interface is async; the SQLite calls stay synchronous underneath
  * and each method simply resolves. Every mutation reads, checks and writes inside one transaction.
+ *
+ * You need to apply the SQL files in `migrations/` yourself and set `foreign_keys = ON` first. The package never runs
+ * migrations.
+ *
+ * @example
+ * ```ts
+ * import Database from "better-sqlite3";
+ * import { createSqliteContentStore } from "@yl/editor/sqlite";
+ *
+ * const db = new Database("content.db");
+ * db.pragma("foreign_keys = ON");
+ * // ...apply each file in migrations/ with db.exec(), in name order
+ * export const store = createSqliteContentStore(db, registry);
+ * ```
+ * @see docs/adopting.md → The shipped SQLite store
  */
 export function createSqliteContentStore(
   db: Database.Database,

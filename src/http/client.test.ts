@@ -91,6 +91,26 @@ describe("content client round trip", () => {
     expect(seenHeaders).toEqual([]);
   });
 
+  test("a page naming more keys than one request may carry loads them in several, each within the server's limits", async () => {
+    // The handlers refuse more than 100 distinct keys in one `GET documents`; a page can render more editable documents.
+    const stored: string[] = [];
+    for (let index = 0; index < 130; index += 1) stored.push((await store.create("note", `n${index}`, note)).key);
+    const missing = Array.from({ length: 120 }, (_, index) => `notes/${"x".repeat(40)}-${index}`);
+    const keys = [...stored, ...missing, stored[0] ?? ""];
+    seenRequests = [];
+
+    const documents = await client.documents(keys);
+
+    expect(Object.keys(documents).sort()).toEqual([...stored].sort());
+    const reads = seenRequests.filter((request) => new URL(request.url).pathname.endsWith("/documents"));
+    expect(reads.length).toBeGreaterThan(2);
+    for (const read of reads) {
+      const url = new URL(read.url);
+      expect(url.searchParams.get("keys")?.split(",").length).toBeLessThanOrEqual(100);
+      expect(url.search.length).toBeLessThanOrEqual(6000);
+    }
+  });
+
   test("every request carries the CSRF header", async () => {
     await client.documents(["notes/none"]);
     await client.create("note", "first", note);

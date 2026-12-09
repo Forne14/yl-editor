@@ -95,6 +95,18 @@ function limit(value: number | undefined, name: string): string | undefined {
  * Addressing: `data-edit-field="<docKey>:<json.path>"`, where the path may use
  * stable-key segments (`items[_key=abc].title`, see docs/paths.md). Pass `undefined` outside edit mode so anonymous HTML
  * carries no editor attributes at all (spec §3.4).
+ *
+ * Call it once per document and spread the result on each field. For a visitor pass `undefined` and every call returns
+ * `{}`, so the page carries no editor markup.
+ *
+ * @example
+ * ```ts
+ * import { editable } from "@yl/editor";
+ *
+ * const field = editable(editing ? "pages/home" : undefined);
+ * `<h1${attributes(field("title", "text", { label: "Heading" }))}>${escapeHtml(title)}</h1>`;
+ * ```
+ * @see docs/chrome.md → `editable(docKey)(path, type, attrs?)`
  */
 export function editable(docKey: string | undefined): Editable {
   const field = (path: string, type: EditFieldType, attrs?: EditableAttrs): Record<string, string> => {

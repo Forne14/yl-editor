@@ -35,7 +35,7 @@ Anything it leaves open is a question for Yassine, never a default picked during
 
 ## Code rules
 
-- `src/http/client.ts` and `src/http/wire-types.ts` must stay free of zod and `src/types.ts` (enforced by `client-isolation.test.ts`). Chrome code ships to the browser too, so don't pull zod into it at runtime.
+- `src/http/client.ts`, `src/http/wire-types.ts` and `src/http/limits.ts` must stay free of zod and `src/types.ts` (enforced by `client-isolation.test.ts`). Chrome code ships to the browser too, so don't pull zod into it at runtime.
 - `WireDocument` must stay identical to `StoredDocument` (compile-time guard in `src/http/wire.ts`).
 - Custom stores must pass the contract suite (`src/contract.ts`). Store behaviour changes go there as well.
 - Schema changes are new numbered files in `migrations/`. Never edit a shipped migration. Say in the changelog that it must be applied before upgrading.

@@ -54,7 +54,9 @@ import {
   type WireMedia,
   type WireMediaRender,
 } from "./wire.ts";
+import { MAX_DOCUMENT_KEYS } from "./limits.ts";
 
+/** What a successful write did. `field` and `array` are draft edits, the rest are document lifecycle steps. */
 export type ChangeAction =
   | "create"
   | "field"
@@ -67,6 +69,10 @@ export type ChangeAction =
   | "rename"
   | "restore_revision";
 
+/**
+ * What `onChange` receives after a successful write. `document` is null when the write left no document, such as a
+ * discard that deleted it.
+ */
 export interface ChangeEvent {
   action: ChangeAction;
   key: string;
@@ -74,6 +80,10 @@ export interface ChangeEvent {
   actor?: string;
 }
 
+/**
+ * Everything `createContentHandlers` needs. `store`, `registry`, `access` and `locals` are required. `publishDue` and
+ * `media` switch on more routes.
+ */
 export interface ContentHandlerOptions {
   store: ContentStore;
   registry: SchemaRegistry;
@@ -102,6 +112,7 @@ export interface ContentHandlerOptions {
   media?: { store: MediaStore; maxBytes: number };
 }
 
+/** The content API as a Web `Request` handler. Mount `handle` on a catch-all route under `base`. */
 export interface ContentHandlers {
   /** Routes by pathname and method. Always resolves; never throws. */
   handle(request: Request): Promise<Response>;
@@ -145,9 +156,6 @@ type Route = Partial<Record<Method, Run>>;
 
 /** The view an editor works on: the draft when there is one, retired documents included. */
 const DRAFT_VIEW = { draft: true, includeRetired: true };
-
-/** Most keys one `documents` request may name, after deduping. */
-const MAX_DOCUMENT_KEYS = 100;
 
 /** The wait a `busy` refusal advertises when the store names none. */
 const DEFAULT_BUSY_RETRY_MS = 5000;
@@ -625,6 +633,27 @@ function mediaRoutes(
   };
 }
 
+/**
+ * Puts your store on the network behind `Access`. You need to mount `handle` on a catch-all route under `base` (default
+ * `/api/content`) and resolve the signed-in person in `locals`. Every request needs the header
+ * `X-Requested-With: yl-editor`, and a cross-site request is refused unless `sameOrigin` is off.
+ *
+ * @example
+ * ```ts
+ * import { createContentHandlers } from "@yl/editor/http";
+ *
+ * export const handlers = createContentHandlers({
+ *   store,
+ *   registry,
+ *   access,
+ *   locals: (request) => sessionOf(request), // your sign-in; may be async
+ *   actor: (locals) => (locals as Session | null)?.actor, // recorded on revisions
+ * });
+ *
+ * // In the route table: if (pathname.startsWith("/api/content/")) return handlers.handle(request);
+ * ```
+ * @see docs/http.md → Mounting
+ */
 export function createContentHandlers(options: ContentHandlerOptions): ContentHandlers {
   const { store, registry, access } = options;
   const base = trimTrailingSlash(options.base ?? DEFAULT_BASE);

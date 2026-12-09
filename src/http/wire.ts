@@ -15,10 +15,14 @@ export * from "./wire-types.ts";
 const key = z.string().min(1);
 const expectedVersion = z.number().int().nonnegative().optional();
 
+/** Body of `field`: one value written at `path` of the draft. */
 export const FieldRequestSchema = z.object({ key, path: z.string(), value: z.unknown(), expectedVersion });
+/** Body of `field`, as parsed. */
 export type FieldRequest = z.infer<typeof FieldRequestSchema>;
 
+/** Body of `array`: one `ArrayOp` on the array at `path` of the draft. */
 export const ArrayRequestSchema = z.object({ key, path: z.string(), op: ArrayOpSchema, expectedVersion });
+/** Body of `array`, as parsed. */
 export type ArrayRequest = z.infer<typeof ArrayRequestSchema>;
 
 /** An ISO 8601 datetime with a `Z` or a numeric offset, as `publish.at` and `publish-due.now` take it. */
@@ -26,18 +30,22 @@ const isoDateTime = z.iso.datetime({ offset: true });
 
 /** Body of `retire` and `restore`. */
 export const KeyRequestSchema = z.object({ key });
+/** Body of `retire` and `restore`, as parsed. */
 export type KeyRequest = z.infer<typeof KeyRequestSchema>;
 
 /** Body of `publish`. With `at`, the draft is scheduled instead of published now. */
 export const PublishRequestSchema = z.object({ key, at: isoDateTime.optional(), expectedVersion });
+/** Body of `publish`, as parsed. */
 export type PublishRequest = z.infer<typeof PublishRequestSchema>;
 
 /** Body of `unpublish`. */
 export const UnpublishRequestSchema = z.object({ key, expectedVersion });
+/** Body of `unpublish`, as parsed. */
 export type UnpublishRequest = z.infer<typeof UnpublishRequestSchema>;
 
 /** Body of `discard`. */
 export const DiscardRequestSchema = z.object({ key, expectedVersion });
+/** Body of `discard`, as parsed. */
 export type DiscardRequest = z.infer<typeof DiscardRequestSchema>;
 
 /** Body of `restore-revision`: copies that revision's payload into the draft. */
@@ -46,16 +54,22 @@ export const RestoreRevisionRequestSchema = z.object({
   revisionId: z.number().int().nonnegative(),
   expectedVersion,
 });
+/** Body of `restore-revision`, as parsed. */
 export type RestoreRevisionRequest = z.infer<typeof RestoreRevisionRequestSchema>;
 
 /** Body of `publish-due`. Without `now`, the store's clock decides what is due. */
 export const PublishDueRequestSchema = z.object({ now: isoDateTime.optional() });
+/** Body of `publish-due`, as parsed. */
 export type PublishDueRequest = z.infer<typeof PublishDueRequestSchema>;
 
+/** Body of `rename`: the document's key and its new slug. */
 export const RenameRequestSchema = z.object({ key, slug: z.string() });
+/** Body of `rename`, as parsed. */
 export type RenameRequest = z.infer<typeof RenameRequestSchema>;
 
+/** Body of `create`: the document type, its slug and its first payload. */
 export const CreateRequestSchema = z.object({ type: z.string().min(1), slug: z.string(), payload: z.unknown() });
+/** Body of `create`, as parsed. */
 export type CreateRequest = z.infer<typeof CreateRequestSchema>;
 
 /** Query of `GET documents`: `keys` is a comma-separated list. */
@@ -78,6 +92,7 @@ export const MediaQuerySchema = z.object({ key });
 
 const errorCodes = Object.keys(ERROR_STATUS) as [ErrorCode, ...ErrorCode[]];
 
+/** The zod schema of an error envelope, with `code` limited to the known `ErrorCode` values. */
 export const ErrorEnvelopeSchema = z.object({
   error: z.object({
     code: z.enum(errorCodes),

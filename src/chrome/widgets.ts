@@ -10,6 +10,7 @@ import type { Widget, WidgetContext, WidgetHandle } from "./types.ts";
 // An import cycle (media-widget.ts uses this file's popover and status), safe: neither reads the other at load time.
 import { mediaWidget } from "./media-widget.ts";
 
+/** A popover `openPopover` opened: its root element, and `close` to remove it. */
 export interface Popover {
   root: HTMLElement;
   close(): void;
@@ -750,6 +751,10 @@ export function missingWidget(strings: Strings, type: string): Widget {
   };
 }
 
+/**
+ * The chrome's own widget for every field type, with its words from `strings`. `mountEditor` merges your `widgets` over
+ * these.
+ */
 export function createDefaultWidgets(strings: Strings = defaultStrings): Record<EditFieldType, Widget> {
   return {
     text: textWidget(),
@@ -764,4 +769,5 @@ export function createDefaultWidgets(strings: Strings = defaultStrings): Record<
   };
 }
 
+/** `createDefaultWidgets()` with the default strings. */
 export const defaultWidgets: Record<EditFieldType, Widget> = createDefaultWidgets();

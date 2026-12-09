@@ -21,6 +21,7 @@ import {
   type WireMediaRender,
   type WireRevision,
 } from "./wire-types.ts";
+import { MAX_DOCUMENT_KEYS } from "./limits.ts";
 
 /** A non-2xx response from the content handlers, decoded from its error envelope (or, without one, from its status). */
 export class ContentRequestError extends Error {
@@ -66,6 +67,7 @@ export interface UploadXhr extends UploadXhrTarget {
   readonly upload: UploadXhrTarget;
 }
 
+/** Options of `createContentClient`. All are optional; tests pass their own `fetch` and `xhr`. */
 export interface ContentClientOptions {
   /** Where the handlers are mounted. Default `/api/content`. */
   base?: string;
@@ -78,6 +80,7 @@ export interface ContentClientOptions {
 /** A file to upload: a `File`, or any `Blob` with a name. */
 export type MediaUploadFile = Blob & { readonly name: string };
 
+/** Options of `ContentClient.uploadMedia`: progress callbacks and an abort signal. */
 export interface MediaUploadOptions {
   /** Bytes sent so far; `total` is null when the browser can't tell. */
   onProgress?: (progress: { loaded: number; total: number | null }) => void;
@@ -86,7 +89,12 @@ export interface MediaUploadOptions {
   signal?: AbortSignal;
 }
 
+/**
+ * A typed client for the content routes. Each method sends the `X-Requested-With` header and rejects with a
+ * `ContentRequestError` on a non-2xx answer.
+ */
 export interface ContentClient {
+  /** Summaries of the stored `keys`, unknown ones left out. More than 100 keys go in several requests, merged. */
   documents(keys: string[]): Promise<Record<string, DocumentSummary>>;
   /** One document, draft view, retired included. */
   document(key: string): Promise<WireDocument>;
@@ -239,30 +247,57 @@ function readJob(body: unknown, retryAfter: string | null): MediaJobResponse | u
 /** Most bytes of encoded query one `GET media` carries, well under the 8 kB request line most servers take. */
 export const MAX_MEDIA_QUERY_LENGTH = 6000;
 
-/** `ids` split so each request names at most 100 ids and its query stays under MAX_MEDIA_QUERY_LENGTH. */
-function mediaChunks(key: string, ids: readonly string[]): string[][] {
-  const base = new URLSearchParams({ key }).toString().length;
+/**
+ * `items` split so each request names at most `max` of them and its query stays under MAX_MEDIA_QUERY_LENGTH. `base`
+ * is the query's length without items; `cost` is what one item adds to it.
+ */
+function chunksOf(items: readonly string[], base: number, cost: (item: string) => number, max: number): string[][] {
   const chunks: string[][] = [];
   let chunk: string[] = [];
   let length = base;
-  for (const id of ids) {
-    const added = new URLSearchParams({ id }).toString().length + 1;
-    // A single id longer than the cap still goes, alone: the server answers what it can.
-    if (chunk.length > 0 && (chunk.length >= MAX_MEDIA_IDS || length + added > MAX_MEDIA_QUERY_LENGTH)) {
+  for (const item of items) {
+    const added = cost(item);
+    // A single item longer than the cap still goes, alone: the server answers what it can.
+    if (chunk.length > 0 && (chunk.length >= max || length + added > MAX_MEDIA_QUERY_LENGTH)) {
       chunks.push(chunk);
       chunk = [];
       length = base;
     }
-    chunk.push(id);
+    chunk.push(item);
     length += added;
   }
   if (chunk.length > 0) chunks.push(chunk);
   return chunks;
 }
 
+/** `ids` split so each `GET media` names at most 100 ids and its query stays under MAX_MEDIA_QUERY_LENGTH. */
+function mediaChunks(key: string, ids: readonly string[]): string[][] {
+  const base = new URLSearchParams({ key }).toString().length;
+  return chunksOf(ids, base, (id) => new URLSearchParams({ id }).toString().length + 1, MAX_MEDIA_IDS);
+}
+
+/** `keys` split so each `GET documents` names at most 100 keys and its query stays under MAX_MEDIA_QUERY_LENGTH. */
+function documentChunks(keys: readonly string[]): string[][] {
+  const base = "keys=".length;
+  // Each key after the first adds an encoded comma (`%2C`); counting one for every key keeps the bound safe.
+  return chunksOf(keys, base, (key) => new URLSearchParams({ k: key }).toString().length - 2 + 3, MAX_DOCUMENT_KEYS);
+}
+
 const abortReason = (signal: AbortSignal): unknown =>
   signal.reason ?? new DOMException("The upload was aborted", "AbortError");
 
+/**
+ * A client for the content handlers, for the chrome and for scripts of your own. It sends the `X-Requested-With` header
+ * every route needs.
+ *
+ * @example
+ * ```ts
+ * // createContentClient comes from @yl/editor/http
+ * const content = createContentClient(); // base "/api/content", global fetch
+ * const summaries = await content.documents(["pages/home"]);
+ * ```
+ * @see docs/http.md → Client
+ */
 export function createContentClient(options: ContentClientOptions = {}): ContentClient {
   const base = (options.base ?? DEFAULT_BASE).replace(/\/+$/, "");
   const fetcher = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
@@ -402,9 +437,13 @@ export function createContentClient(options: ContentClientOptions = {}): Content
 
   return {
     documents: async (keys) => {
-      if (keys.length === 0) return {};
-      const query = new URLSearchParams({ keys: keys.join(",") });
-      return (await send<DocumentsResponse>("GET", `documents?${query}`)).documents;
+      // Entries, then fromEntries: own data properties only, so no answer can reach a prototype setter.
+      const entries: [string, DocumentsResponse["documents"][string]][] = [];
+      for (const chunk of documentChunks([...new Set(keys)])) {
+        const query = new URLSearchParams({ keys: chunk.join(",") });
+        entries.push(...Object.entries((await send<DocumentsResponse>("GET", `documents?${query}`)).documents));
+      }
+      return Object.fromEntries(entries);
     },
     field: (key, path, value, expectedVersion) => post("field", { key, path, value, expectedVersion }),
     array: (key, path, op, expectedVersion) => post("array", { key, path, op, expectedVersion }),
