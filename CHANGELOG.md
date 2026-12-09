@@ -11,6 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `docs/agents.md` (#30, agent DX): the page an agent in a host repo reads first. A task to API to doc table, the rules
   that bite, how to verify your work, and where things are in `node_modules/@yl/editor`. The README links it.
+- Every public export carries a doc comment (#30, agent DX), so editor hover text and the `.d.ts` files explain it.
+  The entry points (`mountEditor`, `createContentHandlers`, `editable`, `documentAccess`, …) add an `@example` and a
+  `@see` naming the doc section. `src/public-docs.test.ts` fails on an export without one.
 - `src/docs-samples.test.ts` (#30): fails when a `@yl/editor` import in a doc sample names something the entry no longer
   exports, or when a doc cites a demo, e2e or `src/` path or symbol that is gone.
 - `docs/adopting.md` (#30, adoption guide for host sites): one page a host follows from install to upgrades (store,
