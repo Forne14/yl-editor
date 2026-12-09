@@ -1,11 +1,22 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, test } from "vitest";
 
 // The docs must keep telling the truth about what a host can import and what the repo holds. A sample that imports a
 // renamed export, or a doc that points at a demo file or function that moved, fails here instead of misleading a host.
+//
+// Invariants of the doc checks:
+// - Every fenced sample in README.md and docs/*.md whose language is ts, js, tsx, jsx or astro is checked. A fence in
+//   another language is skipped on purpose. An Astro sample is checked through its `---` frontmatter and `<script>`
+//   bodies, never its markup.
+// - A symbol a doc cites after a repo path counts as present only when that file declares or exports it (function,
+//   const, let, var, class, interface, type, enum, or inside an `export { }`). A name in a comment or string is not.
+// - A cited path that is not a readable file is a failed citation, never a crash.
+// - Paths of a host's own tree are listed in `hostExamples`; every other cited path must exist.
+// - Reading is bounded: each doc is read once and each cited file once per cited symbol; no network, no timers, no
+//   writes.
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (path: string): string => readFileSync(join(root, path), "utf8");
@@ -34,12 +45,20 @@ interface Sample {
   code: string;
 }
 
+/** The code of an Astro file the TypeScript parser can read: the `---` frontmatter and every `<script>` body. */
+function astroCode(source: string): string {
+  const frontmatter = /^\s*---\n([\s\S]*?)\n---/.exec(source)?.[1] ?? "";
+  const scripts = [...source.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map((match) => match[1] ?? "");
+  return [frontmatter, ...scripts].join("\n");
+}
+
+/** Every checked fence in one doc; an Astro sample keeps only its frontmatter and script bodies. */
 function samplesOf(file: string, text: string): Sample[] {
-  return [...text.matchAll(/```(ts|js)\n([\s\S]*?)```/g)].map((match) => ({
-    file,
-    language: match[1] as SampleLanguage,
-    code: match[2] ?? "",
-  }));
+  return [...text.matchAll(/```(ts|js|tsx|jsx|astro)\n([\s\S]*?)```/g)].map((match) => {
+    const language = match[1] as SampleLanguage;
+    const body = match[2] ?? "";
+    return { file, language, code: language === "astro" ? astroCode(body) : body };
+  });
 }
 
 const scriptKinds: Record<SampleLanguage, ts.ScriptKind> = {
@@ -139,15 +158,46 @@ const hostExamples = new Set([
 const pathPattern = /(?:examples\/(?:demo|themes)|e2e|src)\/[\w./-]*\w/g;
 const symbolPattern = /`((?:examples\/demo|e2e|src)\/[\w./-]*\w)`((?:,?\s(?:and\s)?`[A-Za-z_$][\w$]*`)+)/g;
 
-function declares(source: string, name: string): boolean {
-  return new RegExp(`(?<![\\w$])${name.replace(/\$/g, "\\$")}(?![\\w$])`).test(source);
+const declarationScriptKinds: Record<string, ts.ScriptKind> = {
+  ".ts": ts.ScriptKind.TS,
+  ".tsx": ts.ScriptKind.TSX,
+  ".js": ts.ScriptKind.JS,
+  ".mjs": ts.ScriptKind.JS,
+  ".jsx": ts.ScriptKind.JSX,
+};
+
+/** Whether `source` declares or exports `name`; a mention in a comment, string or expression does not count. */
+function declares(source: string, name: string, kind: ts.ScriptKind = ts.ScriptKind.TS): boolean {
+  const file = ts.createSourceFile("cited", source, ts.ScriptTarget.Latest, true, kind);
+  const bindsName = (binding: ts.BindingName): boolean =>
+    ts.isIdentifier(binding)
+      ? binding.text === name
+      : binding.elements.some((element) => !ts.isOmittedExpression(element) && bindsName(element.name));
+  const visit = (node: ts.Node): boolean => {
+    if (ts.isVariableDeclaration(node) && bindsName(node.name)) return true;
+    if (ts.isExportSpecifier(node) && node.name.text === name) return true;
+    if (
+      (ts.isFunctionDeclaration(node) ||
+        ts.isClassDeclaration(node) ||
+        ts.isInterfaceDeclaration(node) ||
+        ts.isTypeAliasDeclaration(node) ||
+        ts.isEnumDeclaration(node)) &&
+      node.name?.text === name
+    )
+      return true;
+    return ts.forEachChild(node, (child) => visit(child) || undefined) ?? false;
+  };
+  return visit(file);
 }
 
 /** Why a cited `symbol` is not in `path` (a path relative to the repo root), or undefined when it is. */
 function citationProblem(path: string, symbol: string): string | undefined {
   const full = join(root, path);
-  if (!existsSync(full)) return `${symbol} in ${path}`;
-  return declares(readFileSync(full, "utf8"), symbol) ? undefined : `${symbol} in ${path}`;
+  const failure = `${symbol} in ${path}`;
+  if (!existsSync(full) || !statSync(full).isFile()) return failure;
+  const kind = declarationScriptKinds[extname(path)];
+  if (kind === undefined) return failure;
+  return declares(readFileSync(full, "utf8"), symbol, kind) ? undefined : failure;
 }
 
 describe("the repo paths the docs cite", () => {
