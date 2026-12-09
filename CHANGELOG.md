@@ -9,6 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `docs/adopting.md` (#30, adoption guide for host sites): one page a host follows from install to upgrades (store,
+  access, server, page, chrome), with a checklist for each host shape. The README links it.
 - Value lists (#68, reorder an array of document slugs in place): `edit.list(path, { keyBy: "value" })` writes
   `data-edit-list-key-by="value"`, and the chrome orders that array of unique strings in place with the drag handle,
   Move up and Move down (no Add, Duplicate, Remove or Undo). Only items that are shown, stored and not `inert` are
