@@ -26,13 +26,35 @@ interface Import {
   names: string[];
 }
 
-const samples = docs.flatMap(({ file, text }) =>
-  [...text.matchAll(/```(?:ts|js)\n([\s\S]*?)```/g)].map((match) => ({ file, code: match[1] ?? "" })),
-);
+type SampleLanguage = "ts" | "js" | "tsx" | "jsx" | "astro";
 
-const imports: Import[] = samples.flatMap(({ file, code }) => {
+interface Sample {
+  file: string;
+  language: SampleLanguage;
+  code: string;
+}
+
+function samplesOf(file: string, text: string): Sample[] {
+  return [...text.matchAll(/```(ts|js)\n([\s\S]*?)```/g)].map((match) => ({
+    file,
+    language: match[1] as SampleLanguage,
+    code: match[2] ?? "",
+  }));
+}
+
+const scriptKinds: Record<SampleLanguage, ts.ScriptKind> = {
+  ts: ts.ScriptKind.TS,
+  js: ts.ScriptKind.JS,
+  tsx: ts.ScriptKind.TSX,
+  jsx: ts.ScriptKind.JSX,
+  astro: ts.ScriptKind.TS,
+};
+
+const samples = docs.flatMap(({ file, text }) => samplesOf(file, text));
+
+const imports: Import[] = samples.flatMap(({ file, language, code }) => {
   const found: Import[] = [];
-  const source = ts.createSourceFile("sample.ts", code, ts.ScriptTarget.Latest, true);
+  const source = ts.createSourceFile("sample.ts", code, ts.ScriptTarget.Latest, true, scriptKinds[language]);
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
       const specifier = node.moduleSpecifier.text;
@@ -117,6 +139,17 @@ const hostExamples = new Set([
 const pathPattern = /(?:examples\/(?:demo|themes)|e2e|src)\/[\w./-]*\w/g;
 const symbolPattern = /`((?:examples\/demo|e2e|src)\/[\w./-]*\w)`((?:,?\s(?:and\s)?`[A-Za-z_$][\w$]*`)+)/g;
 
+function declares(source: string, name: string): boolean {
+  return new RegExp(`(?<![\\w$])${name.replace(/\$/g, "\\$")}(?![\\w$])`).test(source);
+}
+
+/** Why a cited `symbol` is not in `path` (a path relative to the repo root), or undefined when it is. */
+function citationProblem(path: string, symbol: string): string | undefined {
+  const full = join(root, path);
+  if (!existsSync(full)) return `${symbol} in ${path}`;
+  return declares(readFileSync(full, "utf8"), symbol) ? undefined : `${symbol} in ${path}`;
+}
+
 describe("the repo paths the docs cite", () => {
   test("exist", () => {
     const missing = docs.flatMap(({ file, text }) =>
@@ -138,13 +171,65 @@ describe("the repo paths the docs cite", () => {
       ),
     );
     expect(cited.length).toBeGreaterThan(5);
-    const missing = cited.filter(({ path, symbol }) => {
-      const full = join(root, path);
-      return (
-        !existsSync(full) ||
-        !new RegExp(`(?<![\\w$])${symbol.replace(/\$/g, "\\$")}(?![\\w$])`).test(readFileSync(full, "utf8"))
-      );
+    const missing = cited.flatMap(({ file, path, symbol }) => {
+      const problem = citationProblem(path, symbol);
+      return problem === undefined ? [] : [`${file}: ${problem}`];
     });
-    expect(missing.map(({ file, path, symbol }) => `${file}: ${symbol} in ${path}`)).toEqual([]);
+    expect(missing).toEqual([]);
+  });
+});
+
+describe("the doc checkers themselves", () => {
+  const fence = (language: string, body: string) => "```" + language + "\n" + body + "\n```\n";
+
+  test("check tsx, jsx and astro fences as well as ts and js", () => {
+    const text = [
+      fence("ts", "a"),
+      fence("js", "b"),
+      fence("tsx", "c"),
+      fence("jsx", "d"),
+      fence("astro", "---\nimport { x } from '@yl/editor';\n---\n<p />"),
+      fence("sh", "e"),
+    ].join("\n");
+    expect(samplesOf("x.md", text).map((sample) => sample.language)).toEqual(["ts", "js", "tsx", "jsx", "astro"]);
+  });
+
+  test("read an Astro sample through its frontmatter and script bodies only", () => {
+    const [sample] = samplesOf(
+      "x.md",
+      fence(
+        "astro",
+        "---\nimport { editable } from '@yl/editor';\n---\n<p>markup</p>\n<script>\nmountEditor();\n</script>",
+      ),
+    );
+    expect(sample?.code).toContain("import { editable }");
+    expect(sample?.code).toContain("mountEditor();");
+    expect(sample?.code).not.toContain("markup");
+  });
+
+  test("see the Astro sample in docs/chrome.md → Mounting it", () => {
+    const chrome = samples.filter((sample) => sample.file === "docs/chrome.md" && sample.language === "astro");
+    expect(chrome.some((sample) => sample.code.includes("editable"))).toBe(true);
+  });
+
+  test("count a name as present only when the file declares or exports it", () => {
+    const declared = [
+      "export function a() {}",
+      "export const a = 1;",
+      "let a = 1;",
+      "var a = 1;",
+      "class a {}",
+      "export interface a {}",
+      "type a = string;",
+      "enum a { X }",
+      "const b = 1; export { b as a };",
+    ];
+    for (const source of declared) expect(declares(source, "a"), source).toBe(true);
+    const absent = ["// a is gone", 'const s = "a";', "b(a);", "/** a */ const b = 1;"];
+    for (const source of absent) expect(declares(source, "a"), source).toBe(false);
+  });
+
+  test("report a cited directory as a failed citation, not a crash", () => {
+    expect(citationProblem("src", "anything")).toBe("anything in src");
   });
 });
