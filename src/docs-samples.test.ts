@@ -283,3 +283,63 @@ describe("the doc checkers themselves", () => {
     expect(citationProblem("src", "anything")).toBe("anything in src");
   });
 });
+
+// ---------- Section pointers ----------
+//
+// A pointer is `docs/<file>.md → Heading`, optionally chained (`→ Lists → Value lists`), in README.md, docs/*.md or a
+// `@see` in src. Each segment needs to start with the full text of a heading in that file (backticks and line breaks
+// ignored), so a renamed heading fails here instead of sending a reader, or an agent's hover text, nowhere.
+
+const plain = (text: string): string => text.replace(/`/g, "").replace(/\s+/g, " ").trim();
+
+function headingsOf(file: string): string[] {
+  return [...read(file).matchAll(/^#{1,6}\s+(.+)$/gm)].map((match) => plain(match[1] ?? ""));
+}
+
+/** The problem with the pointer that follows `→ ` in `rest`, or undefined when every segment is a heading. */
+function pointerProblem(file: string, rest: string, headings: readonly string[]): string | undefined {
+  let remaining = plain(rest);
+  for (;;) {
+    const heading = headings
+      .filter((candidate) => remaining.startsWith(candidate))
+      .sort((a, b) => b.length - a.length)[0];
+    if (heading === undefined) return `${file} → ${remaining.slice(0, 60)}`;
+    remaining = remaining.slice(heading.length);
+    if (!remaining.startsWith(" → ")) return undefined;
+    remaining = remaining.slice(3);
+  }
+}
+
+function sourceFiles(directory: string): string[] {
+  return readdirSync(join(root, directory)).flatMap((name) => {
+    const path = `${directory}/${name}`;
+    if (statSync(join(root, path)).isDirectory()) return sourceFiles(path);
+    return name.endsWith(".ts") && !name.endsWith(".test.ts") ? [path] : [];
+  });
+}
+
+const pointerPattern = /`?docs\/([\w-]+\.md)`?\s+→\s+([\s\S]{0,200})/g;
+
+function pointerProblems(source: string, text: string): string[] {
+  return [...text.matchAll(pointerPattern)].flatMap((match) => {
+    const file = `docs/${match[1] ?? ""}`;
+    if (!existsSync(join(root, file))) return [`${source}: ${file} does not exist`];
+    const problem = pointerProblem(file, (match[2] ?? "").replace(/\n\s*\*\s?/g, " "), headingsOf(file));
+    return problem === undefined ? [] : [`${source}: ${problem}`];
+  });
+}
+
+describe("the doc sections the docs and doc comments point to", () => {
+  test("exist as headings", () => {
+    const fromDocs = docs.flatMap(({ file, text }) => pointerProblems(file, text));
+    const fromSource = sourceFiles("src").flatMap((file) => pointerProblems(file, read(file)));
+    expect([...fromDocs, ...fromSource]).toEqual([]);
+  });
+
+  test("a pointer whose heading was renamed fails, a chained one is followed", () => {
+    const headings = ["Lists", "Value lists", "Mounting it"];
+    expect(pointerProblem("docs/x.md", "Lists → Value lists, for slugs", headings)).toBeUndefined();
+    expect(pointerProblem("docs/x.md", "Mounting\n it.", headings)).toBeUndefined();
+    expect(pointerProblem("docs/x.md", "Lists → Keyed lists", headings)).toBe("docs/x.md → Keyed lists");
+  });
+});

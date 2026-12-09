@@ -1277,7 +1277,7 @@ selector: it sets tokens and every surface (bar, badges, popovers, panels, sheet
 media) follows.
 
 The example host theme below, "Editorial" (Georgia, paper and ink, a terracotta accent, square corners, a dotted
-outline and a hard offset shadow), is `examples/themes/editorial.css` in this repo. It is an example to copy, not a
+outline and a hard offset shadow), is `examples/themes/editorial.css` in the repository (https://github.com/Forne14/yl-editor). It is an example to copy, not a
 package export. Every text pair the chrome draws passes WCAG 2.2 AA (4.5:1) in it, and the input border reaches 3:1 on
 `--cms-bg`, in both schemes (a test checks both). The list tint is checked over `--cms-bg`; it is drawn over your page, so text on it keeps that contrast only
 when your page background is close to `--cms-bg`. The demo shows it with `&theme=editorial` (see `examples/demo/README.md`).

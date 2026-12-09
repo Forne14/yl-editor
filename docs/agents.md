@@ -11,22 +11,22 @@ In-place editing for server-rendered sites. The server marks editable fields wit
 
 ## Task to API to doc
 
-| Task                       | Use                                                                                   | Read                                                         |
-| -------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| Add an editable field      | `editable(docKey)(path, type, attrs)` from `@yl/editor`                               | `docs/adopting.md` → 5. Page; `docs/chrome.md` → Mounting it |
-| Add a list                 | `edit.list`, `edit.item`, `edit.itemFields`; `keyedItems`, `addListKeys`              | `docs/chrome.md` → Lists; `docs/paths.md`                    |
-| Add a group of fields      | `edit.group()`                                                                        | `docs/chrome.md` → Groups                                    |
-| Add a media field          | `editable(...)(path, "media", { accept, maxBytes })`, a `MediaStore`, `media` option  | `docs/chrome.md` → Media fields; `docs/store.md` → Media     |
-| Write a custom store       | implement `ContentStore`, run `runContentStoreContract` from `@yl/editor/contract`    | `docs/store.md` → Running the contract                       |
-| Map a new document type    | a `RegistryEntry` in your `SchemaRegistry`, plus an entry in `documentAccess`'s `map` | `docs/access.md` → Documents: `documentAccess`               |
-| Mount the handlers         | `createContentHandlers` from `@yl/editor/http`                                        | `docs/http.md` → Mounting; `docs/adopting.md` → 4. Server    |
-| Mount the chrome           | `mountEditor` from `@yl/editor/chrome`, plus `@yl/editor/chrome/chrome.css`           | `docs/chrome.md` → Mounting it                               |
-| Theme the chrome           | `--cms-*` custom properties, loaded after `chrome.css`                                | `docs/chrome.md` → Theming                                   |
-| Override chrome text       | `mountEditor({ strings })`; keys of `defaultStrings`                                  | `docs/chrome.md` → Strings                                   |
-| Rich text                  | `richText` schema from `@yl/editor`, `richTextWidget` from `@yl/editor/richtext`      | `docs/chrome.md` → Rich text                                 |
-| Add a role or a permission | `createAccessEngine`, a `Catalogue`                                                   | `docs/access.md`                                             |
-| Show a draft against live  | `diffPayloads`                                                                        | `docs/diff.md`                                               |
-| Upgrade to a new tag       | the changelog, then `migrations/`, then the tag                                       | `docs/adopting.md` → 7. Upgrading                            |
+| Task                       | Use                                                                                   | Read                                                          |
+| -------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| Add an editable field      | `editable(docKey)(path, type, attrs)` from `@yl/editor`                               | `docs/adopting.md` → 5. Page; `docs/chrome.md` → Mounting it  |
+| Add a list                 | `edit.list`, `edit.item`, `edit.itemFields`; `keyedItems`, `addListKeys`              | `docs/chrome.md` → Lists; `docs/paths.md`                     |
+| Add a group of fields      | `edit.group()`                                                                        | `docs/chrome.md` → Groups                                     |
+| Add a media field          | `editable(...)(path, "media", { accept, maxBytes })`, a `MediaStore`, `media` option  | `docs/chrome.md` → Media fields; `docs/store.md` → Media      |
+| Write a custom store       | implement `ContentStore`, run `runContentStoreContract` from `@yl/editor/contract`    | `docs/store.md` → Running the contract against your own store |
+| Map a new document type    | a `RegistryEntry` in your `SchemaRegistry`, plus an entry in `documentAccess`'s `map` | `docs/access.md` → Documents: `documentAccess`                |
+| Mount the handlers         | `createContentHandlers` from `@yl/editor/http`                                        | `docs/http.md` → Mounting; `docs/adopting.md` → 4. Server     |
+| Mount the chrome           | `mountEditor` from `@yl/editor/chrome`, plus `@yl/editor/chrome/chrome.css`           | `docs/chrome.md` → Mounting it                                |
+| Theme the chrome           | `--cms-*` custom properties, loaded after `chrome.css`                                | `docs/chrome.md` → Theming                                    |
+| Override chrome text       | `mountEditor({ strings })`; keys of `defaultStrings`                                  | `docs/chrome.md` → Strings                                    |
+| Rich text                  | `richText` schema from `@yl/editor`, `richTextWidget` from `@yl/editor/richtext`      | `docs/chrome.md` → Rich text                                  |
+| Add a role or a permission | `createAccessEngine`, a `Catalogue`                                                   | `docs/access.md`                                              |
+| Show a draft against live  | `diffPayloads`                                                                        | `docs/diff.md`                                                |
+| Upgrade to a new tag       | the changelog, then `migrations/`, then the tag                                       | `docs/adopting.md` → 7. Upgrading                             |
 
 ## The smallest working shapes
 
@@ -116,7 +116,7 @@ const handlers = createContentHandlers({ store, registry, access, locals, actor 
 `examples/` (the demo host site and the example theme, `examples/themes/editorial.css`), `e2e/` (the Playwright
 specs) and `docs/specs/` (the approved design prototypes some docs cite) live only in the repository, not in the
 package. Read them at your tag, for example
-https://github.com/Forne14/yl-editor/tree/v0.6.0/examples/demo. Swap `v0.6.0` for the tag you pinned.
+`https://github.com/Forne14/yl-editor/tree/<tag>/examples/demo`, with `<tag>` the tag your `package.json` pins.
 
 Imports: `@yl/editor`, `@yl/editor/sqlite`, `@yl/editor/contract`, `@yl/editor/access`, `@yl/editor/http`,
 `@yl/editor/chrome`, `@yl/editor/chrome/chrome.css`, `@yl/editor/richtext`. The chrome and the rich text widget run in

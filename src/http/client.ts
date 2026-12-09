@@ -93,6 +93,7 @@ export interface MediaUploadOptions {
  * `ContentRequestError` on a non-2xx answer.
  */
 export interface ContentClient {
+  /** Summaries of the stored `keys`, unknown ones left out. More than 100 keys go in several requests, merged. */
   documents(keys: string[]): Promise<Record<string, DocumentSummary>>;
   /** One document, draft view, retired included. */
   document(key: string): Promise<WireDocument>;
@@ -245,25 +246,43 @@ function readJob(body: unknown, retryAfter: string | null): MediaJobResponse | u
 /** Most bytes of encoded query one `GET media` carries, well under the 8 kB request line most servers take. */
 export const MAX_MEDIA_QUERY_LENGTH = 6000;
 
-/** `ids` split so each request names at most 100 ids and its query stays under MAX_MEDIA_QUERY_LENGTH. */
-function mediaChunks(key: string, ids: readonly string[]): string[][] {
-  const base = new URLSearchParams({ key }).toString().length;
+/**
+ * `items` split so each request names at most `max` of them and its query stays under MAX_MEDIA_QUERY_LENGTH. `base`
+ * is the query's length without items; `cost` is what one item adds to it.
+ */
+function chunksOf(items: readonly string[], base: number, cost: (item: string) => number, max: number): string[][] {
   const chunks: string[][] = [];
   let chunk: string[] = [];
   let length = base;
-  for (const id of ids) {
-    const added = new URLSearchParams({ id }).toString().length + 1;
-    // A single id longer than the cap still goes, alone: the server answers what it can.
-    if (chunk.length > 0 && (chunk.length >= MAX_MEDIA_IDS || length + added > MAX_MEDIA_QUERY_LENGTH)) {
+  for (const item of items) {
+    const added = cost(item);
+    // A single item longer than the cap still goes, alone: the server answers what it can.
+    if (chunk.length > 0 && (chunk.length >= max || length + added > MAX_MEDIA_QUERY_LENGTH)) {
       chunks.push(chunk);
       chunk = [];
       length = base;
     }
-    chunk.push(id);
+    chunk.push(item);
     length += added;
   }
   if (chunk.length > 0) chunks.push(chunk);
   return chunks;
+}
+
+/** `ids` split so each `GET media` names at most 100 ids and its query stays under MAX_MEDIA_QUERY_LENGTH. */
+function mediaChunks(key: string, ids: readonly string[]): string[][] {
+  const base = new URLSearchParams({ key }).toString().length;
+  return chunksOf(ids, base, (id) => new URLSearchParams({ id }).toString().length + 1, MAX_MEDIA_IDS);
+}
+
+/** Most keys one `GET documents` may name: the handlers refuse more with `400 bad_request`. */
+const MAX_DOCUMENT_KEYS = 100;
+
+/** `keys` split so each `GET documents` names at most 100 keys and its query stays under MAX_MEDIA_QUERY_LENGTH. */
+function documentChunks(keys: readonly string[]): string[][] {
+  const base = "keys=".length;
+  // Each key after the first adds an encoded comma (`%2C`); counting one for every key keeps the bound safe.
+  return chunksOf(keys, base, (key) => new URLSearchParams({ k: key }).toString().length - 2 + 3, MAX_DOCUMENT_KEYS);
 }
 
 const abortReason = (signal: AbortSignal): unknown =>
@@ -420,9 +439,13 @@ export function createContentClient(options: ContentClientOptions = {}): Content
 
   return {
     documents: async (keys) => {
-      if (keys.length === 0) return {};
-      const query = new URLSearchParams({ keys: keys.join(",") });
-      return (await send<DocumentsResponse>("GET", `documents?${query}`)).documents;
+      // Entries, then fromEntries: own data properties only, so no answer can reach a prototype setter.
+      const entries: [string, DocumentsResponse["documents"][string]][] = [];
+      for (const chunk of documentChunks([...new Set(keys)])) {
+        const query = new URLSearchParams({ keys: chunk.join(",") });
+        entries.push(...Object.entries((await send<DocumentsResponse>("GET", `documents?${query}`)).documents));
+      }
+      return Object.fromEntries(entries);
     },
     field: (key, path, value, expectedVersion) => post("field", { key, path, value, expectedVersion }),
     array: (key, path, op, expectedVersion) => post("array", { key, path, op, expectedVersion }),

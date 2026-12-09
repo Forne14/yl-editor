@@ -5,7 +5,7 @@ know, then links the reference. Every sample is an excerpt or a reduction of the
 the e2e specs run against. Where the demo has no equivalent, the sample comes from `docs/` and says so.
 
 The demo and the e2e specs live in the repository only, not in the package. Read them on GitHub at your tag, for
-example [`examples/demo`](https://github.com/Forne14/yl-editor/tree/v0.6.0/examples/demo). Each sample names the file
+example `https://github.com/Forne14/yl-editor/tree/<tag>/examples/demo`, at the tag you pin. Each sample names the file
 and the function or constant it comes from, so you can find it there. An agent working inside `node_modules/@yl/editor`
 starts with [`docs/agents.md`](agents.md).
 
@@ -157,7 +157,8 @@ Access decides who may edit and publish which document. The handlers check it be
 type to an edit atom and a publish atom.
 
 Write a `Catalogue` (the atoms your site has and the roles that hold them), map your site's own roles onto it, and
-resolve the signed-in person's atoms once, when you load the session. Reduced from `examples/demo/content.ts`, `catalogue`, `sessionFor`, `access`:
+resolve the signed-in person's atoms once, when you load the session. Reduced from `examples/demo/content.ts`,
+`catalogue`, `sessionFor`, `access`:
 
 ```ts
 import { createAccessEngine, documentAccess, type Catalogue } from "@yl/editor/access";
@@ -236,7 +237,8 @@ The handlers own everything under `base`, so mount a catch-all. `docs/http.md` �
 ### Who signs people in
 
 You do. The handlers pass `locals` to `Access` and `actor` without looking inside. For a request with no session, return
-`locals` that `atomsOf` maps to `null`, so every verdict denies. The demo's sign-in (`examples/demo/web.ts`, `sessionOf`) reads a role from a cookie. It stands in for your sign-in and isn't a model for production.
+`locals` that `atomsOf` maps to `null`, so every verdict denies. The demo's sign-in (`examples/demo/web.ts`,
+`sessionOf`) reads a role from a cookie. It stands in for your sign-in and isn't a model for production.
 
 ### CSRF and `sameOrigin`
 
@@ -249,7 +251,8 @@ Two checks guard every route, so a hostile page can't ride your session cookie:
 
 **The proxy caveat.** The `Origin` check compares against `new URL(request.url).origin`. Behind a proxy that rewrites
 the host or the scheme, your framework can hand the handlers an internal URL, and every write then fails with `403`.
-Make the `Request` carry the public URL, as the demo does from the `Host` header (`examples/demo/server.ts`, `toRequest`). If you can't, set `sameOrigin: false` and rely on the header and your proxy. Test a write through the real
+Make the `Request` carry the public URL, as the demo does from the `Host` header (`examples/demo/server.ts`,
+`toRequest`). If you can't, set `sameOrigin: false` and rely on the header and your proxy. Test a write through the real
 proxy before you ship.
 
 ### Conflicts
@@ -300,14 +303,15 @@ const read = (key: string) => tenant.store.get(key, { draft: editing, unvalidate
 - Lists, groups and media fields have their own helpers: `edit.list`, `edit.item`, `edit.itemFields` and `edit.group`.
   See [`docs/chrome.md`](chrome.md) (Lists, Groups, Media fields → Markup). For item paths that survive a reorder
   (`items[_key=abc].title`), see [`docs/paths.md`](paths.md).
-- A `media` field stores `{ id, alt }`. Resolve ids to URLs at page render through `MediaStore.resolve`, as the demo does
-  in `examples/demo/server.ts`, `resolveMedia`, and `examples/demo/render.ts`, `galleryField`.
+- A `media` field stores `{ id, alt }`. Resolve ids to URLs at page render through `MediaStore.resolve`, as the demo
+  does in `examples/demo/server.ts`, `resolveMedia`, and `examples/demo/render.ts`, `galleryField`.
 
 ### Check that visitors get no editor
 
 Add one browser test to your own e2e suite. It catches a leak faster than anything else. This one is modelled on
-`e2e/mount.spec.ts`, `editAttributes` and `expectNoEditor`, and reduced to plain Playwright. Swap `/editor.js` and `/pkg/` for the paths
-your site serves the island and the stylesheet from, and `h1` for a heading your page always renders.
+`e2e/mount.spec.ts`, `editAttributes` and `expectNoEditor`, and reduced to plain Playwright. Swap `/editor.js` and
+`/pkg/` for the paths your site serves the island and the stylesheet from, and `h1` for a heading your page always
+renders.
 
 ```ts
 import { expect, test, type Page } from "@playwright/test";
@@ -341,9 +345,10 @@ Add the same check for a signed-in editor who didn't ask to edit. The demo tests
 ## 6. Chrome
 
 The chrome is the editing layer editors see on the page: outlines on each field, a widget that opens when they select a
-field, drafts that save as you go, and a bar with Done, Discard and Publish. It's a framework-free island plus one stylesheet. Load
-both only on pages served to an editor, then call `mountEditor()`. The demo loads a module script that reads its options
-from `data-*` attributes on `<body>`, so the page needs no inline script. `examples/demo/public/editor.js`:
+field, drafts that save as you go, and a bar with Done, Discard and Publish. It's a framework-free island plus one
+stylesheet. Load both only on pages served to an editor, then call `mountEditor()`. The demo loads a module script that
+reads its options from `data-*` attributes on `<body>`, so the page needs no inline script.
+`examples/demo/public/editor.js`:
 
 ```js
 import { mountEditor } from "/pkg/chrome/index.js";
@@ -354,9 +359,9 @@ const media = mediaJobTimeout ? { jobTimeoutMs: Number(mediaJobTimeout) } : unde
 const editor = mountEditor({ actorLabel, scheduling: scheduling === "1", widgets, media });
 ```
 
-The demo serves `dist/` at `/pkg/` and imports from there. A real site bundles instead:
-`import { mountEditor } from "@yl/editor/chrome"` and `import "@yl/editor/chrome/chrome.css"`, as in the Astro sample in
-`docs/chrome.md` → Mounting it. Link the stylesheet in the page head for editors only, as the demo does (`examples/demo/render.ts`, `renderPage`).
+The demo serves `dist/` at `/pkg/` and imports from there. A real site bundles instead: `import { mountEditor } from
+"@yl/editor/chrome"` and `import "@yl/editor/chrome/chrome.css"`, as in the Astro sample in `docs/chrome.md` → Mounting
+it. Link the stylesheet in the page head for editors only, as the demo does (`examples/demo/render.ts`, `renderPage`).
 
 `mountEditor` returns `{ api, ready, destroy }`. `ready` resolves when the first load finishes. `destroy()` gives your
 markup back as it found it.
@@ -398,9 +403,9 @@ The handlers option, from `examples/demo/server.ts`, `MEDIA_MAX_BYTES`: `media: 
 - **Panels** add your own surfaces to the bar: `mountEditor({ panels: [myPanel] })`.
 - **Strings.** Override any key of `defaultStrings` with `strings: { publish: "Make live" }`. Keep owner-facing
   wording in your own settings, not in code.
-- **Theming.** Every colour, size and radius is a `--cms-*` custom property. Override them from a stylesheet loaded after
-  `chrome.css`, on both `.cms-root` and `.cms-field`. If you set `--cms-bg` or `--cms-border`, set `--cms-input-border`
-  too. `examples/themes/editorial.css` is an example.
+- **Theming.** Every colour, size and radius is a `--cms-*` custom property. Override them from a stylesheet loaded
+  after `chrome.css`, on both `.cms-root` and `.cms-field`. If you set `--cms-bg` or `--cms-border`, set
+  `--cms-input-border` too. `examples/themes/editorial.css` is an example.
 - **Your markup comes back as found** when the editor selects Done. While nobody is editing, the chrome writes nothing
   to it.
 
@@ -434,7 +439,7 @@ behaviour, so try your page in a real browser before you ship.
 4. If you wrote your own store, the contract gains cases when the `ContentStore` seam grows. Rerun it, and port any new
    migration to your dialect.
 
-Never edit `node_modules/@yl/editor`. A fix belongs in this repository and comes back as a new tag.
+Never edit `node_modules/@yl/editor`. A fix belongs in https://github.com/Forne14/yl-editor and comes back as a new tag.
 
 ## 8. Checklists by host shape
 

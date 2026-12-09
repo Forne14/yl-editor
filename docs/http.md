@@ -405,6 +405,8 @@ The media methods take `field` as `{ key, path }`.
   didn't ask for), and the signal's reason (an `AbortError`) when `signal` aborts, after which no callback fires.
   There is no overall timeout and no automatic retry here: the chrome's upload task (`src/chrome/media-task.ts`, whose
   header states the poll and retry policy) owns that.
+- `documents` dedupes `keys` and sends at most 100 and about 6 kB of encoded query per request (more are split over
+  several, one after another), then merges the answers. `documents([])` makes no request.
 - `mediaJob` is one poll. `progress` is clamped to 0..1 (a non-number is dropped).
 - `media` dedupes `ids`, sends them as repeated `id` params, at most 100 and about 6 kB of encoded query per request
   (more are split over several), and answers a `Map`. `media(key, [])` makes no request.
