@@ -136,10 +136,8 @@ Pass `reopen` too to run the schema evolution cases. Keep tests that depend on y
 ### Media files
 
 The package ships the `MediaStore` interface and the upload routes, but no storage. If any field has type `media`, write
-a `MediaStore` over your own storage (disk, object storage, an image service) and run its contract. From
-`docs/store.md` → Running the media contract:
-
-Run it with `runMediaStoreContract` from `@yl/editor/contract`, as `docs/store.md` → Running the media contract shows.
+a `MediaStore` over your own storage (disk, object storage, an image service). Test it with `runMediaStoreContract`
+from `@yl/editor/contract`, as `docs/store.md` → Running the media contract shows.
 
 The demo's media store, `src/media-test-store.ts`, is a test double and isn't in the published package, so don't copy
 it into production. The `filename` and `type` of an upload come from the browser, so treat them as untrusted, and never
@@ -340,8 +338,8 @@ Add the same check for a signed-in editor who didn't ask to edit. The demo tests
 
 ## 6. Chrome
 
-The chrome is the editing layer editors see on the page: outlines on each field, a widget that opens on select, drafts
-that save as you go, and a bar with Done, Discard and Publish. It's a framework-free island plus one stylesheet. Load
+The chrome is the editing layer editors see on the page: outlines on each field, a widget that opens when they select a
+field, drafts that save as you go, and a bar with Done, Discard and Publish. It's a framework-free island plus one stylesheet. Load
 both only on pages served to an editor, then call `mountEditor()`. The demo loads a module script that reads its options
 from `data-*` attributes on `<body>`, so the page needs no inline script. `examples/demo/public/editor.js`, lines 4-11:
 
@@ -451,7 +449,7 @@ One box, one file, nothing to write.
 
 ### Postgres with its own store
 
-The package ships no Postgres store (issue #6, planned after 1.0).
+The package ships no Postgres store (#6, a reference Postgres store running the contract suite, is planned after 1.0).
 
 - [ ] Translate `migrations/` into your dialect: `jsonb` for payloads, a CHECK on the revision `action` values, the same
       columns. Port every new numbered file on each upgrade.
@@ -472,4 +470,4 @@ Your own store, over PostgREST, with row-level security (RLS) as a second line b
       a service role.
 - [ ] Keep the service role for `publishDue` and other tasks no person started. Authorise it with
       `publishDue.authorize`.
-- [ ] Test a denied write at both lines: the handler answers `403`, and a direct PostgREST call is refused by RLS.
+- [ ] Test a denied write at both lines: the handler answers `403`, and RLS refuses a direct PostgREST call.
