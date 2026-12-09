@@ -67,7 +67,7 @@ mountEditor({
   strings: { publish: "Make live" }, // any visible text, see src/chrome/strings.ts
   scheduling: false, // show "Publish at" in the publish sheet; see "Scheduling" below before turning it on
   lists: { "artist/list:artists": { newItem: () => ({ name: "New artist" }) } }, // see "Lists" below
-  onExit: () => location.reload(), // called when the editor presses Done
+  onExit: () => location.reload(), // called once Done has finished
 });
 ```
 
@@ -1070,7 +1070,8 @@ interface BackgroundTask<Value = unknown> {
   readonly state?:
     // what the field shows; without it the task is running until `done` settles
     | { phase: "running"; percent: number | null }
-    | { phase: "failed"; message: string; action?: { label: string; run(): void } };
+    | { phase: "failed"; message: string; action?: { label: string; run(): void } }
+    | { phase: "ready" }; // `done` has its value; the chrome still takes the value from `done`
   subscribe?(listener: () => void): () => void; // once per field it is handed to, to hear every change of `state`
 }
 interface WidgetHandle {
