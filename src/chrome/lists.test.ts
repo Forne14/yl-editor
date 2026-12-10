@@ -318,6 +318,7 @@ describe("list operations", () => {
     expect(arrayCalls[0]?.op).toEqual({ kind: "remove", index: 0 });
     expect(names()).toEqual(["Tobias"]);
     expect(liveText()).toContain("Mara removed. 1 left.");
+    expect(liveText()).toContain("Undo: press Ctrl+Z, or find the Undo button");
     const undo = [...document.querySelectorAll<HTMLButtonElement>(".cms-toast button")].find(
       (node) => node.textContent === "Undo",
     );

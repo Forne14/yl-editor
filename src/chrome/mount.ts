@@ -58,7 +58,7 @@ import {
   sameMediaValue,
 } from "./media-value.ts";
 import { ChangesUnavailableError, Session, type Review, type SaveSlot, type SaveState } from "./session.ts";
-import { format, mergeStrings, type Strings } from "./strings.ts";
+import { format, mergeStrings, shortcutFor, type Strings } from "./strings.ts";
 import type {
   DocumentState,
   EditorApi,
@@ -2590,7 +2590,13 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     }
     const fresh = copiesOf(list.id)[copy];
     if (may("written", "announce"))
-      toast.announce(format(strings.itemRemoved, { item: name, count: fresh?.items.length ?? 0 }));
+      toast.announce(
+        format(strings.itemRemoved, {
+          item: name,
+          count: fresh?.items.length ?? 0,
+          shortcut: shortcutFor(strings, "undo"),
+        }),
+      );
     const next = fresh?.items[position] ?? fresh?.items[position - 1];
     if (!may("written", "focus") || !focusIsFree(fresh)) return;
     if (next) focusTools(next);

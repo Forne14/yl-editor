@@ -6,7 +6,7 @@ import { TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import StarterKit from "@tiptap/starter-kit";
 import { element, uniqueId } from "../chrome/dom.ts";
-import { format, type Strings } from "../chrome/strings.ts";
+import { format, isApple, shortcutFor, type Strings } from "../chrome/strings.ts";
 import type { Widget, WidgetContext, WidgetHandle } from "../chrome/types.ts";
 import { contextStrings, fieldLabel, once, trackLeaving } from "../chrome/widgets.ts";
 import { headingLevels, parseRichText } from "./render.ts";
@@ -65,11 +65,6 @@ const numberIcon = () =>
     "M10 6h10M10 12h10M10 18h10",
     "M4 4.5 5 4v4M4 8h2M4 11.5a1 1 0 0 1 2 .3c0 .9-2 1.2-2 2.2h2M4 16.5h2l-1 1.2a1 1 0 1 1-1 1.4",
   ]);
-
-function isApple(): boolean {
-  const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
-  return /mac|iphone|ipad/i.test(nav.userAgentData?.platform ?? nav.platform ?? "");
-}
 
 /**
  * What the editor typed as a link address, made into one: an email address gets `mailto:`, and a bare domain
@@ -471,7 +466,7 @@ function mountRichText(ctx: WidgetContext, strings: Strings): WidgetHandle {
           mode: "keep",
         };
         showPasteRow("keep");
-        ctx.announce(strings.pasteAnnounce);
+        ctx.announce(format(strings.pasteAnnounce, { shortcut: shortcutFor(strings, "pasteOptions", apple) }));
         return true;
       },
     },
