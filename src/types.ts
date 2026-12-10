@@ -72,7 +72,10 @@ export interface StoredDocument {
   retiredAt: string | null;
   /** Starts at 1 on create; increments on every draft write, publish, discard, retire, restore and rename. */
   version: number;
-  /** ISO time the draft is scheduled to publish at, or null. Cleared by publish, discardDraft and unpublish. */
+  /**
+   * ISO time the draft is scheduled to publish at, or null. Cleared by publish, discardDraft, unpublish and every draft
+   * write (writeField, arrayOp, restoreRevision).
+   */
   scheduledAt: string | null;
 }
 
@@ -147,6 +150,10 @@ export interface ContentStore {
    * belongs to another document, throws DocumentNotFoundError for `key`.
    */
   restoreRevision(key: string, revisionId: number, context?: WriteContext): Promise<StoredDocument>;
+  /**
+   * Drops the draft and returns the published document. With nothing published, deletes the document and returns null,
+   * but only when it has no revisions; one with revisions throws DocumentStateError and changes nothing.
+   */
   discardDraft(key: string, context?: WriteContext): Promise<StoredDocument | null>;
   retire(key: string, context?: WriteContext): Promise<StoredDocument>;
   restore(key: string, context?: WriteContext): Promise<StoredDocument>;
