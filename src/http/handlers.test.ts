@@ -1596,6 +1596,16 @@ describe("JSON body cap (M1)", () => {
     expect(seen.pulls).toBe(5);
   });
 
+  test("a body something in front of the handlers already took is 400 bad_request, not 500", async () => {
+    const request = post("field", { key: "notes/first", path: "title", value: "B" });
+    request.body?.getReader();
+    const response = await capped(64).handle(request);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: { code: "bad_request", message: "Request body could not be read" },
+    });
+  });
+
   test("a body of exactly the cap is parsed", async () => {
     await store.create("note", "first", note);
     const response = await capped(64).handle(post("field", fieldBodyOf(64)));

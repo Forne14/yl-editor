@@ -25,11 +25,11 @@ export const ArrayRequestSchema = z.object({ key, path: z.string(), op: ArrayOpS
 /** Body of `array`, as parsed. */
 export type ArrayRequest = z.infer<typeof ArrayRequestSchema>;
 
-/** An ISO 8601 datetime with a `Z` or a numeric offset, as `publish.at` and `publish-due.now` take it. */
+/** An ISO 8601 datetime with a `Z` or a numeric offset, as `publish.at` takes it. */
 const isoDateTime = z.iso.datetime({ offset: true });
 
 /** Body of `retire` and `restore`. */
-export const KeyRequestSchema = z.object({ key });
+export const KeyRequestSchema = z.object({ key, expectedVersion });
 /** Body of `retire` and `restore`, as parsed. */
 export type KeyRequest = z.infer<typeof KeyRequestSchema>;
 
@@ -57,13 +57,16 @@ export const RestoreRevisionRequestSchema = z.object({
 /** Body of `restore-revision`, as parsed. */
 export type RestoreRevisionRequest = z.infer<typeof RestoreRevisionRequestSchema>;
 
-/** Body of `publish-due`. Without `now`, the store's clock decides what is due. */
-export const PublishDueRequestSchema = z.object({ now: isoDateTime.optional() });
+/**
+ * Body of `publish-due`: an empty object. The store's clock decides what is due; a caller can't move it. Unknown fields,
+ * a `now` included, are dropped like on every other body.
+ */
+export const PublishDueRequestSchema = z.object({});
 /** Body of `publish-due`, as parsed. */
 export type PublishDueRequest = z.infer<typeof PublishDueRequestSchema>;
 
 /** Body of `rename`: the document's key and its new slug. */
-export const RenameRequestSchema = z.object({ key, slug: z.string() });
+export const RenameRequestSchema = z.object({ key, slug: z.string(), expectedVersion });
 /** Body of `rename`, as parsed. */
 export type RenameRequest = z.infer<typeof RenameRequestSchema>;
 
