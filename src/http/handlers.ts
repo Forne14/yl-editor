@@ -919,9 +919,21 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
     },
     discard: {
       POST: async (context) => {
+        /*
+         * Discard gating (#31, F1): `canEdit` always. A discard with nothing published deletes the document, and its
+         * revisions with it, so when the stored row has revisions `canPublish` is asked too: deleting history is a
+         * publisher's call. The verdicts answer for the row as read here, so the write is pinned to that row's version:
+         * a publish or unpublish landing in between is a 409 `conflict`, never a canEdit-only delete of history nobody
+         * was asked about. A caller's `expectedVersion` that already differs from that row is the same 409.
+         * Bound: one extra `revisions` read, only when nothing is published.
+         */
         const body = await parseBody(context.request, DiscardRequestSchema);
-        await gate(context, body.key, "canEdit");
-        const document = await store.discardDraft(body.key, context.writeContext(body.expectedVersion));
+        const stored = await gate(context, body.key, "canEdit");
+        if (body.expectedVersion !== undefined && body.expectedVersion !== stored.version)
+          throw new ConflictError(body.key, body.expectedVersion, stored.version);
+        if (stored.publishedAt === null && (await store.revisions(body.key)).length > 0)
+          deny(await access.canPublish(context.locals, { type: stored.type, key: stored.key }));
+        const document = await store.discardDraft(body.key, context.writeContext(stored.version));
         return { body: { document }, change: { action: "discard", key: body.key, document } };
       },
     },

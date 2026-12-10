@@ -151,8 +151,9 @@ export interface ContentStore {
    */
   restoreRevision(key: string, revisionId: number, context?: WriteContext): Promise<StoredDocument>;
   /**
-   * Drops the draft and returns the published document. With nothing published, deletes the document and returns null,
-   * but only when it has no revisions; one with revisions throws DocumentStateError and changes nothing.
+   * Drops the draft and returns the published document. With nothing published, deletes the document with its
+   * revisions and returns null. Whether the caller may delete history is the caller's question: the `discard` handler
+   * asks `canPublish` first when the document has revisions.
    */
   discardDraft(key: string, context?: WriteContext): Promise<StoredDocument | null>;
   retire(key: string, context?: WriteContext): Promise<StoredDocument>;

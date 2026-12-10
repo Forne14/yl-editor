@@ -292,25 +292,23 @@ export function runContentStoreContract(
         expect(await store.get("notes/first", { draft: true })).toBeNull();
         await store.create("note", "first", { title: "Again", tags: [] });
       });
-      // Deleting would also delete the history, so a document with revisions is never deleted by a discard.
-      test("discardDraft on a published, then unpublished document is refused and keeps the row and history", async () => {
+      // Whether the caller may delete a document with history is the handler's question (`canPublish`), not the store's.
+      test("discardDraft on a published, then unpublished document deletes it and its revisions", async () => {
         await createPublished("first", { title: "A", tags: [] });
         await store.writeField("notes/first", "title", "B");
         await store.unpublish("notes/first");
-        const before = await store.get("notes/first", { draft: true });
-        const revisionsBefore = await store.revisions("notes/first");
-        await expect(store.discardDraft("notes/first")).rejects.toThrow(DocumentStateError);
-        expect(await store.get("notes/first", { draft: true })).toEqual(before);
-        expect(await store.revisions("notes/first")).toEqual(revisionsBefore);
+        expect(await store.discardDraft("notes/first")).toBeNull();
+        expect(await store.get("notes/first", { draft: true, includeRetired: true })).toBeNull();
+        await expect(store.revisions("notes/first")).rejects.toThrow(DocumentNotFoundError);
+        await store.create("note", "first", { title: "Again", tags: [] });
+        expect(await store.revisions("notes/first")).toEqual([]);
       });
-      test("discardDraft on a never-published document with history (retired, then restored) is refused", async () => {
+      test("discardDraft on a never-published document with history (retired, then restored) deletes it", async () => {
         await store.create("note", "first", { title: "A", tags: [] });
         await store.retire("notes/first");
         await store.restore("notes/first");
-        const before = await store.get("notes/first", { draft: true });
-        await expect(store.discardDraft("notes/first")).rejects.toThrow(DocumentStateError);
-        expect(await store.get("notes/first", { draft: true })).toEqual(before);
-        expect(await store.revisions("notes/first")).toHaveLength(2);
+        expect(await store.discardDraft("notes/first")).toBeNull();
+        expect(await store.get("notes/first", { draft: true, includeRetired: true })).toBeNull();
       });
     });
 
