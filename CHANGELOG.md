@@ -62,6 +62,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Breaking** (#31, security): `discardDraft` deletes a document only when it has no revisions. A document that was
   published and then unpublished (or retired and restored) is refused with the `state` error (409), its row and history
   untouched; retire it instead. Custom stores must do the same (`src/contract.ts`).
+- **Breaking** (#31, wire): a `405` answers with the new `ErrorCode` `method_not_allowed` instead of `bad_request`, and
+  `ContentHandlers.routes` is `{ method, name }[]` instead of `"METHOD name"` strings. `retire`, `restore` and `rename`
+  accept an optional `expectedVersion`, like the other writes.
+- **Breaking** (#31, security): `GET documents` leaves out any key the caller can neither edit nor publish, as if it
+  were unknown, so drafts and retired documents can't be probed by slug.
+- **Breaking** (#31, security): `publish-due` no longer takes `now` from the request; the store clock decides what is
+  due. A `now` field is ignored.
 - Right-to-left pages are not supported (#31). The chrome warns once per mount on a `dir="rtl"` page. See
   `docs/chrome.md` → Right-to-left pages.
 
@@ -145,6 +152,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The rich text sanitiser caps nesting at 100 open elements and decides each node's block content once (#31). Deeply
   nested input (about 8,000 levels) overflowed the stack, and 36 KB of nested `<span>` blocked the server for seconds.
+- The handlers cap JSON request bodies before parsing them (#31): new option `maxJsonBytes`, default 1 MiB. A larger
+  body is `413 too_large`, refused from its `Content-Length` before anything is read. Before, any caller could send an
+  unbounded body, read before access was checked.
+- `create` checks the slug format before it asks `canEdit` (#31), so an `Access` never sees a key built from an invalid
+  slug. `docs/http.md` now has a Host responsibilities section, and says `rename` asks its verdict on the source key.
 - `@yl/editor/sqlite` types need `@types/better-sqlite3` in a strict TypeScript consumer; `docs/adopting.md` says so.
 - `SECURITY.md` lists what the package does and what the host must do.
 
