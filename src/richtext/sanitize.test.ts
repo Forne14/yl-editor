@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { richText } from "./schema.ts";
-import { sanitizeRichText, stats } from "./sanitize.ts";
+import { sanitizeRichText, sanitizeRichTextProbed } from "./sanitize.ts";
 
 describe("sanitizeRichText: the stored shape", () => {
   it("keeps what the widget writes unchanged", () => {
@@ -206,9 +206,49 @@ describe("sanitizeRichText: hostile nesting (#31, security M4)", () => {
   it("decides what holds blocks once per node, not once per ancestor (linear work)", () => {
     const depth = 90;
     const html = `${"<span>".repeat(depth)}<div>x</div>${"</span>".repeat(depth)}`;
-    stats.holdsBlocksVisits = 0;
-    expect(sanitizeRichText(html)).toBe("<p>x</p>");
-    expect(stats.holdsBlocksVisits).toBeLessThanOrEqual(2 * (depth + 2));
+    let visits = 0;
+    expect(sanitizeRichTextProbed(html, {}, (work) => work === "holds" && (visits += 1))).toBe("<p>x</p>");
+    expect(visits).toBeLessThanOrEqual(2 * (depth + 2));
+  });
+
+  describe("the open-element stack is bounded whatever the input (M4)", () => {
+    const N = 20_000;
+    const scans = (html: string): { out: string; scans: number } => {
+      let count = 0;
+      const out = sanitizeRichTextProbed(html, {}, (work) => work === "scan" && (count += 1));
+      return { out, scans: count };
+    };
+    const cases: Array<[string, string]> = [
+      ["nested <svg> under the cap, ended by tags that match nothing", "<svg>".repeat(N) + "</x>".repeat(N)],
+      ["nested <template> ended by tags that match nothing", "<template>".repeat(N) + "</x>".repeat(N)],
+      ["nested <svg> past the cap", "<span>".repeat(150) + "<svg>".repeat(N) + "</x>".repeat(N)],
+      ["nested <svg><template> with a <p> in each", "<svg><template><p>".repeat(N / 3)],
+      ["nested <svg> then matching end tags", "<svg>".repeat(N) + "</svg>".repeat(N) + "after"],
+    ];
+    for (const [name, html] of cases)
+      it(`does linear scan work for ${name}`, () => {
+        expect(scans(html).scans).toBeLessThanOrEqual(10 * N);
+      });
+    it("the drop still ends at its own matching end tag", () => {
+      expect(scans("<svg>".repeat(N) + "</svg>".repeat(N) + "after").out).toBe("<p>after</p>");
+      expect(scans("<svg>a<svg>b</svg>c</svg>after").out).toBe("<p>after</p>");
+    });
+  });
+
+  describe("an element dropped with its content is dropped at any depth", () => {
+    const cap = (tags: string) => "<span>".repeat(100) + tags;
+    for (const levels of [99, 100, 101, 150]) {
+      it(`<template> after ${levels} open spans keeps none of its content`, () => {
+        expect(sanitizeRichText("<span>".repeat(levels) + "<template>secret markup text</template>")).toBe("");
+      });
+    }
+    it("every dropped element drops its content past the cap", () => {
+      for (const tag of ["svg", "math", "template", "object", "select", "button", "head", "script", "style"])
+        expect(sanitizeRichText(`${cap(`<${tag}>secret</${tag}>`)}`)).toBe("");
+    });
+    it("a dropped element nested in a dropped element past the cap drops all of it, and text after it stays", () => {
+      expect(sanitizeRichText(cap("<svg>a<math>b</math>c</svg>after"))).toBe("<p>after</p>");
+    });
   });
 
   it("keeps text that follows a flattened run of unclosed tags", () => {

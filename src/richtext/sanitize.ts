@@ -98,16 +98,19 @@ const P_SCOPE = new Set(["li", "ul", "ol", "div", "blockquote", "td", "th"]);
 const LI_SCOPE = new Set(["ul", "ol"]);
 const rawTextEnd = new Map<string, RegExp>();
 
-/** Work counters, so a test can prove the cost structurally. Not part of the package's exports. */
-export const stats = { holdsBlocksVisits: 0 };
+/** Counts work for the linearity tests: a block-ness check, or one step of a scan down the open-element stack. */
+export type Probe = (work: "holds" | "scan") => void;
 
-/** An element that lays out blocks, or holds one somewhere inside: its content is blocks, not inline text. */
-function holdsBlocks(node: TreeNode): boolean {
-  stats.holdsBlocksVisits += 1;
+/**
+ * An element that lays out blocks, or holds one somewhere inside: its content is blocks, not inline text.
+ * `onVisit` is for the linearity test only; the package never passes it.
+ */
+function holdsBlocks(node: TreeNode, onVisit?: Probe): boolean {
+  onVisit?.("holds");
   if (typeof node === "string" || DROPPED.has(node.tag)) return false;
   const known = blockCache.get(node);
   if (known !== undefined) return known;
-  const result = BLOCKISH.has(node.tag) || node.children.some(holdsBlocks);
+  const result = BLOCKISH.has(node.tag) || node.children.some((child) => holdsBlocks(child, onVisit));
   blockCache.set(node, result);
   return result;
 }
@@ -156,7 +159,7 @@ const escapeText = (text: string): string =>
 const escapeAttribute = (text: string): string => escapeText(text).replace(/"/g, "&quot;");
 
 /** Builds a loose tree from HTML. Malformed input still gives a tree; what it holds only decides which text survives. */
-function parse(html: string): ElementNode {
+function parse(html: string, probe?: Probe): ElementNode {
   const root: ElementNode = { tag: "#root", attrs: new Map(), children: [] };
   const stack: ElementNode[] = [root];
   const current = () => stack[stack.length - 1] ?? root;
@@ -168,14 +171,20 @@ function parse(html: string): ElementNode {
   };
   const lastIndexOf = (tag: string, stopAt?: Set<string>) => {
     for (let index = stack.length - 1; index > 0; index -= 1) {
+      probe?.("scan");
       const name = stack[index]?.tag;
       if (name === tag) return index;
       if (name !== undefined && stopAt?.has(name)) return -1;
     }
     return -1;
   };
+  /**
+   * Set while inside a dropped element: its descendants are never parsed into nodes or pushed, only its own tag is
+   * counted (`nested` opens of the same name) so the drop ends at its own end tag. Each tag inside is O(1).
+   */
+  let drop: { tag: string; nested: number } | undefined;
   const text = (value: string) => {
-    if (value) current().children.push(decodeEntities(value.replace(/\0/g, "")));
+    if (value && !drop) current().children.push(decodeEntities(value.replace(/\0/g, "")));
   };
 
   let at = 0;
@@ -200,6 +209,14 @@ function parse(html: string): ElementNode {
     const endTag = /^<\/([a-zA-Z][^\s/>]*)[^>]*>?/.exec(rest);
     if (endTag) {
       const tag = (endTag[1] ?? "").toLowerCase();
+      if (drop) {
+        if (tag === drop.tag) {
+          if (drop.nested > 0) drop.nested -= 1;
+          else drop = undefined;
+        }
+        at = open + endTag[0].length;
+        continue;
+      }
       const skipped = flattened.get(tag) ?? 0;
       if (skipped > 0) flattened.set(tag, skipped - 1);
       else {
@@ -244,6 +261,10 @@ function parse(html: string): ElementNode {
     }
     at = Math.min(cursor + 1, html.length);
 
+    if (drop) {
+      if (tag === drop.tag && !VOID.has(tag)) drop.nested += 1;
+      continue;
+    }
     if (RAW_TEXT.has(tag)) {
       let end = rawTextEnd.get(tag);
       if (!end) rawTextEnd.set(tag, (end = new RegExp(`</${tag}[\\s/>]`, "i")));
@@ -262,6 +283,13 @@ function parse(html: string): ElementNode {
     if (tag === "a") {
       const a = lastIndexOf("a");
       if (a > 0) closeTo(a);
+    }
+    if (DROPPED.has(tag) && !VOID.has(tag)) {
+      // Kept as a leaf the writer skips; what is inside it is never parsed, at any depth, so it cannot leak as text
+      // or grow the stack. The stack only ever holds non-dropped elements, at most `MAX_DEPTH` of them plus the root.
+      current().children.push({ tag, attrs, children: [] });
+      drop = { tag, nested: 0 };
+      continue;
     }
     if (!VOID.has(tag) && stack.length > MAX_DEPTH) {
       flattened.set(tag, (flattened.get(tag) ?? 0) + 1);
@@ -282,7 +310,10 @@ export function isAllowedHref(href: string): boolean {
 }
 
 class Writer {
-  constructor(private readonly headings: ReadonlySet<string>) {}
+  constructor(
+    private readonly headings: ReadonlySet<string>,
+    private readonly onVisit?: Probe,
+  ) {}
 
   /** `bold` and `italic` say a mark is already open outside, so the same mark inside it adds nothing. */
   inline(nodes: readonly TreeNode[], inLink: boolean, bold = false, italic = false): string {
@@ -325,7 +356,7 @@ class Writer {
     for (let index = 0; index < nodes.length; index += 1) {
       const node = nodes[index];
       if (node === undefined) continue;
-      if (typeof node === "string" || !holdsBlocks(node)) {
+      if (typeof node === "string" || !holdsBlocks(node, this.onVisit)) {
         if (typeof node !== "string" && DROPPED.has(node.tag)) continue;
         run.push(node);
         continue;
@@ -391,8 +422,17 @@ class Writer {
  * do the marks already open (a mark inside the same mark adds nothing). Running it twice gives the same result.
  */
 export function sanitizeRichText(html: string, options: RichTextOptions = {}): string {
+  return sanitize(html, options);
+}
+
+/** Test seam, not exported from the package: `sanitizeRichText` that calls `onVisit` for each unit of work. */
+export function sanitizeRichTextProbed(html: string, options: RichTextOptions, onVisit: Probe): string {
+  return sanitize(html, options, onVisit);
+}
+
+function sanitize(html: string, options: RichTextOptions, onVisit?: Probe): string {
   const headings = new Set((options.headings ?? []).map((level) => `h${level}`));
-  const blocks = new Writer(headings).blocks(parse(html).children);
+  const blocks = new Writer(headings, onVisit).blocks(parse(html, onVisit).children);
   const output = blocks.join("");
   const hasText = /\S/.test(output.replace(/<[^>]*>|&nbsp;/g, ""));
   return hasText || output.includes("<br>") ? output : "";

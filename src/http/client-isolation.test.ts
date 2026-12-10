@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { describe, expect, test } from "vitest";
 import * as clientEntry from "../client.ts";
 import * as chromeEntry from "../chrome/index.ts";
@@ -10,11 +11,11 @@ import { isErrorEnvelope } from "./wire-types.ts";
 const src = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const coreTypes = resolve(src, "types.ts");
 
-/** Every module specifier a source file imports or re-exports from, type-only ones included. */
-const specifiersOf = (file: string): string[] =>
-  [...readFileSync(file, "utf8").matchAll(/(?:^|\n)\s*(?:import|export)\b[^;]*?\bfrom\s+["']([^"']+)["']/g)].map(
-    (match) => match[1] ?? "",
-  );
+/** Every module specifier a source file names: static, type-only, re-export, side-effect and dynamic imports. */
+const specifiersOf = (file: string): string[] => {
+  const text = readFileSync(file, "utf8");
+  return ts.preProcessFile(text, true, true).importedFiles.map((imported) => imported.fileName);
+};
 
 /** The `@yl/editor/client` entry and every file it reaches through relative imports. */
 function clientGraph(): { files: string[]; bare: string[] } {
