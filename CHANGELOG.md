@@ -74,8 +74,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Breaking** (#31, wire): a `405` answers with the new `ErrorCode` `method_not_allowed` instead of `bad_request`, and
   `ContentHandlers.routes` is `{ method, name }[]` instead of `"METHOD name"` strings. `retire`, `restore` and `rename`
   accept an optional `expectedVersion`, like the other writes.
-- **Breaking** (#31, security): `GET documents` leaves out any key the caller can neither edit nor publish, as if it
-  were unknown, so drafts and retired documents can't be probed by slug.
+- **Breaking** (#31, security): `GET documents` leaves out a key the caller can neither edit nor publish, as if it
+  were unknown, unless the document is live, so drafts, unpublished and retired documents can't be probed by slug. A
+  live one keeps its summary with access denied, so the chrome still names why it is locked.
 - **Breaking** (#31, security): `publish-due` no longer takes `now` from the request; the store clock decides what is
   due. A `now` field is ignored.
 - Right-to-left pages are not supported (#31). The chrome warns once per mount on a `dir="rtl"` page. See

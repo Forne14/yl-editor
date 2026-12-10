@@ -74,8 +74,10 @@ All bodies are JSON. `{base}` is the configured base.
   `{ state: "ok", payload: null }`. A `migrate` that throws on a payload does not fail `document` either: that payload
   comes back as stored, unmigrated, on whichever side it is (state `ok` for the published one).
 - A `documents` summary is `{ key, type, version, isDraft, draftUpdatedAt, publishedAt, access: { edit, publish } }`.
-  Unknown keys are left out, and so are keys the caller can neither edit nor publish: the answer is the same as for a
-  key that does not exist, so it tells such a caller nothing about the document. Keys are deduped, and more than 100
+  Unknown keys are left out, and so are keys the caller can neither edit nor publish unless the document is live
+  (published and not retired): the answer is the same as for a key that does not exist, so it tells such a caller
+  nothing about a draft, an unpublished or a retired document. A live document is public anyway, so it keeps its
+  summary with `access: { edit: false, publish: false }`, and the chrome can say why its fields are locked. Keys are deduped, and more than 100
   distinct keys is a `400 bad_request`. Reads use the draft view and include retired documents, because the editor
   needs to see what it is editing.
 - A payload that fails the current schema does not fail `documents`: summaries read no payload, so a stale published

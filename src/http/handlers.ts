@@ -783,8 +783,10 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
               access.canEdit(context.locals, ref),
               access.canPublish(context.locals, ref),
             ]);
-            // A caller who may do nothing with it learns nothing about it: left out, like an unknown key (M2).
-            if (!edit.allowed && !publish.allowed) return null;
+            // A caller who may do nothing with a document that isn't live learns nothing about it: left out, like an
+            // unknown key (M2). A live one is public anyway, and its summary lets the chrome say why it is locked.
+            const live = document.publishedAt !== null && document.retiredAt === null;
+            if (!edit.allowed && !publish.allowed && !live) return null;
             return [
               key,
               {
