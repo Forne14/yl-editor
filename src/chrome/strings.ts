@@ -258,3 +258,11 @@ export function mergeStrings(overrides: Partial<Strings> | undefined): Strings {
 export function format(template: string, values: Record<string, string | number>): string {
   return template.replace(/\{(\w+)\}/g, (match, name: string) => (name in values ? String(values[name]) : match));
 }
+
+/** Which key a `{shortcut}` placeholder names. */
+export type ShortcutKind = "undo" | "pasteOptions";
+
+/** The key combination for this platform, in the host's words for Ctrl and Alt. */
+export function shortcutFor(_strings: Strings, _kind: ShortcutKind, _apple?: boolean): string {
+  throw new Error("not implemented");
+}

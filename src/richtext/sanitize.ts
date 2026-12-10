@@ -98,8 +98,12 @@ const P_SCOPE = new Set(["li", "ul", "ol", "div", "blockquote", "td", "th"]);
 const LI_SCOPE = new Set(["ul", "ol"]);
 const rawTextEnd = new Map<string, RegExp>();
 
+/** Work counters, so a test can prove the cost structurally. Not part of the package's exports. */
+export const stats = { holdsBlocksVisits: 0 };
+
 /** An element that lays out blocks, or holds one somewhere inside: its content is blocks, not inline text. */
 function holdsBlocks(node: TreeNode): boolean {
+  stats.holdsBlocksVisits += 1;
   if (typeof node === "string" || DROPPED.has(node.tag)) return false;
   return BLOCKISH.has(node.tag) || node.children.some(holdsBlocks);
 }
