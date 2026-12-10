@@ -168,6 +168,7 @@ export type ErrorCode =
   | "state"
   | "slug"
   | "bad_request"
+  | "method_not_allowed"
   | "too_large"
   | "unsupported"
   | "busy"
@@ -185,6 +186,7 @@ export const ERROR_STATUS: Readonly<Record<ErrorCode, number>> = {
   state: 409,
   slug: 400,
   bad_request: 400,
+  method_not_allowed: 405,
   too_large: 413,
   unsupported: 415,
   busy: 503,

@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import { z } from "zod";
+import { SLUG } from "./keys.ts";
 import { applyArrayOp, parsePath, setAt } from "./path.ts";
 import {
   ArrayOpSchema,
@@ -86,8 +87,6 @@ export interface SqliteContentStoreOptions {
    */
   onReadIssue?: (key: string, issues: z.core.$ZodIssue[]) => void;
 }
-
-const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /** The filter for a document `publishDue` should promote; takes the cutoff as its one parameter. */
 const DUE = "scheduled_at IS NOT NULL AND scheduled_at <= ? AND retired_at IS NULL AND draft_payload IS NOT NULL";

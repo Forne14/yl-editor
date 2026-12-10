@@ -4,6 +4,12 @@
 import { z } from "zod";
 import { isKeyId as isKey, parsePath } from "./path.ts";
 
+/**
+ * A document slug: lower-case letters and digits, in words joined by single hyphens. Internal (not exported from the
+ * package): the SQLite store refuses any other slug, and the `create` route checks it before asking for a verdict.
+ */
+export const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
 /** What the store says when an item has no usable `_key`. */
 export const MISSING_KEY_MESSAGE =
   "Each item needs a _key: a short id of letters, digits, _ or -. Give new items one, and key existing content with addListKeys in the schema's migrate.";

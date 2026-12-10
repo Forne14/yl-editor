@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { z } from "zod";
-import { MISSING_KEY_MESSAGE, addListKeys, keyedItems, uniqueItems } from "./keys.ts";
+import { MISSING_KEY_MESSAGE, SLUG, addListKeys, keyedItems, uniqueItems } from "./keys.ts";
 import { createSqliteContentStore } from "./sqlite-store.ts";
 import { makeTestDb } from "./test-support.ts";
 import { ContentValidationError, type RegistryEntry, type SchemaRegistry } from "./types.ts";
@@ -171,4 +171,17 @@ describe("uniqueItems (#68, value lists)", () => {
     expect(error).toBeInstanceOf(ContentValidationError);
     expect(JSON.stringify((error as ContentValidationError).issues)).toContain("projects/scout is used twice");
   });
+});
+
+describe("SLUG (one slug rule for the store and the create route)", () => {
+  test.each([["first"], ["a1"], ["two-words"], ["3-little-pigs"]])("accepts %s", (slug) => {
+    expect(SLUG.test(slug)).toBe(true);
+  });
+
+  test.each([[""], ["Upper"], ["two words"], ["-lead"], ["trail-"], ["double--hyphen"], ["under_score"], ["é"]])(
+    "refuses %j",
+    (slug) => {
+      expect(SLUG.test(slug)).toBe(false);
+    },
+  );
 });
