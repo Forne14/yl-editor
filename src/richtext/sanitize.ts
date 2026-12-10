@@ -178,8 +178,13 @@ function parse(html: string, probe?: Probe): ElementNode {
     }
     return -1;
   };
+  /**
+   * Set while inside a dropped element: its descendants are never parsed into nodes or pushed, only its own tag is
+   * counted (`nested` opens of the same name) so the drop ends at its own end tag. Each tag inside is O(1).
+   */
+  let drop: { tag: string; nested: number } | undefined;
   const text = (value: string) => {
-    if (value) current().children.push(decodeEntities(value.replace(/\0/g, "")));
+    if (value && !drop) current().children.push(decodeEntities(value.replace(/\0/g, "")));
   };
 
   let at = 0;
@@ -204,6 +209,14 @@ function parse(html: string, probe?: Probe): ElementNode {
     const endTag = /^<\/([a-zA-Z][^\s/>]*)[^>]*>?/.exec(rest);
     if (endTag) {
       const tag = (endTag[1] ?? "").toLowerCase();
+      if (drop) {
+        if (tag === drop.tag) {
+          if (drop.nested > 0) drop.nested -= 1;
+          else drop = undefined;
+        }
+        at = open + endTag[0].length;
+        continue;
+      }
       const skipped = flattened.get(tag) ?? 0;
       if (skipped > 0) flattened.set(tag, skipped - 1);
       else {
@@ -248,6 +261,10 @@ function parse(html: string, probe?: Probe): ElementNode {
     }
     at = Math.min(cursor + 1, html.length);
 
+    if (drop) {
+      if (tag === drop.tag && !VOID.has(tag)) drop.nested += 1;
+      continue;
+    }
     if (RAW_TEXT.has(tag)) {
       let end = rawTextEnd.get(tag);
       if (!end) rawTextEnd.set(tag, (end = new RegExp(`</${tag}[\\s/>]`, "i")));
@@ -267,9 +284,14 @@ function parse(html: string, probe?: Probe): ElementNode {
       const a = lastIndexOf("a");
       if (a > 0) closeTo(a);
     }
-    // A dropped element is still opened past the cap: flattening it would leak its content as text. The writer never
-    // descends into it, so it adds no recursion depth.
-    if (!VOID.has(tag) && !DROPPED.has(tag) && stack.length > MAX_DEPTH) {
+    if (DROPPED.has(tag) && !VOID.has(tag)) {
+      // Kept as a leaf the writer skips; what is inside it is never parsed, at any depth, so it cannot leak as text
+      // or grow the stack. The stack only ever holds non-dropped elements, at most `MAX_DEPTH` of them plus the root.
+      current().children.push({ tag, attrs, children: [] });
+      drop = { tag, nested: 0 };
+      continue;
+    }
+    if (!VOID.has(tag) && stack.length > MAX_DEPTH) {
       flattened.set(tag, (flattened.get(tag) ?? 0) + 1);
       continue;
     }
