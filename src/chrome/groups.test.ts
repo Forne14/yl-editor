@@ -86,7 +86,7 @@ function installFetch(): void {
             version: 1,
             scheduledAt: null,
           },
-          publishedPayload: null,
+          published: { state: "none" },
         });
       }
       return json({ error: { code: "not_found", message: "none" } }, 404);

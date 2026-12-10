@@ -1,10 +1,17 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { groupByDocument, scanFields } from "./fields.ts";
-import { mountEditor, type ContentClient } from "./index.ts";
-import { ContentRequestError } from "../http/client.ts";
+import { mountEditor } from "./index.ts";
+import { ContentRequestError, type ContentClient } from "../http/client.ts";
 import { Session } from "./session.ts";
-import type { EditorHandle, EditorOptions, Widget, WidgetContext, WireDocument } from "./types.ts";
+import type {
+  DocumentForPublishResponse,
+  EditorHandle,
+  EditorOptions,
+  Widget,
+  WidgetContext,
+  WireDocument,
+} from "./types.ts";
 
 interface RecordedCall {
   method: string;
@@ -1113,8 +1120,12 @@ function published(key: string, version: number, payload: unknown) {
   return { ...wireDocument(key, version, payload), publishedAt: "2026-01-01T00:00:00.000Z" };
 }
 
+/** `GET document`'s `published`: none for null, else the payload as published. */
+const publishedState = (payload: unknown) =>
+  payload === null ? ({ state: "none" } as const) : ({ state: "ok", payload } as const);
+
 const documentResponse = (document: WireDocument, publishedPayload: unknown): Handler => {
-  return () => ({ json: { document, publishedPayload } });
+  return () => ({ json: { document, published: publishedState(publishedPayload) } });
 };
 
 const diffLines = (scope: ParentNode = document) =>
@@ -1462,7 +1473,7 @@ function serve(initial: Record<string, Partial<FakeDocument>>) {
   });
   handlers["GET /api/content/document"] = (_body, url) => {
     const key = url.searchParams.get("key") ?? "";
-    return { json: { document: wire(key), publishedPayload: stored.get(key)?.publishedPayload ?? null } };
+    return { json: { document: wire(key), published: publishedState(stored.get(key)?.publishedPayload ?? null) } };
   };
   handlers["GET /api/content/revisions"] = () => ({ json: { revisions: [revision(7, "publish", {})] } });
   handlers["POST /api/content/field"] = guarded((entry, body) => {
@@ -1618,6 +1629,36 @@ describe("publish sends the version the editor reviewed", () => {
     expect(posts("publish").map((call) => call.body)).toEqual([{ key: "pages/home", expectedVersion: 5 }]);
     expect(sheet.hidden).toBe(true);
     expect(toastText()).toContain("Published pages/home");
+  });
+
+  test("Schedule waits for an own save still on its way, so that save lands first and can't clear the schedule", async () => {
+    const server = serve({ "pages/home": home });
+    // Any draft write clears the schedule, as the handlers do since #31 (1.0 gate).
+    const write = handlers["POST /api/content/field"] as Handler;
+    handlers["POST /api/content/field"] = (body, url) => {
+      const entry = server.stored.get(String(body?.key));
+      if (entry && (body?.expectedVersion === undefined || body.expectedVersion === entry.version))
+        entry.scheduledAt = null;
+      return write(body, url);
+    };
+    await mount({ scheduling: true });
+    await editText("pages/home:title", "One");
+    const sheet = await openPublishSheet();
+    const { release } = hold("POST /api/content/field");
+    commitText("pages/home:lede", "Two");
+    await settle();
+    const input = sheet.querySelector<HTMLInputElement>("input[type=datetime-local]") as HTMLInputElement;
+    input.value = "2030-06-01T09:30";
+    input.dispatchEvent(new Event("input"));
+    buttonNamed("Schedule", sheet).click();
+    await settle();
+    expect(posts("publish")).toEqual([]);
+    release();
+    await settle();
+    expect(posts("publish").map((call) => call.body?.expectedVersion)).toEqual([5]);
+    expect(server.stored.get("pages/home")?.scheduledAt).toMatch(/^2030-06-01T09:30/);
+    expect(server.stored.get("pages/home")?.payload).toMatchObject({ title: "One", lede: "Two" });
+    expect(handle?.api.documents().get("pages/home")?.scheduledAt).toMatch(/^2030-06-01T09:30/);
   });
 
   test("several own saves after the review all count", async () => {
@@ -2407,7 +2448,7 @@ test("Session: Retry on a slot holding a conflict sends nothing; Keep mine sends
   const current = wireDocument("pages/home", 4, { title: "Theirs" });
   const client = {
     documents: () => Promise.resolve({ "pages/home": summary("pages/home", true, true) }),
-    field: (_key: string, _path: string, value: unknown, expectedVersion?: number) => {
+    field: (_key: string, _path: string, value: unknown, { expectedVersion }: { expectedVersion?: number } = {}) => {
       sent.push({ value, expectedVersion });
       return Promise.resolve(wireDocument("pages/home", Number(expectedVersion) + 1, { title: value }));
     },
@@ -3659,18 +3700,27 @@ describe("two reads of one row's diff", () => {
 
 describe("a write landing during the sheet's read", () => {
   test("the pair is read again, so the document and the published payload come from one response", async () => {
-    const responses: ((response: { document: WireDocument; publishedPayload: unknown }) => void)[] = [];
+    const responses: ((response: DocumentForPublishResponse) => void)[] = [];
     const session = sessionWith(() => new Promise((resolve) => responses.push(resolve)));
     await session.load(["pages/home"]);
     const review = session.startReview("pages/home");
     const read = session.documentForPublish("pages/home");
     await settle();
     session.adopt(wireDocument("pages/home", 8, { title: "Newer" }));
-    responses[0]?.({ document: wireDocument("pages/home", 7, { title: "Older" }), publishedPayload: { title: "Old" } });
+    responses[0]?.({
+      document: wireDocument("pages/home", 7, { title: "Older" }),
+      published: { state: "ok", payload: { title: "Old" } },
+    });
     await settle();
     expect(review.version).toBeUndefined();
-    responses[1]?.({ document: wireDocument("pages/home", 8, { title: "Newer" }), publishedPayload: { title: "New" } });
-    expect(await read).toMatchObject({ document: { version: 8 }, publishedPayload: { title: "New" } });
+    responses[1]?.({
+      document: wireDocument("pages/home", 8, { title: "Newer" }),
+      published: { state: "ok", payload: { title: "New" } },
+    });
+    expect(await read).toMatchObject({
+      document: { version: 8 },
+      published: { state: "ok", payload: { title: "New" } },
+    });
     expect(review.version).toBe(8);
     expect(session.documents.get("pages/home")?.payload).toEqual({ title: "Newer" });
   });
@@ -3680,7 +3730,7 @@ describe("a write landing during the sheet's read", () => {
     const session: Session = sessionWith(() => {
       reads += 1;
       session.adopt(wireDocument("pages/home", 100 + reads, { title: `Write ${reads}` }));
-      return Promise.resolve({ document: wireDocument("pages/home", reads), publishedPayload: {} });
+      return Promise.resolve({ document: wireDocument("pages/home", reads), published: { state: "ok", payload: {} } });
     });
     await session.load(["pages/home"]);
     const review = session.startReview("pages/home");
@@ -3741,7 +3791,7 @@ describe("a published document whose published payload can't be read", () => {
     handlers["GET /api/content/document"] = () => ({
       json: {
         document: { ...wireDocument("pages/home", 9, { title: "One" }), publishedAt: "2026-01-01T00:00:00.000Z" },
-        publishedPayload: null,
+        published: { state: "none" },
       },
     });
     const sheet = await openPublishSheet();
@@ -3756,13 +3806,13 @@ describe("a published document whose published payload can't be read", () => {
     expect(posts("publish")[0]?.body?.expectedVersion).toBe(4);
   });
 
-  test("a string published payload is raw stored text: could-not-load, no diff, not a first publish", async () => {
+  test("an unreadable published payload: could-not-load, no diff, not a first publish", async () => {
     await mount();
     await editText("pages/home:title", "One");
     handlers["GET /api/content/document"] = () => ({
       json: {
         document: { ...wireDocument("pages/home", 9, { title: "One" }), publishedAt: "2026-01-01T00:00:00.000Z" },
-        publishedPayload: '{"title": broken',
+        published: { state: "unreadable", text: '{"title": broken' },
       },
     });
     const sheet = await openPublishSheet();
@@ -3777,11 +3827,26 @@ describe("a published document whose published payload can't be read", () => {
     expect(posts("publish")[0]?.body?.expectedVersion).toBe(4);
   });
 
+  test("a published JSON null is a payload to compare: neither unreadable nor a first publish", async () => {
+    await mount();
+    await editText("pages/home:title", "One");
+    handlers["GET /api/content/document"] = () => ({
+      json: {
+        document: { ...wireDocument("pages/home", 9, { title: "One" }), publishedAt: "2026-01-01T00:00:00.000Z" },
+        published: { state: "ok", payload: null },
+      },
+    });
+    const sheet = await openPublishSheet();
+    const item = sheet.querySelector('li[data-key="pages/home"]') as HTMLElement;
+    expect(item.querySelector(".cms-error")).toBeNull();
+    expect(item.textContent).not.toContain("Nothing is live");
+  });
+
   test("nothing published and no published payload is still a first publish", async () => {
     await mount();
     await editText("pages/home:title", "One");
     handlers["GET /api/content/document"] = () => ({
-      json: { document: wireDocument("pages/home", 4, { title: "One" }), publishedPayload: null },
+      json: { document: wireDocument("pages/home", 4, { title: "One" }), published: { state: "none" } },
     });
     const sheet = await openPublishSheet();
     expect(sheet.querySelector('li[data-key="pages/home"] .cms-diff')?.textContent).toContain("Nothing is live");
@@ -4268,7 +4333,7 @@ describe("a document listed only because its save was on its way", () => {
 
   test("a failed save of a document the user may not publish stops counting among the others", async () => {
     handlers["GET /api/content/document"] = () => ({
-      json: { document: wireDocument("pages/home", 4), publishedPayload: {} },
+      json: { document: wireDocument("pages/home", 4), published: { state: "ok", payload: {} } },
     });
     await mount();
     await editText("pages/home:title", "One");
