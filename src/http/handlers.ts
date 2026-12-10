@@ -110,6 +110,8 @@ export interface ContentHandlerOptions {
    * that grows past it is cut off. Without the option those routes are `404`.
    */
   media?: { store: MediaStore; maxBytes: number };
+  /** Stub: not enforced yet. */
+  maxJsonBytes?: number;
 }
 
 /** The content API as a Web `Request` handler. Mount `handle` on a catch-all route under `base`. */

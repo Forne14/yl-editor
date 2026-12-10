@@ -4,6 +4,9 @@
 import { z } from "zod";
 import { isKeyId as isKey, parsePath } from "./path.ts";
 
+/** Stub: replaced in the next commit. */
+export const SLUG = /(?!)/;
+
 /** What the store says when an item has no usable `_key`. */
 export const MISSING_KEY_MESSAGE =
   "Each item needs a _key: a short id of letters, digits, _ or -. Give new items one, and key existing content with addListKeys in the schema's migrate.";
