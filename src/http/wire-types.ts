@@ -60,11 +60,19 @@ export interface DocumentResponse {
   document: WireDocument;
 }
 
+/**
+ * The payload published now, whatever the draft says. `none`: nothing is published (never, or unpublished). `ok`: its
+ * payload, a stored JSON `null` included. `unreadable`: the store could not read it (an unparseable column), with its
+ * stored text, so a client never takes it for a first publish.
+ */
+export type WirePublished =
+  { state: "none" } | { state: "ok"; payload: unknown } | { state: "unreadable"; text: string };
+
 /** Response of `GET document`. */
 export interface DocumentForPublishResponse {
   document: WireDocument;
-  /** The payload published now, whatever the draft says; null only when nothing is published. An unparseable column is its stored text. */
-  publishedPayload: unknown | null;
+  /** The payload published now beside the draft view, for comparing before a publish. */
+  published: WirePublished;
 }
 
 /** A due document `publish-due` could not publish. It stays scheduled and is retried on the next run. */
@@ -156,7 +164,7 @@ export interface MediaResolveResponse {
   media: Record<string, WireMediaRender>;
 }
 
-/** The `code` of an error envelope. `ERROR_STATUS` gives each one's HTTP status. */
+/** The `code` of an error envelope. docs/http.md → Errors gives each one's HTTP status. */
 export type ErrorCode =
   | "forbidden"
   | "not_found"
@@ -168,6 +176,7 @@ export type ErrorCode =
   | "state"
   | "slug"
   | "bad_request"
+  | "method_not_allowed"
   | "too_large"
   | "unsupported"
   | "busy"
@@ -185,6 +194,7 @@ export const ERROR_STATUS: Readonly<Record<ErrorCode, number>> = {
   state: 409,
   slug: 400,
   bad_request: 400,
+  method_not_allowed: 405,
   too_large: 413,
   unsupported: 415,
   busy: 503,

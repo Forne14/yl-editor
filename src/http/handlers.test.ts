@@ -79,20 +79,20 @@ async function call(request: Request) {
 describe("routes", () => {
   test("lists every route with its method", () => {
     expect(handlers.routes).toEqual([
-      "GET documents",
-      "GET document",
-      "GET revisions",
-      "POST field",
-      "POST array",
-      "POST publish",
-      "POST unpublish",
-      "POST restore-revision",
-      "POST publish-due",
-      "POST discard",
-      "POST retire",
-      "POST restore",
-      "POST rename",
-      "POST create",
+      { method: "GET", name: "documents" },
+      { method: "GET", name: "document" },
+      { method: "GET", name: "revisions" },
+      { method: "POST", name: "field" },
+      { method: "POST", name: "array" },
+      { method: "POST", name: "publish" },
+      { method: "POST", name: "unpublish" },
+      { method: "POST", name: "restore-revision" },
+      { method: "POST", name: "publish-due" },
+      { method: "POST", name: "discard" },
+      { method: "POST", name: "retire" },
+      { method: "POST", name: "restore" },
+      { method: "POST", name: "rename" },
+      { method: "POST", name: "create" },
     ]);
   });
 
@@ -131,13 +131,40 @@ describe("routes", () => {
     expect((await call(get(`documents?keys=${dupes}`))).status).toBe(200);
   });
 
-  test("documents lists a document the actor cannot edit, greyed", async () => {
+  test("documents leaves out a document the caller can neither edit nor publish, as if it were unknown (M2)", async () => {
     await store.create("note", "first", note);
     fake.verdicts.edit = () => ({ allowed: false, reason: "Not yours" });
     fake.verdicts.publish = () => ({ allowed: false, reason: "Not yours" });
-    const { status, body } = await call(get("documents?keys=notes/first"));
+    const { status, body } = await call(get("documents?keys=notes/first,notes/none"));
     expect(status).toBe(200);
-    expect(body.documents["notes/first"].access).toEqual({ edit: false, publish: false });
+    expect(body).toEqual({ documents: {} });
+  });
+
+  test("documents keeps a live document the caller can't touch, greyed: it is public anyway, and the chrome names why it is locked (M2)", async () => {
+    await store.create("note", "live", note);
+    await store.publish("notes/live");
+    await store.create("note", "gone", note);
+    await store.publish("notes/gone");
+    await store.retire("notes/gone");
+    await store.create("note", "unpublished", note);
+    await store.publish("notes/unpublished");
+    await store.unpublish("notes/unpublished");
+    fake.verdicts.edit = () => ({ allowed: false, reason: "Not yours" });
+    fake.verdicts.publish = () => ({ allowed: false, reason: "Not yours" });
+    const { body } = await call(get("documents?keys=notes/live,notes/gone,notes/unpublished"));
+    expect(Object.keys(body.documents)).toEqual(["notes/live"]);
+    expect(body.documents["notes/live"].access).toEqual({ edit: false, publish: false });
+  });
+
+  test("documents lists a document the caller may only publish, or only edit, with the denied verdict greyed", async () => {
+    await store.create("note", "first", note);
+    await store.create("note", "second", note);
+    fake.verdicts.edit = (ref) => (ref.key === "notes/first" ? { allowed: false, reason: "Not yours" } : allowed);
+    fake.verdicts.publish = (ref) => (ref.key === "notes/second" ? { allowed: false, reason: "Not yours" } : allowed);
+    const { status, body } = await call(get("documents?keys=notes/first,notes/second"));
+    expect(status).toBe(200);
+    expect(body.documents["notes/first"].access).toEqual({ edit: false, publish: true });
+    expect(body.documents["notes/second"].access).toEqual({ edit: true, publish: false });
   });
 
   test("field writes the draft and honours expectedVersion", async () => {
@@ -277,6 +304,13 @@ describe("guards", () => {
     expect(body.error.message).toBe("No new notes");
     expect(await store.get("notes/first", { draft: true })).toBeNull();
   });
+
+  test("create checks the slug format before asking canEdit (L4)", async () => {
+    fake.verdicts.edit = () => ({ allowed: false, reason: "No new notes" });
+    const { status, body } = await call(post("create", { type: "note", slug: "Not A Slug", payload: note }));
+    expect([status, body.error.code]).toEqual([400, "slug"]);
+    expect(fake.calls).toEqual([]);
+  });
 });
 
 describe("errors", () => {
@@ -347,9 +381,10 @@ describe("errors", () => {
     expect(body.error.issues).toBeDefined();
   });
 
-  test("the wrong method is 405 with Allow", async () => {
-    const { status, response } = await call(get("field"));
+  test("the wrong method is 405 method_not_allowed with Allow", async () => {
+    const { status, response, body } = await call(get("field"));
     expect(status).toBe(405);
+    expect(body.error).toEqual({ code: "method_not_allowed", message: "Method GET not allowed" });
     expect(response.headers.get("Allow")).toBe("POST");
     const documents = await call(post("documents", {}));
     expect(documents.response.headers.get("Allow")).toBe("GET");
@@ -493,7 +528,7 @@ describe("document", () => {
   });
 });
 
-describe("document publishedPayload", () => {
+describe("document published", () => {
   const read = async () => {
     const { status, body } = await call(get("document?key=notes/first"));
     expect(status).toBe(200);
@@ -515,7 +550,7 @@ describe("document publishedPayload", () => {
     await store.writeField("notes/first", "title", "Draft");
     const body = await read();
     expect(body.document).toMatchObject({ isDraft: true, payload: { title: "Draft", tags: [] } });
-    expect(body.publishedPayload).toEqual(note);
+    expect(body.published).toEqual({ state: "ok", payload: note });
   });
 
   test("published with no draft: both sides are the live payload", async () => {
@@ -523,14 +558,14 @@ describe("document publishedPayload", () => {
     await store.publish("notes/first");
     const body = await read();
     expect(body.document).toMatchObject({ isDraft: false, payload: note });
-    expect(body.publishedPayload).toEqual(note);
+    expect(body.published).toEqual({ state: "ok", payload: note });
   });
 
   test("never published: null", async () => {
     await store.create("note", "first", note);
     const body = await read();
     expect(body.document).toMatchObject({ isDraft: true, publishedAt: null, payload: note });
-    expect(body.publishedPayload).toBeNull();
+    expect(body.published).toEqual({ state: "none" });
   });
 
   test("unpublished: null, and the content stays as the draft", async () => {
@@ -539,24 +574,24 @@ describe("document publishedPayload", () => {
     await store.unpublish("notes/first");
     const body = await read();
     expect(body.document).toMatchObject({ isDraft: true, publishedAt: null, payload: note });
-    expect(body.publishedPayload).toBeNull();
+    expect(body.published).toEqual({ state: "none" });
   });
 
   test("retired: the published payload it still holds, with or without a draft", async () => {
     await store.create("note", "first", note);
     await store.publish("notes/first");
     await store.retire("notes/first");
-    expect((await read()).publishedPayload).toEqual(note);
+    expect((await read()).published).toEqual({ state: "ok", payload: note });
     await store.writeField("notes/first", "title", "Draft");
     const body = await read();
     expect(body.document).toMatchObject({ retiredAt: expect.any(String), payload: { title: "Draft", tags: [] } });
-    expect(body.publishedPayload).toEqual(note);
+    expect(body.published).toEqual({ state: "ok", payload: note });
   });
 
   test("retired and never published: null", async () => {
     await store.create("note", "first", note);
     await store.retire("notes/first");
-    expect((await read()).publishedPayload).toBeNull();
+    expect((await read()).published).toEqual({ state: "none" });
   });
 
   test("a published payload failing the schema is served beside a valid draft", async () => {
@@ -566,7 +601,7 @@ describe("document publishedPayload", () => {
     corrupt("published_payload");
     const body = await read();
     expect(body.document).toMatchObject({ isDraft: true, payload: { title: "Draft", tags: [] } });
-    expect(body.publishedPayload).toEqual(stale);
+    expect(body.published).toEqual({ state: "ok", payload: stale });
   });
 
   test.each([false, true])(
@@ -578,7 +613,7 @@ describe("document publishedPayload", () => {
       corrupt("published_payload");
       const body = await read();
       expect(body.document).toMatchObject({ isDraft: false, payload: stale, publishedAt: expect.any(String) });
-      expect(body.publishedPayload).toEqual(stale);
+      expect(body.published).toEqual({ state: "ok", payload: stale });
     },
   );
 
@@ -652,7 +687,7 @@ describe("document with a published payload that cannot be read", () => {
       const { status, body } = await call(get("document?key=notes/first"));
       expect(status).toBe(200);
       expect(body.document).toMatchObject({ isDraft: false, payload: malformed, publishedAt: expect.any(String) });
-      expect(body.publishedPayload).toBe(malformed);
+      expect(body.published).toEqual({ state: "unreadable", text: malformed });
     },
   );
 
@@ -663,15 +698,15 @@ describe("document with a published payload that cannot be read", () => {
     const { status, body } = await call(get("document?key=notes/first"));
     expect(status).toBe(200);
     expect(body.document).toMatchObject({ isDraft: true, payload: { title: "Draft", tags: [] } });
-    expect(body.publishedPayload).toBe(malformed);
+    expect(body.published).toEqual({ state: "unreadable", text: malformed });
   });
 
-  test("a JSON null in the published column is not reported as never published", async () => {
+  test("a JSON null in the published column is a published null payload, not never published", async () => {
     await publishLive();
     db.prepare("UPDATE documents SET published_payload = 'null' WHERE key = 'notes/first'").run();
     const { status, body } = await call(get("document?key=notes/first"));
     expect(status).toBe(200);
-    expect(body.publishedPayload).toBe("null");
+    expect(body.published).toEqual({ state: "ok", payload: null });
   });
 
   test("a migrate that throws with no draft answers the stored payload on both sides", async () => {
@@ -679,7 +714,7 @@ describe("document with a published payload that cannot be read", () => {
     const { status, body } = await readWith(migrating(blowUp));
     expect(status).toBe(200);
     expect(body.document).toMatchObject({ isDraft: false, payload: live, publishedAt: expect.any(String) });
-    expect(body.publishedPayload).toEqual(live);
+    expect(body.published).toEqual({ state: "ok", payload: live });
   });
 
   test("a migrate that throws only on the published payload answers the valid draft beside it", async () => {
@@ -690,7 +725,7 @@ describe("document with a published payload that cannot be read", () => {
     );
     expect(status).toBe(200);
     expect(body.document).toMatchObject({ isDraft: true, payload: { title: "Draft", tags: [] } });
-    expect(body.publishedPayload).toEqual(live);
+    expect(body.published).toEqual({ state: "ok", payload: live });
   });
 
   test("a migrate that throws on every payload answers the draft as stored", async () => {
@@ -699,7 +734,7 @@ describe("document with a published payload that cannot be read", () => {
     const { status, body } = await readWith(migrating(blowUp));
     expect(status).toBe(200);
     expect(body.document).toMatchObject({ isDraft: true, payload: { title: "Draft", tags: [] } });
-    expect(body.publishedPayload).toEqual(live);
+    expect(body.published).toEqual({ state: "ok", payload: live });
   });
 
   test("a draft failing its schema is 422 even beside malformed published JSON", async () => {
@@ -774,7 +809,10 @@ describe("document with a published payload that cannot be read", () => {
         payload: live,
       });
       if (damage === "malformed")
-        expect((await call(get("document?key=notes/first"))).body.publishedPayload).toBe(malformed);
+        expect((await call(get("document?key=notes/first"))).body.published).toEqual({
+          state: "unreadable",
+          text: malformed,
+        });
     });
 
     test("field with no draft has nothing to edit: 422 on malformed JSON, 500 when migrate throws", async () => {
@@ -920,13 +958,18 @@ describe.each([
     expect((await strictRead())?.payload).toEqual(note);
   });
 
-  test("discard succeeds", async () => {
+  test("discard drops the draft, or is a 409 state error with history and nothing published", async () => {
+    const before = storedRow();
     const { status, body } = await call(post("discard", { key }));
-    expect(status).toBe(200);
     if (!published) {
-      expect(body.document).toBeNull();
-      expect(await store.get(key, { draft: true, includeRetired: true })).toBeNull();
-    } else if (draft) {
+      // Published once, then unpublished: deleting would take its history along (#31, M3).
+      expect(status).toBe(409);
+      expect(body.error.code).toBe("state");
+      expect(storedRow()).toEqual(before);
+      return;
+    }
+    expect(status).toBe(200);
+    if (draft) {
       expect(body.document).toMatchObject({ isDraft: false, payload: note });
       expect((await strictRead())?.payload).toEqual(note);
     } else {
@@ -1074,10 +1117,14 @@ describe("a never-published invalid draft", () => {
     expect((await call(post("unpublish", { key }))).status).toBe(409);
   });
 
-  test("retire and restore work, and discard removes it", async () => {
+  test("discard removes it while it has no history", async () => {
+    expect((await call(post("discard", { key }))).body).toEqual({ document: null });
+  });
+
+  test("retire and restore work, and leave history that discard then refuses to delete", async () => {
     expect((await call(post("retire", { key }))).status).toBe(200);
     expect((await call(post("restore", { key }))).status).toBe(200);
-    expect((await call(post("discard", { key }))).body).toEqual({ document: null });
+    expect((await call(post("discard", { key }))).status).toBe(409);
   });
 
   test("publish is 422 until a field write repairs it", async () => {
@@ -1105,6 +1152,45 @@ describe("discard expectedVersion", () => {
     const { status, body } = await call(post("discard", { key: "notes/first", expectedVersion: draft.version }));
     expect(status).toBe(200);
     expect(body.document).toMatchObject({ isDraft: false, payload: note });
+  });
+});
+
+describe("retire, restore and rename expectedVersion", () => {
+  const retired = async () => {
+    await store.create("note", "first", note);
+    await store.publish("notes/first");
+    return store.retire("notes/first");
+  };
+  const published = async () => {
+    await store.create("note", "first", note);
+    return store.publish("notes/first");
+  };
+  const cases: [string, () => Promise<{ version: number }>, Record<string, unknown>][] = [
+    ["retire", published, {}],
+    ["restore", retired, {}],
+    ["rename", published, { slug: "moved" }],
+  ];
+
+  test.each(cases)(
+    "%s with a stale version is 409 with the current document, and nothing changes",
+    async (route, open, extra) => {
+      const before = await open();
+      const { status, body } = await call(
+        post(route, { key: "notes/first", ...extra, expectedVersion: before.version - 1 }),
+      );
+      expect([status, body.error.code]).toEqual([409, "conflict"]);
+      expect(body.error.current).toMatchObject({ key: "notes/first", version: before.version });
+      expect(await store.get("notes/first", { draft: true, includeRetired: true })).toMatchObject({
+        version: before.version,
+      });
+      expect(events).toEqual([]);
+    },
+  );
+
+  test.each(cases)("%s with the current version goes through", async (route, open, extra) => {
+    const before = await open();
+    const { status } = await call(post(route, { key: "notes/first", ...extra, expectedVersion: before.version }));
+    expect(status).toBe(200);
   });
 });
 
@@ -1251,9 +1337,14 @@ describe("restore-revision", () => {
 });
 
 describe("publish-due", () => {
-  const withPublishDue = (authorize: (locals: unknown) => AccessVerdict | Promise<AccessVerdict>) =>
+  /** What the store's clock reads: publish-due's cutoff is the store's, never the request's. */
+  const AFTER_DUE = new Date("2031-01-01T00:00:00Z");
+  const withPublishDue = (
+    authorize: (locals: unknown) => AccessVerdict | Promise<AccessVerdict>,
+    clock: () => Date = () => AFTER_DUE,
+  ) =>
     createContentHandlers({
-      store,
+      store: createSqliteContentStore(db, contractRegistry, { clock }),
       registry: contractRegistry,
       access: fake.access,
       locals: () => session,
@@ -1276,7 +1367,7 @@ describe("publish-due", () => {
     expect(await store.get("notes/first")).toBeNull();
   });
 
-  test("publishes what is due at now, firing one publish change per document", async () => {
+  test("publishes what is due by the store clock, firing one publish change per document", async () => {
     await schedule("first", "2030-01-01T00:00:00Z");
     await schedule("second", "2030-06-01T00:00:00Z");
     await schedule("later", "2032-01-01T00:00:00Z");
@@ -1285,7 +1376,7 @@ describe("publish-due", () => {
       seen.push(locals);
       return allowed;
     });
-    const response = await due.handle(post("publish-due", { now: "2031-01-01T00:00:00Z" }));
+    const response = await due.handle(post("publish-due", {}));
     expect(response.status).toBe(200);
     const body = (await response.json()) as { documents: { key: string; isDraft: boolean }[] };
     expect(body.documents.map((document) => [document.key, document.isDraft])).toEqual([
@@ -1316,7 +1407,7 @@ describe("publish-due", () => {
     await schedule("good", "2030-06-01T00:00:00Z");
     db.prepare("UPDATE documents SET draft_payload = ? WHERE key = 'notes/bad'").run(JSON.stringify({ title: "" }));
     const due = withPublishDue(() => allowed);
-    const response = await due.handle(post("publish-due", { now: "2031-01-01T00:00:00Z" }));
+    const response = await due.handle(post("publish-due", {}));
     expect(response.status).toBe(200);
     const body = (await response.json()) as {
       documents: { key: string }[];
@@ -1350,13 +1441,13 @@ describe("publish-due", () => {
     };
     const registry = { entry: () => entry, byCollection: () => entry, entries: () => [entry] };
     const due = createContentHandlers({
-      store: createSqliteContentStore(db, registry),
+      store: createSqliteContentStore(db, registry, { clock: () => AFTER_DUE }),
       registry,
       access: fake.access,
       locals: () => session,
       publishDue: { authorize: () => allowed },
     });
-    const response = await due.handle(post("publish-due", { now: "2031-01-01T00:00:00Z" }));
+    const response = await due.handle(post("publish-due", {}));
     expect(response.status).toBe(200);
     const body = (await response.json()) as { documents: { key: string }[]; failed: unknown[] };
     expect(body.documents.map((document) => document.key)).toEqual(["notes/first"]);
@@ -1416,18 +1507,149 @@ describe("publish-due", () => {
   test("a denying authorize is 403 with its reason", async () => {
     await schedule("first", "2030-01-01T00:00:00Z");
     const due = withPublishDue(() => ({ allowed: false, reason: "Cron only" }));
-    const response = await due.handle(post("publish-due", { now: "2031-01-01T00:00:00Z" }));
+    const response = await due.handle(post("publish-due", {}));
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual({ error: { code: "forbidden", message: "Cron only" } });
     expect(await store.get("notes/first")).toBeNull();
   });
 
-  test("a now that is not an ISO datetime is 400", async () => {
-    const due = withPublishDue(() => allowed);
-    const response = await due.handle(post("publish-due", { now: "soon" }));
-    expect(response.status).toBe(400);
-    const body = (await response.json()) as { error: { code: string; issues: unknown } };
-    expect(body.error.code).toBe("bad_request");
-    expect(body.error.issues).toEqual([expect.objectContaining({ path: ["now"] })]);
+  test.each([["2031-01-01T00:00:00Z"], ["soon"]])(
+    "a now in the body (%s) is ignored like any unknown field: the store clock decides (L1)",
+    async (now) => {
+      await schedule("first", "2030-01-01T00:00:00Z");
+      const due = withPublishDue(
+        () => allowed,
+        () => new Date("2029-01-01T00:00:00Z"),
+      );
+      const response = await due.handle(post("publish-due", { now }));
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ documents: [], failed: [] });
+      expect((await store.get("notes/first", { draft: true }))?.scheduledAt).toBe("2030-01-01T00:00:00.000Z");
+    },
+  );
+});
+
+describe("JSON body cap (M1)", () => {
+  const encoder = new TextEncoder();
+
+  /** A JSON POST whose body is a stream; `length` is the declared Content-Length, if any. */
+  const streamed = (route: string, body: ReadableStream<Uint8Array>, length?: number) =>
+    new Request(`http://host/api/content/${route}`, {
+      method: "POST",
+      headers: {
+        ...baseHeaders,
+        "Content-Type": "application/json",
+        ...(length !== undefined ? { "Content-Length": String(length) } : {}),
+      },
+      body,
+      duplex: "half",
+    } as RequestInit);
+
+  /**
+   * A long body of spaces, one 16-byte chunk per read, counting the reads. No queue, so only a read pulls. Far longer
+   * than any cap under test, and still finite, so a handler that reads it all fails on its answer, not by running out
+   * of memory.
+   */
+  const longBody = () => {
+    const seen = { pulls: 0, cancelled: false };
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          seen.pulls += 1;
+          if (seen.pulls > 1000) return controller.close();
+          controller.enqueue(encoder.encode(" ".repeat(16)));
+        },
+        cancel() {
+          seen.cancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    return { stream, seen };
+  };
+
+  /** A `field` body padded with spaces to exactly `size` bytes. */
+  const fieldBodyOf = (size: number) => {
+    const text = JSON.stringify({ key: "notes/first", path: "title", value: "B" });
+    return text + " ".repeat(size - encoder.encode(text).byteLength);
+  };
+
+  const capped = (maxJsonBytes?: number) =>
+    createContentHandlers({
+      store,
+      registry: contractRegistry,
+      access: fake.access,
+      locals: () => session,
+      publishDue: { authorize: () => allowed },
+      ...(maxJsonBytes !== undefined ? { maxJsonBytes } : {}),
+    });
+
+  test("a declared Content-Length past the cap is 413 too_large before a byte is read", async () => {
+    await store.create("note", "first", note);
+    const { stream, seen } = longBody();
+    const response = await capped(64).handle(streamed("field", stream, 65));
+    expect(response.status).toBe(413);
+    expect(await response.json()).toEqual({
+      error: { code: "too_large", message: expect.stringContaining("64"), limit: 64 },
+    });
+    expect(seen.pulls).toBe(0);
+    expect(fake.calls).toEqual([]);
   });
+
+  test("a body that grows past the cap with no Content-Length is cut off at the cap: 413, read no further", async () => {
+    await store.create("note", "first", note);
+    const { stream, seen } = longBody();
+    const response = await capped(64).handle(streamed("field", stream));
+    expect(response.status).toBe(413);
+    expect(((await response.json()) as { error: { code: string } }).error.code).toBe("too_large");
+    // 64 bytes fit in four reads; the fifth crosses the cap and is the last one read.
+    expect(seen.pulls).toBe(5);
+    expect(seen.cancelled).toBe(true);
+    expect((await store.get("notes/first", { draft: true }))?.payload).toEqual(note);
+  });
+
+  test("a body that understates its Content-Length is still counted and cut off at the cap", async () => {
+    const { stream, seen } = longBody();
+    const response = await capped(64).handle(streamed("field", stream, 10));
+    expect(response.status).toBe(413);
+    expect(seen.pulls).toBe(5);
+  });
+
+  test("a body something in front of the handlers already took is 400 bad_request, not 500", async () => {
+    const request = post("field", { key: "notes/first", path: "title", value: "B" });
+    request.body?.getReader();
+    const response = await capped(64).handle(request);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: { code: "bad_request", message: "Request body could not be read" },
+    });
+  });
+
+  test("a body of exactly the cap is parsed", async () => {
+    await store.create("note", "first", note);
+    const response = await capped(64).handle(post("field", fieldBodyOf(64)));
+    expect(response.status).toBe(200);
+  });
+
+  test("the default cap is 1 MiB", async () => {
+    await store.create("note", "first", note);
+    expect((await capped().handle(post("field", fieldBodyOf(1_048_576)))).status).toBe(200);
+    const over = await capped().handle(post("field", fieldBodyOf(1_048_577)));
+    expect(over.status).toBe(413);
+    expect(((await over.json()) as { error: { limit: number } }).error.limit).toBe(1_048_576);
+  });
+
+  test("publish-due's body is capped too", async () => {
+    const { stream, seen } = longBody();
+    const response = await capped(64).handle(streamed("publish-due", stream));
+    expect(response.status).toBe(413);
+    expect(seen.pulls).toBe(5);
+  });
+
+  test.each([[0], [-1], [1.5], [Number.NaN], [Number.POSITIVE_INFINITY]])(
+    "a maxJsonBytes of %s is refused when the handlers are built",
+    (maxJsonBytes) => {
+      expect(() => capped(maxJsonBytes)).toThrow(RangeError);
+    },
+  );
 });

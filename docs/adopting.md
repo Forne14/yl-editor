@@ -85,7 +85,6 @@ const entries: RegistryEntry[] = [
 export const registry: SchemaRegistry = {
   entry: (type) => entries.find((entry) => entry.type === type),
   byCollection: (collection) => entries.find((entry) => entry.collection === collection),
-  entries: () => entries,
 };
 ```
 
@@ -114,9 +113,16 @@ for (const migration of migrations) db.exec(migration);
 export const store = createSqliteContentStore(db, registry);
 ```
 
+A third argument takes options: `{ clock, onReadIssue }`. `clock` replaces the store's `() => new Date()`, as the demo
+does to move time in its tests; `onReadIssue` replaces the warning logged when a published payload fails its schema.
+See [the SQLite store's options](store.md#the-sqlite-stores-options).
+
+With `strict` TypeScript and `skipLibCheck: false`, the `@yl/editor/sqlite` types need `@types/better-sqlite3` in your
+dev dependencies: the store's signature names better-sqlite3's `Database` type, and the package does not ship it.
+
 The demo runs every file on a fresh in-memory database. A real site records what it has applied and runs only the new
-files (see [Upgrading](#7-upgrading)). Keep `foreign_keys = ON`: deleting a document then deletes its revisions, and
-the chrome's `discardDeletes` text says so.
+files (see [Upgrading](#7-upgrading)). Keep `foreign_keys = ON`: deleting a document then deletes its revisions.
+Discard deletes only a document with no revisions, so it never removes history.
 
 ### Your own store
 
@@ -244,8 +250,8 @@ You do. The handlers pass `locals` to `Access` and `actor` without looking insid
 
 Two checks guard every route, so a hostile page can't ride your session cookie:
 
-- Every request needs the header `X-Requested-With: yl-editor`. The chrome's client sends it, and a script of your own
-  has to set it.
+- Every request needs the header `X-Requested-With: yl-editor`. The chrome's client sends it, and so does
+  `createContentClient` from `@yl/editor/client`; a script that calls the routes with plain `fetch` has to set it.
 - With `sameOrigin` on (the default), the handlers refuse with `403 forbidden` a request whose `Sec-Fetch-Site` is
   `cross-site`, or whose `Origin` differs from the request URL's origin.
 

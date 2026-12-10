@@ -32,8 +32,6 @@ export interface AccessEngine {
    * unknown atoms (a custom role naming an atom since removed) are dropped. Throws `RoleError` on an unknown id.
    */
   atomsOfRole(role: RoleRef): ReadonlySet<Atom>;
-  /** Same as `holds`. */
-  can(held: ReadonlySet<Atom>, atom: Atom): boolean;
   /** Every atom is conferred by `actor`; `family.*` only by `family.*` or `*`, and `*` only by `*`. */
   covers(actor: ReadonlySet<Atom>, atoms: Iterable<Atom>): boolean;
   /** atoms(role) ⊆ actor. */
@@ -151,7 +149,6 @@ export function createAccessEngine(input: Catalogue): AccessEngine {
     catalogue,
     expand: (atoms) => new Set(atoms),
     atomsOfRole,
-    can: holds,
     covers: (actor, atoms) => firstUncovered(actor, atoms) === null,
     canAssignRole: (actor, role) => coverVerdict(actor, atomsOfRole(role)),
     canAuthorRole,

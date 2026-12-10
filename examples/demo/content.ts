@@ -1,5 +1,5 @@
 // The demo site's content model: two document types, their schemas, the default seed, and who may do what.
-import { createAccessEngine, documentAccess, type Catalogue } from "@yl/editor/access";
+import { createAccessEngine, documentAccess, holds, type Catalogue } from "@yl/editor/access";
 import { keyedItems, mediaValue, richText, uniqueItems, type RegistryEntry, type SchemaRegistry } from "@yl/editor";
 import { z } from "zod";
 
@@ -55,7 +55,6 @@ const entries: RegistryEntry[] = [
 export const registry: SchemaRegistry = {
   entry: (type) => entries.find((entry) => entry.type === type),
   byCollection: (collection) => entries.find((entry) => entry.collection === collection),
-  entries: () => entries,
 };
 
 export interface SeedContent {
@@ -173,7 +172,7 @@ export function sessionFor(role: Role): Session {
 /** True when the role may edit at least one document type, so `?edit=1` renders the editor. */
 export function canEditAnything(session: Session): boolean {
   if (session.atoms === null) return false;
-  return engine.can(session.atoms, "pages.edit") || engine.can(session.atoms, "settings.manage");
+  return holds(session.atoms, "pages.edit") || holds(session.atoms, "settings.manage");
 }
 
 export const access = documentAccess({

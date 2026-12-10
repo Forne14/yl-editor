@@ -1,8 +1,8 @@
 # HTTP: content handlers and client
 
 `@yl/editor/http` puts a `ContentStore` on the network behind an `Access` gate. It has no framework in it: the handlers
-take a Web standard `Request` and return a `Response`, so they mount in anything that speaks the Fetch API. The same
-module ships a small typed client that speaks the same wire contract.
+take a Web standard `Request` and return a `Response`, so they mount in anything that speaks the Fetch API.
+`@yl/editor/client` is a small typed client that speaks the same wire contract, without zod, for the browser.
 
 ```ts
 import { createContentHandlers } from "@yl/editor/http";
@@ -17,20 +17,22 @@ const handlers = createContentHandlers({
 });
 ```
 
-| Option       | Default        | Meaning                                                                         |
-| ------------ | -------------- | ------------------------------------------------------------------------------- |
-| `store`      | required       | The `ContentStore` to expose.                                                   |
-| `registry`   | required       | Used by `create` to turn a type into its collection.                            |
-| `access`     | required       | `canEdit` and `canPublish`, called with whatever `locals` returns.              |
-| `locals`     | required       | `(request) => session`. May be async.                                           |
-| `actor`      | none           | `(locals) => string \| undefined`, passed to the store as `WriteContext.actor`. |
-| `base`       | `/api/content` | Path prefix, matched against the request URL's pathname.                        |
-| `sameOrigin` | `true`         | Refuse requests whose `Origin` or `Sec-Fetch-Site` shows another site.          |
-| `onChange`   | none           | Called after every successful write, after the response (errors are logged).    |
-| `publishDue` | none           | `{ authorize(locals) }` enables `POST publish-due`; see below.                  |
-| `media`      | none           | `{ store, maxBytes }` enables the [media routes](#media).                       |
+| Option         | Default        | Meaning                                                                         |
+| -------------- | -------------- | ------------------------------------------------------------------------------- |
+| `store`        | required       | The `ContentStore` to expose.                                                   |
+| `registry`     | required       | Used by `create` to turn a type into its collection.                            |
+| `access`       | required       | `canEdit` and `canPublish`, called with whatever `locals` returns.              |
+| `locals`       | required       | `(request) => session`. May be async.                                           |
+| `actor`        | none           | `(locals) => string \| undefined`, passed to the store as `WriteContext.actor`. |
+| `base`         | `/api/content` | Path prefix, matched against the request URL's pathname.                        |
+| `sameOrigin`   | `true`         | Refuse requests whose `Origin` or `Sec-Fetch-Site` shows another site.          |
+| `onChange`     | none           | Called after every successful write, after the response (errors are logged).    |
+| `publishDue`   | none           | `{ authorize(locals) }` enables `POST publish-due`; see below.                  |
+| `media`        | none           | `{ store, maxBytes }` enables the [media routes](#media).                       |
+| `maxJsonBytes` | `1048576`      | Most bytes a JSON body may have; see [Body size](#body-size).                   |
 
-`handlers.handle(request)` always resolves. `handlers.routes` lists every route as `"METHOD name"`.
+`handlers.handle(request)` always resolves. `handlers.routes` lists every route as `{ method, name }`, one entry per
+method, such as `{ method: "POST", name: "field" }`.
 
 ## Wire contract
 
@@ -39,39 +41,45 @@ All bodies are JSON. `{base}` is the configured base.
 | Method | Path                        | Body                                     | Success                                            |
 | ------ | --------------------------- | ---------------------------------------- | -------------------------------------------------- |
 | GET    | `{base}/documents?keys=a,b` | none                                     | `200 { documents: { [key]: summary } }`            |
-| GET    | `{base}/document?key=k`     | none                                     | `200 { document, publishedPayload }`               |
+| GET    | `{base}/document?key=k`     | none                                     | `200 { document, published }`                      |
 | GET    | `{base}/revisions?key=k`    | none                                     | `200 { revisions: [revision] }`                    |
 | POST   | `{base}/field`              | `{ key, path, value, expectedVersion? }` | `200 { document }`                                 |
 | POST   | `{base}/array`              | `{ key, path, op, expectedVersion? }`    | `200 { document }`                                 |
 | POST   | `{base}/publish`            | `{ key, at?, expectedVersion? }`         | `200 { document }`                                 |
 | POST   | `{base}/unpublish`          | `{ key, expectedVersion? }`              | `200 { document }`                                 |
 | POST   | `{base}/restore-revision`   | `{ key, revisionId, expectedVersion? }`  | `200 { document }`                                 |
-| POST   | `{base}/publish-due`        | `{ now? }`                               | `200 { documents: [document], failed: [failure] }` |
+| POST   | `{base}/publish-due`        | `{}`                                     | `200 { documents: [document], failed: [failure] }` |
 | POST   | `{base}/discard`            | `{ key, expectedVersion? }`              | `200 { document }` or `200 { document: null }`     |
-| POST   | `{base}/retire`             | `{ key }`                                | `200 { document }`                                 |
-| POST   | `{base}/restore`            | `{ key }`                                | `200 { document }`                                 |
-| POST   | `{base}/rename`             | `{ key, slug }`                          | `200 { document }`                                 |
+| POST   | `{base}/retire`             | `{ key, expectedVersion? }`              | `200 { document }`                                 |
+| POST   | `{base}/restore`            | `{ key, expectedVersion? }`              | `200 { document }`                                 |
+| POST   | `{base}/rename`             | `{ key, slug, expectedVersion? }`        | `200 { document }`                                 |
 | POST   | `{base}/create`             | `{ type, slug, payload }`                | `201 { document }`                                 |
 
 - `op` is `{ kind: "insert", index, value }`, `{ kind: "move", from, to }` or `{ kind: "remove", index }`.
 - `document` is the `StoredDocument` as JSON:
   `{ id, key, type, slug, payload, isDraft, publishedAt, draftUpdatedAt, previousSlugs, retiredAt, version, scheduledAt }`.
 - `document` reads one document with the same view as `documents` (draft, retired included), whole, payload and all.
-  An unknown key is `404 not_found`. `publishedPayload` beside it is the payload published now, or `null` when the
-  document has none (never published, or unpublished). A retired document keeps its published payload, so it reports
-  that payload, even though public reads hide it.
+  An unknown key is `404 not_found`. `published` beside it is the payload published now, as one of three states:
+  `{ state: "none" }` when the document has none (never published, or unpublished), `{ state: "ok", payload }`, or
+  `{ state: "unreadable", text }`. A retired document keeps its published payload, so it reports that payload, even
+  though public reads hide it.
 - A payload that fails the current schema does not fail `document` when it is the published one: it comes back as
-  stored in `publishedPayload`, and also as `document` (with `isDraft: false`) when there is no draft. A draft that
+  stored in `published` (state `ok`), and also as `document` (with `isDraft: false`) when there is no draft. A draft that
   fails its schema is still `422 validation`, after the `canEdit` verdict, so that a publish sheet reports it instead
   of comparing against it. See [Repairing a document](#repairing-a-document).
-- `publishedPayload` is `null` only when nothing is published. A published column that cannot be parsed comes back as
-  its stored text, a JSON string, so a client must not read it as a first publish; a stored JSON `null` comes back as
-  the string `"null"` for the same reason. With no draft, `document.payload` is that same text. A client that needs to
-  tell this apart checks for a string where its schema has an object. A `migrate` that throws on a payload does not fail
-  `document` either: that payload comes back as stored, unmigrated, on whichever side it is.
+- `published` is `none` only when nothing is published. A published column the store cannot read (unparseable JSON)
+  is `{ state: "unreadable", text }`, with its stored text, so a client never reads it as a first publish. With no
+  draft, `document.payload` is that same text. The handlers tell it apart by the store's validated read failing and the
+  stored value being a string; payloads are parsed JSON and schemas are objects. A stored JSON `null` is
+  `{ state: "ok", payload: null }`. A `migrate` that throws on a payload does not fail `document` either: that payload
+  comes back as stored, unmigrated, on whichever side it is (state `ok` for the published one).
 - A `documents` summary is `{ key, type, version, isDraft, draftUpdatedAt, publishedAt, access: { edit, publish } }`.
-  Unknown keys are left out. Keys are deduped, and more than 100 distinct keys is a `400 bad_request`. Reads use the draft view and include retired documents, because the editor needs to see
-  what it is editing.
+  Unknown keys are left out, and so are keys the caller can neither edit nor publish unless the document is live
+  (published and not retired): the answer is the same as for a key that does not exist, so it tells such a caller
+  nothing about a draft, an unpublished or a retired document. A live document is public anyway, so it keeps its
+  summary with `access: { edit: false, publish: false }`, and the chrome can say why its fields are locked. Keys are deduped, and more than 100
+  distinct keys is a `400 bad_request`. Reads use the draft view and include retired documents, because the editor
+  needs to see what it is editing.
 - A payload that fails the current schema does not fail `documents`: summaries read no payload, so a stale published
   payload or an invalid draft is summarised like any other document and its verdicts are asked as usual.
 - A revision is `{ id, action, slug, payload, actor, createdAt }`.
@@ -83,52 +91,72 @@ All bodies are JSON. `{base}` is the configured base.
   draft unless a draft already exists. A document that was never published is a `409 state`.
 - `restore-revision` copies the payload of revision `revisionId` (an `id` from `revisions`) into the draft; the
   published payload is untouched. A revision that does not exist, or belongs to another document, is `404 not_found`.
-- `publish-due` publishes every scheduled draft whose `scheduledAt` is at or before `now` (an ISO datetime; default:
-  the store's clock) and returns them in the order they were due, possibly `[]`. A document that cannot be published
-  stays scheduled and appears in `failed` as `{ key, code, message }`, with the code and message the [error
-  table](#errors) gives it, so an unexpected error is logged and reads `internal`, "Internal error". The status is `200`
-  whatever `failed` holds, so a scheduler should read it. A database-wide failure stops the run: the document it hit and
-  every document not reached appear as `internal` entries and stay scheduled, so `failed` lists everything due that did
-  not publish.
-- Pass `expectedVersion` on `field`, `array`, `publish`, `unpublish`, `restore-revision` and `discard` to get optimistic
-  concurrency: a stale version is a `conflict`.
+- `publish-due` publishes every scheduled draft whose `scheduledAt` is at or before the store's clock, and returns
+  them in the order they were due, possibly `[]`. The body is `{}`. The request cannot move the cutoff: a `now` field,
+  like any field a body schema does not name, is dropped without an error, so an older client that still sends one gets
+  the store's clock. A document that cannot be published stays scheduled and appears in `failed` as
+  `{ key, code, message }`, with the code and message the [error table](#errors) gives it, so an unexpected error is
+  logged and reads `internal`, "Internal error". The status is `200` whatever `failed` holds, so a scheduler should
+  read it. A database-wide failure stops the run: the document it hit and every document not reached appear as
+  `internal` entries and stay scheduled, so `failed` lists everything due that did not publish.
+- Pass `expectedVersion` on `field`, `array`, `publish`, `unpublish`, `restore-revision`, `discard`, `retire`,
+  `restore` and `rename` to get optimistic concurrency: a stale version is a `conflict`, and nothing is written.
+- Every body schema drops fields it does not name instead of refusing them.
 
-The zod schemas for every body and query (`FieldRequestSchema`, `ArrayRequestSchema`, `KeyRequestSchema`,
-`PublishRequestSchema`, `UnpublishRequestSchema`, `DiscardRequestSchema`, `RestoreRevisionRequestSchema`,
-`PublishDueRequestSchema`, `RenameRequestSchema`, `CreateRequestSchema`, `DocumentsQuerySchema`, `DocumentQuerySchema`,
-`RevisionsQuerySchema`, and for media `MediaFieldQuerySchema`, `MediaJobQuerySchema`, `MediaQuerySchema`) and the
-`WireDocument`, `DocumentSummary`, `DocumentResponse` (`{ document }`, the POST routes), `DocumentForPublishResponse`
-(`{ document, publishedPayload }`, `GET document`), `WireRevision`, `WireArrayOp`, `PublishDueResponse`,
-`PublishDueFailure`, `ErrorEnvelope`, `WireMediaField`, `WireMedia`, `WireMediaRender`, `MediaUploadReadyResponse`,
-`MediaUploadProcessingResponse`, `MediaUploadResult`, `MediaJobResponse` and `MediaResolveResponse` types are exported,
-with the `UPLOAD_FILENAME_HEADER` and `MAX_MEDIA_IDS` constants, so a client of your own can share them.
+`@yl/editor/http` exports the zod schemas for every body and query (`FieldRequestSchema`, `ArrayRequestSchema`,
+`KeyRequestSchema`, `PublishRequestSchema`, `UnpublishRequestSchema`, `DiscardRequestSchema`,
+`RestoreRevisionRequestSchema`, `PublishDueRequestSchema`, `RenameRequestSchema`, `CreateRequestSchema`,
+`DocumentsQuerySchema`, `DocumentQuerySchema`, `RevisionsQuerySchema`, and for media `MediaFieldQuerySchema`,
+`MediaJobQuerySchema`, `MediaQuerySchema`), the request types parsed from the bodies (`FieldRequest`, `ArrayRequest`,
+`KeyRequest`, `PublishRequest`, `UnpublishRequest`, `DiscardRequest`, `RestoreRevisionRequest`, `PublishDueRequest`,
+`RenameRequest`, `CreateRequest`), and `ErrorCode` and `ErrorEnvelope`.
+
+`@yl/editor/client` exports the plain types of the wire, so a client of your own can share them without zod:
+`WireDocument`, `DocumentSummary`, `DocumentsResponse`, `DocumentResponse` (`{ document }`, the POST routes),
+`DocumentForPublishResponse` (`{ document, published }`, `GET document`), `WirePublished`, `DiscardResponse`,
+`WireRevision`, `RevisionsResponse`, `WireArrayOp`, `PublishDueResponse`, `PublishDueFailure`, `ErrorCode`,
+`ErrorEnvelope`, `WireMediaField`, `WireMedia`, `WireMediaRender`, `MediaUploadReadyResponse`,
+`MediaUploadProcessingResponse`, `MediaUploadResult`, `MediaJobResponse` and `MediaResolveResponse`, with the
+`UPLOAD_FILENAME_HEADER` and `MAX_MEDIA_IDS` constants and the `isErrorEnvelope`, `parseRetryAfter` and `mediaFilename`
+helpers.
 
 Inside the package the contract is split in two. `wire-types.ts` holds the types, the header constants, the
 code-to-status map and the `isErrorEnvelope` guard, and imports nothing. `wire.ts` holds the zod schemas and re-exports
-everything from `wire-types.ts`. The client imports only `wire-types.ts`, so a browser bundle that uses it carries
-neither zod nor the core; a test checks this. `WireDocument`, `WireArrayOp`, `WireMediaRender` and `WireMediaField`
+everything from `wire-types.ts`. The `@yl/editor/client` entry imports only the client and `wire-types.ts`, so a browser
+bundle that uses it carries neither zod nor the core; a test walks every file the entry reaches and checks this. `WireDocument`, `WireArrayOp`, `WireMediaRender` and `WireMediaField`
 mirror `StoredDocument`, `ArrayOp`, `MediaRender` and `MediaFieldRef`, and a compile-time check in `wire.ts` fails the
 build if they drift apart.
 
 ## Gating
 
-| Route                                                 | Verdict                | Document the verdict is about                                   |
-| ----------------------------------------------------- | ---------------------- | --------------------------------------------------------------- |
-| `documents`                                           | none to list           | Each listed document; `access.edit` and `access.publish` report |
-| `document`, `revisions`                               | `canEdit`              | The stored row                                                  |
-| `field`, `array`, `discard`, `restore-revision`       | `canEdit`              | The stored row                                                  |
-| `publish`, `unpublish`, `retire`, `restore`, `rename` | `canPublish`           | The stored row                                                  |
-| `create`                                              | `canEdit`              | `{ type, key: "<collection>/<slug>" }` from the body            |
-| `publish-due`                                         | `publishDue.authorize` | None: it acts on whatever is due                                |
-| `media`, `media-job` (every method)                   | `canEdit`              | The stored row of the query's `key`                             |
+| Route                                           | Verdict                   | Document the verdict is about                                   |
+| ----------------------------------------------- | ------------------------- | --------------------------------------------------------------- |
+| `documents`                                     | `canEdit` or `canPublish` | Each listed document; `access.edit` and `access.publish` report |
+| `document`, `revisions`                         | `canEdit`                 | The stored row                                                  |
+| `field`, `array`, `discard`, `restore-revision` | `canEdit`                 | The stored row                                                  |
+| `publish`, `unpublish`, `retire`, `restore`     | `canPublish`              | The stored row                                                  |
+| `rename`                                        | `canPublish`              | The stored row of the source key only                           |
+| `create`                                        | `canEdit`                 | `{ type, key: "<collection>/<slug>" }` from the body            |
+| `publish-due`                                   | `publishDue.authorize`    | None: it acts on whatever is due                                |
+| `media`, `media-job` (every method)             | `canEdit`                 | The stored row of the query's `key`                             |
 
 The stored row is read with `{ draft: true, includeRetired: true, unvalidated: true }`, so its `type` comes from the
 database rather than from the request, and neither the verdict nor the `403` depends on whether its payload is valid. A
 key that does not exist is `404` before any verdict is asked for. `create` looks its type up in the
-registry and answers `422 validation` "Unknown document type" when it is not there.
+registry and answers `422 validation` "Unknown document type" when it is not there, then checks the slug (lower-case
+words joined by hyphens, the rule the SQLite store applies) and answers `400 slug` before asking `canEdit`, so
+`access` only ever sees a key the store would take.
 
-`documents` lists a document the actor cannot edit, with `access.edit: false`, so an editing interface can show it
-greyed out instead of pretending it is absent. When a verdict denies, its `reason` becomes the error `message`.
+Known limit: on the routes that name one document, a key that does not exist is `404` and one the caller may not use
+is `403`, so a caller can learn that a key exists. `documents` does not tell them apart: it leaves both out.
+
+`rename` asks `canPublish` about the document under its current key, and about nothing else. The new key is the same
+document under another slug, so no verdict is asked about it. An `Access` that grants by key prefix or by slug should
+take that into account: whoever may publish a document may move it to any free slug in its collection.
+
+`documents` lists a document the caller may edit or publish. A verdict that denies is reported as `false` in
+`access`, so an editing interface can grey out what the caller may not do. A document the caller can neither edit nor
+publish is left out. When a verdict denies on any other route, its `reason` becomes the error `message`.
 
 `restore-revision` needs only `canEdit` because it writes the draft, never the published payload. Scheduling with
 `publish { at }` needs `canPublish`, like publishing now.
@@ -175,7 +203,8 @@ createContentHandlers({
 
 Without the option every call is `403 forbidden` ("publish-due is not enabled"), before the body is read. With it,
 `authorize` gets whatever `locals` returned; a denying verdict is `403` with its reason. A scheduler that already has a
-store at hand can call `store.publishDue()` directly instead and skip HTTP.
+store at hand can call `store.publishDue()` directly instead and skip HTTP. See [Host
+responsibilities](#host-responsibilities) for how to gate it with a secret.
 
 ## Media
 
@@ -263,6 +292,20 @@ header and your proxy. Clients that are not browsers simply send the header.
 
 Route and method are checked first, so an unknown path is `404` and a wrong method is `405` regardless of headers.
 
+## Body size
+
+Every JSON body, `publish-due` included, is capped at `maxJsonBytes` (default 1 MiB, 1048576 bytes) before it is
+parsed. A declared `Content-Length` past the cap is `413 too_large` before a byte is read. Otherwise the body is read
+through a counter, and the read stops at the first chunk that crosses the cap: the rest is cancelled and the answer is
+`413 too_large`. A body with no `Content-Length`, or one that understates it, is counted the same way. The envelope
+carries the cap as `limit`. A body of exactly the cap is read. Building the handlers with a `maxJsonBytes` that is not a
+positive integer throws a `RangeError`.
+
+Uploads are not JSON: `POST media` is capped by `media.maxBytes` alone (see [Media](#media)).
+
+The cap protects the handlers, not your server: cap request bodies in the server or proxy in front of them too (see
+[Host responsibilities](#host-responsibilities)).
+
 ## Errors
 
 Every failure has the same shape:
@@ -271,24 +314,25 @@ Every failure has the same shape:
 { "error": { "code": "conflict", "message": "…", "issues": [], "current": {} } }
 ```
 
-| Code              | Status | When                                                                         |
-| ----------------- | ------ | ---------------------------------------------------------------------------- |
-| `forbidden`       | 403    | Missing header, cross-site request, or a denying verdict (reason in message) |
-| `not_found`       | 404    | Unknown key                                                                  |
-| `route_not_found` | 404    | Unknown route (the media routes when the `media` option is off)              |
-| `job_not_found`   | 404    | `media-job` for a job the store doesn't know, or another field's             |
-| `too_large`       | 413    | An upload past `maxBytes` or the store's limit; `limit` when known           |
-| `unsupported`     | 415    | A file type the store doesn't take                                           |
-| `busy`            | 503    | The media store is busy; `Retry-After` header                                |
-| `conflict`        | 409    | Stale `expectedVersion`; `current` holds the document as it is now           |
-| `validation`      | 422    | The payload fails its schema, or `create` names an unknown type; `issues`    |
-| `path`            | 400    | A path the store cannot follow                                               |
-| `state`           | 409    | A lifecycle step that does not apply, such as retiring a retired document    |
-| `slug`            | 400    | A slug that is not lower-case words joined by hyphens                        |
-| `bad_request`     | 400    | Body that is not JSON, or fails the request schema (`issues`); 405 on method |
-| `internal`        | 500    | Anything else. The message is always "Internal error"                        |
+| Code                 | Status | When                                                                                                |
+| -------------------- | ------ | --------------------------------------------------------------------------------------------------- |
+| `forbidden`          | 403    | Missing header, cross-site request, or a denying verdict (reason in message)                        |
+| `not_found`          | 404    | Unknown key                                                                                         |
+| `route_not_found`    | 404    | Unknown route (the media routes when the `media` option is off)                                     |
+| `job_not_found`      | 404    | `media-job` for a job the store doesn't know, or another field's                                    |
+| `too_large`          | 413    | A JSON body past `maxJsonBytes`, an upload past `maxBytes` or the store's limit; `limit` when known |
+| `unsupported`        | 415    | A file type the store doesn't take                                                                  |
+| `busy`               | 503    | The media store is busy; `Retry-After` header                                                       |
+| `conflict`           | 409    | Stale `expectedVersion`; `current` holds the document as it is now                                  |
+| `validation`         | 422    | The payload fails its schema, or `create` names an unknown type; `issues`                           |
+| `path`               | 400    | A path the store cannot follow                                                                      |
+| `state`              | 409    | A lifecycle step that does not apply, such as retiring a retired document                           |
+| `slug`               | 400    | A slug that is not lower-case words joined by hyphens                                               |
+| `bad_request`        | 400    | Body that is not JSON, or fails the request schema (`issues`)                                       |
+| `method_not_allowed` | 405    | A method the route does not take; `Allow` header lists the ones it does                             |
+| `internal`           | 500    | Anything else. The message is always "Internal error"                                               |
 
-A wrong method answers `405` with an `Allow` header and code `bad_request`. An unexpected error is logged with
+A wrong method answers `405 method_not_allowed` with an `Allow` header. An unexpected error is logged with
 `console.error` and never reaches the response, so a database message cannot leak a path or a query.
 
 `current` on a conflict is the draft view of the document, so the client can offer to take the other person's version
@@ -309,6 +353,42 @@ fires `publish` with the scheduled draft, and `publish-due` fires one `publish` 
 and neither do refused or failed writes. It runs after the response is built and is not awaited on the response path; its errors are logged with
 `console.error`, not returned. The write's response is unchanged: the change has already happened, and a broken activity log must not tell the editor it
 failed.
+
+## Host responsibilities
+
+The handlers check what they can see in a `Request`. The rest is the host's, and a site that skips it is open to the
+attacks these checks assume are closed.
+
+- **Session cookie.** Set the session cookie `SameSite=Lax` (or `Strict`), `Secure` and `HttpOnly`. The
+  `X-Requested-With` header and the same-origin check stop cross-site writes; the cookie flags stop the session from
+  leaking or riding along in the first place.
+- **No CORS on `{base}/*`.** Never answer a CORS preflight for these routes, and never add
+  `Access-Control-Allow-Origin` or `Access-Control-Allow-Credentials` to their responses, not even from a site-wide
+  middleware. The `X-Requested-With` guard works only because a cross-origin page cannot get a preflight approved.
+- **The public origin in `request.url`.** The same-origin check compares `Origin` with `new URL(request.url).origin`.
+  Behind a proxy, the `Request` must carry the public scheme and host (see [the guard](#the-csrf-and-same-origin-guard)).
+  Check the `Host` header against an allow-list of your own hostnames before the handlers run: a DNS rebinding page
+  reaches your server with its own hostname in `Host`, and its `Origin` then matches a URL built from that header.
+- **Body caps at the server.** `maxJsonBytes` and `media.maxBytes` stop the handlers from holding a large body, but the
+  server or proxy in front of them should refuse an oversized request before it reaches your code, and time out a
+  body that trickles in. Stream `POST media` (see [Media](#media)) and buffer the rest under a cap of your own.
+- **A secret for `publish-due`.** A cron job has no session. Give it a long random secret in a header, and have
+  `publishDue.authorize` (or `locals`) compare it with a constant-time comparison, such as Node's
+  `crypto.timingSafeEqual` over equal-length buffers, never `===`. Keep the secret out of URLs and logs.
+- **What a schedule publishes.** A scheduled document publishes its draft as it is when `publish-due` runs, not as it
+  was when someone scheduled it. Any draft edit (`field`, `array`, `restore-revision`) clears the schedule, so an edit
+  made after scheduling never goes live without someone with publish rights scheduling or publishing again. Tell your
+  editors, and run `publish-due` often enough for the times they pick.
+- **Sanitise rich text when you render it.** A public read serves the stored payload even when it fails the current
+  schema (a stale payload, a hand edit in the database, an older version of the sanitiser). Run `sanitizeRichText`
+  on every rich-text value you render as HTML (`set:html`, `innerHTML`, `{@html}`), with the field's headings, rather
+  than trusting that the store holds clean HTML.
+- **Uploaded media.** Decide a file's type from its bytes, never from `Content-Type` or the filename. Never serve an
+  uploaded SVG, HTML or XML file from your own origin (serve it from another origin, as an attachment, or not at all),
+  and send `X-Content-Type-Options: nosniff` with every media response.
+- **Content Security Policy.** The chrome needs no `unsafe-inline` for scripts or styles: it sets no inline `style=`
+  attributes and runs no inline scripts. Keep your policy strict. Media previews need `img-src blob:` (see
+  docs/chrome.md → Media fields).
 
 ## Mounting
 
@@ -351,13 +431,13 @@ Anything else that hands you a `Request` works the same way: a Node server throu
 ## Client
 
 ```ts
-import { createContentClient, ContentRequestError } from "@yl/editor/http";
+import { createContentClient, ContentRequestError } from "@yl/editor/client";
 
 const content = createContentClient(); // base "/api/content", global fetch
 
 const summaries = await content.documents(["pages/home", "pages/about"]);
 try {
-  await content.field("pages/home", "hero.title", "Hello", summaries["pages/home"]?.version);
+  await content.field("pages/home", "hero.title", "Hello", { expectedVersion: summaries["pages/home"]?.version });
 } catch (error) {
   if (error instanceof ContentRequestError && error.code === "conflict") showTheirs(error.current);
   else throw error;
@@ -369,15 +449,16 @@ try {
 | `documents(keys)`                                              | `Record<key, DocumentSummary>` |
 | `document(key)`                                                | `WireDocument`                 |
 | `documentForPublish(key)`                                      | `DocumentForPublishResponse`   |
-| `field(key, path, value, expectedVersion?)`                    | `WireDocument`                 |
-| `array(key, path, op, expectedVersion?)`                       | `WireDocument`                 |
+| `field(key, path, value, { expectedVersion? }?)`               | `WireDocument`                 |
+| `array(key, path, op, { expectedVersion? }?)`                  | `WireDocument`                 |
 | `publish(key, { at?, expectedVersion? }?)`                     | `WireDocument`                 |
 | `unpublish(key, { expectedVersion? }?)`                        | `WireDocument`                 |
 | `restoreRevision(key, revisionId, { expectedVersion? }?)`      | `WireDocument`                 |
-| `publishDue(now?)`                                             | `{ documents, failed }`        |
+| `publishDue()`                                                 | `{ documents, failed }`        |
 | `discard(key, { expectedVersion? }?)`                          | `WireDocument \| null`         |
-| `retire(key)`, `restore(key)`                                  | `WireDocument`                 |
-| `rename(key, slug)`                                            | `WireDocument`                 |
+| `retire(key, { expectedVersion? }?)`                           | `WireDocument`                 |
+| `restore(key, { expectedVersion? }?)`                          | `WireDocument`                 |
+| `rename(key, slug, { expectedVersion? }?)`                     | `WireDocument`                 |
 | `revisions(key)`                                               | `WireRevision[]`               |
 | `create(type, slug, payload)`                                  | `WireDocument`                 |
 | `uploadMedia(field, file, { onProgress?, onSent?, signal? }?)` | `MediaUploadResult`            |
@@ -389,7 +470,9 @@ The client sends `X-Requested-With: yl-editor` and `credentials: "same-origin"` 
 throws a `ContentRequestError` with `status`, `code`, `message`, and `issues` or `current` when the server sent them; a
 response that is not an error envelope (a proxy's 502 page, say) throws with code `internal`. `documents([])` returns
 `{}` without a request. `documentForPublish(key)` makes the same request as `document(key)` and also returns
-`publishedPayload`, for showing what a publish would change.
+`published`, for showing what a publish would change. Every write takes `expectedVersion` the same way, in an options
+object last (`WriteOptions`; `publish` adds `at`, as `PublishOptions`); leave it out and the body carries none.
+`publishDue()` sends `{}`: the store's clock decides what is due.
 
 The media methods take `field` as `{ key, path }`.
 

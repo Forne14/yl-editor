@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { richText } from "./schema.ts";
-import { sanitizeRichText } from "./sanitize.ts";
+import { sanitizeRichText, stats } from "./sanitize.ts";
 
 describe("sanitizeRichText: the stored shape", () => {
   it("keeps what the widget writes unchanged", () => {
@@ -178,5 +178,41 @@ describe("richText", () => {
     const schema = z.object({ lede: richText({ headings: [2] }) });
     expect(schema.parse({ lede: '<h2 onclick="x">T</h2><script>1</script>' })).toEqual({ lede: "<h2>T</h2>" });
     expect(schema.safeParse({ lede: 3 }).success).toBe(false);
+  });
+});
+
+describe("sanitizeRichText: hostile nesting (#31, security M4)", () => {
+  const DEPTH = 10_000;
+
+  it("sanitises 10,000 nested <b> without throwing, keeps the text, and is idempotent", () => {
+    const out = sanitizeRichText(`${"<b>".repeat(DEPTH)}deep${"</b>".repeat(DEPTH)}`);
+    expect(out).toContain("deep");
+    expect(out.startsWith("<p>")).toBe(true);
+    expect(sanitizeRichText(out)).toBe(out);
+  });
+
+  it("sanitises 10,000 nested <span> and keeps the text", () => {
+    const out = sanitizeRichText(`${"<span>".repeat(DEPTH)}deep${"</span>".repeat(DEPTH)}`);
+    expect(out).toBe("<p>deep</p>");
+  });
+
+  it("sanitises 10,000 nested <ul><li> without throwing and stays valid and idempotent", () => {
+    const out = sanitizeRichText(`${"<ul><li>".repeat(DEPTH)}deep${"</li></ul>".repeat(DEPTH)}`);
+    expect(out).toContain("deep");
+    expect(out.startsWith("<ul><li>")).toBe(true);
+    expect(sanitizeRichText(out)).toBe(out);
+  });
+
+  it("decides what holds blocks once per node, not once per ancestor (linear work)", () => {
+    const depth = 90;
+    const html = `${"<span>".repeat(depth)}<div>x</div>${"</span>".repeat(depth)}`;
+    stats.holdsBlocksVisits = 0;
+    expect(sanitizeRichText(html)).toBe("<p>x</p>");
+    expect(stats.holdsBlocksVisits).toBeLessThanOrEqual(2 * (depth + 2));
+  });
+
+  it("keeps text that follows a flattened run of unclosed tags", () => {
+    const out = sanitizeRichText(`${"<span>".repeat(500)}a</span>b`);
+    expect(out).toBe("<p>ab</p>");
   });
 });

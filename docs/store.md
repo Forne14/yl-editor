@@ -39,8 +39,7 @@ interface WriteContext {
 
 A store is built with a `SchemaRegistry`, which maps a document type to its collection and its zod schema. Documents
 are keyed `collection/slug`. Slugs are lower-case letters and digits joined by single hyphens; anything else throws
-`SlugError`. A registry implements `entry(type)` and `byCollection(collection)`; `entries()` is optional and unused
-by the library, kept for back-office listing.
+`SlugError`. A registry implements `entry(type)` and `byCollection(collection)`.
 
 Media files have a seam of their own, `MediaStore`, which the package also ships no implementation of. See
 [Media](#media).
@@ -61,8 +60,11 @@ A document has at most two payloads: the published one, which visitors see, and 
   view). Without `draft`, reads return published payloads only.
 - `publish` copies the draft over the published payload, clears the draft and writes a `publish` revision. Publishing
   with no draft throws `DocumentStateError`.
-- `discardDraft` drops the draft and returns the published document. On a document that was never published it deletes
-  the document and returns `null`.
+- `discardDraft` drops the draft and returns the published document. On a document with nothing published it deletes
+  the document and returns `null`, but only when the document has no revisions: deleting it would delete its history
+  too. A document with revisions and nothing published (published, then unpublished; or retired, then restored) throws
+  `DocumentStateError`, which the handlers answer with `409` `state`, and the row and its revisions stay as they were.
+  Retire it instead.
 - `retire` hides a document from every read unless the caller passes `includeRetired`; `restore` brings it back. Both
   write a revision.
 - `rename` moves the key, records the old slug in `previousSlugs` (unique, never the current slug) and writes a
@@ -85,13 +87,16 @@ A document has at most two payloads: the published one, which visitors see, and 
   non-retired document whose `scheduledAt` is at or before `now` (default: the store clock), clearing `scheduledAt`,
   and returns the published documents. It ignores `expectedVersion`. The host calls it from a timer or cron. Each
   document is promoted in its own transaction, after re-checking that it is still due. See below for failures.
-- A plain `publish`, `discardDraft` and `unpublish` clear `scheduledAt`. Draft edits leave it in place.
+- A plain `publish`, `discardDraft`, `unpublish` and every draft write (`writeField`, `arrayOp`, `restoreRevision`)
+  clear `scheduledAt`. A schedule approves the draft as it was then, so a draft edited after it never goes live at the
+  scheduled time: whoever may publish schedules it again.
 
 #### When a due document fails
 
 A due document that cannot be published (usually a draft that no longer matches its schema) changes nothing: it stays
-scheduled, gets no revision, and is retried on every later run, so it publishes once it is repaired. The other due
-documents still publish. Each failure goes to `context.onFailure(key, error)`, or to `console.warn` without one.
+scheduled, gets no revision, and is retried on every later run. Repairing it is a draft write, which clears the
+schedule, so it publishes once someone schedules or publishes it again. The other due documents still publish. Each
+failure goes to `context.onFailure(key, error)`, or to `console.warn` without one.
 
 Failures of the document, including a `migrate` that throws or a per-document SQLite error such as `SQLITE_CONSTRAINT*`
 or `SQLITE_TOOBIG`, do not stop the run. A database-wide failure does. In the SQLite store that is a `SqliteError` whose
@@ -152,6 +157,17 @@ document failing its schema then answers `422` on every route as it did before, 
 Keep tests that depend on your storage (malformed rows, clock injection, migrations) in your own file next to the
 contract call, as `src/sqlite-store.test.ts` does here.
 
+## The SQLite store's options
+
+```ts
+createSqliteContentStore(db, registry, { clock?, onReadIssue? });
+```
+
+- `clock` returns the current time: timestamps on writes and revisions, and the cutoff of `publishDue()` without `now`.
+  Defaults to `() => new Date()`. Tests and the demo pass their own.
+- `onReadIssue(key, issues)` is called when a public read finds a payload that fails the current schema (see
+  [Schema evolution](#schema-evolution)). Defaults to one `console.warn` per key per process.
+
 ## Schema evolution
 
 A registry entry may declare `version` (default 1) and `migrate(fromVersion, payload)`. Bump `version` when the schema
@@ -168,7 +184,7 @@ changes shape and have `migrate` return the payload in the new shape. The store 
   reach it. Malformed JSON still throws on a validated read.
 - **Public reads (`draft: false`).** Validated with `safeParse`. A payload that fails the current schema is still
   served as stored (after migrate), and `onReadIssue(key, issues)` is called. The default logs `console.warn` once per
-  key per process. Pass your own in the store's fourth argument: `createSqliteContentStore(db, registry, clock, { onReadIssue })`.
+  key per process. Pass your own in the store's options: `createSqliteContentStore(db, registry, { onReadIssue })`.
 - **Editor reads (`draft: true`), draft writes and publishing** validate strictly and throw `ContentValidationError`.
 - **Unvalidated reads (`unvalidated: true`, on `get` and `list`).** Return the requested view with no schema validation
   and nothing sent to `onReadIssue`. `migrate` still runs; if it throws, the payload comes back as stored. Use them for
@@ -184,7 +200,7 @@ A document whose published payload or draft fails the current schema stays repai
 | `writeField`, `arrayOp`       | The resulting draft    | Works if the result is valid               | Works if the result is valid                                     |
 | `restoreRevision`             | The revision's payload | Works if the revision is valid             | Works if the revision is valid                                   |
 | `publish`, `publish({ at })`  | The draft              | `DocumentStateError`: no draft             | `ContentValidationError`: invalid content never goes live        |
-| `discardDraft`                | Nothing                | Works; the payload stays as stored         | Drops the draft, or deletes the document if never published      |
+| `discardDraft`                | Nothing                | Works; the payload stays as stored         | Drops the draft, or deletes the document if it has no revisions  |
 | `unpublish`                   | Nothing                | Works; the stale payload becomes the draft | Works if published, keeping the draft; else `DocumentStateError` |
 | `retire`, `restore`, `rename` | Nothing                | Works                                      | Works                                                            |
 

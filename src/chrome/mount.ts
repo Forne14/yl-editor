@@ -58,7 +58,7 @@ import {
   sameMediaValue,
 } from "./media-value.ts";
 import { ChangesUnavailableError, Session, type Review, type SaveSlot, type SaveState } from "./session.ts";
-import { format, mergeStrings, type Strings } from "./strings.ts";
+import { format, mergeStrings, shortcutFor, type Strings } from "./strings.ts";
 import type {
   DocumentState,
   EditorApi,
@@ -191,6 +191,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   const strings: Strings = mergeStrings(options.strings);
   const base = options.base ?? "/api/content";
   const scanRoot = options.root ?? document.body;
+  // Right-to-left is a documented limit (docs/chrome.md → Right-to-left pages): one warning per mount.
+  const isRtl = (node: Element) => node.getAttribute("dir") === "rtl" || getComputedStyle(node).direction === "rtl";
+  if (isRtl(document.documentElement) || isRtl(scanRoot))
+    console.warn(
+      "[yl-editor] This page is right-to-left, which the editor chrome doesn't support yet: its toolbars, bands and drag directions assume left-to-right and may be misplaced.",
+    );
   const widgets: Partial<Record<string, Widget>> = { ...createDefaultWidgets(strings), ...options.widgets };
   const client = createContentClient({ base });
   const disposer = new Disposer();
@@ -1475,7 +1481,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           const current = await storedAt(list);
           const op = build(Array.isArray(current) ? current : [], current);
           if (!op) return;
-          const document = await client.array(key, path, op, expectedVersion);
+          const document = await client.array(key, path, op, { expectedVersion });
           session.applyWrite(expectedVersion, document);
           // Landed: a positional upload counting its index in this list may name another item now (rule 4).
           listLanded(key, path);
@@ -2590,7 +2596,13 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     }
     const fresh = copiesOf(list.id)[copy];
     if (may("written", "announce"))
-      toast.announce(format(strings.itemRemoved, { item: name, count: fresh?.items.length ?? 0 }));
+      toast.announce(
+        format(strings.itemRemoved, {
+          item: name,
+          count: fresh?.items.length ?? 0,
+          shortcut: shortcutFor(strings, "undo"),
+        }),
+      );
     const next = fresh?.items[position] ?? fresh?.items[position - 1];
     if (!may("written", "focus") || !focusIsFree(fresh)) return;
     if (next) focusTools(next);
@@ -2802,9 +2814,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
 
   /** `lines` null is a first publish. Fetched afresh each time, so another editor's change shows. */
   async function changesOf(key: string): Promise<{ lines: ChangeLine[] | null; payload: unknown }> {
-    const { document, publishedPayload } = await session.documentForPublish(key);
+    const { document, published } = await session.documentForPublish(key);
     updateBar();
-    if (publishedPayload === null) return { lines: null, payload: document.payload };
+    // `documentForPublish` rejects an unreadable one, so what is not `ok` here is nothing published.
+    if (published.state !== "ok") return { lines: null, payload: document.payload };
+    const publishedPayload = published.payload;
     const entries = diffPayloads(publishedPayload, document.payload);
     const media = mediaFieldsOf(key).map((record) => record.info.path);
     if (!renderer || media.length === 0)

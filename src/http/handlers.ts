@@ -43,6 +43,7 @@ import {
   RevisionsQuerySchema,
   UnpublishRequestSchema,
   UPLOAD_FILENAME_HEADER,
+  type DocumentForPublishResponse,
   type DocumentSummary,
   type ErrorCode,
   type ErrorEnvelope,
@@ -53,8 +54,10 @@ import {
   type PublishDueFailure,
   type WireMedia,
   type WireMediaRender,
+  type WirePublished,
 } from "./wire.ts";
 import { MAX_DOCUMENT_KEYS } from "./limits.ts";
+import { SLUG } from "../keys.ts";
 
 /** What a successful write did. `field` and `array` are draft edits, the rest are document lifecycle steps. */
 export type ChangeAction =
@@ -110,14 +113,20 @@ export interface ContentHandlerOptions {
    * that grows past it is cut off. Without the option those routes are `404`.
    */
   media?: { store: MediaStore; maxBytes: number };
+  /**
+   * Caps every JSON body, `publish-due` included, in bytes. Default 1 MiB (1_048_576). A declared `Content-Length` past
+   * it is `413 too_large` before the body is read; a body that grows past it is cut off at the cap with the same answer.
+   * Uploads are capped by `media.maxBytes` instead. Must be a positive integer.
+   */
+  maxJsonBytes?: number;
 }
 
 /** The content API as a Web `Request` handler. Mount `handle` on a catch-all route under `base`. */
 export interface ContentHandlers {
   /** Routes by pathname and method. Always resolves; never throws. */
   handle(request: Request): Promise<Response>;
-  /** Every route as `"METHOD name"`. */
-  routes: readonly string[];
+  /** Every route the handlers answer, one entry per method. */
+  routes: readonly { method: string; name: string }[];
 }
 
 /** Thrown inside a handler to produce an error envelope. */
@@ -179,9 +188,7 @@ const errorResponse = (
 ): Response => json(ERROR_STATUS[code], { error: { code, message, ...extra } } satisfies ErrorEnvelope, headers);
 
 const methodNotAllowed = (method: string, allowed: string): Response =>
-  json(405, { error: { code: "bad_request", message: `Method ${method} not allowed` } } satisfies ErrorEnvelope, {
-    Allow: allowed,
-  });
+  errorResponse("method_not_allowed", `Method ${method} not allowed`, {}, { Allow: allowed });
 
 const trimTrailingSlash = (path: string) => (path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path);
 
@@ -491,6 +498,47 @@ class UploadBody {
   }
 }
 
+/** The JSON body cap when `maxJsonBytes` is not given: 1 MiB. */
+const DEFAULT_MAX_JSON_BYTES = 1_048_576;
+
+const jsonTooLarge = (limit: number) =>
+  new HttpError("too_large", `The request body is over ${limit} bytes`, { limit });
+
+/**
+ * A JSON body's text, read through a byte counter (M1 on #31). Bounds: a declared `Content-Length` past `limit` is
+ * refused before anything is read, and the count stops the read at the first chunk that crosses `limit`, then cancels
+ * the body, so at most `limit` bytes plus one chunk are ever held. A body with no `Content-Length`, or one that
+ * understates it, is counted all the same. A body that fails to read is `bad_request`, like one that is not JSON.
+ */
+async function readJsonText(request: Request, limit: number): Promise<string> {
+  const declared = declaredLength(request.headers.get("Content-Length"));
+  if (declared !== null && declared > limit) throw jsonTooLarge(limit);
+  if (request.body === null) return "";
+  // Something in front of the handlers read it already: as `Request.json()` would, refuse it as unreadable.
+  if (request.body.locked) throw new HttpError("bad_request", "Request body could not be read");
+  const reader = request.body.getReader();
+  // UTF-8 with the BOM stripped and bad bytes replaced, as `Request.json()` decodes.
+  const decoder = new TextDecoder();
+  let text = "";
+  let count = 0;
+  for (;;) {
+    let chunk: ReadableStreamReadResult<Uint8Array>;
+    try {
+      chunk = await reader.read();
+    } catch {
+      throw new HttpError("bad_request", "Request body could not be read");
+    }
+    if (chunk.done) return text + decoder.decode();
+    count += chunk.value.byteLength;
+    if (count > limit) {
+      // Not awaited: the answer does not wait on a caller's stream to wind down.
+      reader.cancel().catch(() => {});
+      throw jsonTooLarge(limit);
+    }
+    text += decoder.decode(chunk.value, { stream: true });
+  }
+}
+
 type Gate = (context: RequestContext, key: string, check: "canEdit" | "canPublish") => Promise<StoredDocument>;
 type ParseQuery = <Schema extends z.ZodType>(url: URL, schema: Schema) => z.infer<Schema>;
 
@@ -658,6 +706,10 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
   const { store, registry, access } = options;
   const base = trimTrailingSlash(options.base ?? DEFAULT_BASE);
   const sameOrigin = options.sameOrigin ?? true;
+  const maxJsonBytes = options.maxJsonBytes ?? DEFAULT_MAX_JSON_BYTES;
+  // A cap that is NaN or Infinity would let every body through: refuse it where the host can see it.
+  if (!Number.isSafeInteger(maxJsonBytes) || maxJsonBytes <= 0)
+    throw new RangeError(`maxJsonBytes must be a positive integer, got ${maxJsonBytes}`);
 
   const deny = (verdict: AccessVerdict) => {
     if (!verdict.allowed) throw new HttpError("forbidden", verdict.reason);
@@ -680,9 +732,10 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
   };
 
   const parseBody = async <Schema extends z.ZodType>(request: Request, schema: Schema): Promise<z.infer<Schema>> => {
+    const text = await readJsonText(request, maxJsonBytes);
     let body: unknown;
     try {
-      body = await request.json();
+      body = JSON.parse(text);
     } catch {
       throw new HttpError("bad_request", "Request body is not valid JSON");
     }
@@ -706,9 +759,9 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
       write: (key: string, context: WriteContext) => Promise<StoredDocument>,
     ): Run =>
     async (context) => {
-      const { key } = await parseBody(context.request, KeyRequestSchema);
+      const { key, expectedVersion } = await parseBody(context.request, KeyRequestSchema);
       await gate(context, key, check);
-      const document = await write(key, context.writeContext());
+      const document = await write(key, context.writeContext(expectedVersion));
       return { body: { document }, change: { action, key, document } };
     };
 
@@ -730,6 +783,10 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
               access.canEdit(context.locals, ref),
               access.canPublish(context.locals, ref),
             ]);
+            // A caller who may do nothing with a document that isn't live learns nothing about it: left out, like an
+            // unknown key (M2). A live one is public anyway, and its summary lets the chrome say why it is locked.
+            const live = document.publishedAt !== null && document.retiredAt === null;
+            if (!edit.allowed && !publish.allowed && !live) return null;
             return [
               key,
               {
@@ -762,10 +819,24 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
         if (!document) throw new HttpError("not_found", `No document ${key}`);
         // `includeRetired`: retiring hides a document from visitors but keeps its published payload.
         const view = { draft: false, includeRetired: true };
-        const published = await store.get(key, view).catch(() => store.get(key, { ...view, unvalidated: true }));
-        // `null` means nothing is published, so a stored JSON `null` goes out as its text, like any unparseable column.
-        const publishedPayload = published ? (published.payload ?? "null") : null;
-        return { body: { document, publishedPayload } };
+        let published: WirePublished;
+        try {
+          // A published view failing its schema still reads (reported through `onReadIssue`): it is a payload to compare.
+          const live = await store.get(key, view);
+          published = live ? { state: "ok", payload: live.payload } : { state: "none" };
+        } catch {
+          // The validated read could not run: an unparseable column, or a `migrate` that throws. As stored, text is
+          // the column it could not parse (payloads are parsed JSON, and schemas are objects); anything else is a
+          // payload, unmigrated.
+          const stored = await store.get(key, { ...view, unvalidated: true });
+          published = !stored
+            ? { state: "none" }
+            : typeof stored.payload === "string"
+              ? { state: "unreadable", text: stored.payload }
+              : { state: "ok", payload: stored.payload };
+        }
+        const body: DocumentForPublishResponse = { document, published };
+        return { body };
       },
     },
     revisions: {
@@ -829,10 +900,11 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
     "publish-due": {
       POST: async (context) => {
         if (!options.publishDue) throw new HttpError("forbidden", "publish-due is not enabled");
-        const body = await parseBody(context.request, PublishDueRequestSchema);
+        // Read for the cap and the shape; it carries nothing. The store's clock decides what is due (L1).
+        await parseBody(context.request, PublishDueRequestSchema);
         deny(await options.publishDue.authorize(context.locals));
         const failed: PublishDueFailure[] = [];
-        const documents = await store.publishDue(body.now, {
+        const documents = await store.publishDue(undefined, {
           ...context.writeContext(),
           onFailure: (key, error) => {
             const { code, message } = describeError(error);
@@ -858,8 +930,9 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
     rename: {
       POST: async (context) => {
         const body = await parseBody(context.request, RenameRequestSchema);
+        // The verdict is asked on the source key only: the new key is the same document under another slug.
         await gate(context, body.key, "canPublish");
-        const document = await store.rename(body.key, body.slug, context.writeContext());
+        const document = await store.rename(body.key, body.slug, context.writeContext(body.expectedVersion));
         return { body: { document }, change: { action: "rename", key: body.key, document } };
       },
     },
@@ -871,6 +944,8 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
           throw new HttpError("validation", "Unknown document type", {
             issues: [{ code: "custom", path: ["type"], message: `Unknown document type ${body.type}` }],
           });
+        // Before the verdict, so the key `access` sees is always one the store would take (L4).
+        if (!SLUG.test(body.slug)) throw new SlugError(body.slug);
         const key = `${entry.collection}/${body.slug}`;
         deny(await access.canEdit(context.locals, { type: entry.type, key }));
         const document = await store.create(entry.type, body.slug, body.payload, context.writeContext());
@@ -882,7 +957,7 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
   if (options.media) Object.assign(routeTable, mediaRoutes(options.media, gate, parseQuery));
 
   const routes = Object.entries(routeTable).flatMap(([name, route]) =>
-    Object.keys(route).map((method) => `${method} ${name}`),
+    Object.keys(route).map((method) => ({ method, name })),
   );
 
   let warnedMediaOff = false;

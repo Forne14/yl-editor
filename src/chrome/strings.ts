@@ -1,8 +1,4 @@
-/**
- * Every word the chrome shows. Hosts translate or reword by passing `strings` to `mountEditor`; placeholders in
- * braces are filled by `format`.
- */
-export const defaultStrings = {
+const base = {
   editThisPage: "Edit this page",
   editingRegion: "Editing",
   draftsSaveAsYouGo: "drafts save as you go",
@@ -12,7 +8,6 @@ export const defaultStrings = {
   changesAcross: "{fields} changes across {documents} documents · published version unchanged until you press Publish",
   othersNeedPublisher: "{count} other changed documents need someone with publish access.",
   othersNeedEditor: "{count} other changed documents need someone with edit access.",
-  reloadToSee: "Reload the page to see the published version.",
   actionFailed: "{action} failed for {key}: {message}",
   actionConflict:
     "{action} did nothing: {key} has changed since this page loaded. The page now shows the latest version.",
@@ -58,7 +53,7 @@ export const defaultStrings = {
   pastedPlain: "Pasted as plain text.",
   keepFormatting: "Keep formatting",
   plainText: "Plain text",
-  pasteAnnounce: "Pasted with formatting. Press Alt+F10 for paste options.",
+  pasteAnnounce: "Pasted with formatting. Press {shortcut} for paste options.",
   headingGlyph: "H{level}",
   linkPlaceholder: "https://",
   keyControl: "Ctrl",
@@ -78,7 +73,6 @@ export const defaultStrings = {
   discardedNeverPublished: "Discarded {key}. Nothing was live, so the document is gone.",
   discardDeletes:
     "Nothing is published, so discarding deletes {key} and all its revision history. This can’t be undone.",
-  revisionsTitle: "Revisions of {key}",
   noRevisions: "No revisions yet.",
   revisionLine: "{action} by {actor}",
   unknownActor: "someone",
@@ -87,8 +81,6 @@ export const defaultStrings = {
   invalidValueKept: "{label} wasn’t complete or valid, so it keeps the saved value.",
   addTag: "Add tag",
   removeTag: "Remove {tag}",
-  yes: "On",
-  no: "Off",
   loadFieldFailed: "Couldn’t load this field: {message}",
   loadFieldFallback: "Couldn’t load this field, so it starts from the page’s value: {message}",
   restore: "Restore",
@@ -140,8 +132,7 @@ export const defaultStrings = {
   itemSorted: "{item} is now at position {position} of {count}.",
   itemAdded: "{item} added at position {position} of {count}.",
   itemDuplicated: "{item} duplicated. The copy is at position {position} of {count}.",
-  itemRemoved:
-    "{item} removed. {count} left. Undo: press Ctrl+Z (⌘Z on a Mac), or find the Undo button after the list.",
+  itemRemoved: "{item} removed. {count} left. Undo: press {shortcut}, or find the Undo button after the list.",
   itemRestored: "{item} restored at position {position} of {count}.",
   removedToast: "Removed {item}.",
   removedDroppedToast: "Removed {item}. Its unsaved change was dropped.",
@@ -237,7 +228,13 @@ export const defaultStrings = {
 };
 
 /** Every visible word of the chrome. Override any key with `mountEditor({ strings })`. */
-export type Strings = typeof defaultStrings;
+export type Strings = Readonly<Record<keyof typeof base, string>>;
+
+/**
+ * Every word the chrome shows. Hosts translate or reword by passing `strings` to `mountEditor`; placeholders in
+ * braces are filled by `format`.
+ */
+export const defaultStrings: Strings = Object.freeze(base);
 
 /**
  * The defaults with a host's overrides on top. An override that isn't a string (`undefined` from a missing
@@ -257,4 +254,19 @@ export function mergeStrings(overrides: Partial<Strings> | undefined): Strings {
 
 export function format(template: string, values: Record<string, string | number>): string {
   return template.replace(/\{(\w+)\}/g, (match, name: string) => (name in values ? String(values[name]) : match));
+}
+
+/** Which key a `{shortcut}` placeholder names. */
+export type ShortcutKind = "undo" | "pasteOptions";
+
+/** Whether the keyboard is an Apple one: shortcuts show as symbols there (⌘Z), as names elsewhere (Ctrl+Z). */
+export function isApple(): boolean {
+  const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
+  return /mac|iphone|ipad/i.test(nav.userAgentData?.platform ?? nav.platform ?? "");
+}
+
+/** The key combination for this platform, in the host's words for Ctrl and Alt. */
+export function shortcutFor(strings: Strings, kind: ShortcutKind, apple: boolean = isApple()): string {
+  if (kind === "undo") return apple ? "⌘Z" : `${strings.keyControl}+Z`;
+  return apple ? "⌥F10" : `${strings.keyAlt}+F10`;
 }

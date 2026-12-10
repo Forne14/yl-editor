@@ -1,3 +1,5 @@
+// `@yl/editor/http`: the content handlers and the zod schemas of every request they read. The client and the wire
+// types it shares live in `@yl/editor/client`, which carries no zod. See docs/http.md.
 export {
   createContentHandlers,
   type ChangeAction,
@@ -6,13 +8,32 @@ export {
   type ContentHandlers,
 } from "./handlers.ts";
 export {
-  createContentClient,
-  ContentRequestError,
-  type ContentClient,
-  type ContentClientOptions,
-  type MediaUploadFile,
-  type MediaUploadOptions,
-  type UploadXhr,
-  type UploadXhrProgress,
-} from "./client.ts";
-export * from "./wire.ts";
+  ArrayRequestSchema,
+  CreateRequestSchema,
+  DiscardRequestSchema,
+  DocumentQuerySchema,
+  DocumentsQuerySchema,
+  FieldRequestSchema,
+  KeyRequestSchema,
+  MediaFieldQuerySchema,
+  MediaJobQuerySchema,
+  MediaQuerySchema,
+  PublishDueRequestSchema,
+  PublishRequestSchema,
+  RenameRequestSchema,
+  RestoreRevisionRequestSchema,
+  RevisionsQuerySchema,
+  UnpublishRequestSchema,
+  type ArrayRequest,
+  type CreateRequest,
+  type DiscardRequest,
+  type ErrorCode,
+  type ErrorEnvelope,
+  type FieldRequest,
+  type KeyRequest,
+  type PublishDueRequest,
+  type PublishRequest,
+  type RenameRequest,
+  type RestoreRevisionRequest,
+  type UnpublishRequest,
+} from "./wire.ts";

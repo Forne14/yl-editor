@@ -21,8 +21,9 @@ Families and verbs are `lower_snake_case`, and a verb may have further segments.
 scope. The engine treats `posts.write.own` as just another atom, and your call site does the ownership check:
 
 ```ts
-const mayEdit =
-  engine.can(atoms, "posts.write.any") || (engine.can(atoms, "posts.write.own") && post.authorId === user.id);
+import { holds } from "@yl/editor/access";
+
+const mayEdit = holds(atoms, "posts.write.any") || (holds(atoms, "posts.write.own") && post.authorId === user.id);
 ```
 
 Atoms are opaque apart from wildcards. Holding `posts.write.any` does not imply `posts.write.own`. If you want both,

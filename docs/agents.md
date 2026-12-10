@@ -20,6 +20,7 @@ In-place editing for server-rendered sites. The server marks editable fields wit
 | Write a custom store       | implement `ContentStore`, run `runContentStoreContract` from `@yl/editor/contract`    | `docs/store.md` → Running the contract against your own store |
 | Map a new document type    | a `RegistryEntry` in your `SchemaRegistry`, plus an entry in `documentAccess`'s `map` | `docs/access.md` → Documents: `documentAccess`                |
 | Mount the handlers         | `createContentHandlers` from `@yl/editor/http`                                        | `docs/http.md` → Mounting; `docs/adopting.md` → 4. Server     |
+| Call the routes yourself   | `createContentClient` from `@yl/editor/client`                                        | `docs/http.md` → Client                                       |
 | Mount the chrome           | `mountEditor` from `@yl/editor/chrome`, plus `@yl/editor/chrome/chrome.css`           | `docs/chrome.md` → Mounting it                                |
 | Theme the chrome           | `--cms-*` custom properties, loaded after `chrome.css`                                | `docs/chrome.md` → Theming                                    |
 | Override chrome text       | `mountEditor({ strings })`; keys of `defaultStrings`                                  | `docs/chrome.md` → Strings                                    |
@@ -119,5 +120,5 @@ package. Read them at your tag, for example
 `https://github.com/Forne14/yl-editor/tree/<tag>/examples/demo`, with `<tag>` the tag your `package.json` pins.
 
 Imports: `@yl/editor`, `@yl/editor/sqlite`, `@yl/editor/contract`, `@yl/editor/access`, `@yl/editor/http`,
-`@yl/editor/chrome`, `@yl/editor/chrome/chrome.css`, `@yl/editor/richtext`. The chrome and the rich text widget run in
-the browser. The rest run on your server.
+`@yl/editor/client`, `@yl/editor/chrome`, `@yl/editor/chrome/chrome.css`, `@yl/editor/richtext`. The chrome, the client
+and the rich text widget run in the browser. The rest run on your server.

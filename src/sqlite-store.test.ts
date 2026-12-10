@@ -13,7 +13,7 @@ import {
 
 let contractDb: Database.Database;
 runContentStoreContract("sqlite", () => createSqliteContentStore((contractDb = makeTestDb()), contractRegistry), {
-  reopen: (registry, hooks) => createSqliteContentStore(contractDb, registry, undefined, hooks),
+  reopen: (registry, hooks) => createSqliteContentStore(contractDb, registry, hooks),
 });
 
 let db: Database.Database;
@@ -24,7 +24,7 @@ const clock = () => new Date(Date.UTC(2026, 9, 14, 12, 0, tick++));
 beforeEach(() => {
   db = makeTestDb();
   tick = 0;
-  store = createSqliteContentStore(db, contractRegistry, clock);
+  store = createSqliteContentStore(db, contractRegistry, { clock });
 });
 
 describe("migrations", () => {
@@ -75,7 +75,7 @@ describe("lifecycle timestamps", () => {
     await store.create("note", "first", { title: "A", tags: [] });
     await store.publish("notes/first", { at: "2026-10-14T12:00:30.000Z" });
     expect(await store.publishDue()).toEqual([]);
-    store = createSqliteContentStore(db, contractRegistry, () => new Date("2026-10-14T12:01:00Z"));
+    store = createSqliteContentStore(db, contractRegistry, { clock: () => new Date("2026-10-14T12:01:00Z") });
     expect(await store.publishDue()).toHaveLength(1);
   });
   test("an unparseable at is refused", async () => {
@@ -112,7 +112,7 @@ describe("reads validate (Review Focus 1)", () => {
       "notes/first",
     );
     const reported: string[] = [];
-    const lenient = createSqliteContentStore(db, contractRegistry, clock, { onReadIssue: (key) => reported.push(key) });
+    const lenient = createSqliteContentStore(db, contractRegistry, { clock, onReadIssue: (key) => reported.push(key) });
     expect((await lenient.get("notes/first"))?.payload).toEqual({ title: 1 });
     expect(reported).toEqual(["notes/first"]);
   });
@@ -182,7 +182,7 @@ describe("publishDue failures", () => {
         return payload;
       },
     };
-    const next = createSqliteContentStore(db, { entry: () => entry, byCollection: () => entry }, clock);
+    const next = createSqliteContentStore(db, { entry: () => entry, byCollection: () => entry }, { clock });
     const failures: [string, unknown][] = [];
     const published = await next.publishDue(undefined, { onFailure: (key, error) => failures.push([key, error]) });
     expect(published.map((doc) => doc.key)).toEqual(["notes/good"]);
@@ -199,7 +199,7 @@ describe("publishDue failures", () => {
         return payload;
       },
     };
-    return createSqliteContentStore(db, { entry: () => entry, byCollection: () => entry }, clock);
+    return createSqliteContentStore(db, { entry: () => entry, byCollection: () => entry }, { clock });
   };
 
   test("a real database failure stops the run: the rest are reported and stay scheduled, earlier publishes are kept", async () => {
@@ -362,7 +362,7 @@ describe("a draft write beside a published payload that cannot be read", () => {
         return payload;
       },
     };
-    return createSqliteContentStore(db, { entry: () => entry, byCollection: () => entry }, clock);
+    return createSqliteContentStore(db, { entry: () => entry, byCollection: () => entry }, { clock });
   };
 
   /** Publishes `fresh`, then publishes `published` over it, so a valid revision of `fresh` can be restored. */
@@ -403,7 +403,7 @@ describe("a draft write beside a published payload that cannot be read", () => {
       version: 2,
       migrate: (_from, payload) => ((payload as { title: string }).title === published.title ? undefined : payload),
     };
-    const next = createSqliteContentStore(db, { entry: () => entry, byCollection: () => entry }, clock);
+    const next = createSqliteContentStore(db, { entry: () => entry, byCollection: () => entry }, { clock });
     expect((await next.writeField("notes/first", "title", "Next")).payload).toMatchObject({ title: "Next" });
     expect(publishedColumn()).toBe(before);
   });
@@ -417,7 +417,7 @@ describe("a draft write beside a published payload that cannot be read", () => {
       version: 2,
       migrate: (_from, payload) => ({ ...(payload as object), tags: ["migrated"] }),
     };
-    const next = createSqliteContentStore(db, { entry: () => entry, byCollection: () => entry }, clock);
+    const next = createSqliteContentStore(db, { entry: () => entry, byCollection: () => entry }, { clock });
     await next.writeField("notes/first", "title", "Next");
     expect(JSON.parse(publishedColumn() as string)).toEqual({ title: "Live", tags: ["migrated"] });
     expect(versionColumn()).toBe(2);
@@ -482,13 +482,12 @@ describe("payload_version", () => {
   const v3Registry: SchemaRegistry = {
     entry: () => v3,
     byCollection: () => v3,
-    entries: () => [v3],
   };
 
   test("rows default to 1 and writes stamp the entry's version", async () => {
     await store.create("note", "first", { title: "A", tags: [] });
     expect(versionOf("notes/first")).toBe(1);
-    const next = createSqliteContentStore(db, v3Registry, clock);
+    const next = createSqliteContentStore(db, v3Registry, { clock });
     await next.writeField("notes/first", "title", "B");
     expect(versionOf("notes/first")).toBe(3);
     await next.create("note", "second", { title: "S", tags: [] });
@@ -496,14 +495,14 @@ describe("payload_version", () => {
   });
   test("publish stamps the entry's version", async () => {
     await store.create("note", "first", { title: "A", tags: [] });
-    await createSqliteContentStore(db, v3Registry, clock).publish("notes/first");
+    await createSqliteContentStore(db, v3Registry, { clock }).publish("notes/first");
     expect(versionOf("notes/first")).toBe(3);
   });
   test("reads never write back", async () => {
     await store.create("note", "first", { title: "A", tags: [] });
     await store.publish("notes/first");
     const before = db.prepare("SELECT * FROM documents WHERE key = 'notes/first'").get();
-    await createSqliteContentStore(db, v3Registry, clock).get("notes/first");
+    await createSqliteContentStore(db, v3Registry, { clock }).get("notes/first");
     expect(db.prepare("SELECT * FROM documents WHERE key = 'notes/first'").get()).toEqual(before);
   });
 });
