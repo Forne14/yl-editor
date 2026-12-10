@@ -140,6 +140,22 @@ describe("routes", () => {
     expect(body).toEqual({ documents: {} });
   });
 
+  test("documents keeps a live document the caller can't touch, greyed: it is public anyway, and the chrome names why it is locked (M2)", async () => {
+    await store.create("note", "live", note);
+    await store.publish("notes/live");
+    await store.create("note", "gone", note);
+    await store.publish("notes/gone");
+    await store.retire("notes/gone");
+    await store.create("note", "unpublished", note);
+    await store.publish("notes/unpublished");
+    await store.unpublish("notes/unpublished");
+    fake.verdicts.edit = () => ({ allowed: false, reason: "Not yours" });
+    fake.verdicts.publish = () => ({ allowed: false, reason: "Not yours" });
+    const { body } = await call(get("documents?keys=notes/live,notes/gone,notes/unpublished"));
+    expect(Object.keys(body.documents)).toEqual(["notes/live"]);
+    expect(body.documents["notes/live"].access).toEqual({ edit: false, publish: false });
+  });
+
   test("documents lists a document the caller may only publish, or only edit, with the denied verdict greyed", async () => {
     await store.create("note", "first", note);
     await store.create("note", "second", note);
