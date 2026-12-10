@@ -958,17 +958,15 @@ describe.each([
     expect((await strictRead())?.payload).toEqual(note);
   });
 
-  test("discard drops the draft, or is a 409 state error with history and nothing published", async () => {
-    const before = storedRow();
+  test("discard drops the draft, or deletes the document when nothing is published", async () => {
     const { status, body } = await call(post("discard", { key }));
+    expect(status).toBe(200);
     if (!published) {
-      // Published once, then unpublished: deleting would take its history along (#31, M3).
-      expect(status).toBe(409);
-      expect(body.error.code).toBe("state");
-      expect(storedRow()).toEqual(before);
+      // Published once, then unpublished: a publisher's discard deletes it, history included (#31, F1).
+      expect(body).toEqual({ document: null });
+      expect(storedRow()).toBeUndefined();
       return;
     }
-    expect(status).toBe(200);
     if (draft) {
       expect(body.document).toMatchObject({ isDraft: false, payload: note });
       expect((await strictRead())?.payload).toEqual(note);
@@ -1121,10 +1119,13 @@ describe("a never-published invalid draft", () => {
     expect((await call(post("discard", { key }))).body).toEqual({ document: null });
   });
 
-  test("retire and restore work, and leave history that discard then refuses to delete", async () => {
+  test("retire and restore work, and leave history that only a publisher's discard deletes", async () => {
     expect((await call(post("retire", { key }))).status).toBe(200);
     expect((await call(post("restore", { key }))).status).toBe(200);
-    expect((await call(post("discard", { key }))).status).toBe(409);
+    fake.verdicts.publish = () => ({ allowed: false, reason: "Publishers only" });
+    expect((await call(post("discard", { key }))).status).toBe(403);
+    fake.verdicts.publish = () => allowed;
+    expect((await call(post("discard", { key }))).body).toEqual({ document: null });
   });
 
   test("publish is 422 until a field write repairs it", async () => {
@@ -1132,6 +1133,102 @@ describe("a never-published invalid draft", () => {
     expect((await call(post("field", { key, path: "tags", value: ["x"] }))).status).toBe(422);
     expect((await call(post("field", { key, path: "title", value: "Fixed" }))).status).toBe(200);
     expect((await call(post("publish", { key }))).status).toBe(200);
+  });
+});
+
+// Discard gating (#31, F1): canEdit always; canPublish too when the discard would delete a document with history.
+describe("discard gating", () => {
+  const key = "notes/first";
+  const storedRow = () => db.prepare("SELECT * FROM documents WHERE key = ?").get(key);
+  const revisionRows = () => db.prepare("SELECT * FROM revisions").all();
+  const publishersOnly = () => ({ allowed: false, reason: "Publishers only" }) as const;
+  const checks = () => fake.calls.map((entry) => entry.check);
+
+  /** Each leaves `notes/first` with revisions and nothing published. */
+  const withHistory = {
+    "unpublished after a publish": async () => {
+      await store.create("note", "first", note);
+      await store.publish(key);
+      await store.writeField(key, "title", "Draft");
+      await store.unpublish(key);
+    },
+    "never published, retired then restored": async () => {
+      await store.create("note", "first", note);
+      await store.retire(key);
+      await store.restore(key);
+    },
+  };
+
+  test.each(Object.entries(withHistory))(
+    "%s: an editor without publish rights is 403 with the verdict's reason, row and history untouched",
+    async (_state, setup) => {
+      await setup();
+      fake.verdicts.publish = publishersOnly;
+      const before = [storedRow(), revisionRows()];
+      const { status, body } = await call(post("discard", { key }));
+      expect(status).toBe(403);
+      expect(body).toEqual({ error: { code: "forbidden", message: "Publishers only" } });
+      expect(fake.calls).toEqual([
+        { check: "canEdit", locals: session, ref: { type: "note", key } },
+        { check: "canPublish", locals: session, ref: { type: "note", key } },
+      ]);
+      expect([storedRow(), revisionRows()]).toEqual(before);
+      expect(events).toEqual([]);
+    },
+  );
+
+  test.each(Object.entries(withHistory))(
+    "%s: with publish rights, discard deletes it and its history",
+    async (_state, setup) => {
+      await setup();
+      const { status, body } = await call(post("discard", { key }));
+      expect([status, body]).toEqual([200, { document: null }]);
+      expect(checks()).toEqual(["canEdit", "canPublish"]);
+      expect(storedRow()).toBeUndefined();
+      expect(revisionRows()).toEqual([]);
+      expect(events).toMatchObject([{ action: "discard", key, document: null }]);
+    },
+  );
+
+  test("never published with no history: canEdit only, and the document is deleted", async () => {
+    await store.create("note", "first", note);
+    await store.writeField(key, "title", "Draft");
+    fake.verdicts.publish = publishersOnly;
+    const { status, body } = await call(post("discard", { key }));
+    expect([status, body]).toEqual([200, { document: null }]);
+    expect(checks()).toEqual(["canEdit"]);
+    expect(storedRow()).toBeUndefined();
+  });
+
+  test("with a live version: canEdit only, and the draft is dropped", async () => {
+    await store.create("note", "first", note);
+    await store.publish(key);
+    await store.writeField(key, "title", "Draft");
+    fake.verdicts.publish = publishersOnly;
+    const { status, body } = await call(post("discard", { key }));
+    expect(status).toBe(200);
+    expect(body.document).toMatchObject({ isDraft: false, payload: note });
+    expect(checks()).toEqual(["canEdit"]);
+    expect(revisionRows()).toHaveLength(1);
+  });
+
+  // The verdicts answer for the row as read: a write landing between that read and the discard must not let a
+  // canEdit-only discard delete history it never saw.
+  test("history gained after the gate's read makes an unversioned canEdit-only discard a conflict", async () => {
+    await store.create("note", "first", note);
+    fake.verdicts.publish = publishersOnly;
+    const revisions = store.revisions.bind(store);
+    vi.spyOn(store, "revisions").mockImplementationOnce(async (asked) => {
+      const seen = await revisions(asked);
+      await store.publish(key);
+      await store.unpublish(key);
+      return seen;
+    });
+    const { status, body } = await call(post("discard", { key }));
+    expect(status).toBe(409);
+    expect(body.error.code).toBe("conflict");
+    expect(storedRow()).toBeDefined();
+    expect(revisionRows()).toHaveLength(2);
   });
 });
 

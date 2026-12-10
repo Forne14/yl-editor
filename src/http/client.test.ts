@@ -89,6 +89,20 @@ describe("content client round trip", () => {
     expect(await client.discard("notes/draft-only")).toBeNull();
   });
 
+  test("discard of an unpublished document with history needs publish rights too", async () => {
+    await client.create("note", "first", note);
+    await client.publish("notes/first");
+    await client.unpublish("notes/first");
+    publishVerdict = { allowed: false, reason: "Publishers only" };
+    await expect(client.discard("notes/first")).rejects.toMatchObject({
+      status: 403,
+      code: "forbidden",
+      message: "Publishers only",
+    });
+    publishVerdict = { allowed: true };
+    expect(await client.discard("notes/first")).toBeNull();
+  });
+
   test("an empty key list asks nothing of the server", async () => {
     expect(await client.documents([])).toEqual({});
     expect(seenHeaders).toEqual([]);
@@ -347,9 +361,9 @@ describe("content client expectedVersion", () => {
   test("without options the body carries only what it did before", async () => {
     await client.unpublish("notes/first");
     expect(seenRequests.at(-1)?.body).toEqual({ key: "notes/first" });
-    await client.create("note", "fresh", note);
-    await client.discard("notes/fresh");
-    expect(seenRequests.at(-1)?.body).toEqual({ key: "notes/fresh" });
+    // Unpublished with history: a publisher's discard deletes it (#31, F1).
+    expect(await client.discard("notes/first")).toBeNull();
+    expect(seenRequests.at(-1)?.body).toEqual({ key: "notes/first" });
     await client.create("note", "other", note);
     await client.field("notes/other", "title", "B");
     expect(seenRequests.at(-1)?.body).toEqual({ key: "notes/other", path: "title", value: "B" });
