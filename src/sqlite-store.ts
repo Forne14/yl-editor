@@ -78,6 +78,8 @@ function warnOnce(key: string, issues: z.core.$ZodIssue[]): void {
 
 /** Options of `createSqliteContentStore`. */
 export interface SqliteContentStoreOptions {
+  /** The store's clock: timestamps, and the default cutoff of `publishDue`. Defaults to `() => new Date()`. */
+  clock?: () => Date;
   /**
    * Called when a public read (`draft: false`) finds a payload that fails the current schema. The stored payload is
    * served anyway. Defaults to a `console.warn` once per key per process.
@@ -129,9 +131,9 @@ const warnPublishFailure = (key: string, error: unknown): void => {
 export function createSqliteContentStore(
   db: Database.Database,
   registry: SchemaRegistry,
-  clock: () => Date = () => new Date(),
   options: SqliteContentStoreOptions = {},
 ): ContentStore {
+  const clock = options.clock ?? (() => new Date());
   const onReadIssue = options.onReadIssue ?? warnOnce;
   const now = () => clock().toISOString();
 
@@ -306,8 +308,20 @@ export function createSqliteContentStore(
     }
   };
 
+  /*
+   * Schedule and discard invariants (#31, H1 and M3):
+   * - `scheduled_at` is set only by `publish` with `at`, on a validated draft. Every draft write (`writeField`,
+   *   `arrayOp`, `restoreRevision`, all through `writeDraft`) clears it in the same statement: a schedule approves the
+   *   draft as it was, so an edit after it never goes live at fire time without a new publish decision.
+   * - `promote`, `unpublish` and `discardDraft` clear it too, so a document is scheduled only while the scheduled draft
+   *   is still the one stored.
+   * - `discardDraft` deletes the row only when the document has no revisions; deleting would take its history along.
+   *   With revisions and no published payload (published, then unpublished; or retired, then restored) it throws
+   *   `DocumentStateError` before writing anything. With a published payload it drops the draft and keeps the row.
+   */
+
   /**
-   * Persists a draft under the entry's current version. One `payload_version` covers both columns, so a stale
+   * Persists a draft under the entry's current version and clears any schedule. One `payload_version` covers both columns, so a stale
    * published payload is migrated in the same statement; otherwise it would be misread as current. A published payload
    * that cannot be migrated must not refuse a valid draft, so the statement leaves that column out: naming it would run
    * its CHECK on what is already stored.
@@ -316,7 +330,7 @@ export function createSqliteContentStore(
     const valid = validate(row.key, row.type, payload);
     const published = migratedPublished(row);
     db.prepare(
-      `UPDATE documents SET draft_payload = ?, ${published === undefined ? "" : "published_payload = ?, "}payload_version = ?, draft_updated_at = ?, version = version + 1 WHERE id = ?`,
+      `UPDATE documents SET draft_payload = ?, ${published === undefined ? "" : "published_payload = ?, "}payload_version = ?, draft_updated_at = ?, scheduled_at = NULL, version = version + 1 WHERE id = ?`,
     ).run(
       JSON.stringify(valid),
       ...(published === undefined ? [] : [published]),
@@ -456,6 +470,11 @@ export function createSqliteContentStore(
     async discardDraft(key, context = {}) {
       return mutate(key, context, (row) => {
         if (row.published_payload === null) {
+          const hasHistory = db.prepare("SELECT 1 FROM revisions WHERE document_id = ? LIMIT 1").get(row.id);
+          if (hasHistory)
+            throw new DocumentStateError(
+              `Document ${key} has revisions, so discarding would delete its history: retire it instead`,
+            );
           db.prepare("DELETE FROM documents WHERE id = ?").run(row.id);
           return null;
         }
