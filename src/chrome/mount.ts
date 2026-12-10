@@ -1481,7 +1481,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           const current = await storedAt(list);
           const op = build(Array.isArray(current) ? current : [], current);
           if (!op) return;
-          const document = await client.array(key, path, op, expectedVersion);
+          const document = await client.array(key, path, op, { expectedVersion });
           session.applyWrite(expectedVersion, document);
           // Landed: a positional upload counting its index in this list may name another item now (rule 4).
           listLanded(key, path);
@@ -2814,9 +2814,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
 
   /** `lines` null is a first publish. Fetched afresh each time, so another editor's change shows. */
   async function changesOf(key: string): Promise<{ lines: ChangeLine[] | null; payload: unknown }> {
-    const { document, publishedPayload } = await session.documentForPublish(key);
+    const { document, published } = await session.documentForPublish(key);
     updateBar();
-    if (publishedPayload === null) return { lines: null, payload: document.payload };
+    // `documentForPublish` rejects an unreadable one, so what is not `ok` here is nothing published.
+    if (published.state !== "ok") return { lines: null, payload: document.payload };
+    const publishedPayload = published.payload;
     const entries = diffPayloads(publishedPayload, document.payload);
     const media = mediaFieldsOf(key).map((record) => record.info.path);
     if (!renderer || media.length === 0)

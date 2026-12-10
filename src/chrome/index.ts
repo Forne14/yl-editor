@@ -2,7 +2,6 @@
 // alongside `@yl/editor/chrome/chrome.css`. See docs/chrome.md.
 export { mountEditor } from "./mount.ts";
 export { openPopover, type Popover } from "./widgets.ts";
-export { createContentClient, ContentRequestError, type ContentClient } from "../http/client.ts";
 export { defaultStrings, type Strings } from "./strings.ts";
 export type { EditableFieldAttrs, EditableListAttrs, EditFieldType } from "../editable.ts";
 export type {

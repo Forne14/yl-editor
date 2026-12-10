@@ -47,6 +47,10 @@
       "types": "./dist/http/index.d.ts",
       "import": "./dist/http/index.js"
     },
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "import": "./dist/client.js"
+    },
     "./chrome": {
       "types": "./dist/chrome/index.d.ts",
       "import": "./dist/chrome/index.js"

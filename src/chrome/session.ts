@@ -186,7 +186,7 @@ export class Session {
 
   /**
    * A fresh read for the publish sheet, past the cache and after the document's queued writes. The document and
-   * `publishedPayload` it returns always come from one response: if a write lands during the read, it reads again, up
+   * `published` it returns always come from one response: if a write lands during the read, it reads again, up
    * to `MAX_PUBLISH_READS` times, then rejects. The version it returns becomes the version of the document's open review,
    * if it has one, and refreshes the cached document. A rejection, or a newer read of the same document, does neither.
    */
@@ -201,10 +201,10 @@ export class Session {
       const response = await this.client.documentForPublish(key);
       if (this.reads.get(key) !== read) return response;
       if ((this.writes.get(key) ?? 0) !== writes) continue;
-      const { document, publishedPayload } = response;
-      // A string is the stored text of an unparseable published column (schemas are objects). Live with no published
-      // payload is the same thing from a server that sends null. Neither compares, and neither is a first publish.
-      if (typeof publishedPayload === "string" || (publishedPayload === null && document.publishedAt !== null)) {
+      const { document, published } = response;
+      // The server could not read the published payload. Live with nothing published is the same thing from a server
+      // that disagrees with itself. Neither compares, and neither is a first publish.
+      if (published.state === "unreadable" || (published.state === "none" && document.publishedAt !== null)) {
         throw new ChangesUnavailableError("unreadable");
       }
       if (review) review.version = document.version;
@@ -509,7 +509,7 @@ export class Session {
         slot.sending = { value };
         try {
           const expected = this.documents.get(slot.key)?.version;
-          const document = await this.client.field(slot.key, slot.path, value, expected);
+          const document = await this.client.field(slot.key, slot.path, value, { expectedVersion: expected });
           slot.sending = undefined;
           this.applyWrite(expected, document);
           this.markTouched(slot);
