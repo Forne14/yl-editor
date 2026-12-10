@@ -512,7 +512,7 @@ describe("document", () => {
   });
 });
 
-describe("document publishedPayload", () => {
+describe("document published", () => {
   const read = async () => {
     const { status, body } = await call(get("document?key=notes/first"));
     expect(status).toBe(200);
@@ -534,7 +534,7 @@ describe("document publishedPayload", () => {
     await store.writeField("notes/first", "title", "Draft");
     const body = await read();
     expect(body.document).toMatchObject({ isDraft: true, payload: { title: "Draft", tags: [] } });
-    expect(body.publishedPayload).toEqual(note);
+    expect(body.published).toEqual({ state: "ok", payload: note });
   });
 
   test("published with no draft: both sides are the live payload", async () => {
@@ -542,14 +542,14 @@ describe("document publishedPayload", () => {
     await store.publish("notes/first");
     const body = await read();
     expect(body.document).toMatchObject({ isDraft: false, payload: note });
-    expect(body.publishedPayload).toEqual(note);
+    expect(body.published).toEqual({ state: "ok", payload: note });
   });
 
   test("never published: null", async () => {
     await store.create("note", "first", note);
     const body = await read();
     expect(body.document).toMatchObject({ isDraft: true, publishedAt: null, payload: note });
-    expect(body.publishedPayload).toBeNull();
+    expect(body.published).toEqual({ state: "none" });
   });
 
   test("unpublished: null, and the content stays as the draft", async () => {
@@ -558,24 +558,24 @@ describe("document publishedPayload", () => {
     await store.unpublish("notes/first");
     const body = await read();
     expect(body.document).toMatchObject({ isDraft: true, publishedAt: null, payload: note });
-    expect(body.publishedPayload).toBeNull();
+    expect(body.published).toEqual({ state: "none" });
   });
 
   test("retired: the published payload it still holds, with or without a draft", async () => {
     await store.create("note", "first", note);
     await store.publish("notes/first");
     await store.retire("notes/first");
-    expect((await read()).publishedPayload).toEqual(note);
+    expect((await read()).published).toEqual({ state: "ok", payload: note });
     await store.writeField("notes/first", "title", "Draft");
     const body = await read();
     expect(body.document).toMatchObject({ retiredAt: expect.any(String), payload: { title: "Draft", tags: [] } });
-    expect(body.publishedPayload).toEqual(note);
+    expect(body.published).toEqual({ state: "ok", payload: note });
   });
 
   test("retired and never published: null", async () => {
     await store.create("note", "first", note);
     await store.retire("notes/first");
-    expect((await read()).publishedPayload).toBeNull();
+    expect((await read()).published).toEqual({ state: "none" });
   });
 
   test("a published payload failing the schema is served beside a valid draft", async () => {
@@ -585,7 +585,7 @@ describe("document publishedPayload", () => {
     corrupt("published_payload");
     const body = await read();
     expect(body.document).toMatchObject({ isDraft: true, payload: { title: "Draft", tags: [] } });
-    expect(body.publishedPayload).toEqual(stale);
+    expect(body.published).toEqual({ state: "ok", payload: stale });
   });
 
   test.each([false, true])(
@@ -597,7 +597,7 @@ describe("document publishedPayload", () => {
       corrupt("published_payload");
       const body = await read();
       expect(body.document).toMatchObject({ isDraft: false, payload: stale, publishedAt: expect.any(String) });
-      expect(body.publishedPayload).toEqual(stale);
+      expect(body.published).toEqual({ state: "ok", payload: stale });
     },
   );
 
@@ -671,7 +671,7 @@ describe("document with a published payload that cannot be read", () => {
       const { status, body } = await call(get("document?key=notes/first"));
       expect(status).toBe(200);
       expect(body.document).toMatchObject({ isDraft: false, payload: malformed, publishedAt: expect.any(String) });
-      expect(body.publishedPayload).toBe(malformed);
+      expect(body.published).toEqual({ state: "unreadable", text: malformed });
     },
   );
 
@@ -682,15 +682,15 @@ describe("document with a published payload that cannot be read", () => {
     const { status, body } = await call(get("document?key=notes/first"));
     expect(status).toBe(200);
     expect(body.document).toMatchObject({ isDraft: true, payload: { title: "Draft", tags: [] } });
-    expect(body.publishedPayload).toBe(malformed);
+    expect(body.published).toEqual({ state: "unreadable", text: malformed });
   });
 
-  test("a JSON null in the published column is not reported as never published", async () => {
+  test("a JSON null in the published column is a published null payload, not never published", async () => {
     await publishLive();
     db.prepare("UPDATE documents SET published_payload = 'null' WHERE key = 'notes/first'").run();
     const { status, body } = await call(get("document?key=notes/first"));
     expect(status).toBe(200);
-    expect(body.publishedPayload).toBe("null");
+    expect(body.published).toEqual({ state: "ok", payload: null });
   });
 
   test("a migrate that throws with no draft answers the stored payload on both sides", async () => {
@@ -698,7 +698,7 @@ describe("document with a published payload that cannot be read", () => {
     const { status, body } = await readWith(migrating(blowUp));
     expect(status).toBe(200);
     expect(body.document).toMatchObject({ isDraft: false, payload: live, publishedAt: expect.any(String) });
-    expect(body.publishedPayload).toEqual(live);
+    expect(body.published).toEqual({ state: "ok", payload: live });
   });
 
   test("a migrate that throws only on the published payload answers the valid draft beside it", async () => {
@@ -709,7 +709,7 @@ describe("document with a published payload that cannot be read", () => {
     );
     expect(status).toBe(200);
     expect(body.document).toMatchObject({ isDraft: true, payload: { title: "Draft", tags: [] } });
-    expect(body.publishedPayload).toEqual(live);
+    expect(body.published).toEqual({ state: "ok", payload: live });
   });
 
   test("a migrate that throws on every payload answers the draft as stored", async () => {
@@ -718,7 +718,7 @@ describe("document with a published payload that cannot be read", () => {
     const { status, body } = await readWith(migrating(blowUp));
     expect(status).toBe(200);
     expect(body.document).toMatchObject({ isDraft: true, payload: { title: "Draft", tags: [] } });
-    expect(body.publishedPayload).toEqual(live);
+    expect(body.published).toEqual({ state: "ok", payload: live });
   });
 
   test("a draft failing its schema is 422 even beside malformed published JSON", async () => {
@@ -793,7 +793,10 @@ describe("document with a published payload that cannot be read", () => {
         payload: live,
       });
       if (damage === "malformed")
-        expect((await call(get("document?key=notes/first"))).body.publishedPayload).toBe(malformed);
+        expect((await call(get("document?key=notes/first"))).body.published).toEqual({
+          state: "unreadable",
+          text: malformed,
+        });
     });
 
     test("field with no draft has nothing to edit: 422 on malformed JSON, 500 when migrate throws", async () => {

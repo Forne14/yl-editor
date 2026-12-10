@@ -129,7 +129,7 @@ function installFetch(): void {
       }
       if (route === "GET /api/content/document") {
         const key = url.searchParams.get("key") ?? "";
-        return json({ document: key === KEY ? wireDocument() : projectDocument(key), publishedPayload: null });
+        return json({ document: key === KEY ? wireDocument() : projectDocument(key), published: { state: "none" } });
       }
       if (route === "POST /api/content/array") {
         const body = JSON.parse(String(init.body)) as { op: ArrayOp; expectedVersion: unknown; path: string };

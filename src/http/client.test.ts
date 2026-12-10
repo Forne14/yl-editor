@@ -18,10 +18,13 @@ let editVerdict: AccessVerdict;
 let dueVerdict: AccessVerdict;
 let seenHeaders: Headers[];
 let seenRequests: { method: string; url: string; body: unknown }[];
+/** The store's clock: what `publish-due` counts as now. */
+let now: string;
 
 beforeEach(() => {
   db = makeTestDb();
-  store = createSqliteContentStore(db, contractRegistry);
+  now = "2026-01-01T00:00:00.000Z";
+  store = createSqliteContentStore(db, contractRegistry, { clock: () => new Date(now) });
   publishVerdict = { allowed: true };
   editVerdict = { allowed: true };
   dueVerdict = { allowed: true };
@@ -55,7 +58,7 @@ describe("content client round trip", () => {
   test("create, edit, publish, rename and read back", async () => {
     const created = await client.create("note", "first", note);
     expect(created).toMatchObject({ key: "notes/first", version: 1 });
-    const titled = await client.field("notes/first", "title", "B", created.version);
+    const titled = await client.field("notes/first", "title", "B", { expectedVersion: created.version });
     expect(titled.payload).toEqual({ title: "B", tags: [] });
     const tagged = await client.array("notes/first", "tags", { kind: "insert", index: 0, value: "x" });
     expect(tagged.payload).toEqual({ title: "B", tags: ["x"] });
@@ -120,7 +123,9 @@ describe("content client round trip", () => {
   test("a conflict throws ContentRequestError carrying the current document", async () => {
     await client.create("note", "first", note);
     await client.field("notes/first", "title", "Theirs");
-    const failure = await client.field("notes/first", "title", "Mine", 1).catch((error: unknown) => error);
+    const failure = await client
+      .field("notes/first", "title", "Mine", { expectedVersion: 1 })
+      .catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(ContentRequestError);
     const requestError = failure as ContentRequestError;
     expect(requestError.status).toBe(409);
@@ -165,7 +170,7 @@ describe("content client lifecycle verbs", () => {
     await client.create("note", "first", note);
     expect(await client.documentForPublish("notes/first")).toMatchObject({
       document: { key: "notes/first", payload: note },
-      publishedPayload: null,
+      published: { state: "none" },
     });
     await client.publish("notes/first");
     await client.field("notes/first", "title", "B");
@@ -175,7 +180,7 @@ describe("content client lifecycle verbs", () => {
       url: "http://host/api/content/document?key=notes%2Ffirst",
     });
     expect(read.document.payload).toEqual({ title: "B", tags: [] });
-    expect(read.publishedPayload).toEqual(note);
+    expect(read.published).toEqual({ state: "ok", payload: note });
     expect(await client.document("notes/first")).toEqual(read.document);
     await expect(client.documentForPublish("notes/none")).rejects.toMatchObject({ status: 404, code: "not_found" });
     editVerdict = { allowed: false, reason: "Not yours" };
@@ -218,22 +223,22 @@ describe("content client lifecycle verbs", () => {
     ]);
   });
 
-  test("publishDue returns the published documents and honours the authorize verdict", async () => {
+  test("publishDue publishes what is due by the store's clock, sends an empty body and honours the authorize verdict", async () => {
     await client.create("note", "first", note);
     await client.publish("notes/first", { at: "2030-01-01T00:00:00Z" });
+    now = "2031-01-01T00:00:00.000Z";
     dueVerdict = { allowed: false, reason: "Cron only" };
-    await expect(client.publishDue("2031-01-01T00:00:00Z")).rejects.toMatchObject({
-      status: 403,
-      message: "Cron only",
-    });
+    await expect(client.publishDue()).rejects.toMatchObject({ status: 403, message: "Cron only" });
     dueVerdict = { allowed: true };
-    expect(await client.publishDue("2029-01-01T00:00:00Z")).toEqual({ documents: [], failed: [] });
-    const { documents, failed } = await client.publishDue("2031-01-01T00:00:00Z");
-    expect(documents.map((document) => [document.key, document.isDraft])).toEqual([["notes/first", false]]);
-    expect(failed).toEqual([]);
-    expect(seenRequests.at(-1)?.body).toEqual({ now: "2031-01-01T00:00:00Z" });
+    now = "2029-01-01T00:00:00.000Z";
     expect(await client.publishDue()).toEqual({ documents: [], failed: [] });
     expect(seenRequests.at(-1)).toMatchObject({ method: "POST", body: {} });
+    now = "2031-01-01T00:00:00.000Z";
+    const { documents, failed } = await client.publishDue();
+    expect(documents.map((document) => [document.key, document.isDraft])).toEqual([["notes/first", false]]);
+    expect(failed).toEqual([]);
+    expect(seenRequests.at(-1)?.body).toEqual({});
+    expect(await client.publishDue()).toEqual({ documents: [], failed: [] });
   });
 
   test("publishDue returns the documents that failed beside the ones that published", async () => {
@@ -242,7 +247,8 @@ describe("content client lifecycle verbs", () => {
     await client.publish("notes/bad", { at: "2030-01-01T00:00:00Z" });
     await client.publish("notes/good", { at: "2030-01-02T00:00:00Z" });
     db.prepare("UPDATE documents SET draft_payload = ? WHERE key = 'notes/bad'").run(JSON.stringify({ title: "" }));
-    const { documents, failed } = await client.publishDue("2031-01-01T00:00:00Z");
+    now = "2031-01-01T00:00:00.000Z";
+    const { documents, failed } = await client.publishDue();
     expect(documents.map((document) => document.key)).toEqual(["notes/good"]);
     expect(failed).toEqual([{ key: "notes/bad", code: "validation", message: expect.any(String) }]);
   });
@@ -299,12 +305,59 @@ describe("content client expectedVersion", () => {
     expect(await client.discard("notes/first", { expectedVersion: current })).toMatchObject({ isDraft: false });
   });
 
+  test("field sends it as an option, and a stale one is a conflict", async () => {
+    await expect(client.field("notes/first", "title", "Mine", { expectedVersion: stale })).rejects.toMatchObject(
+      conflict,
+    );
+    expect(seenRequests.at(-1)?.body).toEqual({
+      key: "notes/first",
+      path: "title",
+      value: "Mine",
+      expectedVersion: stale,
+    });
+    const written = await client.field("notes/first", "title", "Mine", { expectedVersion: current });
+    expect(written.payload).toMatchObject({ title: "Mine" });
+  });
+
+  test("array sends it as an option, and a stale one is a conflict", async () => {
+    const op = { kind: "insert", index: 0, value: "x" } as const;
+    await expect(client.array("notes/first", "tags", op, { expectedVersion: stale })).rejects.toMatchObject(conflict);
+    expect(seenRequests.at(-1)?.body).toEqual({ key: "notes/first", path: "tags", op, expectedVersion: stale });
+    expect((await client.array("notes/first", "tags", op, { expectedVersion: current })).payload).toMatchObject({
+      tags: ["x"],
+    });
+  });
+
+  test("retire and restore send it, and a stale one is a conflict", async () => {
+    await expect(client.retire("notes/first", { expectedVersion: stale })).rejects.toMatchObject(conflict);
+    expect(seenRequests.at(-1)?.body).toEqual({ key: "notes/first", expectedVersion: stale });
+    const retired = await client.retire("notes/first", { expectedVersion: current });
+    expect(retired.retiredAt).not.toBeNull();
+    await expect(client.restore("notes/first", { expectedVersion: current })).rejects.toMatchObject(conflict);
+    expect(seenRequests.at(-1)?.body).toEqual({ key: "notes/first", expectedVersion: current });
+    expect((await client.restore("notes/first", { expectedVersion: retired.version })).retiredAt).toBeNull();
+  });
+
+  test("rename sends it, and a stale one is a conflict", async () => {
+    await expect(client.rename("notes/first", "second", { expectedVersion: stale })).rejects.toMatchObject(conflict);
+    expect(seenRequests.at(-1)?.body).toEqual({ key: "notes/first", slug: "second", expectedVersion: stale });
+    expect((await client.rename("notes/first", "second", { expectedVersion: current })).key).toBe("notes/second");
+  });
+
   test("without options the body carries only what it did before", async () => {
     await client.unpublish("notes/first");
     expect(seenRequests.at(-1)?.body).toEqual({ key: "notes/first" });
     await client.create("note", "fresh", note);
     await client.discard("notes/fresh");
     expect(seenRequests.at(-1)?.body).toEqual({ key: "notes/fresh" });
+    await client.create("note", "other", note);
+    await client.field("notes/other", "title", "B");
+    expect(seenRequests.at(-1)?.body).toEqual({ key: "notes/other", path: "title", value: "B" });
+    await client.publish("notes/other");
+    await client.retire("notes/other");
+    expect(seenRequests.at(-1)?.body).toEqual({ key: "notes/other" });
+    await client.rename("notes/other", "renamed");
+    expect(seenRequests.at(-1)?.body).toEqual({ key: "notes/other", slug: "renamed" });
   });
 });
 
@@ -313,8 +366,18 @@ describe("response types", () => {
     expectTypeOf<DocumentResponse>().toEqualTypeOf<{ document: WireDocument }>();
     expectTypeOf<DocumentForPublishResponse>().toEqualTypeOf<{
       document: WireDocument;
-      publishedPayload: unknown | null;
+      published: { state: "none" } | { state: "ok"; payload: unknown } | { state: "unreadable"; text: string };
     }>();
     expectTypeOf<ContentClient["documentForPublish"]>().returns.resolves.toEqualTypeOf<DocumentForPublishResponse>();
+  });
+
+  test("every write takes expectedVersion in one options shape; publishDue takes no now", () => {
+    type Options = { expectedVersion?: number } | undefined;
+    expectTypeOf<Parameters<ContentClient["field"]>[3]>().toEqualTypeOf<Options>();
+    expectTypeOf<Parameters<ContentClient["array"]>[3]>().toEqualTypeOf<Options>();
+    expectTypeOf<Parameters<ContentClient["retire"]>[1]>().toEqualTypeOf<Options>();
+    expectTypeOf<Parameters<ContentClient["restore"]>[1]>().toEqualTypeOf<Options>();
+    expectTypeOf<Parameters<ContentClient["rename"]>[2]>().toEqualTypeOf<Options>();
+    expectTypeOf<ContentClient["publishDue"]>().parameters.toEqualTypeOf<[]>();
   });
 });

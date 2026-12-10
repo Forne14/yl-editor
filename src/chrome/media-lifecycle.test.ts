@@ -102,7 +102,12 @@ function defaultHandlers(): Record<string, Handler> {
         },
       },
     }),
-    "GET /api/content/document": () => ({ json: { document: wireDocument(), publishedPayload: published } }),
+    "GET /api/content/document": () => ({
+      json: {
+        document: wireDocument(),
+        published: published === null ? { state: "none" } : { state: "ok", payload: published },
+      },
+    }),
     "POST /api/content/field": (body) => {
       const path = String(body?.path);
       if (!path.includes("[")) stored = { ...stored, [path]: body?.value };
@@ -2149,7 +2154,10 @@ describe("a failure toast goes with its entry; a throwing abort() never stops th
       return { json: { documents: { ...answer.json.documents, [other]: { ...home, key: other } } } };
     };
     handlers["GET /api/content/document"] = (_, url) => ({
-      json: { document: { ...wireDocument(), key: url.searchParams.get("key") ?? KEY }, publishedPayload: published },
+      json: {
+        document: { ...wireDocument(), key: url.searchParams.get("key") ?? KEY },
+        published: published === null ? { state: "none" } : { state: "ok", payload: published },
+      },
     });
     await mount();
     await uploadInBackground("hero");

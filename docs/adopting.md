@@ -250,8 +250,8 @@ You do. The handlers pass `locals` to `Access` and `actor` without looking insid
 
 Two checks guard every route, so a hostile page can't ride your session cookie:
 
-- Every request needs the header `X-Requested-With: yl-editor`. The chrome's client sends it, and a script of your own
-  has to set it.
+- Every request needs the header `X-Requested-With: yl-editor`. The chrome's client sends it, and so does
+  `createContentClient` from `@yl/editor/client`; a script that calls the routes with plain `fetch` has to set it.
 - With `sameOrigin` on (the default), the handlers refuse with `403 forbidden` a request whose `Sec-Fetch-Site` is
   `cross-site`, or whose `Origin` differs from the request URL's origin.
 

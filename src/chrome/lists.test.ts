@@ -122,7 +122,7 @@ function installFetch(): void {
       }
       if (route === "GET /api/content/document") {
         const doc = url.searchParams.get("key") === OTHER ? otherDocument() : wireDocument();
-        return json({ document: doc, publishedPayload: null });
+        return json({ document: doc, published: { state: "none" } });
       }
       if (route === "POST /api/content/array") {
         const body = JSON.parse(String(init.body)) as { op: ArrayOp; expectedVersion: unknown };

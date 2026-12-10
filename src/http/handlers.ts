@@ -43,6 +43,7 @@ import {
   RevisionsQuerySchema,
   UnpublishRequestSchema,
   UPLOAD_FILENAME_HEADER,
+  type DocumentForPublishResponse,
   type DocumentSummary,
   type ErrorCode,
   type ErrorEnvelope,
@@ -53,6 +54,7 @@ import {
   type PublishDueFailure,
   type WireMedia,
   type WireMediaRender,
+  type WirePublished,
 } from "./wire.ts";
 import { MAX_DOCUMENT_KEYS } from "./limits.ts";
 import { SLUG } from "../keys.ts";
@@ -815,10 +817,24 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
         if (!document) throw new HttpError("not_found", `No document ${key}`);
         // `includeRetired`: retiring hides a document from visitors but keeps its published payload.
         const view = { draft: false, includeRetired: true };
-        const published = await store.get(key, view).catch(() => store.get(key, { ...view, unvalidated: true }));
-        // `null` means nothing is published, so a stored JSON `null` goes out as its text, like any unparseable column.
-        const publishedPayload = published ? (published.payload ?? "null") : null;
-        return { body: { document, publishedPayload } };
+        let published: WirePublished;
+        try {
+          // A published view failing its schema still reads (reported through `onReadIssue`): it is a payload to compare.
+          const live = await store.get(key, view);
+          published = live ? { state: "ok", payload: live.payload } : { state: "none" };
+        } catch {
+          // The validated read could not run: an unparseable column, or a `migrate` that throws. As stored, text is
+          // the column it could not parse (payloads are parsed JSON, and schemas are objects); anything else is a
+          // payload, unmigrated.
+          const stored = await store.get(key, { ...view, unvalidated: true });
+          published = !stored
+            ? { state: "none" }
+            : typeof stored.payload === "string"
+              ? { state: "unreadable", text: stored.payload }
+              : { state: "ok", payload: stored.payload };
+        }
+        const body: DocumentForPublishResponse = { document, published };
+        return { body };
       },
     },
     revisions: {

@@ -39,7 +39,8 @@ revisions sit underneath.
 | `@yl/editor/sqlite`            | `createSqliteContentStore()`, a store for apps on one box; its SQL lives in `migrations/`                                 |
 | `@yl/editor/contract`          | `runContentStoreContract()`, the store lifecycle suite to run against your own store (needs `vitest`)                     |
 | `@yl/editor/access`            | Permission atoms, a catalogue, a role engine and `documentAccess()`, which maps document types to atoms                   |
-| `@yl/editor/http`              | `createContentHandlers()`, framework-neutral `Request` to `Response` edit endpoints, and a matching client                |
+| `@yl/editor/http`              | `createContentHandlers()`, framework-neutral `Request` to `Response` edit endpoints, and the zod schemas of their bodies  |
+| `@yl/editor/client`            | `createContentClient()`, a typed client for those endpoints, with the wire types; free of zod, for the browser            |
 | `@yl/editor/chrome`            | `mountEditor()`, the framework-free in-page editing island                                                                |
 | `@yl/editor/chrome/chrome.css` | The chrome's stylesheet                                                                                                   |
 | `@yl/editor/richtext`          | The rich text widget, built on TipTap (optional peer dependencies); see `docs/chrome.md`                                  |

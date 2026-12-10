@@ -181,15 +181,16 @@ sees the error.
   names the rest, and stays until dismissed. Those documents stay touched, so they can be published or discarded later.
 - The Publish sheet shows what will change for each document: path and short before and after, from `diffPayloads`.
   A document with nothing live says so. Each opening makes one fresh `GET document` per listed document,
-  after that document's pending writes finish, and compares the `publishedPayload` it returns with its draft, so
+  after that document's pending writes finish, and compares the `published` payload it returns with its draft, so
   another editor's change shows. The two always come from one response: if a write this session takes lands during the
   read, the read is repeated, up to three times in all. Only the newest read of a row can render or become its reviewed
   version. The response replaces the session's cached copy of the document but not its `version`: a later write from this
   session still conflicts with a change the page has not repainted. If the fetch fails, the
   sheet says the changes could not be loaded for that document, and Publish stays available. A draft failing its schema
   is one such failure (`GET document` answers `422`); publishing it answers with the validation error. Reads that keep
-  being overtaken are another, and so is an unreadable published version: a `publishedPayload` that is a string (the
-  stored text of an unparseable column), or `null` with `publishedAt` set. That shows no diff and is never a first publish.
+  being overtaken are another, and so is an unreadable published version: `published` in state `unreadable` (the
+  stored text of an unparseable column), or `none` with `publishedAt` set. That shows no diff and is never a first
+  publish. A published JSON `null` is state `ok` and compares like any payload.
 - **Publish never overwrites a change the editor hasn't seen.** It sends as `expectedVersion` the version whose diff the
   sheet showed, per document. The editor's own writes after that move it forward, by this rule: a write sent with the
   reviewed version and accepted proves nothing else landed in between, so the reviewed version becomes that write's

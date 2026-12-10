@@ -1,13 +1,6 @@
 import { z } from "zod";
 import { ArrayOpSchema, type ArrayOp, type MediaFieldRef, type MediaRender, type StoredDocument } from "../types.ts";
-import {
-  ERROR_STATUS,
-  type ErrorCode,
-  type WireArrayOp,
-  type WireDocument,
-  type WireMediaField,
-  type WireMediaRender,
-} from "./wire-types.ts";
+import type { WireArrayOp, WireDocument, WireMediaField, WireMediaRender } from "./wire-types.ts";
 
 /** Every wire type and constant, so server code can import the whole contract from one module. */
 export * from "./wire-types.ts";
@@ -92,19 +85,6 @@ export const MediaJobQuerySchema = z.object({ key, path: z.string().min(1), job:
 
 /** Query of `GET media`: the document whose `canEdit` gates it. The ids are repeated `id` params, read apart. */
 export const MediaQuerySchema = z.object({ key });
-
-const errorCodes = Object.keys(ERROR_STATUS) as [ErrorCode, ...ErrorCode[]];
-
-/** The zod schema of an error envelope, with `code` limited to the known `ErrorCode` values. */
-export const ErrorEnvelopeSchema = z.object({
-  error: z.object({
-    code: z.enum(errorCodes),
-    message: z.string(),
-    issues: z.unknown().optional(),
-    current: z.custom<WireDocument>((value) => typeof value === "object" && value !== null).optional(),
-    limit: z.number().optional(),
-  }),
-});
 
 /** Compile-time guard: the dependency-free wire types must stay identical to the core types they mirror. */
 type Same<Left, Right> = [Left] extends [Right] ? ([Right] extends [Left] ? true : false) : false;

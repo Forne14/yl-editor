@@ -1,8 +1,8 @@
 # HTTP: content handlers and client
 
 `@yl/editor/http` puts a `ContentStore` on the network behind an `Access` gate. It has no framework in it: the handlers
-take a Web standard `Request` and return a `Response`, so they mount in anything that speaks the Fetch API. The same
-module ships a small typed client that speaks the same wire contract.
+take a Web standard `Request` and return a `Response`, so they mount in anything that speaks the Fetch API.
+`@yl/editor/client` is a small typed client that speaks the same wire contract, without zod, for the browser.
 
 ```ts
 import { createContentHandlers } from "@yl/editor/http";
@@ -41,7 +41,7 @@ All bodies are JSON. `{base}` is the configured base.
 | Method | Path                        | Body                                     | Success                                            |
 | ------ | --------------------------- | ---------------------------------------- | -------------------------------------------------- |
 | GET    | `{base}/documents?keys=a,b` | none                                     | `200 { documents: { [key]: summary } }`            |
-| GET    | `{base}/document?key=k`     | none                                     | `200 { document, publishedPayload }`               |
+| GET    | `{base}/document?key=k`     | none                                     | `200 { document, published }`                      |
 | GET    | `{base}/revisions?key=k`    | none                                     | `200 { revisions: [revision] }`                    |
 | POST   | `{base}/field`              | `{ key, path, value, expectedVersion? }` | `200 { document }`                                 |
 | POST   | `{base}/array`              | `{ key, path, op, expectedVersion? }`    | `200 { document }`                                 |
@@ -59,18 +59,20 @@ All bodies are JSON. `{base}` is the configured base.
 - `document` is the `StoredDocument` as JSON:
   `{ id, key, type, slug, payload, isDraft, publishedAt, draftUpdatedAt, previousSlugs, retiredAt, version, scheduledAt }`.
 - `document` reads one document with the same view as `documents` (draft, retired included), whole, payload and all.
-  An unknown key is `404 not_found`. `publishedPayload` beside it is the payload published now, or `null` when the
-  document has none (never published, or unpublished). A retired document keeps its published payload, so it reports
-  that payload, even though public reads hide it.
+  An unknown key is `404 not_found`. `published` beside it is the payload published now, as one of three states:
+  `{ state: "none" }` when the document has none (never published, or unpublished), `{ state: "ok", payload }`, or
+  `{ state: "unreadable", text }`. A retired document keeps its published payload, so it reports that payload, even
+  though public reads hide it.
 - A payload that fails the current schema does not fail `document` when it is the published one: it comes back as
-  stored in `publishedPayload`, and also as `document` (with `isDraft: false`) when there is no draft. A draft that
+  stored in `published` (state `ok`), and also as `document` (with `isDraft: false`) when there is no draft. A draft that
   fails its schema is still `422 validation`, after the `canEdit` verdict, so that a publish sheet reports it instead
   of comparing against it. See [Repairing a document](#repairing-a-document).
-- `publishedPayload` is `null` only when nothing is published. A published column that cannot be parsed comes back as
-  its stored text, a JSON string, so a client must not read it as a first publish; a stored JSON `null` comes back as
-  the string `"null"` for the same reason. With no draft, `document.payload` is that same text. A client that needs to
-  tell this apart checks for a string where its schema has an object. A `migrate` that throws on a payload does not fail
-  `document` either: that payload comes back as stored, unmigrated, on whichever side it is.
+- `published` is `none` only when nothing is published. A published column the store cannot read (unparseable JSON)
+  is `{ state: "unreadable", text }`, with its stored text, so a client never reads it as a first publish. With no
+  draft, `document.payload` is that same text. The handlers tell it apart by the store's validated read failing and the
+  stored value being a string; payloads are parsed JSON and schemas are objects. A stored JSON `null` is
+  `{ state: "ok", payload: null }`. A `migrate` that throws on a payload does not fail `document` either: that payload
+  comes back as stored, unmigrated, on whichever side it is (state `ok` for the published one).
 - A `documents` summary is `{ key, type, version, isDraft, draftUpdatedAt, publishedAt, access: { edit, publish } }`.
   Unknown keys are left out, and so are keys the caller can neither edit nor publish: the answer is the same as for a
   key that does not exist, so it tells such a caller nothing about the document. Keys are deduped, and more than 100
@@ -99,20 +101,27 @@ All bodies are JSON. `{base}` is the configured base.
   `restore` and `rename` to get optimistic concurrency: a stale version is a `conflict`, and nothing is written.
 - Every body schema drops fields it does not name instead of refusing them.
 
-The zod schemas for every body and query (`FieldRequestSchema`, `ArrayRequestSchema`, `KeyRequestSchema`,
-`PublishRequestSchema`, `UnpublishRequestSchema`, `DiscardRequestSchema`, `RestoreRevisionRequestSchema`,
-`PublishDueRequestSchema`, `RenameRequestSchema`, `CreateRequestSchema`, `DocumentsQuerySchema`, `DocumentQuerySchema`,
-`RevisionsQuerySchema`, and for media `MediaFieldQuerySchema`, `MediaJobQuerySchema`, `MediaQuerySchema`) and the
-`WireDocument`, `DocumentSummary`, `DocumentResponse` (`{ document }`, the POST routes), `DocumentForPublishResponse`
-(`{ document, publishedPayload }`, `GET document`), `WireRevision`, `WireArrayOp`, `PublishDueResponse`,
-`PublishDueFailure`, `ErrorEnvelope`, `WireMediaField`, `WireMedia`, `WireMediaRender`, `MediaUploadReadyResponse`,
-`MediaUploadProcessingResponse`, `MediaUploadResult`, `MediaJobResponse` and `MediaResolveResponse` types are exported,
-with the `UPLOAD_FILENAME_HEADER` and `MAX_MEDIA_IDS` constants, so a client of your own can share them.
+`@yl/editor/http` exports the zod schemas for every body and query (`FieldRequestSchema`, `ArrayRequestSchema`,
+`KeyRequestSchema`, `PublishRequestSchema`, `UnpublishRequestSchema`, `DiscardRequestSchema`,
+`RestoreRevisionRequestSchema`, `PublishDueRequestSchema`, `RenameRequestSchema`, `CreateRequestSchema`,
+`DocumentsQuerySchema`, `DocumentQuerySchema`, `RevisionsQuerySchema`, and for media `MediaFieldQuerySchema`,
+`MediaJobQuerySchema`, `MediaQuerySchema`), the request types parsed from the bodies (`FieldRequest`, `ArrayRequest`,
+`KeyRequest`, `PublishRequest`, `UnpublishRequest`, `DiscardRequest`, `RestoreRevisionRequest`, `PublishDueRequest`,
+`RenameRequest`, `CreateRequest`), and `ErrorCode` and `ErrorEnvelope`.
+
+`@yl/editor/client` exports the plain types of the wire, so a client of your own can share them without zod:
+`WireDocument`, `DocumentSummary`, `DocumentsResponse`, `DocumentResponse` (`{ document }`, the POST routes),
+`DocumentForPublishResponse` (`{ document, published }`, `GET document`), `WirePublished`, `DiscardResponse`,
+`WireRevision`, `RevisionsResponse`, `WireArrayOp`, `PublishDueResponse`, `PublishDueFailure`, `ErrorCode`,
+`ErrorEnvelope`, `WireMediaField`, `WireMedia`, `WireMediaRender`, `MediaUploadReadyResponse`,
+`MediaUploadProcessingResponse`, `MediaUploadResult`, `MediaJobResponse` and `MediaResolveResponse`, with the
+`UPLOAD_FILENAME_HEADER` and `MAX_MEDIA_IDS` constants and the `isErrorEnvelope`, `parseRetryAfter` and `mediaFilename`
+helpers.
 
 Inside the package the contract is split in two. `wire-types.ts` holds the types, the header constants, the
 code-to-status map and the `isErrorEnvelope` guard, and imports nothing. `wire.ts` holds the zod schemas and re-exports
-everything from `wire-types.ts`. The client imports only `wire-types.ts`, so a browser bundle that uses it carries
-neither zod nor the core; a test checks this. `WireDocument`, `WireArrayOp`, `WireMediaRender` and `WireMediaField`
+everything from `wire-types.ts`. The `@yl/editor/client` entry imports only the client and `wire-types.ts`, so a browser
+bundle that uses it carries neither zod nor the core; a test walks every file the entry reaches and checks this. `WireDocument`, `WireArrayOp`, `WireMediaRender` and `WireMediaField`
 mirror `StoredDocument`, `ArrayOp`, `MediaRender` and `MediaFieldRef`, and a compile-time check in `wire.ts` fails the
 build if they drift apart.
 
@@ -420,13 +429,13 @@ Anything else that hands you a `Request` works the same way: a Node server throu
 ## Client
 
 ```ts
-import { createContentClient, ContentRequestError } from "@yl/editor/http";
+import { createContentClient, ContentRequestError } from "@yl/editor/client";
 
 const content = createContentClient(); // base "/api/content", global fetch
 
 const summaries = await content.documents(["pages/home", "pages/about"]);
 try {
-  await content.field("pages/home", "hero.title", "Hello", summaries["pages/home"]?.version);
+  await content.field("pages/home", "hero.title", "Hello", { expectedVersion: summaries["pages/home"]?.version });
 } catch (error) {
   if (error instanceof ContentRequestError && error.code === "conflict") showTheirs(error.current);
   else throw error;
@@ -438,15 +447,16 @@ try {
 | `documents(keys)`                                              | `Record<key, DocumentSummary>` |
 | `document(key)`                                                | `WireDocument`                 |
 | `documentForPublish(key)`                                      | `DocumentForPublishResponse`   |
-| `field(key, path, value, expectedVersion?)`                    | `WireDocument`                 |
-| `array(key, path, op, expectedVersion?)`                       | `WireDocument`                 |
+| `field(key, path, value, { expectedVersion? }?)`               | `WireDocument`                 |
+| `array(key, path, op, { expectedVersion? }?)`                  | `WireDocument`                 |
 | `publish(key, { at?, expectedVersion? }?)`                     | `WireDocument`                 |
 | `unpublish(key, { expectedVersion? }?)`                        | `WireDocument`                 |
 | `restoreRevision(key, revisionId, { expectedVersion? }?)`      | `WireDocument`                 |
-| `publishDue(now?)`                                             | `{ documents, failed }`        |
+| `publishDue()`                                                 | `{ documents, failed }`        |
 | `discard(key, { expectedVersion? }?)`                          | `WireDocument \| null`         |
-| `retire(key)`, `restore(key)`                                  | `WireDocument`                 |
-| `rename(key, slug)`                                            | `WireDocument`                 |
+| `retire(key, { expectedVersion? }?)`                           | `WireDocument`                 |
+| `restore(key, { expectedVersion? }?)`                          | `WireDocument`                 |
+| `rename(key, slug, { expectedVersion? }?)`                     | `WireDocument`                 |
 | `revisions(key)`                                               | `WireRevision[]`               |
 | `create(type, slug, payload)`                                  | `WireDocument`                 |
 | `uploadMedia(field, file, { onProgress?, onSent?, signal? }?)` | `MediaUploadResult`            |
@@ -458,7 +468,9 @@ The client sends `X-Requested-With: yl-editor` and `credentials: "same-origin"` 
 throws a `ContentRequestError` with `status`, `code`, `message`, and `issues` or `current` when the server sent them; a
 response that is not an error envelope (a proxy's 502 page, say) throws with code `internal`. `documents([])` returns
 `{}` without a request. `documentForPublish(key)` makes the same request as `document(key)` and also returns
-`publishedPayload`, for showing what a publish would change.
+`published`, for showing what a publish would change. Every write takes `expectedVersion` the same way, in an options
+object last (`WriteOptions`; `publish` adds `at`, as `PublishOptions`); leave it out and the body carries none.
+`publishDue()` sends `{}`: the store's clock decides what is due.
 
 The media methods take `field` as `{ key, path }`.
 
