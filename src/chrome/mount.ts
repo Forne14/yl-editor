@@ -191,6 +191,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   const strings: Strings = mergeStrings(options.strings);
   const base = options.base ?? "/api/content";
   const scanRoot = options.root ?? document.body;
+  // Right-to-left is a documented limit (docs/chrome.md → Right-to-left pages): one warning per mount.
+  const isRtl = (node: Element) => node.getAttribute("dir") === "rtl" || getComputedStyle(node).direction === "rtl";
+  if (isRtl(document.documentElement) || isRtl(scanRoot))
+    console.warn(
+      "[yl-editor] This page is right-to-left, which the editor chrome doesn't support yet: its toolbars, bands and drag directions assume left-to-right and may be misplaced.",
+    );
   const widgets: Partial<Record<string, Widget>> = { ...createDefaultWidgets(strings), ...options.widgets };
   const client = createContentClient({ base });
   const disposer = new Disposer();
