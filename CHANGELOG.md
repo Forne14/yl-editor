@@ -59,9 +59,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Breaking** (#31, security): any draft write (`writeField`, `arrayOp`, `restoreRevision`) clears a scheduled
   publish, so an editor without publish rights can no longer change what a publisher scheduled. Schedule again after
   editing. A document that failed `publishDue` validation must also be scheduled again once repaired.
-- **Breaking** (#31, security): `discardDraft` deletes a document only when it has no revisions. A document that was
-  published and then unpublished (or retired and restored) is refused with the `state` error (409), its row and history
-  untouched; retire it instead. Custom stores must do the same (`src/contract.ts`).
+- **Breaking** (#31, security): the `discard` handler also asks `canPublish` when the discard would delete a document
+  with history (nothing published, revisions stored), so edit rights alone can no longer delete a document's history.
+  Refused with `403 forbidden`. The discard is tied to the version both verdicts were asked about: a publish or
+  unpublish landing in between is `409 conflict`.
 - **Breaking** (#31, 1.0 gate): the content client has its own zod-free entry, `@yl/editor/client`
   (`createContentClient`, `ContentRequestError`, the response types, `ErrorCode`, `isErrorEnvelope` and the media
   helpers). `@yl/editor/http` and `@yl/editor/chrome` no longer export it. `@yl/editor/http` exports an explicit list:
