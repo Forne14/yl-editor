@@ -570,7 +570,7 @@ one document's helper, but a group can hold fields of any document.
 - Any two dashed outlines that cross (a field's, a group's or a list's) are named by a `console.warn`, once per pair
   per mount. The chrome checks again when the page resizes. Hidden fields are skipped.
 - The outline and lines are placed from the boxes on the page, through custom properties, and redrawn when the group
-  or a field resizes. Style them through `.cms-group`, `.cms-group__frame` and `.cms-group__sep`; while editing, each
+  or a field resizes. Style them through `.cms-group` and `.cms-group__frame`; while editing, each
   field in the group carries `data-cms-member`. They are added at the
   end of the wrapper, so in edit mode a `:last-child` rule of yours on the wrapper's children matches a chrome node
   instead. A border on the wrapper is allowed. The outline's distance is `--cms-list-pad`, set where the tokens are, on
@@ -997,53 +997,22 @@ The number and date widgets added `invalidValue` (Enter on a half-typed date or 
 starting `media` (the prototype's §4, §8.1 and §8.13 copy, plus `mediaThisFile` for `{ext}` when a file has neither an
 extension nor a type).
 
-An override that isn't a string (`undefined` from a missing translation, a number) is ignored with one `console.warn`
-per key, and the default is used.
+`defaultStrings` is frozen and its type is readonly, so one mount's overrides never reach another. An override that
+isn't a string (`undefined` from a missing translation, a number) is ignored with one `console.warn` per key, and the
+default is used.
+
+Two strings carry a `{shortcut}` placeholder that the chrome fills for the platform: `itemRemoved` (the undo key,
+`Ctrl+Z`, or `⌘Z` on a Mac) and `pasteAnnounce` (the paste options key, `Alt+F10`, or `⌥F10` on a Mac). The words for
+Ctrl and Alt come from `keyControl` and `keyAlt`. Keep the placeholder in a translation, or the shortcut is not said.
 
 `discardDeletes` describes the built-in SQLite store with foreign keys on, which deletes a document's revisions with it.
 A custom store that keeps them should override it.
 
 ## Wire contract
 
-`base` defaults to `/api/content`. Every request is sent with `credentials: "same-origin"`, a JSON body, and the
-header `X-Requested-With: yl-editor`.
-
-| Request                                                                | Success                                                                |
-| ---------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `GET  {base}/documents?keys=k1,k2`                                     | `200 { documents: { [key]: summary } }`                                |
-| `POST {base}/field` `{ key, path, value, expectedVersion? }`           | `200 { document }`                                                     |
-| `POST {base}/array` `{ key, path, op, expectedVersion? }`              | `200 { document }`                                                     |
-| `GET  {base}/document?key=`                                            | `200 { document, publishedPayload }`                                   |
-| `POST {base}/publish` `{ key, at?, expectedVersion? }`                 | `200 { document }`                                                     |
-| `POST {base}/unpublish` `{ key, expectedVersion? }`                    | `200 { document }`                                                     |
-| `POST {base}/restore-revision` `{ key, revisionId, expectedVersion? }` | `200 { document }`                                                     |
-| `POST {base}/discard` `{ key, expectedVersion? }`                      | `200 { document: document \| null }`                                   |
-| `POST {base}/retire` `{ key }`, `POST {base}/restore` `{ key }`        | `200 { document }`                                                     |
-| `POST {base}/rename` `{ key, slug }`                                   | `200 { document }`                                                     |
-| `GET  {base}/revisions?key=`                                           | `200 { revisions: [{ id, action, slug, payload, actor, createdAt }] }` |
-
-The chrome always sends `expectedVersion` on these writes.
-
-- `summary` = `{ key, type, version, isDraft, draftUpdatedAt, publishedAt, access: { edit: boolean, publish: boolean } }`
-- `document` = `{ id, key, type, slug, payload, isDraft, publishedAt, draftUpdatedAt, previousSlugs, retiredAt, version, scheduledAt }`
-- `op` = `{ kind: "insert", index, value } | { kind: "move", from, to } | { kind: "remove", index }`
-- Errors are `{ error: { code, message, issues?, current?: document } }`:
-
-| `code`        | Status                                                       |
-| ------------- | ------------------------------------------------------------ |
-| `forbidden`   | 403                                                          |
-| `not_found`   | 404                                                          |
-| `conflict`    | 409, carries `current` so the client can offer "take theirs" |
-| `validation`  | 422, may carry `issues`                                      |
-| `path`        | 400                                                          |
-| `state`       | 409                                                          |
-| `slug`        | 400                                                          |
-| `bad_request` | 400, also a 405 for the wrong method                         |
-| `internal`    | 500, also any response without a valid error envelope        |
-
-The chrome uses `createContentClient({ base })` from the package's HTTP module, re-exported from
-`@yl/editor/chrome` with `ContentRequestError`, so a host panel can call the same endpoints with the same error
-decoding. A response without a valid error envelope arrives as code `internal`.
+Routes, request bodies, document shapes and error codes are in [docs/http.md](http.md) (Wire contract, Errors, Client).
+`base` defaults to `/api/content`; the chrome sends every request with `credentials: "same-origin"`, a JSON body and the
+header `X-Requested-With: yl-editor`, and always sends `expectedVersion` on writes.
 
 ## Widgets
 
@@ -1438,17 +1407,35 @@ All prefixed `cms-`. A field's save state is also on `data-cms-state`, and the t
 
 ### Stable classes
 
-Surfaces: `cms-badge`, `cms-bar`, `cms-bar__actions`, `cms-bar__actor`, `cms-bar__changes`, `cms-bar__schedule`, `cms-bar__scheduled`, `cms-bar__state`, `cms-btn`, `cms-chip`, `cms-chips`, `cms-diff`, `cms-enter`, `cms-error`, `cms-field`, `cms-field-label`, `cms-group`, `cms-group__frame`, `cms-input`, `cms-item`, `cms-item__chip`, `cms-item__grip`, `cms-item__remove`, `cms-item__tools`, `cms-list`, `cms-list__add`, `cms-list__add-button`, `cms-list__empty`, `cms-list__frame`, `cms-list__reason`, `cms-list__tag`, `cms-list__tag-label`, `cms-list__undo`, `cms-media`, `cms-media-veil`, `cms-media-veil__text`, `cms-media__drop`, `cms-media__drop-hint`, `cms-media__file`, `cms-media__meta`, `cms-media__name`, `cms-media__preview`, `cms-media__status`, `cms-media__thumb`, `cms-muted`, `cms-panel`, `cms-popover`, `cms-popover__actions`, `cms-popover__title`, `cms-progress`, `cms-revisions`, `cms-richtext`, `cms-root`, `cms-sheet`, `cms-sheet__actions`, `cms-sheet__body`, `cms-sheet__header`, `cms-sheet__title`, `cms-switch`, `cms-tags`, `cms-toast`, `cms-toast__actions`, `cms-toast__message`, `cms-toggle`, `cms-toolbar`, `cms-toolbar__actions`, `cms-toolbar__btn`, `cms-toolbar__group`, `cms-toolbar__italic`, `cms-toolbar__link`, `cms-toolbar__link-row`, `cms-toolbar__paste`, `cms-toolbar__sep`, `cms-tooltip`.
+These are the classes a host styles, and the only ones this package keeps across releases: `cms-root` (every chrome
+surface) and `cms-field` (the host element of a field), which the theme samples here and in `examples/themes/` style,
+and the hooks the guidance in this document tells a host to use: `cms-list`, `cms-list__add` and `cms-list__frame`
+(lists), `cms-group` and `cms-group__frame` (groups), `cms-popover` and `cms-toolbar` (position overrides). Beside
+them, the `--cms-*` tokens under Theming are the supported way to restyle everything else.
 
-States and variants: `cms-badge--locked`, `cms-badge--ready`, `cms-badge--warning`, `cms-btn--danger`, `cms-btn--ghost`, `cms-btn--primary`, `cms-field--drop`, `cms-field--editing`, `cms-field--failed`, `cms-field--locked`, `cms-field--saved`, `cms-field--saving`, `cms-group--locked`, `cms-item--dragging`, `cms-media__status--warn`, `cms-popover--note`.
+Stable: `cms-root`, `cms-field`, `cms-list`, `cms-list__add`, `cms-list__frame`, `cms-group`, `cms-group__frame`, `cms-popover`, `cms-toolbar`.
 
 ### Internal classes, may change
 
-Layout helpers the chrome positions from the boxes on the page. Don't style them: they change when the geometry does.
-`cms-item__band*` (the hover band behind a list item), `cms-item__sep*` and `cms-group__sep*` (the lines between
-items and between fields), `cms-item__chip-open` and `cms-item__chip-closed` (the chip's two texts),
-`cms-list--row` and `cms-list--grid` (a list's axis), `cms-list__add-line` (the row holding the Add button),
-`cms-visually-hidden` and `cms-live` (screen-reader-only text and the live region).
+Every other class is internal. They carry the chrome's own look and state, and they change when the design or the
+geometry does, with no changelog entry: don't style or query them from a host. A host that needs one more hook should
+open an issue so it can be promoted here.
+
+Internal: `cms-badge`, `cms-bar`, `cms-bar__actions`, `cms-bar__actor`, `cms-bar__changes`, `cms-bar__schedule`, `cms-bar__scheduled`, `cms-bar__state`, `cms-btn`, `cms-chip`, `cms-chips`, `cms-diff`, `cms-enter`, `cms-error`, `cms-field-label`, `cms-input`, `cms-item`, `cms-item__chip`, `cms-item__grip`, `cms-item__remove`, `cms-item__tools`, `cms-list__add-button`, `cms-list__empty`, `cms-list__reason`, `cms-list__tag`, `cms-list__tag-label`, `cms-list__undo`, `cms-media`, `cms-media-veil`, `cms-media-veil__text`, `cms-media__drop`, `cms-media__drop-hint`, `cms-media__file`, `cms-media__meta`, `cms-media__name`, `cms-media__preview`, `cms-media__status`, `cms-media__thumb`, `cms-muted`, `cms-panel`, `cms-popover__actions`, `cms-popover__title`, `cms-progress`, `cms-revisions`, `cms-richtext`, `cms-sheet`, `cms-sheet__actions`, `cms-sheet__body`, `cms-sheet__header`, `cms-sheet__title`, `cms-switch`, `cms-tags`, `cms-toast`, `cms-toast__actions`, `cms-toast__message`, `cms-toggle`, `cms-toolbar__actions`, `cms-toolbar__btn`, `cms-toolbar__group`, `cms-toolbar__italic`, `cms-toolbar__link`, `cms-toolbar__link-row`, `cms-toolbar__paste`, `cms-toolbar__sep`, `cms-tooltip`, `cms-badge--locked`, `cms-badge--ready`, `cms-badge--warning`, `cms-btn--danger`, `cms-btn--ghost`, `cms-btn--primary`, `cms-field--drop`, `cms-field--editing`, `cms-field--failed`, `cms-field--locked`, `cms-field--saved`, `cms-field--saving`, `cms-group--locked`, `cms-item--dragging`, `cms-media__status--warn`, `cms-popover--note`.
+
+Layout helpers are internal too, listed as patterns: `cms-item__band*` (the hover band behind a list item),
+`cms-item__sep*` and `cms-group__sep*` (the lines between items and between fields), `cms-item__chip-open` and
+`cms-item__chip-closed` (the chip's two texts), `cms-list--row` and `cms-list--grid` (a list's axis),
+`cms-list__add-line` (the row holding the Add button), `cms-visually-hidden` and `cms-live` (screen-reader-only text
+and the live region).
+
+### Right-to-left pages
+
+Right-to-left is a known limit. The chrome's toolbars, list and group bands, tooltips, popovers and drag directions
+are placed for left-to-right text, and a `dir="rtl"` page may see them misplaced or mirrored the wrong way. The chrome
+doesn't change what it does for such a page. On `mountEditor` it sends one `console.warn` per mount when the page's
+`<html>` or the `root` it scans has `dir="rtl"` or a computed `direction: rtl`. Translated strings work in any
+direction; layout is the part that isn't supported.
 
 ### Safe area (`viewport-fit=cover`)
 
