@@ -98,16 +98,16 @@ const P_SCOPE = new Set(["li", "ul", "ol", "div", "blockquote", "td", "th"]);
 const LI_SCOPE = new Set(["ul", "ol"]);
 const rawTextEnd = new Map<string, RegExp>();
 
-/** Work counters, so a test can prove the cost structurally. Not part of the package's exports. */
-export const stats = { holdsBlocksVisits: 0 };
-
-/** An element that lays out blocks, or holds one somewhere inside: its content is blocks, not inline text. */
-function holdsBlocks(node: TreeNode): boolean {
-  stats.holdsBlocksVisits += 1;
+/**
+ * An element that lays out blocks, or holds one somewhere inside: its content is blocks, not inline text.
+ * `onVisit` is for the linearity test only; the package never passes it.
+ */
+function holdsBlocks(node: TreeNode, onVisit?: () => void): boolean {
+  onVisit?.();
   if (typeof node === "string" || DROPPED.has(node.tag)) return false;
   const known = blockCache.get(node);
   if (known !== undefined) return known;
-  const result = BLOCKISH.has(node.tag) || node.children.some(holdsBlocks);
+  const result = BLOCKISH.has(node.tag) || node.children.some((child) => holdsBlocks(child, onVisit));
   blockCache.set(node, result);
   return result;
 }
@@ -263,7 +263,9 @@ function parse(html: string): ElementNode {
       const a = lastIndexOf("a");
       if (a > 0) closeTo(a);
     }
-    if (!VOID.has(tag) && stack.length > MAX_DEPTH) {
+    // A dropped element is still opened past the cap: flattening it would leak its content as text. The writer never
+    // descends into it, so it adds no recursion depth.
+    if (!VOID.has(tag) && !DROPPED.has(tag) && stack.length > MAX_DEPTH) {
       flattened.set(tag, (flattened.get(tag) ?? 0) + 1);
       continue;
     }
@@ -282,7 +284,10 @@ export function isAllowedHref(href: string): boolean {
 }
 
 class Writer {
-  constructor(private readonly headings: ReadonlySet<string>) {}
+  constructor(
+    private readonly headings: ReadonlySet<string>,
+    private readonly onVisit?: () => void,
+  ) {}
 
   /** `bold` and `italic` say a mark is already open outside, so the same mark inside it adds nothing. */
   inline(nodes: readonly TreeNode[], inLink: boolean, bold = false, italic = false): string {
@@ -325,7 +330,7 @@ class Writer {
     for (let index = 0; index < nodes.length; index += 1) {
       const node = nodes[index];
       if (node === undefined) continue;
-      if (typeof node === "string" || !holdsBlocks(node)) {
+      if (typeof node === "string" || !holdsBlocks(node, this.onVisit)) {
         if (typeof node !== "string" && DROPPED.has(node.tag)) continue;
         run.push(node);
         continue;
@@ -391,17 +396,18 @@ class Writer {
  * do the marks already open (a mark inside the same mark adds nothing). Running it twice gives the same result.
  */
 export function sanitizeRichText(html: string, options: RichTextOptions = {}): string {
-  const headings = new Set((options.headings ?? []).map((level) => `h${level}`));
-  const blocks = new Writer(headings).blocks(parse(html).children);
-  const output = blocks.join("");
-  const hasText = /\S/.test(output.replace(/<[^>]*>|&nbsp;/g, ""));
-  return hasText || output.includes("<br>") ? output : "";
+  return sanitize(html, options);
 }
 
 /** Test seam, not exported from the package: `sanitizeRichText` that calls `onVisit` for each block-ness check. */
 export function sanitizeRichTextProbed(html: string, options: RichTextOptions, onVisit: () => void): string {
-  void html;
-  void options;
-  void onVisit;
-  throw new Error("not implemented");
+  return sanitize(html, options, onVisit);
+}
+
+function sanitize(html: string, options: RichTextOptions, onVisit?: () => void): string {
+  const headings = new Set((options.headings ?? []).map((level) => `h${level}`));
+  const blocks = new Writer(headings, onVisit).blocks(parse(html).children);
+  const output = blocks.join("");
+  const hasText = /\S/.test(output.replace(/<[^>]*>|&nbsp;/g, ""));
+  return hasText || output.includes("<br>") ? output : "";
 }

@@ -262,7 +262,7 @@ export type ShortcutKind = "undo" | "pasteOptions";
 /** Whether the keyboard is an Apple one: shortcuts show as symbols there (⌘Z), as names elsewhere (Ctrl+Z). */
 export function isApple(): boolean {
   const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
-  return /mac|iphone|ipad/i.test(nav.userAgentData?.platform ?? nav.platform ?? "");
+  return /mac|iphone|ipad/i.test(nav.userAgentData?.platform || nav.platform || "");
 }
 
 /** The key combination for this platform, in the host's words for Ctrl and Alt. */
