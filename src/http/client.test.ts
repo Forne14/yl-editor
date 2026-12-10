@@ -302,8 +302,9 @@ describe("content client expectedVersion", () => {
   test("without options the body carries only what it did before", async () => {
     await client.unpublish("notes/first");
     expect(seenRequests.at(-1)?.body).toEqual({ key: "notes/first" });
-    await client.discard("notes/first");
-    expect(seenRequests.at(-1)?.body).toEqual({ key: "notes/first" });
+    await client.create("note", "fresh", note);
+    await client.discard("notes/fresh");
+    expect(seenRequests.at(-1)?.body).toEqual({ key: "notes/fresh" });
   });
 });
 

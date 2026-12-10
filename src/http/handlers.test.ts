@@ -920,13 +920,18 @@ describe.each([
     expect((await strictRead())?.payload).toEqual(note);
   });
 
-  test("discard succeeds", async () => {
+  test("discard drops the draft, or is a 409 state error with history and nothing published", async () => {
+    const before = storedRow();
     const { status, body } = await call(post("discard", { key }));
-    expect(status).toBe(200);
     if (!published) {
-      expect(body.document).toBeNull();
-      expect(await store.get(key, { draft: true, includeRetired: true })).toBeNull();
-    } else if (draft) {
+      // Published once, then unpublished: deleting would take its history along (#31, M3).
+      expect(status).toBe(409);
+      expect(body.error.code).toBe("state");
+      expect(storedRow()).toEqual(before);
+      return;
+    }
+    expect(status).toBe(200);
+    if (draft) {
       expect(body.document).toMatchObject({ isDraft: false, payload: note });
       expect((await strictRead())?.payload).toEqual(note);
     } else {
@@ -1074,10 +1079,14 @@ describe("a never-published invalid draft", () => {
     expect((await call(post("unpublish", { key }))).status).toBe(409);
   });
 
-  test("retire and restore work, and discard removes it", async () => {
+  test("discard removes it while it has no history", async () => {
+    expect((await call(post("discard", { key }))).body).toEqual({ document: null });
+  });
+
+  test("retire and restore work, and leave history that discard then refuses to delete", async () => {
     expect((await call(post("retire", { key }))).status).toBe(200);
     expect((await call(post("restore", { key }))).status).toBe(200);
-    expect((await call(post("discard", { key }))).body).toEqual({ document: null });
+    expect((await call(post("discard", { key }))).status).toBe(409);
   });
 
   test("publish is 422 until a field write repairs it", async () => {

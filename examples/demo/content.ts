@@ -55,7 +55,6 @@ const entries: RegistryEntry[] = [
 export const registry: SchemaRegistry = {
   entry: (type) => entries.find((entry) => entry.type === type),
   byCollection: (collection) => entries.find((entry) => entry.collection === collection),
-  entries: () => entries,
 };
 
 export interface SeedContent {
