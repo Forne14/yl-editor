@@ -4391,3 +4391,25 @@ describe("a field emptied because its value is gone", () => {
     expect(seen).toEqual([""]);
   });
 });
+
+describe("right-to-left pages (#31)", () => {
+  afterEach(() => {
+    document.documentElement.removeAttribute("dir");
+    vi.restoreAllMocks();
+  });
+
+  test("a page whose root says dir=rtl gets one warning per mount: RTL is a documented limit", async () => {
+    document.documentElement.setAttribute("dir", "rtl");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await mount();
+    const rtl = warn.mock.calls.filter((call) => /right-to-left|rtl/i.test(String(call[0])));
+    expect(rtl).toHaveLength(1);
+    expect(String(rtl[0]?.[0])).toContain("[yl-editor]");
+  });
+
+  test("a left-to-right page gets no such warning", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await mount();
+    expect(warn.mock.calls.filter((call) => /right-to-left|rtl/i.test(String(call[0])))).toHaveLength(0);
+  });
+});

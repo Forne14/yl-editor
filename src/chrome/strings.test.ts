@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { defaultStrings, mergeStrings, type Strings } from "./strings.ts";
+import { defaultStrings, mergeStrings, shortcutFor, type Strings } from "./strings.ts";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -69,5 +69,33 @@ describe("media strings", () => {
       if (removed.has(key)) continue;
       expect([key, (defaultStrings as Record<string, string>)[key]]).toEqual([key, text]);
     }
+  });
+});
+
+describe("shortcuts per platform (#31)", () => {
+  test("the unused keys are gone", () => {
+    for (const key of ["reloadToSee", "revisionsTitle", "yes", "no"]) expect(key in defaultStrings).toBe(false);
+  });
+
+  test("defaultStrings is frozen, so a host cannot change it for every mount", () => {
+    expect(Object.isFrozen(defaultStrings)).toBe(true);
+  });
+
+  test("itemRemoved and pasteAnnounce carry a {shortcut} placeholder, not a hard-coded key", () => {
+    expect(defaultStrings.itemRemoved).toContain("{shortcut}");
+    expect(defaultStrings.pasteAnnounce).toContain("{shortcut}");
+    expect(defaultStrings.itemRemoved).not.toMatch(/Ctrl|⌘/);
+    expect(defaultStrings.pasteAnnounce).not.toMatch(/Alt|⌥/);
+  });
+
+  test("a Mac gets the symbol forms", () => {
+    expect(shortcutFor(defaultStrings, "undo", true)).toBe("⌘Z");
+    expect(shortcutFor(defaultStrings, "pasteOptions", true)).toBe("⌥F10");
+  });
+
+  test("any other platform gets the named keys, in the host's words", () => {
+    expect(shortcutFor(defaultStrings, "undo", false)).toBe("Ctrl+Z");
+    expect(shortcutFor(defaultStrings, "pasteOptions", false)).toBe("Alt+F10");
+    expect(shortcutFor({ ...defaultStrings, keyControl: "Strg" }, "undo", false)).toBe("Strg+Z");
   });
 });

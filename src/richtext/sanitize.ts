@@ -98,11 +98,23 @@ const P_SCOPE = new Set(["li", "ul", "ol", "div", "blockquote", "td", "th"]);
 const LI_SCOPE = new Set(["ul", "ol"]);
 const rawTextEnd = new Map<string, RegExp>();
 
+/** Work counters, so a test can prove the cost structurally. Not part of the package's exports. */
+export const stats = { holdsBlocksVisits: 0 };
+
 /** An element that lays out blocks, or holds one somewhere inside: its content is blocks, not inline text. */
 function holdsBlocks(node: TreeNode): boolean {
+  stats.holdsBlocksVisits += 1;
   if (typeof node === "string" || DROPPED.has(node.tag)) return false;
-  return BLOCKISH.has(node.tag) || node.children.some(holdsBlocks);
+  const known = blockCache.get(node);
+  if (known !== undefined) return known;
+  const result = BLOCKISH.has(node.tag) || node.children.some(holdsBlocks);
+  blockCache.set(node, result);
+  return result;
 }
+/** Each node's answer, so every node is decided once however deep the tree: linear, not quadratic, in its size. */
+const blockCache = new WeakMap<ElementNode, boolean>();
+/** Open elements past this are not opened: their text and the marks already open stay, so nesting cannot blow the stack. */
+const MAX_DEPTH = 100;
 
 const NAMED: Record<string, string> = {
   amp: "&",
@@ -148,8 +160,11 @@ function parse(html: string): ElementNode {
   const root: ElementNode = { tag: "#root", attrs: new Map(), children: [] };
   const stack: ElementNode[] = [root];
   const current = () => stack[stack.length - 1] ?? root;
+  /** Start tags past `MAX_DEPTH`, per tag, whose end tags are skipped so they don't close an element below them. */
+  const flattened = new Map<string, number>();
   const closeTo = (index: number) => {
     stack.length = Math.max(index, 1);
+    if (stack.length <= MAX_DEPTH) flattened.clear();
   };
   const lastIndexOf = (tag: string, stopAt?: Set<string>) => {
     for (let index = stack.length - 1; index > 0; index -= 1) {
@@ -185,8 +200,12 @@ function parse(html: string): ElementNode {
     const endTag = /^<\/([a-zA-Z][^\s/>]*)[^>]*>?/.exec(rest);
     if (endTag) {
       const tag = (endTag[1] ?? "").toLowerCase();
-      const index = lastIndexOf(tag);
-      if (index > 0) closeTo(index);
+      const skipped = flattened.get(tag) ?? 0;
+      if (skipped > 0) flattened.set(tag, skipped - 1);
+      else {
+        const index = lastIndexOf(tag);
+        if (index > 0) closeTo(index);
+      }
       at = open + endTag[0].length;
       continue;
     }
@@ -244,6 +263,10 @@ function parse(html: string): ElementNode {
       const a = lastIndexOf("a");
       if (a > 0) closeTo(a);
     }
+    if (!VOID.has(tag) && stack.length > MAX_DEPTH) {
+      flattened.set(tag, (flattened.get(tag) ?? 0) + 1);
+      continue;
+    }
     const node: ElementNode = { tag, attrs, children: [] };
     current().children.push(node);
     if (!VOID.has(tag)) stack.push(node);
@@ -261,7 +284,8 @@ export function isAllowedHref(href: string): boolean {
 class Writer {
   constructor(private readonly headings: ReadonlySet<string>) {}
 
-  inline(nodes: readonly TreeNode[], inLink: boolean): string {
+  /** `bold` and `italic` say a mark is already open outside, so the same mark inside it adds nothing. */
+  inline(nodes: readonly TreeNode[], inLink: boolean, bold = false, italic = false): string {
     let out = "";
     for (const node of nodes) {
       if (typeof node === "string") {
@@ -273,9 +297,11 @@ class Writer {
         out += "<br>";
         continue;
       }
-      const inner = this.inline(node.children, inLink || node.tag === "a");
-      if (node.tag === "strong" || node.tag === "b") out += inner ? `<strong>${inner}</strong>` : "";
-      else if (node.tag === "em" || node.tag === "i") out += inner ? `<em>${inner}</em>` : "";
+      const strong = node.tag === "strong" || node.tag === "b";
+      const em = node.tag === "em" || node.tag === "i";
+      const inner = this.inline(node.children, inLink || node.tag === "a", bold || strong, italic || em);
+      if (strong) out += inner ? (bold ? inner : `<strong>${inner}</strong>`) : "";
+      else if (em) out += inner ? (italic ? inner : `<em>${inner}</em>`) : "";
       else if (node.tag === "a") {
         const href = node.attrs.get("href");
         out +=
@@ -361,7 +387,8 @@ class Writer {
  * and nested lists, and inside those `strong`, `em`, `br` and `a href`. Links keep only `https:`, `http:`, `mailto:`,
  * `tel:` or a path starting with one `/`; any other link keeps its text. Every other element is dropped, keeping its
  * text, except scripts, styles, embedded documents and foreign content, which go with their content. Attributes other
- * than a link's `href` are dropped. A value with no text left is `""`. Running it twice gives the same result.
+ * than a link's `href` are dropped. A value with no text left is `""`. Elements nested more than 100 deep are not opened: their text stays, and so
+ * do the marks already open (a mark inside the same mark adds nothing). Running it twice gives the same result.
  */
 export function sanitizeRichText(html: string, options: RichTextOptions = {}): string {
   const headings = new Set((options.headings ?? []).map((level) => `h${level}`));
