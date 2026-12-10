@@ -42,6 +42,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Breaking** (#31, 1.0 gate): one batch of public-surface changes before 1.0, after which breaks are avoided.
+  - `@yl/editor` exports an explicit list. `OnPublish`, `RevisionSchema` and `ArrayOpSchema` are no longer exported,
+    and `SchemaRegistry.entries` is gone (nothing called it).
+  - `EditableAttrs` is renamed `EditableFieldAttrs`, and the root now exports it (`Editable` already used it).
+  - `@yl/editor/chrome` no longer exports `defaultWidgets`, `createDefaultWidgets`, `missingWidget`, `startMediaTask` or
+    the `MediaTask*` types. `mountEditor({ widgets })` still merges your widgets over the defaults.
+  - `AccessEngine.can` is removed; use `holds`.
+  - `createSqliteContentStore(db, registry, { clock, onReadIssue })`: the clock moves into the options object.
+  - `defaultStrings` is frozen and `Strings` is read-only. The unused keys `reloadToSee`, `revisionsTitle`, `yes` and
+    `no` are removed. `itemRemoved` and `pasteAnnounce` take a `{shortcut}` placeholder, filled per platform (`⌘Z` and
+    `⌥F10` on a Mac, `Ctrl+Z` and `Alt+F10` elsewhere); an override must keep it.
+  - Only `cms-root`, `cms-field`, `cms-list`, `cms-list__add`, `cms-list__frame`, `cms-group`, `cms-group__frame`,
+    `cms-popover` and `cms-toolbar` stay stable for host CSS, with the `--cms-*` tokens. Every other chrome class is
+    internal and may change. See `docs/chrome.md`.
+- **Breaking** (#31, security): any draft write (`writeField`, `arrayOp`, `restoreRevision`) clears a scheduled
+  publish, so an editor without publish rights can no longer change what a publisher scheduled. Schedule again after
+  editing. A document that failed `publishDue` validation must also be scheduled again once repaired.
+- **Breaking** (#31, security): `discardDraft` deletes a document only when it has no revisions. A document that was
+  published and then unpublished (or retired and restored) is refused with the `state` error (409), its row and history
+  untouched; retire it instead. Custom stores must do the same (`src/contract.ts`).
+- Right-to-left pages are not supported (#31). The chrome warns once per mount on a `dir="rtl"` page. See
+  `docs/chrome.md` → Right-to-left pages.
+
 - The published package now carries `docs/*.md` and `CHANGELOG.md` (#30, agent DX), so an agent in
   `node_modules/@yl/editor` can read the docs the chrome's console warnings point to. `docs/specs/` and `docs/images/`
   stay out. The demo and the e2e specs still live in the repository only.
@@ -117,6 +140,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   on a page whose `body` is positioned (#69).
 - A popover on a field near the right edge no longer runs off the window, and a panel in a very short window no longer
   runs off the top (#69).
+
+### Security
+
+- The rich text sanitiser caps nesting at 100 open elements and decides each node's block content once (#31). Deeply
+  nested input (about 8,000 levels) overflowed the stack, and 36 KB of nested `<span>` blocked the server for seconds.
+- `@yl/editor/sqlite` types need `@types/better-sqlite3` in a strict TypeScript consumer; `docs/adopting.md` says so.
+- `SECURITY.md` lists what the package does and what the host must do.
 
 ## [0.6.0] - 2026-12-01
 
