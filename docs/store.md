@@ -61,10 +61,9 @@ A document has at most two payloads: the published one, which visitors see, and 
 - `publish` copies the draft over the published payload, clears the draft and writes a `publish` revision. Publishing
   with no draft throws `DocumentStateError`.
 - `discardDraft` drops the draft and returns the published document. On a document with nothing published it deletes
-  the document and returns `null`, but only when the document has no revisions: deleting it would delete its history
-  too. A document with revisions and nothing published (published, then unpublished; or retired, then restored) throws
-  `DocumentStateError`, which the handlers answer with `409` `state`, and the row and its revisions stay as they were.
-  Retire it instead.
+  the document and returns `null`, whether it was never published or was unpublished. Its revisions go with it. The
+  store does not decide who may delete history: the `discard` handler asks `canPublish` as well as `canEdit` when the
+  document has revisions (see [Gating](http.md#gating)). A host calling the store directly makes that check itself.
 - `retire` hides a document from every read unless the caller passes `includeRetired`; `restore` brings it back. Both
   write a revision.
 - `rename` moves the key, records the old slug in `previousSlugs` (unique, never the current slug) and writes a
@@ -200,7 +199,7 @@ A document whose published payload or draft fails the current schema stays repai
 | `writeField`, `arrayOp`       | The resulting draft    | Works if the result is valid               | Works if the result is valid                                     |
 | `restoreRevision`             | The revision's payload | Works if the revision is valid             | Works if the revision is valid                                   |
 | `publish`, `publish({ at })`  | The draft              | `DocumentStateError`: no draft             | `ContentValidationError`: invalid content never goes live        |
-| `discardDraft`                | Nothing                | Works; the payload stays as stored         | Drops the draft, or deletes the document if it has no revisions  |
+| `discardDraft`                | Nothing                | Works; the payload stays as stored         | Drops the draft, or deletes the document if nothing is published |
 | `unpublish`                   | Nothing                | Works; the stale payload becomes the draft | Works if published, keeping the draft; else `DocumentStateError` |
 | `retire`, `restore`, `rename` | Nothing                | Works                                      | Works                                                            |
 

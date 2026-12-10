@@ -158,7 +158,7 @@ sees the error.
   changed with no field to name: Unpublish, or a Restore that left the draft as it was. Both leave the document in the
   Publish sheet, so it can go live again. Publish and Discard commit an open edit first, then list the touched
   documents the editor may act on before acting: `access.publish` for Publish, `access.edit` for Discard (the server
-  gates discard by edit access). The endpoint is called once per document, after that document's pending field writes
+  gates discard by edit access, and by publish access too when it would delete a document with history). The endpoint is called once per document, after that document's pending field writes
   finish. Touched documents they may not act on are counted, not acted on.
 - A document whose first save this session is still queued or on the wire is listed too, with the count it has so far.
   Each row's count updates as its writes settle. A row listed only for such a save, which settles without changing the
@@ -171,7 +171,10 @@ sees the error.
   stop being editable until the page is reloaded. Its revisions go with it and can't be recovered through the chrome or
   the HTTP API. The Discard sheet says so on each such document, and they stay listed because discarding is still valid.
   If a document loses its published version while the sheet is open, the warning appears and that Confirm does nothing,
-  so it can be read first.
+  so it can be read first. Deleting a document that has revisions (it was unpublished, or retired and restored) is a
+  publisher's call: the server asks `canPublish` as well (see [Gating](http.md#gating)). An editor without publish
+  rights still sees such a document listed, because the sheet lists by `access.edit`, and Confirm gets the server's
+  `403` refusal: the document stays in the sheet with the verdict's reason, like any failed document.
   `api.discard` asks nothing and warns about nothing: a panel that calls it does its own asking.
 - One document failing doesn't stop or misreport the others. Those that worked leave the sheet; those that failed stay in
   it with the reason, a toast counts both, and Confirm tries the failed ones again.
@@ -212,8 +215,10 @@ sees the error.
 - `api.publish(key, { at })` schedules whatever `scheduling` says, and refuses nothing: a host panel checks its own time.
 - An existing `scheduledAt` always shows in the bar as "<key> scheduled for <time>" with **Publish now**, which
   publishes the draft immediately and clears the schedule, by the rule above.
-- **Cancelling a schedule without publishing is not exposed.** Discard would drop the draft and Publish now makes it
-  live; clearing `scheduledAt` alone is a store-level operation. The bar learns `scheduledAt` when the document is
+- **Any draft edit cancels a schedule, silently.** There is no Cancel control, but the store clears `scheduledAt` on
+  every draft write (a field save, a list change, a Restore), because a schedule approves the draft as it was: an
+  edited draft goes live only through a new Publish or schedule. Discard and Publish now clear it too. The chrome does
+  not yet say a schedule was cancelled (#79, tell the editor when the store's lifecycle rules apply). The bar learns `scheduledAt` when the document is
   fetched or written, because the `documents` summary does not carry it, so a schedule set in an earlier session shows
   only after the document has been opened in a non-text widget or the Publish sheet.
 - Revisions opens a drawer with the history of one document on the page: action, actor and time.

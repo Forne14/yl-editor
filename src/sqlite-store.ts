@@ -308,15 +308,16 @@ export function createSqliteContentStore(
   };
 
   /*
-   * Schedule and discard invariants (#31, H1 and M3):
+   * Schedule and discard invariants (#31, H1 and F1):
    * - `scheduled_at` is set only by `publish` with `at`, on a validated draft. Every draft write (`writeField`,
    *   `arrayOp`, `restoreRevision`, all through `writeDraft`) clears it in the same statement: a schedule approves the
    *   draft as it was, so an edit after it never goes live at fire time without a new publish decision.
    * - `promote`, `unpublish` and `discardDraft` clear it too, so a document is scheduled only while the scheduled draft
    *   is still the one stored.
-   * - `discardDraft` deletes the row only when the document has no revisions; deleting would take its history along.
-   *   With revisions and no published payload (published, then unpublished; or retired, then restored) it throws
-   *   `DocumentStateError` before writing anything. With a published payload it drops the draft and keeps the row.
+   * - `discardDraft` with no published payload deletes the row, and its revisions go with it (ON DELETE CASCADE),
+   *   whether or not it has any. Whether the caller may delete history is not the store's question: the `discard`
+   *   handler asks `canPublish` before a discard that would. With a published payload it drops the draft and keeps the
+   *   row and its revisions.
    */
 
   /**
@@ -469,11 +470,6 @@ export function createSqliteContentStore(
     async discardDraft(key, context = {}) {
       return mutate(key, context, (row) => {
         if (row.published_payload === null) {
-          const hasHistory = db.prepare("SELECT 1 FROM revisions WHERE document_id = ? LIMIT 1").get(row.id);
-          if (hasHistory)
-            throw new DocumentStateError(
-              `Document ${key} has revisions, so discarding would delete its history: retire it instead`,
-            );
           db.prepare("DELETE FROM documents WHERE id = ?").run(row.id);
           return null;
         }

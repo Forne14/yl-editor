@@ -83,7 +83,9 @@ All bodies are JSON. `{base}` is the configured base.
 - A payload that fails the current schema does not fail `documents`: summaries read no payload, so a stale published
   payload or an invalid draft is summarised like any other document and its verdicts are asked as usual.
 - A revision is `{ id, action, slug, payload, actor, createdAt }`.
-- `discard` returns `null` when the document had never been published, so discarding its draft removed it.
+- `discard` returns `null` when nothing was published (never published, or unpublished), so discarding its draft
+  removed the document and its revisions. Deleting a document that has revisions also needs `canPublish`
+  (see [Gating](#gating)).
 - `publish` with `at` (an ISO 8601 datetime with `Z` or an offset, such as `2030-01-01T09:00:00+02:00`) does not publish:
   it validates the draft and sets `scheduledAt`, and `publish-due` promotes it later. Anything else in `at` is a
   `400 bad_request`. The change it fires is still `publish`.
@@ -129,16 +131,17 @@ build if they drift apart.
 
 ## Gating
 
-| Route                                           | Verdict                   | Document the verdict is about                                   |
-| ----------------------------------------------- | ------------------------- | --------------------------------------------------------------- |
-| `documents`                                     | `canEdit` or `canPublish` | Each listed document; `access.edit` and `access.publish` report |
-| `document`, `revisions`                         | `canEdit`                 | The stored row                                                  |
-| `field`, `array`, `discard`, `restore-revision` | `canEdit`                 | The stored row                                                  |
-| `publish`, `unpublish`, `retire`, `restore`     | `canPublish`              | The stored row                                                  |
-| `rename`                                        | `canPublish`              | The stored row of the source key only                           |
-| `create`                                        | `canEdit`                 | `{ type, key: "<collection>/<slug>" }` from the body            |
-| `publish-due`                                   | `publishDue.authorize`    | None: it acts on whatever is due                                |
-| `media`, `media-job` (every method)             | `canEdit`                 | The stored row of the query's `key`                             |
+| Route                                       | Verdict                                                                               | Document the verdict is about                                   |
+| ------------------------------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `documents`                                 | `canEdit` or `canPublish`                                                             | Each listed document; `access.edit` and `access.publish` report |
+| `document`, `revisions`                     | `canEdit`                                                                             | The stored row                                                  |
+| `field`, `array`, `restore-revision`        | `canEdit`                                                                             | The stored row                                                  |
+| `discard`                                   | `canEdit`; also `canPublish` when it would delete a document with history (see below) | The stored row                                                  |
+| `publish`, `unpublish`, `retire`, `restore` | `canPublish`                                                                          | The stored row                                                  |
+| `rename`                                    | `canPublish`                                                                          | The stored row of the source key only                           |
+| `create`                                    | `canEdit`                                                                             | `{ type, key: "<collection>/<slug>" }` from the body            |
+| `publish-due`                               | `publishDue.authorize`                                                                | None: it acts on whatever is due                                |
+| `media`, `media-job` (every method)         | `canEdit`                                                                             | The stored row of the query's `key`                             |
 
 The stored row is read with `{ draft: true, includeRetired: true, unvalidated: true }`, so its `type` comes from the
 database rather than from the request, and neither the verdict nor the `403` depends on whether its payload is valid. A
@@ -149,6 +152,15 @@ words joined by hyphens, the rule the SQLite store applies) and answers `400 slu
 
 Known limit: on the routes that name one document, a key that does not exist is `404` and one the caller may not use
 is `403`, so a caller can learn that a key exists. `documents` does not tell them apart: it leaves both out.
+
+`discard` on a document with nothing published deletes it, and its revisions with it. When the stored row has
+revisions (it was published, then unpublished; or retired, then restored), deleting history is a publisher's call, so
+`discard` asks `canPublish` after `canEdit` and answers `403 forbidden` with that verdict's reason when it is denied;
+the row and its revisions stay as they were. A document never published and with no revisions needs `canEdit` only, and
+so does one with a live version, whose discard only drops the draft. The verdicts answer for the row as read, so the
+discard is pinned to that row's version: a write landing between the read and the discard, or an `expectedVersion` that
+already differs from it, is a `409 conflict` and nothing is written. Without `expectedVersion` that is the only
+conflict a discard can get.
 
 `rename` asks `canPublish` about the document under its current key, and about nothing else. The new key is the same
 document under another slug, so no verdict is asked about it. An `Access` that grants by key prefix or by slug should
