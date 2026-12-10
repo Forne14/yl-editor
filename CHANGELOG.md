@@ -62,6 +62,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Breaking** (#31, security): `discardDraft` deletes a document only when it has no revisions. A document that was
   published and then unpublished (or retired and restored) is refused with the `state` error (409), its row and history
   untouched; retire it instead. Custom stores must do the same (`src/contract.ts`).
+- **Breaking** (#31, 1.0 gate): the content client has its own zod-free entry, `@yl/editor/client`
+  (`createContentClient`, `ContentRequestError`, the response types, `ErrorCode`, `isErrorEnvelope` and the media
+  helpers). `@yl/editor/http` and `@yl/editor/chrome` no longer export it. `@yl/editor/http` exports an explicit list:
+  the handlers, the request schemas and types, `ErrorCode` and `ErrorEnvelope`. `ERROR_STATUS`, `DEFAULT_BASE`,
+  `REQUESTED_WITH_HEADER`, `REQUESTED_WITH_VALUE`, `MAX_FILENAME_LENGTH` and `ErrorEnvelopeSchema` are gone from it.
+- **Breaking** (#31, wire): `GET document` answers `published: { state: "none" } | { state: "ok", payload } |
+  { state: "unreadable", text }` instead of `publishedPayload`, which held three meanings in one field.
+- **Breaking** (#31): every client write takes `{ expectedVersion }` as its last argument: `field`, `array`, `retire`,
+  `restore` and `rename` (the last three could not send one before). `publishDue()` takes no `now`.
 - **Breaking** (#31, wire): a `405` answers with the new `ErrorCode` `method_not_allowed` instead of `bad_request`, and
   `ContentHandlers.routes` is `{ method, name }[]` instead of `"METHOD name"` strings. `retire`, `restore` and `rename`
   accept an optional `expectedVersion`, like the other writes.
