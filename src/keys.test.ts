@@ -91,13 +91,12 @@ describe("addListKeys", () => {
       version: 2,
       migrate: (from, payload) => (from < 2 ? addListKeys(payload, ["artists"]) : payload),
     };
-    const registry: SchemaRegistry = { entry: () => entry, byCollection: () => entry, entries: () => [entry] };
+    const registry: SchemaRegistry = { entry: () => entry, byCollection: () => entry };
     const db = makeTestDb();
     const unkeyedEntry: RegistryEntry = { type: "page", collection: "pages", schema: z.unknown() };
     const old = createSqliteContentStore(db, {
       entry: () => unkeyedEntry,
       byCollection: () => unkeyedEntry,
-      entries: () => [unkeyedEntry],
     });
     await old.create("page", "list", { title: "T", artists: [{ name: "Mara" }, { name: "Tobias" }] });
     const store = createSqliteContentStore(db, registry);
@@ -122,7 +121,7 @@ describe("addListKeys", () => {
   test("a write of an unkeyed item is refused with the key message", async () => {
     const schema = z.object({ artists: keyedItems(artist) });
     const entry: RegistryEntry = { type: "page", collection: "pages", schema };
-    const registry: SchemaRegistry = { entry: () => entry, byCollection: () => entry, entries: () => [entry] };
+    const registry: SchemaRegistry = { entry: () => entry, byCollection: () => entry };
     const store = createSqliteContentStore(makeTestDb(), registry);
     await store.create("page", "list", { artists: [{ _key: "a", name: "Mara" }] });
     const error = await store
@@ -163,7 +162,7 @@ describe("uniqueItems (#68, value lists)", () => {
       collection: "settings",
       schema: z.object({ project_order: uniqueItems(z.string()) }),
     };
-    const registry: SchemaRegistry = { entry: () => entry, byCollection: () => entry, entries: () => [entry] };
+    const registry: SchemaRegistry = { entry: () => entry, byCollection: () => entry };
     const store = createSqliteContentStore(makeTestDb(), registry);
     await store.create("settings", "site", { project_order: ["projects/scout"] });
     const error = await store

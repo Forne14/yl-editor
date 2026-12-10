@@ -34,7 +34,6 @@ const noteEntry: RegistryEntry = {
 export const contractRegistry: SchemaRegistry = {
   entry: (type) => (type === noteEntry.type ? noteEntry : undefined),
   byCollection: (collection) => (collection === noteEntry.collection ? noteEntry : undefined),
-  entries: () => [noteEntry],
 };
 
 /** Builds a store over the same storage as the one under test, with a different registry. */
@@ -57,7 +56,6 @@ export interface ContentStoreContractOptions {
 const registryOf = (entry: RegistryEntry): SchemaRegistry => ({
   entry: (type) => (type === entry.type ? entry : undefined),
   byCollection: (collection) => (collection === entry.collection ? entry : undefined),
-  entries: () => [entry],
 });
 
 /** `note` at version 2: requires a `subtitle`, which `migrate` adds to version 1 payloads. */
@@ -113,10 +111,6 @@ export function runContentStoreContract(
     test("the registry carries the contract's note type", () => {
       expect(registry.entry("note")?.collection).toBe("notes");
       expect(registry.byCollection("notes")?.type).toBe("note");
-    });
-
-    test.skipIf(!registry.entries)("the registry's optional entries() lists the note type", () => {
-      expect(registry.entries?.().map((entry) => entry.type)).toContain("note");
     });
 
     describe("create and get", () => {

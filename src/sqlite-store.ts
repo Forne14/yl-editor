@@ -78,6 +78,8 @@ function warnOnce(key: string, issues: z.core.$ZodIssue[]): void {
 
 /** Options of `createSqliteContentStore`. */
 export interface SqliteContentStoreOptions {
+  /** The store's clock: timestamps, and the default cutoff of `publishDue`. Defaults to `() => new Date()`. */
+  clock?: () => Date;
   /**
    * Called when a public read (`draft: false`) finds a payload that fails the current schema. The stored payload is
    * served anyway. Defaults to a `console.warn` once per key per process.
@@ -129,9 +131,9 @@ const warnPublishFailure = (key: string, error: unknown): void => {
 export function createSqliteContentStore(
   db: Database.Database,
   registry: SchemaRegistry,
-  clock: () => Date = () => new Date(),
   options: SqliteContentStoreOptions = {},
 ): ContentStore {
+  const clock = options.clock ?? (() => new Date());
   const onReadIssue = options.onReadIssue ?? warnOnce;
   const now = () => clock().toISOString();
 

@@ -36,10 +36,6 @@ export interface RegistryEntry {
 export interface SchemaRegistry {
   entry(type: string): RegistryEntry | undefined;
   byCollection(collection: string): RegistryEntry | undefined;
-  /**
-   * Every registered entry. Optional: nothing in the library calls it; it exists for back-office listing (see #7).
-   */
-  entries?(): readonly RegistryEntry[];
 }
 
 /** The smallest description of a document an access check needs. */
@@ -284,9 +280,6 @@ export function mediaValue(): z.ZodType<MediaValue> {
       path: ["alt"],
     });
 }
-
-/** A hook called with the document after a publish. Optional wherever a store takes one. */
-export type OnPublish = (doc: StoredDocument) => Promise<void> | void;
 
 /** Thrown when a payload does not match its schema. `issues` holds the zod issues, with paths from the payload root. */
 export class ContentValidationError extends Error {
