@@ -207,8 +207,32 @@ describe("sanitizeRichText: hostile nesting (#31, security M4)", () => {
     const depth = 90;
     const html = `${"<span>".repeat(depth)}<div>x</div>${"</span>".repeat(depth)}`;
     let visits = 0;
-    expect(sanitizeRichTextProbed(html, {}, () => (visits += 1))).toBe("<p>x</p>");
+    expect(sanitizeRichTextProbed(html, {}, (work) => work === "holds" && (visits += 1))).toBe("<p>x</p>");
     expect(visits).toBeLessThanOrEqual(2 * (depth + 2));
+  });
+
+  describe("the open-element stack is bounded whatever the input (M4)", () => {
+    const N = 20_000;
+    const scans = (html: string): { out: string; scans: number } => {
+      let count = 0;
+      const out = sanitizeRichTextProbed(html, {}, (work) => work === "scan" && (count += 1));
+      return { out, scans: count };
+    };
+    const cases: Array<[string, string]> = [
+      ["nested <svg> under the cap, ended by tags that match nothing", "<svg>".repeat(N) + "</x>".repeat(N)],
+      ["nested <template> ended by tags that match nothing", "<template>".repeat(N) + "</x>".repeat(N)],
+      ["nested <svg> past the cap", "<span>".repeat(150) + "<svg>".repeat(N) + "</x>".repeat(N)],
+      ["nested <svg><template> with a <p> in each", "<svg><template><p>".repeat(N / 3)],
+      ["nested <svg> then matching end tags", "<svg>".repeat(N) + "</svg>".repeat(N) + "after"],
+    ];
+    for (const [name, html] of cases)
+      it(`does linear scan work for ${name}`, () => {
+        expect(scans(html).scans).toBeLessThanOrEqual(10 * N);
+      });
+    it("the drop still ends at its own matching end tag", () => {
+      expect(scans("<svg>".repeat(N) + "</svg>".repeat(N) + "after").out).toBe("<p>after</p>");
+      expect(scans("<svg>a<svg>b</svg>c</svg>after").out).toBe("<p>after</p>");
+    });
   });
 
   describe("an element dropped with its content is dropped at any depth", () => {

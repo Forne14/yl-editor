@@ -98,12 +98,15 @@ const P_SCOPE = new Set(["li", "ul", "ol", "div", "blockquote", "td", "th"]);
 const LI_SCOPE = new Set(["ul", "ol"]);
 const rawTextEnd = new Map<string, RegExp>();
 
+/** Counts work for the linearity tests: a block-ness check, or one step of a scan down the open-element stack. */
+export type Probe = (work: "holds" | "scan") => void;
+
 /**
  * An element that lays out blocks, or holds one somewhere inside: its content is blocks, not inline text.
  * `onVisit` is for the linearity test only; the package never passes it.
  */
-function holdsBlocks(node: TreeNode, onVisit?: () => void): boolean {
-  onVisit?.();
+function holdsBlocks(node: TreeNode, onVisit?: Probe): boolean {
+  onVisit?.("holds");
   if (typeof node === "string" || DROPPED.has(node.tag)) return false;
   const known = blockCache.get(node);
   if (known !== undefined) return known;
@@ -156,7 +159,7 @@ const escapeText = (text: string): string =>
 const escapeAttribute = (text: string): string => escapeText(text).replace(/"/g, "&quot;");
 
 /** Builds a loose tree from HTML. Malformed input still gives a tree; what it holds only decides which text survives. */
-function parse(html: string): ElementNode {
+function parse(html: string, probe?: Probe): ElementNode {
   const root: ElementNode = { tag: "#root", attrs: new Map(), children: [] };
   const stack: ElementNode[] = [root];
   const current = () => stack[stack.length - 1] ?? root;
@@ -168,6 +171,7 @@ function parse(html: string): ElementNode {
   };
   const lastIndexOf = (tag: string, stopAt?: Set<string>) => {
     for (let index = stack.length - 1; index > 0; index -= 1) {
+      probe?.("scan");
       const name = stack[index]?.tag;
       if (name === tag) return index;
       if (name !== undefined && stopAt?.has(name)) return -1;
@@ -286,7 +290,7 @@ export function isAllowedHref(href: string): boolean {
 class Writer {
   constructor(
     private readonly headings: ReadonlySet<string>,
-    private readonly onVisit?: () => void,
+    private readonly onVisit?: Probe,
   ) {}
 
   /** `bold` and `italic` say a mark is already open outside, so the same mark inside it adds nothing. */
@@ -399,14 +403,14 @@ export function sanitizeRichText(html: string, options: RichTextOptions = {}): s
   return sanitize(html, options);
 }
 
-/** Test seam, not exported from the package: `sanitizeRichText` that calls `onVisit` for each block-ness check. */
-export function sanitizeRichTextProbed(html: string, options: RichTextOptions, onVisit: () => void): string {
+/** Test seam, not exported from the package: `sanitizeRichText` that calls `onVisit` for each unit of work. */
+export function sanitizeRichTextProbed(html: string, options: RichTextOptions, onVisit: Probe): string {
   return sanitize(html, options, onVisit);
 }
 
-function sanitize(html: string, options: RichTextOptions, onVisit?: () => void): string {
+function sanitize(html: string, options: RichTextOptions, onVisit?: Probe): string {
   const headings = new Set((options.headings ?? []).map((level) => `h${level}`));
-  const blocks = new Writer(headings, onVisit).blocks(parse(html).children);
+  const blocks = new Writer(headings, onVisit).blocks(parse(html, onVisit).children);
   const output = blocks.join("");
   const hasText = /\S/.test(output.replace(/<[^>]*>|&nbsp;/g, ""));
   return hasText || output.includes("<br>") ? output : "";
