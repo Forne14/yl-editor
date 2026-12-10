@@ -397,3 +397,11 @@ export function sanitizeRichText(html: string, options: RichTextOptions = {}): s
   const hasText = /\S/.test(output.replace(/<[^>]*>|&nbsp;/g, ""));
   return hasText || output.includes("<br>") ? output : "";
 }
+
+/** Test seam, not exported from the package: `sanitizeRichText` that calls `onVisit` for each block-ness check. */
+export function sanitizeRichTextProbed(html: string, options: RichTextOptions, onVisit: () => void): string {
+  void html;
+  void options;
+  void onVisit;
+  throw new Error("not implemented");
+}

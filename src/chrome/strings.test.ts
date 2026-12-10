@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { defaultStrings, mergeStrings, shortcutFor, type Strings } from "./strings.ts";
+import { defaultStrings, isApple, mergeStrings, shortcutFor, type Strings } from "./strings.ts";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -97,5 +97,19 @@ describe("shortcuts per platform (#31)", () => {
     expect(shortcutFor(defaultStrings, "undo", false)).toBe("Ctrl+Z");
     expect(shortcutFor(defaultStrings, "pasteOptions", false)).toBe("Alt+F10");
     expect(shortcutFor({ ...defaultStrings, keyControl: "Strg" }, "undo", false)).toBe("Strg+Z");
+  });
+});
+
+describe("isApple reads the platform (#31)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  test("an empty userAgentData.platform falls back to navigator.platform", () => {
+    vi.stubGlobal("navigator", { userAgentData: { platform: "" }, platform: "MacIntel" });
+    expect(isApple()).toBe(true);
+  });
+
+  test("a non-empty userAgentData.platform wins over navigator.platform", () => {
+    vi.stubGlobal("navigator", { userAgentData: { platform: "Windows" }, platform: "MacIntel" });
+    expect(isApple()).toBe(false);
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { richText } from "./schema.ts";
-import { sanitizeRichText, stats } from "./sanitize.ts";
+import { sanitizeRichText, sanitizeRichTextProbed } from "./sanitize.ts";
 
 describe("sanitizeRichText: the stored shape", () => {
   it("keeps what the widget writes unchanged", () => {
@@ -206,9 +206,25 @@ describe("sanitizeRichText: hostile nesting (#31, security M4)", () => {
   it("decides what holds blocks once per node, not once per ancestor (linear work)", () => {
     const depth = 90;
     const html = `${"<span>".repeat(depth)}<div>x</div>${"</span>".repeat(depth)}`;
-    stats.holdsBlocksVisits = 0;
-    expect(sanitizeRichText(html)).toBe("<p>x</p>");
-    expect(stats.holdsBlocksVisits).toBeLessThanOrEqual(2 * (depth + 2));
+    let visits = 0;
+    expect(sanitizeRichTextProbed(html, {}, () => (visits += 1))).toBe("<p>x</p>");
+    expect(visits).toBeLessThanOrEqual(2 * (depth + 2));
+  });
+
+  describe("an element dropped with its content is dropped at any depth", () => {
+    const cap = (tags: string) => "<span>".repeat(100) + tags;
+    for (const levels of [99, 100, 101, 150]) {
+      it(`<template> after ${levels} open spans keeps none of its content`, () => {
+        expect(sanitizeRichText("<span>".repeat(levels) + "<template>secret markup text</template>")).toBe("");
+      });
+    }
+    it("every dropped element drops its content past the cap", () => {
+      for (const tag of ["svg", "math", "template", "object", "select", "button", "head", "script", "style"])
+        expect(sanitizeRichText(`${cap(`<${tag}>secret</${tag}>`)}`)).toBe("");
+    });
+    it("a dropped element nested in a dropped element past the cap drops all of it, and text after it stays", () => {
+      expect(sanitizeRichText(cap("<svg>a<math>b</math>c</svg>after"))).toBe("<p>after</p>");
+    });
   });
 
   it("keeps text that follows a flattened run of unclosed tags", () => {
