@@ -1,0 +1,2317 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Compact tag chips, round 2: the pressable ×, the touch area, keyboard focus (#81)</title>
+    <!-- The real chrome stylesheet. Every chip on this page is drawn by it plus the blocks below. -->
+    <link rel="stylesheet" href="../../../src/chrome/chrome.css" />
+    <!-- The example theme, switched on only while the page checks its pinned copies against it (see the token check). -->
+    <link id="editorial-css" rel="stylesheet" href="../../../examples/themes/editorial.css" media="not all" />
+
+    <!--
+      THE PROPOSALS. Each block is CSS the build would put in chrome.css as it is. media="not all" keeps it off the page:
+      the script reads it, scopes it to the cells that use it with CSS nesting, and lets a cell stand in for a state
+      (:hover, :active, :focus-visible, :focus-within as classes) or a device ((hover: none), reduced motion as classes).
+      The build takes base + one motion block + one touch block + one focus block; section 6 prints the recommended set.
+    -->
+
+    <!-- BASE: round 1's variant A with B's keyboard model, settled on 2026-12-13. -->
+    <style id="css-base" media="not all">
+      /* minmax(0, 1fr): a chip's text never widens the popover. */
+      :where(.cms-tags) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--cms-space-2);
+      }
+
+      /* One APG layout grid: one Tab stop, ← → Home End between chips. The start padding keeps the badges of the first
+         row inside the popover, the end padding those of a full-width chip. */
+      :where(.cms-chips) {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--cms-space-3);
+        padding-block: var(--cms-space-2) 0;
+        padding-inline: 0 var(--cms-space-2);
+      }
+
+      :where(.cms-chip) {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        max-width: 100%;
+        padding-block: var(--cms-space-1);
+        /* The end side clears the badge and the part of its target that reaches into the chip. */
+        padding-inline: var(--cms-space-2) var(--cms-space-3);
+        border: thin solid var(--cms-border);
+        border-radius: var(--cms-radius);
+        background: color-mix(in srgb, var(--cms-fg) 5%, var(--cms-bg));
+        font-size: var(--cms-size-sm);
+        cursor: default;
+      }
+
+      /* A long tag wraps inside its chip; nothing is cut off. */
+      :where(.cms-chip__cell) {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+
+      /* The target is the button's own box, space-5 (24px) square, centred on the chip's top end corner; the badge drawn
+         in it is space-4 (16px). z-index 1 keeps a target above the chips after it. Hidden until the chip is hovered or
+         holds focus; it takes no pointer while hidden. */
+      :where(.cms-chip__remove) {
+        position: absolute;
+        z-index: 1;
+        inset-block-start: calc(var(--cms-space-5) / -2);
+        inset-inline-end: calc(var(--cms-space-5) / -2);
+        display: grid;
+        place-items: center;
+        inline-size: var(--cms-space-5);
+        block-size: var(--cms-space-5);
+        margin: 0;
+        padding: 0;
+        border: 0;
+        border-radius: var(--cms-radius);
+        background: transparent;
+        color: var(--cms-bg);
+        font: inherit;
+        font-weight: 600;
+        line-height: 1;
+        cursor: pointer;
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      :where(.cms-chip__remove)::before {
+        content: "";
+        position: absolute;
+        inset: calc((var(--cms-space-5) - var(--cms-space-4)) / 2);
+        z-index: -1;
+        border-radius: var(--cms-radius);
+        background: var(--cms-fg);
+      }
+
+      :where(.cms-chip:hover, .cms-chip:focus-within) :where(.cms-chip__remove) {
+        opacity: 1;
+        pointer-events: auto;
+      }
+
+      /* Under the pointer, and while pressed (the only feedback a finger gets), the badge is the danger colour. */
+      :where(.cms-chip__remove:hover, .cms-chip__remove:active)::before {
+        background: var(--cms-danger);
+      }
+
+      /* No hover to reveal it: every badge shows. */
+      @media (hover: none) {
+        :where(.cms-chip__remove) {
+          opacity: 1;
+          pointer-events: auto;
+        }
+      }
+    </style>
+
+    <!-- M1 · Pop: the badge grows in from 70% as it fades in; it gives a little when pressed. -->
+    <style id="css-m1" media="not all">
+      /* The reveal uses the popover's own fade, 160ms ease. */
+      :where(.cms-chip__remove) {
+        transform: scale(0.7);
+        transition:
+          opacity 160ms ease,
+          transform 160ms ease;
+      }
+
+      :where(.cms-chip:hover, .cms-chip:focus-within) :where(.cms-chip__remove) {
+        transform: none;
+      }
+
+      @media (hover: none) {
+        :where(.cms-chip__remove) {
+          transform: none;
+        }
+      }
+
+      :where(.cms-chip__remove)::before {
+        transition: background-color 120ms linear;
+      }
+
+      :where(.cms-chip__remove:active) {
+        transform: scale(0.85);
+        transition-duration: 120ms;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        :where(.cms-chip__remove, .cms-chip__remove:active) {
+          transform: none;
+          transition: opacity 120ms linear;
+        }
+
+        :where(.cms-chip__remove)::before {
+          transition: none;
+        }
+      }
+    </style>
+
+    <!-- M2 · Swell: the badge fades in; under the pointer its fill swells from 16px to 20px, and gives back on press. -->
+    <style id="css-m2" media="not all">
+      :where(.cms-chip__remove) {
+        transition: opacity 120ms linear;
+      }
+
+      :where(.cms-chip__remove)::before {
+        transition:
+          transform 160ms ease,
+          background-color 120ms linear;
+      }
+
+      :where(.cms-chip__remove:hover)::before {
+        transform: scale(1.25);
+      }
+
+      :where(.cms-chip__remove:active)::before {
+        transform: scale(1.1);
+        transition-duration: 120ms;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        :where(.cms-chip__remove:hover, .cms-chip__remove:active)::before {
+          transform: none;
+        }
+
+        :where(.cms-chip__remove)::before {
+          transition: none;
+        }
+      }
+    </style>
+
+    <!-- M3 · Pop and preview: M1, and while the × is under the pointer or pressed, its chip shows that it is the one going. -->
+    <style id="css-m3" media="not all">
+      :where(.cms-chip__remove) {
+        transform: scale(0.7);
+        transition:
+          opacity 160ms ease,
+          transform 160ms ease;
+      }
+
+      :where(.cms-chip:hover, .cms-chip:focus-within) :where(.cms-chip__remove) {
+        transform: none;
+      }
+
+      @media (hover: none) {
+        :where(.cms-chip__remove) {
+          transform: none;
+        }
+      }
+
+      :where(.cms-chip__remove)::before {
+        transition: background-color 120ms linear;
+      }
+
+      :where(.cms-chip__remove:active) {
+        transform: scale(0.85);
+        transition-duration: 120ms;
+      }
+
+      :where(.cms-chip) {
+        transition:
+          border-color 120ms linear,
+          background-color 120ms linear;
+      }
+
+      :where(.cms-chip:has(.cms-chip__remove:hover), .cms-chip:has(.cms-chip__remove:active)) {
+        border-color: var(--cms-danger);
+        background: color-mix(in srgb, var(--cms-danger) 10%, var(--cms-bg));
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        :where(.cms-chip__remove, .cms-chip__remove:active) {
+          transform: none;
+          transition: opacity 120ms linear;
+        }
+
+        :where(.cms-chip, .cms-chip__remove)::before {
+          transition: none;
+        }
+
+        :where(.cms-chip) {
+          transition: none;
+        }
+      }
+    </style>
+
+    <!-- T1 · Up and out: on touch the target grows to 44px away from the chip only, and the chips move apart to match. -->
+    <style id="css-t1" media="not all">
+      @media (hover: none) {
+        /* The target reaches 32px (space-5 + space-2) past its chip's top and end, so chips and rows keep that apart. */
+        :where(.cms-chips) {
+          gap: calc(var(--cms-space-5) + var(--cms-space-2));
+          padding-inline-end: var(--cms-space-5);
+        }
+
+        /* control-h (44px) square; the badge keeps its place in the box's bottom start corner. */
+        :where(.cms-chip__remove) {
+          inset-block-start: calc(var(--cms-space-5) / 2 - var(--cms-control-h));
+          inset-inline-end: calc(var(--cms-space-5) / 2 - var(--cms-control-h));
+          inline-size: var(--cms-control-h);
+          block-size: var(--cms-control-h);
+          padding-block-start: calc(var(--cms-control-h) - var(--cms-space-5));
+          padding-inline-end: calc(var(--cms-control-h) - var(--cms-space-5));
+          transform-origin: var(--cms-space-3) calc(100% - var(--cms-space-3));
+        }
+
+        :where(.cms-chip__remove)::before {
+          inset-block: calc(var(--cms-control-h) - var(--cms-space-5) + var(--cms-space-1))
+            calc((var(--cms-space-5) - var(--cms-space-4)) / 2);
+          inset-inline: calc((var(--cms-space-5) - var(--cms-space-4)) / 2)
+            calc(var(--cms-control-h) - var(--cms-space-5) + var(--cms-space-1));
+        }
+      }
+    </style>
+
+    <!-- T2 · Centred: on touch the target is 44px centred on the badge; the chip and the gaps grow to space-5. -->
+    <style id="css-t2" media="not all">
+      @media (hover: none) {
+        /* The target reaches 22px past its chip's top and end: chips and rows keep space-5 (24px) apart. */
+        :where(.cms-chips) {
+          gap: var(--cms-space-5);
+          padding-inline-end: var(--cms-space-5);
+        }
+
+        /* ...and 22px into its own chip, so the chip keeps space-5 after its text: a tap on the text never removes. */
+        :where(.cms-chip) {
+          padding-inline-end: var(--cms-space-5);
+        }
+
+        :where(.cms-chip__remove) {
+          inset-block-start: calc(var(--cms-control-h) / -2);
+          inset-inline-end: calc(var(--cms-control-h) / -2);
+          inline-size: var(--cms-control-h);
+          block-size: var(--cms-control-h);
+          padding: calc((var(--cms-control-h) - var(--cms-space-5)) / 2);
+        }
+
+        :where(.cms-chip__remove)::before {
+          inset: calc((var(--cms-control-h) - var(--cms-space-4)) / 2);
+        }
+      }
+    </style>
+
+    <!-- T3 · Docked: on touch the badge moves inside the chip's end, with a 44px target centred on it. -->
+    <style id="css-t3" media="not all">
+      @media (hover: none) {
+        /* The target reaches 10px past the chip's end and 8px above and below it. */
+        :where(.cms-chips) {
+          column-gap: var(--cms-space-3);
+          row-gap: var(--cms-space-4);
+        }
+
+        :where(.cms-chip) {
+          padding-inline-end: calc(var(--cms-space-5) + var(--cms-space-3));
+        }
+
+        :where(.cms-chip__remove) {
+          inset-block-start: calc(50% - var(--cms-control-h) / 2);
+          inset-inline-end: calc(var(--cms-space-1) + var(--cms-space-4) / 2 - var(--cms-control-h) / 2);
+          inline-size: var(--cms-control-h);
+          block-size: var(--cms-control-h);
+          padding: calc((var(--cms-control-h) - var(--cms-space-5)) / 2);
+        }
+
+        /* Inside the chip the badge is quiet, the chip's own tint with an --cms-fg ×; pressed, it is danger. */
+        :where(.cms-chip__remove) {
+          color: var(--cms-fg);
+        }
+
+        :where(.cms-chip__remove)::before {
+          inset: calc((var(--cms-control-h) - var(--cms-space-4)) / 2);
+          background: color-mix(in srgb, var(--cms-fg) 14%, var(--cms-bg));
+        }
+
+        :where(.cms-chip__remove:active) {
+          color: var(--cms-bg);
+        }
+
+        :where(.cms-chip__remove:active)::before {
+          background: var(--cms-danger);
+        }
+      }
+    </style>
+
+    <!-- K1 · Ring: the chrome's own ring around the focused chip, 2px out; its badge shows. -->
+    <style id="css-k1" media="not all">
+      :where(.cms-root .cms-chip:focus-visible) {
+        outline-offset: calc(var(--cms-space-1) / 2);
+      }
+    </style>
+
+    <!-- K2 · Selected token: the ring, and the chip filled with the accent pair, as a selected token in Mail. -->
+    <style id="css-k2" media="not all">
+      :where(.cms-chip:focus-visible) {
+        border-color: var(--cms-accent);
+        background: var(--cms-accent);
+        color: var(--cms-accent-fg);
+      }
+
+      :where(.cms-root .cms-chip:focus-visible) {
+        outline-offset: calc(var(--cms-space-1) / 2);
+      }
+    </style>
+
+    <style>
+      /* ---------- Prototype page only ---------- */
+      :root {
+        --fg: #16181d;
+        --muted: #5b6170;
+        --line: #d5d8e0;
+        --accent: #2557d6;
+        --paper: #fbfaf7;
+        font:
+          16px/1.55 ui-sans-serif,
+          system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+        color: var(--fg);
+        background: var(--paper);
+      }
+      body {
+        margin: 0;
+      }
+      main {
+        max-width: 1680px;
+        margin: 0 auto;
+        padding: 40px 24px 96px;
+      }
+      h1 {
+        font-size: 1.9rem;
+        line-height: 1.2;
+        margin: 0 0 8px;
+      }
+      h2 {
+        font-size: 1.35rem;
+        margin: 56px 0 12px;
+        padding-top: 16px;
+        border-top: 1px solid var(--line);
+      }
+      h3 {
+        font-size: 1.05rem;
+        margin: 0 0 4px;
+      }
+      p,
+      li {
+        max-width: 84ch;
+      }
+      .lede {
+        color: var(--muted);
+        font-size: 1.05rem;
+      }
+      code {
+        font:
+          0.88em ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+        background: #eef0f4;
+        padding: 1px 4px;
+        border-radius: 4px;
+      }
+      pre {
+        max-width: 100%;
+        overflow: auto;
+        margin: 8px 0 16px;
+        padding: 12px 14px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: #f3f4f7;
+        font:
+          0.78rem/1.5 ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+      }
+      details {
+        margin: 8px 0 0;
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 600;
+        font-size: 0.9rem;
+      }
+      .ask {
+        border-left: 4px solid var(--accent);
+        padding: 4px 16px;
+        background: #f1f4fc;
+      }
+      .ask li {
+        margin-bottom: 6px;
+      }
+      #pin-check {
+        font-size: 0.9rem;
+        color: var(--muted);
+      }
+      #pin-check[data-ok="false"] {
+        color: #b42318;
+        font-weight: 600;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 0.92rem;
+      }
+      th,
+      td {
+        text-align: left;
+        vertical-align: top;
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--line);
+      }
+      thead th {
+        border-bottom-width: 2px;
+      }
+      .table-scroll {
+        overflow-x: auto;
+      }
+      .settled {
+        padding-left: 1.2em;
+      }
+      .settled li {
+        margin-bottom: 12px;
+      }
+      .refs li {
+        margin-bottom: 8px;
+      }
+
+      /* ---------- Boards: the options side by side ---------- */
+      .board {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 16px;
+        align-items: start;
+        margin: 16px 0 8px;
+      }
+      .board--two {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      @media (max-width: 1000px) {
+        .board,
+        .board--two {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      .option {
+        min-width: 0;
+        padding: 14px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: #fff;
+      }
+      .option.is-rec {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 1px var(--accent);
+      }
+      .option > p {
+        margin: 0 0 10px;
+        font-size: 0.88rem;
+        color: var(--muted);
+      }
+      .pick {
+        display: inline-block;
+        margin-left: 6px;
+        padding: 0 8px;
+        border-radius: 99px;
+        background: var(--accent);
+        color: #fff;
+        font-size: 0.72rem;
+        font-weight: 600;
+        vertical-align: 2px;
+      }
+
+      /* A frame strip: one row per phase, three frames (start, mid, end), each frame the four themes stacked. */
+      .strip {
+        display: grid;
+        grid-template-columns: 4.6rem repeat(3, minmax(0, 1fr));
+        gap: 6px 6px;
+        align-items: start;
+      }
+      .strip .head {
+        font-size: 0.74rem;
+        color: var(--muted);
+        text-align: center;
+      }
+      .strip .phase {
+        font-size: 0.78rem;
+        line-height: 1.3;
+        padding-top: 6px;
+      }
+      .strip .phase span {
+        display: block;
+        color: var(--muted);
+        font-size: 0.72rem;
+      }
+      .frame {
+        display: grid;
+        gap: 3px;
+        min-width: 0;
+      }
+      .swatch {
+        overflow: hidden;
+        border-radius: 5px;
+      }
+      .swatch > .cms-root {
+        zoom: 1.5;
+        padding: var(--cms-space-2) 0 var(--cms-space-1) var(--cms-space-2);
+        background: var(--cms-bg);
+        color: var(--cms-fg);
+      }
+      @media (max-width: 600px) {
+        .strip {
+          grid-template-columns: 3.8rem repeat(3, minmax(0, 1fr));
+        }
+        .swatch > .cms-root {
+          zoom: 1.15;
+        }
+      }
+
+      /* A theme cell: a popover at the chrome's own width, or less. */
+      .cell {
+        position: relative;
+        min-width: 0;
+        padding: 12px;
+        border-radius: 8px;
+        border: 1px solid #e3e5eb;
+      }
+      .cell[data-theme="default"][data-scheme="light"] {
+        background: #f4f5f8;
+      }
+      .cell[data-theme="default"][data-scheme="dark"] {
+        background: #0f1116;
+        border-color: #2a2d36;
+      }
+      .cell[data-theme="editorial"][data-scheme="light"] {
+        background: #efe6d8;
+        border-color: #e0d4c3;
+      }
+      .cell[data-theme="editorial"][data-scheme="dark"] {
+        background: #14100d;
+        border-color: #2e2620;
+      }
+      .cell .combo {
+        margin: 0 0 6px;
+        font-size: 0.72rem;
+        font-weight: 600;
+      }
+      .cell .said {
+        margin: 8px 0 0;
+        font-size: 0.78rem;
+        line-height: 1.4;
+      }
+      .cell[data-scheme="light"] :is(.combo, .said) {
+        color: #4b5160;
+      }
+      .cell[data-scheme="dark"] :is(.combo, .said) {
+        color: #c3c8d4;
+      }
+      .cell .cms-popover {
+        box-sizing: border-box;
+        position: static;
+        inset: auto;
+        transform: none;
+        width: min(22em, 100%);
+        max-height: none;
+        overflow: visible;
+      }
+      .cells {
+        display: grid;
+        gap: 8px;
+      }
+      .cells--quad {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      @media (max-width: 600px) {
+        .cells--quad {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      .rowlabel {
+        margin: 14px 0 6px;
+        font-size: 0.84rem;
+        font-weight: 600;
+      }
+      .rowlabel span {
+        font-weight: 400;
+        color: var(--muted);
+      }
+
+      /* A still picture of the chrome's own focus ring (chrome.css, `.cms-root :focus-visible`). */
+      :where(.cms-root .sim-focus-visible) {
+        outline: medium solid var(--cms-accent);
+        outline-offset: var(--cms-space-1);
+      }
+
+      /* The hit map: what a tap at each point would hit, from the browser's own hit testing. */
+      .hitmap {
+        position: absolute;
+        left: var(--hit-x);
+        top: var(--hit-y);
+        width: var(--hit-w);
+        height: var(--hit-h);
+        pointer-events: none;
+      }
+      .hitmap--fixed {
+        position: fixed;
+        z-index: 1001;
+      }
+      .debug .cms-chip__remove {
+        outline: 1px dashed rgb(200 0 90);
+        outline-offset: -1px;
+      }
+      .legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 14px;
+        margin: 8px 0 0;
+        padding: 0;
+        list-style: none;
+        font-size: 0.8rem;
+        color: var(--muted);
+      }
+      .legend li::before {
+        content: "";
+        display: inline-block;
+        width: 12px;
+        height: 12px;
+        margin-right: 5px;
+        border-radius: 2px;
+        vertical-align: -1px;
+      }
+      .legend .l-remove-a::before {
+        background: rgb(225 29 72 / 55%);
+      }
+      .legend .l-remove-b::before {
+        background: rgb(234 120 0 / 55%);
+      }
+      .legend .l-label::before {
+        background: rgb(22 163 74 / 45%);
+      }
+      .legend .l-chip::before {
+        background: rgb(22 163 74 / 18%);
+      }
+      .legend .l-box::before {
+        border: 1px dashed rgb(200 0 90);
+      }
+      .metrics {
+        margin: 10px 0 0;
+        font-size: 0.82rem;
+      }
+      .metrics td,
+      .metrics th {
+        padding: 4px 6px;
+      }
+      .metrics td[data-ok="true"] {
+        color: #1f7a45;
+      }
+      .metrics td[data-ok="false"] {
+        color: #b42318;
+        font-weight: 600;
+      }
+
+      .phones {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin: 12px 0 0;
+      }
+      .phones figure {
+        margin: 0;
+      }
+      .phones iframe {
+        display: block;
+        border: 1px solid #c9ccd6;
+        border-radius: 18px;
+        background: #fff;
+      }
+      .phones figcaption {
+        font-size: 0.8rem;
+        color: var(--muted);
+        margin-top: 4px;
+      }
+
+      /* Try it */
+      .try {
+        display: grid;
+        grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);
+        gap: 24px;
+        align-items: start;
+      }
+      @media (max-width: 800px) {
+        .try {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      .controls fieldset {
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        margin: 0 0 8px;
+        padding: 4px 10px 6px;
+      }
+      .controls legend {
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: var(--muted);
+      }
+      .controls label {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        margin-right: 12px;
+        min-height: 28px;
+        font-size: 0.92rem;
+      }
+      .log {
+        min-height: 3.2em;
+        margin: 10px 0 0;
+        padding: 8px 10px;
+        border: 1px dashed var(--line);
+        border-radius: 6px;
+        font-size: 0.88rem;
+      }
+      .log p {
+        margin: 0;
+      }
+      .players {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+        margin: 12px 0 0;
+      }
+      @media (max-width: 800px) {
+        .players {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      .players .cell .cms-root {
+        padding: var(--cms-space-3);
+        background: var(--cms-bg);
+        color: var(--cms-fg);
+        border-radius: var(--cms-radius);
+      }
+      .player-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 16px;
+        margin: 20px 0 0;
+      }
+      .player-bar button {
+        min-height: 36px;
+        padding: 0 16px;
+        border: 1px solid var(--accent);
+        border-radius: 6px;
+        background: var(--accent);
+        color: #fff;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .player-step {
+        font-size: 0.85rem;
+        color: var(--muted);
+      }
+      /* The exit fade Try it can switch on, to feel its cost. Not proposed. */
+      .cms-chip.leaving {
+        opacity: 0;
+        transform: scale(0.7);
+        transition:
+          opacity 160ms ease,
+          transform 160ms ease;
+      }
+
+      /* ---------- A phone frame (this file in an iframe with #frame=phone) ---------- */
+      html.framed body {
+        min-height: 100vh;
+      }
+      html.framed #doc {
+        display: none;
+      }
+      .mock {
+        padding: 20px 18px;
+        font-family: var(--cms-font);
+      }
+      .mock-title {
+        margin: 0 0 10px;
+        font-size: 1.5rem;
+        line-height: 1.2;
+      }
+      .mock-tags {
+        margin: 0 0 14px;
+        font-size: 0.9rem;
+      }
+      .mock-body {
+        margin: 0;
+        font-size: 0.95rem;
+        line-height: 1.5;
+      }
+      body[data-theme="default"][data-scheme="light"] {
+        background: #f6f4ef;
+        color: #1d1d1b;
+      }
+      body[data-theme="default"][data-scheme="dark"] {
+        background: #121316;
+        color: #e8e8ea;
+      }
+      body[data-theme="editorial"][data-scheme="light"] {
+        background: #efe6d8;
+        color: #241c15;
+      }
+      body[data-theme="editorial"][data-scheme="dark"] {
+        background: #14100d;
+        color: #f3ebe1;
+      }
+    </style>
+  </head>
+  <body>
+    <main id="doc">
+      <h1>Compact tag chips, round 2: the pressable ×, the touch area, keyboard focus</h1>
+      <p class="lede">
+        Issue #81 (Chrome: compact tag chips, remove × as a corner badge). Settled on 2026-12-13 and carried forward,
+        not redrawn: round 1’s variant A (a 28px chip, a 16px badge on its top end corner, shown on hover and focus,
+        always on touch) with variant B’s keys (the chips are one Tab stop; ← → Home End move; Delete or Backspace
+        removes the focused chip; Backspace in the empty input goes to the last chip). This round draws the three things
+        left open. Every chip is the markup the build would make, drawn by the real
+        <code>src/chrome/chrome.css</code> plus the blocks in this file’s head; light and dark, the default theme and
+        Editorial.
+      </p>
+      <p class="lede">
+        Still pictures for reading on GitHub sit beside this file: <code>2026-12-compact-chips-r2-*.png</code>, at 1280
+        and 390px.
+      </p>
+      <p id="pin-check" data-ok="pending">Checking the token pins…</p>
+
+      <div class="ask">
+        <p><strong>Rulings, Yassine</strong> (recommendation first):</p>
+        <ol>
+          <li>
+            <strong>The pressable ×</strong> (board 1): <strong>M3, pop and preview</strong>. The badge grows in as it
+            fades, its chip turns the danger colour while the × is under the pointer or finger, and the badge gives a
+            little when pressed. Or M1 (pop, no preview) or M2 (fade, the fill swells under the pointer).
+          </li>
+          <li>
+            <strong>The 44px touch target</strong> (board 2): <strong>T3, docked</strong>. On touch only, the badge
+            moves inside the chip’s end and turns quiet, with a 44px target centred on it: the least height of the three
+            for the same tags (each option’s table), and the phone convention for chips that always show their ×. This
+            changes where the touch badge sits from your pick (the corner); with a mouse or trackpad nothing changes. If
+            the corner must stay on touch too: T2 (a 44px target centred on the corner badge, 24px gaps), or T1 (the
+            target grows away from the chip only, 32px gaps).
+          </li>
+          <li>
+            <strong>Keyboard focus</strong> (board 3): <strong>K1, the ring</strong>. Or K2 (the chip filled with the
+            accent, like a selected token in Mail).
+          </li>
+          <li>
+            <strong>Two new strings</strong>, yours to word: <code>tagRemoved</code> <q>Removed {tag}.</q> (as round 1)
+            and <code>removeTagHint</code> <q>Press Delete to remove.</q> on each chip, as React Aria does (section 5).
+          </li>
+        </ol>
+      </div>
+
+      <h2>1 · Try it</h2>
+      <p>
+        A live popover with every choice on the boards. Hover a chip and its ×, press it, Tab into the chips and use the
+        arrows, Delete and Backspace. “Touch” applies the <code>(hover: none)</code> rules and “Reduced motion” the
+        <code>prefers-reduced-motion</code> ones, which a desktop browser otherwise decides for itself.
+      </p>
+      <div class="try">
+        <div class="controls" id="try-controls">
+          <fieldset>
+            <legend>The pressable × (board 1)</legend>
+            <label><input type="radio" name="try-m" value="m1" /> M1 Pop</label>
+            <label><input type="radio" name="try-m" value="m2" /> M2 Swell</label>
+            <label><input type="radio" name="try-m" value="m3" checked /> M3 Preview</label>
+          </fieldset>
+          <fieldset>
+            <legend>Touch target (board 2)</legend>
+            <label><input type="radio" name="try-t" value="t1" /> T1 Up and out</label>
+            <label><input type="radio" name="try-t" value="t2" /> T2 Centred</label>
+            <label><input type="radio" name="try-t" value="t3" checked /> T3 Docked</label>
+          </fieldset>
+          <fieldset>
+            <legend>Keyboard focus (board 3)</legend>
+            <label><input type="radio" name="try-k" value="k1" checked /> K1 Ring</label>
+            <label><input type="radio" name="try-k" value="k2" /> K2 Selected token</label>
+          </fieldset>
+          <fieldset>
+            <legend>Theme and scheme</legend>
+            <label><input type="radio" name="try-theme" value="default" checked /> Default</label>
+            <label><input type="radio" name="try-theme" value="editorial" /> Editorial</label>
+            <label><input type="radio" name="try-scheme" value="light" checked /> Light</label>
+            <label><input type="radio" name="try-scheme" value="dark" /> Dark</label>
+          </fieldset>
+          <fieldset>
+            <legend>Device and debugging</legend>
+            <label><input type="checkbox" id="try-touch" /> Touch</label>
+            <label><input type="checkbox" id="try-reduced" /> Reduced motion</label>
+            <label><input type="checkbox" id="try-debug" /> Show targets</label>
+            <label><input type="checkbox" id="try-slow" /> Slow motion ×4</label>
+            <label><input type="checkbox" id="try-exit" /> Exit fade on a click (not proposed)</label>
+          </fieldset>
+        </div>
+        <div>
+          <div id="try-stage"></div>
+          <div class="log" id="try-log" role="status" aria-live="polite"><p>Nothing yet.</p></div>
+        </div>
+      </div>
+
+      <div class="player-bar">
+        <button type="button" id="play">Play the three motions</button>
+        <span class="player-step" id="player-step" aria-live="polite"></span>
+      </div>
+      <p>
+        Each player runs the same script with the real CSS: the pointer comes onto “local” (the badge appears), onto its
+        × (hover), presses and lets go, and the chip goes. Then the same with reduced motion. “Slow motion ×4” above
+        slows these too.
+      </p>
+      <div class="players" id="players"></div>
+
+      <h2>2 · Board 1: the × says it can be pressed</h2>
+      <p>
+        Three answers, each built only from the chrome’s existing fixed timings (the popover’s 160ms ease fade, the item
+        tools’ 120ms linear fade), so a host overrides them the way it overrides the chrome’s other motion. No new
+        tokens. Every option has the same four facts: the badge appears only on hover or focus (always on touch); under
+        the pointer and while pressed it is <code>--cms-danger</code>; the cursor is a pointer on the × and the arrow on
+        the chip; under <code>prefers-reduced-motion: reduce</code> nothing scales and the only transition is opacity,
+        120ms linear (the rule in <code>docs/chrome.md</code> → Accessibility). Removal is instant in every option, by
+        key or pointer.
+      </p>
+      <p>
+        The strips are the real transitions paused at their start, middle and end by the Web Animations API (in each
+        frame, from the top: default light, default dark, Editorial light, Editorial dark; drawn at 1.5×, 1.15× on a
+        phone).
+      </p>
+      <div class="board" id="board-motion"></div>
+      <h3>Not proposed: an exit animation for the removed chip</h3>
+      <p>
+        A fade-out of the removed chip (switch it on in Try it) needs the chip to stay in the DOM for 160ms after the
+        tag has left the array. The cost: <code>render()</code> rebuilds the list from the array, so it has to keep or
+        rebuild the leaving node; the node must be <code>inert</code> and <code>aria-hidden</code> while it fades; the
+        neighbours either jump when it finally goes (what you see in Try it) or need measured, animated widths; and a
+        timer now outlives the action, so Done, Esc, Cancel, a second removal and <code>destroy()</code> inside those
+        160ms must each cancel it, against the widget’s rule that nothing runs after close. Focus and the announcement
+        don’t have to wait (they go at once in Try it), but the tests get fake timers and the e2e a wait. Removal by key
+        would skip it anyway. Recommendation: none; the reveal and the press carry the message.
+      </p>
+
+      <h2>3 · Board 2: a 44px touch target that steals no tap</h2>
+      <p>
+        Under <code>(hover: none)</code> the badge stays 16px and its button grows to <code>--cms-control-h</code>
+        (44px): the button’s own box is the target, so no pseudo-element and no script. With a pointer it stays 24px
+        (the WCAG 2.2 AA minimum, 2.5.8). A 44px box on a corner reaches past its chip, so each option pays for it in
+        space. The rule each must meet: no target covers another target, another chip, or any tag’s text; a tap on the
+        text never removes.
+      </p>
+      <p>
+        The hit maps paint, at every pixel of each popover with the touch rules on, what a tap there would hit, from the
+        rendered boxes in paint order; when a popover scrolls into view the page checks the map against the browser’s
+        own hit testing (<code>elementFromPoint</code>) at random points around the chips, and says how many agree. Red
+        and orange alternate between neighbouring targets; green is a tag’s text; pale green the rest of a chip. Dashed
+        lines are each target’s full box, so an overlap would show even where the topmost target hides it.
+      </p>
+      <ul class="legend">
+        <li class="l-remove-a">A remove target</li>
+        <li class="l-remove-b">Its neighbour’s</li>
+        <li class="l-label">Tag text: a tap does nothing</li>
+        <li class="l-chip">Rest of the chip: a tap focuses it</li>
+        <li class="l-box">A target’s box</li>
+      </ul>
+      <div class="board" id="board-touch"></div>
+      <h3>At 390px, the bottom sheet</h3>
+      <p>
+        Each option on a phone, the default theme with its hit map and Editorial dark as it looks. Under 40em the
+        popover is the chrome’s bottom sheet; every target stays inside it.
+      </p>
+      <div class="phones" id="phones-touch"></div>
+
+      <h2>4 · Board 3: a chip with keyboard focus, and Delete</h2>
+      <p>
+        B’s model: Tab lands on one chip (the last one focused, else the first); its badge shows, as for hover, because
+        the chip holds focus. Delete or Backspace removes it at once; focus goes to the next chip, else the previous,
+        else the input (section 5); the live region says <q>Removed {tag}.</q> The rows below are that sequence. The
+        only choice is how the focused chip looks.
+      </p>
+      <div class="board board--two" id="board-focus"></div>
+
+      <h2>5 · Settled</h2>
+      <ol class="settled">
+        <li>
+          <strong>Target size.</strong> Settled: with a pointer the target is 24 × 24px; under
+          <code>(hover: none)</code> it is an invisible 44 × 44px box around the 16px badge (board 2). Because WCAG 2.2
+          sets 24px as the AA minimum for every pointer and keeps 44px for the AAA “Enhanced” level, written with touch
+          in mind (2.5.8, 2.5.5); its understanding doc suggests exactly this: “increase the active target area without
+          increasing the visible target size”; Apple asks for a 44 × 44pt hit region on iOS whatever the drawn size (HIG
+          Buttons, Accessibility), and Material 3 for a 48dp target on an input chip’s trailing icon. So
+          <code>docs/chrome.md</code>’s promise holds and is reworded (section 8).
+        </li>
+        <li>
+          <strong>Announce a removal.</strong> Settled: a new key <code>tagRemoved</code>, <q>Removed {tag}.</q>,
+          through <code>ctx.announce</code>, for a removal by key or pointer. Because it matches
+          <code>removedToast</code> (<q>Removed {item}.</q>), and because focus landing on the next chip or the input
+          says nothing about what went. React Aria makes its tag grid a polite live region while it holds focus for the
+          same reason.
+        </li>
+        <li>
+          <strong>Long tags wrap</strong> inside their chip, and
+          <strong>the badge follows <code>--cms-radius</code></strong> (near-round by default, square in Editorial).
+          Unchanged from round 1; nothing in the research argues otherwise (Atlassian truncates at 200px, but its tags
+          aren’t typed by the editor, and our × names the whole tag only for screen readers).
+        </li>
+        <li>
+          <strong>Focus after a removal by key.</strong> Settled: Delete or Backspace on a chip moves focus to the next
+          chip, else the previous, else the Add tag input. Because the APG’s keyboard practice names “the list item
+          following the deleted item” as the place for focus after a delete, so a screen reader user “can hear the next
+          option in the list and immediately decide whether to press the delete shortcut again”; React Aria’s tag group
+          does exactly this (next key, else previous; the group itself when none is left, which for us is the input).
+        </li>
+        <li>
+          <strong>Focus after a click or tap on the ×.</strong> Settled: the Add tag input, as today. Because focus on
+          the next chip would reveal that chip’s badge (it shows on focus) wherever the pointer is, so two badges would
+          show at once, the hovered one and the focused one; on touch it would leave a chip focused with no ring and
+          nothing to type into. The input keeps a pointer user in the field, as Apple’s token fields keep the text field
+          focused. None of the references documents pointer focus after a removal, so this one rests on our own reveal
+          rule.
+        </li>
+        <li>
+          <strong>What a screen reader hears.</strong> Settled: the APG layout grid that React Aria’s TagGroup uses
+          (<code>role="grid"</code>, one <code>row</code> per tag, a <code>gridcell</code> holding the text and the ×),
+          plus a new string <code>removeTagHint</code>, <q>Press Delete to remove.</q>, on each chip through
+          <code>aria-describedby</code>. Not <code>aria-keyshortcuts</code>. Because a focusable <code>li</code> is a
+          list item with no action, and <code>listbox</code> options can’t hold a button, so the grid is the APG pattern
+          that fits (its layout-grid example is a list of message recipients); React Aria words the hint
+          <q>Press Delete to remove tag.</q> and the APG says shortcuts must be revealed on the element itself; the
+          chrome already describes fields the same way (<q>Press Enter to edit</q>). The × keeps its own name,
+          <code>removeTag</code> <q>Remove {tag}</q>, and <code>tabindex="-1"</code>. Markup change: the chips become
+          <code>div</code>s (<code>ul</code> and <code>li</code> may not take these roles).
+        </li>
+        <li>
+          <strong>Backspace in the empty input</strong> focuses the last chip without removing it; a second Backspace
+          removes it. Because that is how Gmail and Material 3 input chips behave (“selects the entire chip… deleted
+          when the user taps Backspace again”), and React Aria, Primer’s Token and Material 3 all remove a focused chip
+          with either Delete or Backspace.
+        </li>
+      </ol>
+
+      <h2>6 · The block for chrome.css (recommended set)</h2>
+      <p>Base, M3, T3 and K1 as they would go in place of today’s three tag rules, one after the other.</p>
+      <pre id="code-rec"></pre>
+      <details>
+        <summary>The other options’ blocks</summary>
+        <pre id="code-others"></pre>
+      </details>
+      <h3>Markup in <code>tagsWidget</code></h3>
+      <pre>
+element("div", { class: "cms-chips", role: "grid", "aria-label": fieldLabel(ctx) }, tags.map((tag, index) =>
+  element("div", { class: "cms-chip", role: "row", tabindex: index === active ? "0" : "-1", "aria-describedby": hintId }, [
+    element("div", { class: "cms-chip__cell", role: "gridcell" }, [
+      element("span", { class: "cms-chip__label" }, [tag]),
+      element("button", { type: "button", class: "cms-chip__remove", tabindex: "-1",
+        "aria-label": format(strings.removeTag, { tag }) }, ["×"]),
+    ]),
+  ])))
+// once per popover: element("span", { id: hintId, hidden: "" }, [strings.removeTagHint])</pre>
+
+      <h2>7 · Host contract: what changes since round 1</h2>
+      <div class="table-scroll">
+        <table>
+          <tbody>
+            <tr>
+              <th>Added to host markup</th>
+              <td>Nothing. The chips live in the chrome’s popover.</td>
+            </tr>
+            <tr>
+              <th>Chrome markup</th>
+              <td>
+                The chips are <code>div</code>s with grid roles; new internal classes <code>cms-chip__cell</code>,
+                <code>cms-chip__label</code>, <code>cms-chip__remove</code>; one hidden hint node per popover.
+              </td>
+            </tr>
+            <tr>
+              <th>Motion</th>
+              <td>
+                Only the chrome’s fixed 120ms linear and 160ms ease, no tokens. A host that wants none stops it as it
+                does the chrome’s other motion: <code>.cms-root * { transition: none; }</code> wins over every
+                zero-specificity chrome rule. Reduced motion: opacity only, 120ms.
+              </td>
+            </tr>
+            <tr>
+              <th>Host CSS it can’t support</th>
+              <td>
+                As round 1, plus: a host <code>div</code> or <code>button</code> rule with padding or a size now reaches
+                the 44px touch box, whose padding places the badge; a theme that shrinks <code>--cms-space-3</code>,
+                <code>--cms-space-4</code> or the chip’s end padding below what T3 assumes (a target reaches 10px past
+                its chip’s end, 8px above and below, and 34px into it) lets a touch target reach the next chip or the
+                tag’s text. M3 uses <code>:has()</code> (all three engines since Dec 2023); without it the chip simply
+                doesn’t tint.
+              </td>
+            </tr>
+            <tr>
+              <th>Lifecycle</th>
+              <td>
+                Unchanged from round 1: no timers, nothing after close (there is no exit animation). Keys are handled
+                only while focus is in the chips or the input.
+              </td>
+            </tr>
+            <tr>
+              <th>Console warnings</th>
+              <td>None new.</td>
+            </tr>
+            <tr>
+              <th>Known limits</th>
+              <td>
+                <ul>
+                  <li>
+                    A hybrid laptop (touch screen and trackpad) reports <code>hover: hover</code>: a finger gets the
+                    24px target and two taps (the first shows the badge). <code>(any-pointer: coarse)</code> would catch
+                    it, but the chrome splits on <code>(hover: none)</code> everywhere; one rule for all of it is a
+                    separate decision.
+                  </li>
+                  <li>
+                    After a click on the ×, the chips after it shift; if the next chip’s corner lands under the pointer,
+                    its badge shows at once (it is hovered). A second click there removes it, as it would in any
+                    reflowing list.
+                  </li>
+                  <li>
+                    T1’s squash origin is set in physical terms (start bottom of the box): in a right-to-left page it
+                    shrinks toward the wrong corner. T2 and T3 scale about the centre and have no such limit.
+                  </li>
+                  <li>
+                    With T3 the badge has two places: the corner with a mouse or trackpad, inside the chip on touch. A
+                    device that switches (an iPad with a trackpad attached) switches with it, as the chrome’s other
+                    <code>(hover: none)</code> rules do.
+                  </li>
+                  <li>VoiceOver on iOS reads <q>Press Delete to remove.</q> though a phone has no Delete key.</li>
+                  <li>
+                    The frames and hit maps are drawn in your browser; happy-dom proves none of it. The build needs e2e
+                    on three engines for the target boxes, the reveal and the keys.
+                  </li>
+                </ul>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2>8 · Done when (for the build)</h2>
+      <ul>
+        <li>
+          <code>tagsWidget</code> builds the grid markup above; <code>chrome.css</code> holds the ruled blocks in place
+          of today’s <code>.cms-tags</code>, <code>.cms-chips</code> and <code>.cms-chip</code> rules; the new classes
+          are listed under Internal classes in <code>docs/chrome.md</code>.
+        </li>
+        <li>
+          The keys live in a pure core, <code>(state, event) → { state, effects }</code>, tested one row per cell: ← →
+          Home End, Delete and Backspace on a chip (next, else previous, else input), Backspace in the empty and
+          non-empty input, a click on the × (input), Enter, Esc; plus a property test that focus always lands on a chip
+          or the input and the roving <code>tabindex="0"</code> is on exactly one chip.
+        </li>
+        <li>
+          <code>tagRemoved</code> and <code>removeTagHint</code> in <code>defaultStrings</code> and the Strings table;
+          every removal announces once.
+        </li>
+        <li>
+          <code>docs/chrome.md</code> → Accessibility reads: “Touch targets are at least
+          <code>--cms-control-h</code> (44px). A smaller visible control, such as a tag’s remove badge, keeps a 44px
+          target on touch (<code>hover: none</code>) and a 24px one with a pointer.” Widgets describes the tags keys.
+        </li>
+        <li>
+          e2e on Chromium, Firefox and WebKit: the target is 24 × 24 with a mouse and 44 × 44 under
+          <code>hasTouch</code>; no target overlaps another target, another chip or any tag’s text (the board 2 check);
+          the badge is hidden at rest, shown on hover, on keyboard focus and on touch; the keys; axe on the open
+          popover; the badge isn’t clipped in the 390px bottom sheet.
+        </li>
+        <li><code>CHANGELOG.md</code> under [Unreleased]: the new look, keys and strings.</li>
+      </ul>
+
+      <h2>9 · References</h2>
+      <p>Read on 2026-12-13. What each gave this round:</p>
+      <ul class="refs">
+        <li>
+          <a href="https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html"
+            >WCAG 2.2, Understanding 2.5.8 Target Size (Minimum)</a
+          >: 24 × 24 CSS px for all pointers, chosen because touch-sized minimums don’t suit every input; a 24px target
+          may overlap a larger one; “increase the active target area without increasing the visible target size”. The
+          w3.org page is behind a bot check that no fetcher passed; read from its source in the
+          <a href="https://github.com/w3c/wcag/blob/main/understanding/22/target-size-minimum.html">w3c/wcag repo</a>,
+          as were the next two.
+        </li>
+        <li>
+          <a href="https://www.w3.org/WAI/WCAG22/Understanding/target-size-enhanced.html"
+            >WCAG 2.2, Understanding 2.5.5 Target Size (Enhanced)</a
+          >: 44 × 44 at AAA, larger still when “the result of the interaction cannot be easily undone” (here Cancel
+          undoes it).
+        </li>
+        <li>
+          <a href="https://www.w3.org/WAI/WCAG22/Understanding/animation-from-interactions.html"
+            >WCAG 2.2, Understanding 2.3.3 Animation from Interactions</a
+          >: honour the reduce-motion preference for motion a person’s action starts.
+        </li>
+        <li>
+          <a href="https://www.w3.org/WAI/ARIA/apg/practices/keyboard-interface/"
+            >APG, Developing a Keyboard Interface</a
+          >: the roving tabindex algorithm; focus to “the list item following the deleted item”; shortcuts revealed on
+          the element. Also the <a href="https://www.w3.org/WAI/ARIA/apg/patterns/grid/">grid pattern</a> (layout grids,
+          the recipients-list example, arrows that may wrap), the
+          <a href="https://www.w3.org/WAI/ARIA/apg/patterns/listbox/">listbox</a> and the
+          <a href="https://www.w3.org/WAI/ARIA/apg/patterns/toolbar/">toolbar</a> patterns (Home, End, optional wrap).
+          Read from the <a href="https://github.com/w3c/aria-practices">w3c/aria-practices</a> sources for the same
+          reason.
+        </li>
+        <li>
+          <a href="https://developer.apple.com/design/human-interface-guidelines/buttons">Apple HIG, Buttons</a>: “a
+          button needs a hit region of at least 44x44 pt”; an image button’s edges define its clickable area “even when
+          they aren’t visible”.
+          <a href="https://developer.apple.com/design/human-interface-guidelines/accessibility">Accessibility</a>: 44 ×
+          44pt default, 28 × 28pt minimum on iOS; spacing as important as size; with Reduce Motion, replace scaling with
+          fades. <a href="https://developer.apple.com/design/human-interface-guidelines/motion">Motion</a>: “brevity and
+          precision in feedback animations”, never motion as the only signal (hence the colour change too).
+          <a href="https://developer.apple.com/design/human-interface-guidelines/token-fields">Token fields</a>: tokens
+          are made with a comma or Return and selected to act on.
+        </li>
+        <li>
+          <a href="https://react-spectrum.adobe.com/react-aria/TagGroup.html">React Aria TagGroup</a> (Adobe Spectrum’s
+          keyboard model) and its source,
+          <a href="https://github.com/adobe/react-spectrum/blob/main/packages/react-aria/src/tag/useTag.ts">useTag</a>,
+          <a href="https://github.com/adobe/react-spectrum/blob/main/packages/react-aria/src/tag/useTagGroup.ts"
+            >useTagGroup</a
+          >
+          and
+          <a href="https://github.com/adobe/react-spectrum/blob/main/packages/react-stately/src/list/useListState.ts"
+            >useListState</a
+          >: grid and row roles; Delete and Backspace remove; the × is out of the tab order; the hint
+          <q>Press Delete to remove tag.</q> in <code>aria-describedby</code>, for keyboard and screen reader use; focus
+          to the next tag, else the previous, else the group; the group is a polite live region while focused. The
+          <a href="https://spectrum.adobe.com/page/tag/">Spectrum Tag page</a> returned only its navigation.
+        </li>
+        <li>
+          <a href="https://m3.material.io/components/chips/guidelines">Material 3 chips</a> and
+          <a href="https://m3.material.io/components/chips/accessibility">accessibility</a> (secondary): a 48dp target
+          on the trailing icon “that doesn’t interfere with the chip’s primary action”; Backspace or Delete removes a
+          focused input chip, arrows move; Backspace before a chip selects it, a second deletes it (Gmail’s recipients).
+          <a href="https://m2.material.io/components/chips">Material 2 chips</a>: input chips wrap to new rows.
+        </li>
+        <li>
+          <a href="https://atlassian.design/components/tag/examples">Atlassian Tag</a>: a trailing close button with the
+          label <q>Remove</q>, and an exit animation that keeps the tag mounted until it ends
+          (<code>ExitingPersistence</code>, <code>onAfterRemoveAction</code>): the cost weighed in board 1.
+        </li>
+        <li>
+          <a href="https://primer.style/product/components/token/">GitHub Primer Token</a>: Backspace or Delete on a
+          focused token removes it, as does its button.
+          <a href="https://docs.github.com/en/issues/using-labels-and-milestones-to-track-work/managing-labels"
+            >GitHub labels</a
+          >
+          are removed from a menu, not a chip: nothing taken.
+        </li>
+        <li>
+          <a href="https://culturedcode.com/things/support/articles/2803581/">Things, using tags</a>: click a tag, then
+          Delete. <a href="https://www.notion.com/help/database-properties">Notion database properties</a>: an × next to
+          each value while the cell is open. <a href="https://linear.app/docs/labels">Linear labels</a>: the page covers
+          managing labels, not removing a chip; nothing taken.
+        </li>
+      </ul>
+    </main>
+
+    <script>
+      (() => {
+        // ---------- Data ----------
+        const TOKENS = [
+          "--cms-font",
+          "--cms-size-sm",
+          "--cms-size-md",
+          "--cms-line",
+          "--cms-bg",
+          "--cms-fg",
+          "--cms-muted",
+          "--cms-border",
+          "--cms-input-border",
+          "--cms-accent",
+          "--cms-accent-fg",
+          "--cms-danger",
+          "--cms-success",
+          "--cms-warning",
+          "--cms-outline",
+          "--cms-radius",
+          "--cms-shadow",
+          "--cms-list-line",
+          "--cms-list-tint",
+        ];
+        // Copies of the token blocks in chrome.css and examples/themes/editorial.css, so light and dark can sit side by
+        // side. Checked against the real stylesheets on every load (see checkPins).
+        const DEFAULT_LIGHT = {
+          "--cms-font": 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif',
+          "--cms-size-sm": "0.8125rem",
+          "--cms-size-md": "0.9375rem",
+          "--cms-line": "1.4",
+          "--cms-bg": "#ffffff",
+          "--cms-fg": "#16181d",
+          "--cms-muted": "#5b6170",
+          "--cms-border": "#d5d8e0",
+          "--cms-input-border": "#878c98",
+          "--cms-accent": "#2557d6",
+          "--cms-accent-fg": "#ffffff",
+          "--cms-danger": "#b42318",
+          "--cms-success": "#1f7a45",
+          "--cms-warning": "#a15c07",
+          "--cms-outline": "2px dashed #2557d6",
+          "--cms-radius": "6px",
+          "--cms-shadow": "0 8px 28px rgb(15 18 30 / 18%)",
+          "--cms-list-line": "thin dashed var(--cms-accent)",
+          "--cms-list-tint": "color-mix(in srgb, var(--cms-accent) 7%, transparent)",
+        };
+        const DEFAULT_DARK = {
+          ...DEFAULT_LIGHT,
+          "--cms-bg": "#1b1d24",
+          "--cms-fg": "#f3f4f8",
+          "--cms-muted": "#aab0bf",
+          "--cms-border": "#3a3e4a",
+          "--cms-input-border": "#6e7383",
+          "--cms-accent": "#6b9bff",
+          "--cms-accent-fg": "#0b1020",
+          "--cms-danger": "#ff8a7a",
+          "--cms-success": "#5fd394",
+          "--cms-warning": "#f0b429",
+          "--cms-outline": "2px dashed #6b9bff",
+          "--cms-shadow": "0 10px 30px rgb(0 0 0 / 45%)",
+        };
+        const EDITORIAL_LIGHT = {
+          ...DEFAULT_LIGHT,
+          "--cms-font": 'Georgia, "Times New Roman", serif',
+          "--cms-line": "1.45",
+          "--cms-bg": "#fbf7f1",
+          "--cms-fg": "#241c15",
+          "--cms-muted": "#6b5d50",
+          "--cms-border": "#d9cdbf",
+          "--cms-input-border": "#93877a",
+          "--cms-accent": "#a3360f",
+          "--cms-accent-fg": "#fffaf3",
+          "--cms-danger": "#9f1d2b",
+          "--cms-success": "#2f6b3a",
+          "--cms-warning": "#8a5300",
+          "--cms-outline": "2px dotted var(--cms-accent)",
+          "--cms-radius": "0",
+          "--cms-shadow": "4px 4px 0 rgb(36 28 21 / 18%)",
+          "--cms-list-line": "thin dotted var(--cms-accent)",
+          "--cms-list-tint": "color-mix(in srgb, var(--cms-accent) 6%, transparent)",
+        };
+        const EDITORIAL_DARK = {
+          ...EDITORIAL_LIGHT,
+          "--cms-bg": "#1e1915",
+          "--cms-fg": "#f3ebe1",
+          "--cms-muted": "#b9a998",
+          "--cms-border": "#4a3f35",
+          "--cms-input-border": "#7a6c5f",
+          "--cms-accent": "#f08a5d",
+          "--cms-accent-fg": "#1e1915",
+          "--cms-danger": "#ff9b8f",
+          "--cms-success": "#8fd19e",
+          "--cms-warning": "#e8b04a",
+          "--cms-outline": "2px dotted var(--cms-accent)",
+          "--cms-shadow": "4px 4px 0 rgb(0 0 0 / 50%)",
+        };
+        const PINS = {
+          default: { light: DEFAULT_LIGHT, dark: DEFAULT_DARK },
+          editorial: { light: EDITORIAL_LIGHT, dark: EDITORIAL_DARK },
+        };
+        const COMBOS = [
+          ["default", "light", "Default, light"],
+          ["default", "dark", "Default, dark"],
+          ["editorial", "light", "Editorial, light"],
+          ["editorial", "dark", "Editorial, dark"],
+        ];
+        const TAGS = ["design", "local", "print", "zine"];
+        const LONG = "a long tag pasted from the spring programme notes, kept whole";
+        const MANY = [
+          "design",
+          "local",
+          "print",
+          "zine",
+          "risograph",
+          "letterpress",
+          "bookbinding",
+          "typography",
+          "paper",
+          "ink",
+          "workshop",
+          "exhibition",
+          "archive",
+          "poster",
+        ];
+        const HINT = "Press Delete to remove.";
+        const ANNOUNCE = (tag) => `Removed ${tag}.`;
+
+        const BLOCKS = ["base", "m1", "m2", "m3", "t1", "t2", "t3", "k1", "k2"];
+        const REC = { m: "m3", t: "t3", k: "k1" };
+        const OPTIONS = {
+          m1: {
+            name: "M1 · Pop",
+            text: "The badge grows from 70% as it fades in (160ms ease). Under the pointer it turns danger (120ms linear); pressed, it gives to 85% (120ms).",
+          },
+          m2: {
+            name: "M2 · Swell",
+            text: "The badge fades in (120ms linear). Under the pointer its fill swells from 16px to 20px and turns danger (160ms ease); pressed, it gives back to 18px.",
+          },
+          m3: {
+            name: "M3 · Pop and preview",
+            text: "M1’s pop and press, and while the × is under the pointer or pressed, its chip takes a danger border and tint (120ms linear): the chip about to go is the one that changes.",
+          },
+          t1: {
+            name: "T1 · Up and out",
+            text: "The 24px box grows to 44px up and toward the end only, so it covers no more of its own chip than today. Chips and rows sit 32px apart on touch.",
+          },
+          t2: {
+            name: "T2 · Centred",
+            text: "A 44px box centred on the badge, where the finger aims. The chip keeps 24px after its text and the chips and rows sit 24px apart on touch.",
+          },
+          t3: {
+            name: "T3 · Docked",
+            text: "On touch the badge moves inside the chip’s end, centred on its height, and turns quiet (the chip’s tint, an --cms-fg ×), with a 44px box centred on it, as Material’s input chips do. Gaps stay 12px across and grow to 16px between rows.",
+          },
+          k1: {
+            name: "K1 · Ring",
+            text: "The chrome’s own ring (medium, accent), 2px out from the chip. The badge shows on the focused chip.",
+          },
+          k2: {
+            name: "K2 · Selected token",
+            text: "The ring, and the chip filled with the accent pair, as Mail and Gmail draw a selected recipient.",
+          },
+        };
+
+        const css = (id) => document.getElementById(`css-${id}`).textContent.trim();
+
+        // ---------- Styles ----------
+        // State classes stand in for pseudo-classes, inside the same :where(), so specificity and order are unchanged.
+        const live = (text) =>
+          text
+            .replaceAll(":hover", ":is(:hover, .sim-hover)")
+            .replaceAll(":active", ":is(:active, .sim-active)")
+            .replaceAll(":focus-visible", ":is(:focus-visible, .sim-focus-visible)")
+            .replaceAll(":focus-within", ":is(:focus-within, .sim-focus-within)");
+        function injectStyles() {
+          let out = "";
+          for (const [theme, schemes] of Object.entries(PINS)) {
+            for (const [scheme, tokens] of Object.entries(schemes)) {
+              const decls = Object.entries(tokens)
+                .map(([name, value]) => `${name}: ${value};`)
+                .join(" ");
+              out += `[data-theme="${theme}"][data-scheme="${scheme}"] :is(.cms-root, .cms-field) { ${decls} }\n`;
+            }
+          }
+          // Each block four times: as written, and with its touch and reduced-motion queries forced on by a class. The
+          // four selectors have equal specificity and exclude each other, so the block's own order decides.
+          for (const id of BLOCKS) {
+            const text = live(css(id));
+            for (const touch of [false, true]) {
+              for (const reduced of [false, true]) {
+                let body = text;
+                if (touch) body = body.replaceAll("@media (hover: none)", "@media all");
+                if (reduced) body = body.replaceAll("@media (prefers-reduced-motion: reduce)", "@media all");
+                const sel = `.${id}${touch ? ".sim-touch" : ":not(.sim-touch)"}${reduced ? ".sim-reduced" : ":not(.sim-reduced)"}`;
+                out += `${sel} {\n${body}\n}\n`;
+              }
+            }
+          }
+          const style = document.createElement("style");
+          style.id = "prototype-generated";
+          style.textContent = out;
+          document.head.append(style);
+        }
+
+        // ---------- Markup: what tagsWidget would build ----------
+        let uid = 0;
+        function h(tag, attrs = {}, children = []) {
+          const node = document.createElement(tag);
+          for (const [name, value] of Object.entries(attrs)) {
+            if (value === undefined || value === false) continue;
+            node.setAttribute(name, value === true ? "" : value);
+          }
+          for (const child of children) {
+            if (child === null || child === undefined) continue;
+            node.append(typeof child === "string" ? document.createTextNode(child) : child);
+          }
+          return node;
+        }
+        function chip(tag, active, hintId) {
+          return h(
+            "div",
+            { class: "cms-chip", role: "row", tabindex: active ? "0" : "-1", "aria-describedby": hintId },
+            [
+              h("div", { class: "cms-chip__cell", role: "gridcell" }, [
+                h("span", { class: "cms-chip__label" }, [tag]),
+                h(
+                  "button",
+                  { type: "button", class: "cms-chip__remove", tabindex: "-1", "aria-label": `Remove ${tag}` },
+                  ["×"],
+                ),
+              ]),
+            ],
+          );
+        }
+        function chips(tags, active = 0) {
+          const hintId = `cms-tag-hint-${++uid}`;
+          const grid = h(
+            "div",
+            { class: "cms-chips", role: "grid", "aria-label": "Tags" },
+            tags.map((tag, i) => chip(tag, i === active, hintId)),
+          );
+          return { grid, hint: h("span", { id: hintId, hidden: true }, [HINT]) };
+        }
+        function popover(tags, { title = true, actions = true, input = true, active = 0 } = {}) {
+          const titleId = `cms-popover-title-${++uid}`;
+          const { grid, hint } = chips(tags, active);
+          return h("div", { class: "cms-root cms-popover", role: "dialog", "aria-labelledby": titleId }, [
+            title ? h("p", { class: "cms-popover__title", id: titleId }, ["Tags"]) : null,
+            h("div", { class: "cms-tags" }, [
+              grid,
+              input ? h("input", { class: "cms-input", type: "text", "aria-label": "Add tag" }) : null,
+              actions ? h("button", { type: "button", class: "cms-btn cms-btn--primary" }, ["Done"]) : null,
+            ]),
+            actions
+              ? h("div", { class: "cms-popover__actions" }, [
+                  h("button", { type: "button", class: "cms-btn cms-btn--ghost" }, ["Cancel"]),
+                ])
+              : null,
+            hint,
+          ]);
+        }
+        const blockClasses = ({ m = REC.m, t = REC.t, k = REC.k } = {}) => ["base", m, t, k];
+
+        // ---------- Board 1: frame strips ----------
+        // Phases: what is on before (pre) and what the frame turns on (go), per swatch.
+        const PHASES = [
+          { key: "reveal", label: "Reveal", note: "pointer onto the chip", pre: [], go: [["chip", "sim-hover"]] },
+          {
+            key: "onto",
+            label: "Onto the ×",
+            note: "pointer",
+            pre: [["chip", "sim-hover"]],
+            go: [["x", "sim-hover"]],
+          },
+          {
+            key: "press",
+            label: "Press",
+            note: "mouse down or finger",
+            pre: [
+              ["chip", "sim-hover"],
+              ["x", "sim-hover"],
+            ],
+            go: [["x", "sim-active"]],
+          },
+          {
+            key: "reduced",
+            label: "Reduced motion",
+            note: "reveal, then press",
+            reduced: true,
+            pre: [],
+            go: [["chip", "sim-hover"]],
+          },
+        ];
+        const FRAMES = ["start", "mid", "end"];
+        function swatch(theme, scheme) {
+          const { grid } = chips(["ink"]);
+          return h("div", { class: "swatch", "data-theme": theme, "data-scheme": scheme }, [
+            h("div", { class: "cms-root" }, [grid]),
+          ]);
+        }
+        function buildMotionBoard() {
+          const board = document.getElementById("board-motion");
+          for (const m of ["m1", "m2", "m3"]) {
+            const strip = h("div", { class: "strip" }, [
+              h("div"),
+              ...FRAMES.map((f) =>
+                h("div", { class: "head" }, [f === "start" ? "0ms" : f === "mid" ? "middle" : "end"]),
+              ),
+            ]);
+            for (const phase of PHASES) {
+              strip.append(h("div", { class: "phase" }, [phase.label, h("span", {}, [phase.note])]));
+              for (const frame of FRAMES) {
+                const classes = ["frame", ...blockClasses({ m })];
+                if (phase.reduced) classes.push("sim-reduced");
+                const cell = h(
+                  "div",
+                  { class: classes.join(" "), "data-phase": phase.key, "data-frame": frame, inert: true },
+                  COMBOS.map(([theme, scheme]) => swatch(theme, scheme)),
+                );
+                strip.append(cell);
+              }
+            }
+            board.append(
+              h("section", { class: `option${m === REC.m ? " is-rec" : ""}`, "aria-label": OPTIONS[m].name }, [
+                h("h3", {}, [OPTIONS[m].name, m === REC.m ? h("span", { class: "pick" }, ["Recommended"]) : null]),
+                h("p", {}, [OPTIONS[m].text]),
+                strip,
+                h("details", {}, [h("summary", {}, ["CSS"]), h("pre", {}, [css(m)])]),
+              ]),
+            );
+          }
+        }
+        const flush = (el) => void getComputedStyle(el).opacity;
+        function applyPairs(root, pairs) {
+          const chipEl = root.querySelector(".cms-chip");
+          const x = root.querySelector(".cms-chip__remove");
+          for (const [who, cls] of pairs) (who === "chip" ? chipEl : x).classList.add(cls);
+        }
+        // Pause each frame's real transitions at its start, middle or end.
+        function freezeFrames() {
+          for (const cell of document.querySelectorAll(".frame[data-phase]")) {
+            const phase = PHASES.find((p) => p.key === cell.dataset.phase);
+            const at = cell.dataset.frame;
+            for (const sw of cell.querySelectorAll(".swatch")) {
+              applyPairs(sw, phase.pre);
+              flush(sw);
+              sw.getAnimations({ subtree: true }).forEach((a) => a.finish());
+              applyPairs(sw, phase.go);
+              if (phase.key === "reduced" && at === "end") {
+                flush(sw);
+                sw.getAnimations({ subtree: true }).forEach((a) => a.finish());
+                applyPairs(sw, [
+                  ["x", "sim-hover"],
+                  ["x", "sim-active"],
+                ]);
+              }
+              flush(sw);
+              const anims = sw.getAnimations({ subtree: true });
+              const total = Math.max(0, ...anims.map((a) => a.effect.getComputedTiming().endTime));
+              for (const a of anims) {
+                if (at === "end") a.finish();
+                else {
+                  a.pause();
+                  a.currentTime = at === "start" ? 0 : total / 2;
+                }
+              }
+            }
+          }
+        }
+
+        // ---------- Board 2: touch targets and hit maps ----------
+        const T_ROWS = [
+          { theme: "default", scheme: "light", tags: MANY, map: true },
+          { theme: "default", scheme: "dark", tags: TAGS.concat(["risograph", "letterpress"]) },
+          { theme: "editorial", scheme: "light", tags: MANY.slice(0, 9) },
+          { theme: "editorial", scheme: "dark", tags: ["design", LONG, "print", "zine"] },
+        ];
+        function buildTouchBoard() {
+          const board = document.getElementById("board-touch");
+          for (const t of ["t1", "t2", "t3"]) {
+            buildPhones(t);
+            const cells = T_ROWS.map(({ theme, scheme, tags, map }) => {
+              const label = COMBOS.find((c) => c[0] === theme && c[1] === scheme)[2];
+              const cell = h(
+                "div",
+                {
+                  class: ["cell", ...blockClasses({ t }), "sim-touch", map ? "debug" : null].filter(Boolean).join(" "),
+                  "data-theme": theme,
+                  "data-scheme": scheme,
+                  "data-hitmap": map ? t : undefined,
+                  "data-measure": map ? t : undefined,
+                  inert: map ? undefined : true,
+                },
+                [
+                  h("p", { class: "combo" }, [
+                    `${label}, touch, ${tags.length} tags${map ? ", with the hit map" : ""}`,
+                  ]),
+                ],
+              );
+              cell.append(popover(tags, { actions: false, active: -1 }));
+              return cell;
+            });
+            board.append(
+              h("section", { class: `option${t === REC.t ? " is-rec" : ""}`, "aria-label": OPTIONS[t].name }, [
+                h("h3", {}, [OPTIONS[t].name, t === REC.t ? h("span", { class: "pick" }, ["Recommended"]) : null]),
+                h("p", {}, [OPTIONS[t].text]),
+                h("div", { class: "cells" }, cells),
+                h("table", { class: "metrics", id: `metrics-${t}` }),
+                h("details", {}, [h("summary", {}, ["CSS"]), h("pre", {}, [css(t)])]),
+              ]),
+            );
+          }
+        }
+        function buildPhones(t) {
+          const row = document.getElementById("phones-touch");
+          const file = location.pathname.split("/").pop();
+          for (const [theme, scheme, label] of [COMBOS[0], COMBOS[3]]) {
+            const debug = theme === "default";
+            const src = `${file}#frame=phone&t=${t}&theme=${theme}&scheme=${scheme}${debug ? "&debug=1" : ""}`;
+            row.append(
+              h("figure", {}, [
+                h("iframe", {
+                  src,
+                  width: "390",
+                  height: "560",
+                  title: `${OPTIONS[t].name}, 390px phone, ${label}${debug ? ", hit map" : ""}`,
+                }),
+                h("figcaption", {}, [`${OPTIONS[t].name}, 390px, ${label}${debug ? ", hit map" : ""}`]),
+              ]),
+            );
+          }
+          return row;
+        }
+        const COLORS = {
+          a: [225, 29, 72, 140],
+          b: [234, 120, 0, 140],
+          label: [22, 163, 74, 115],
+          chip: [22, 163, 74, 46],
+        };
+        // Paint, over the popover, what the browser would hit at every other pixel.
+        // What a tap at a point hits, from the rendered boxes in paint order: targets (z-index 1, later over earlier),
+        // then chips (later over earlier), the text by its line boxes. Hidden targets take no pointer.
+        const box = (el) => ({
+          rect: el.getBoundingClientRect(),
+          radius: parseFloat(getComputedStyle(el).borderTopLeftRadius),
+        });
+        function geometry(pop) {
+          const rows = [...pop.querySelectorAll(".cms-chip")];
+          return {
+            targets: rows
+              .map((row, index) => ({ button: row.querySelector(".cms-chip__remove"), index }))
+              .filter(({ button }) => getComputedStyle(button).pointerEvents !== "none")
+              .map(({ button, index }) => ({ ...box(button), index }))
+              .reverse(),
+            rows: rows
+              .map((row, index) => ({
+                ...box(row),
+                lines: [...row.querySelector(".cms-chip__label").getClientRects()],
+                index,
+              }))
+              .reverse(),
+          };
+        }
+        // Inside a box with rounded corners, as browsers hit-test it.
+        function within({ rect: r, radius }, x, y) {
+          if (x < r.left || x >= r.right || y < r.top || y >= r.bottom) return false;
+          const cx = Math.min(Math.max(x, r.left + radius), r.right - radius);
+          const cy = Math.min(Math.max(y, r.top + radius), r.bottom - radius);
+          return (x - cx) ** 2 + (y - cy) ** 2 <= radius ** 2;
+        }
+        function hitAt(geo, x, y) {
+          const target = geo.targets.find((t) => within(t, x, y));
+          if (target) return { kind: "remove", index: target.index };
+          const row = geo.rows.find((r) => within(r, x, y));
+          if (!row) return null;
+          const inLine = (l) => x >= l.left && x < l.right && y >= l.top && y < l.bottom;
+          return { kind: row.lines.some(inLine) ? "label" : "chip", index: row.index };
+        }
+        // The same question put to the browser's own hit testing.
+        function browserHit(pop, x, y) {
+          const el = document.elementFromPoint(x, y);
+          if (!el || !pop.contains(el)) return null;
+          const rows = [...pop.querySelectorAll(".cms-chip")];
+          const target = el.closest(".cms-chip__remove");
+          if (target) return { kind: "remove", index: rows.indexOf(target.closest(".cms-chip")) };
+          const row = el.closest(".cms-chip");
+          if (!row) return null;
+          return { kind: el.closest(".cms-chip__label") ? "label" : "chip", index: rows.indexOf(row) };
+        }
+        function drawHitmap(scope) {
+          scope.querySelector(":scope > .hitmap")?.remove();
+          const pop = scope.querySelector(".cms-popover");
+          const r = pop.getBoundingClientRect();
+          const w = Math.round(r.width);
+          const ht = Math.round(r.height);
+          const fixed = scope === document.body;
+          const canvas = h("canvas", {
+            class: fixed ? "hitmap hitmap--fixed" : "hitmap",
+            width: String(w),
+            height: String(ht),
+            "aria-hidden": "true",
+          });
+          const ctx = canvas.getContext("2d");
+          const img = ctx.createImageData(w, ht);
+          const geo = geometry(pop);
+          for (let y = 0; y < ht; y++) {
+            for (let x = 0; x < w; x++) {
+              const hit = hitAt(geo, r.left + x + 0.5, r.top + y + 0.5);
+              if (!hit) continue;
+              const c = hit.kind === "remove" ? (hit.index % 2 ? COLORS.b : COLORS.a) : COLORS[hit.kind];
+              img.data.set(c, (y * w + x) * 4);
+            }
+          }
+          ctx.putImageData(img, 0, 0);
+          // Placed through custom properties only, as the chrome places its own surfaces.
+          const base = fixed ? { left: 0, top: 0 } : scope.getBoundingClientRect();
+          const inset = fixed ? { x: 0, y: 0 } : { x: scope.clientLeft, y: scope.clientTop };
+          canvas.style.setProperty("--hit-x", `${r.left - base.left - inset.x}px`);
+          canvas.style.setProperty("--hit-y", `${r.top - base.top - inset.y}px`);
+          canvas.style.setProperty("--hit-w", `${w}px`);
+          canvas.style.setProperty("--hit-h", `${ht}px`);
+          scope.append(canvas);
+        }
+        // Once a mapped popover is on screen, check the map against the browser at 300 random points in the chips.
+        function verifyHitmap(scope) {
+          const pop = scope.querySelector(".cms-popover");
+          const list = pop.querySelector(".cms-chips").getBoundingClientRect();
+          const geo = geometry(pop);
+          let agree = 0;
+          let edge = 0;
+          let total = 0;
+          // Near a target's edge (1px), sub-pixel rounding may decide either way.
+          const nearEdge = (x, y) =>
+            geo.targets.some(
+              ({ rect: r }) =>
+                [r.left, r.right].some((e) => Math.abs(x - e) <= 1 && y > r.top - 1 && y < r.bottom + 1) ||
+                [r.top, r.bottom].some((e) => Math.abs(y - e) <= 1 && x > r.left - 1 && x < r.right + 1),
+            );
+          for (let i = 0; i < 300; i++) {
+            // Whole pixels: browsers hit-test a fractional point at its pixel.
+            const x = Math.floor(list.left - 24 + Math.random() * (list.width + 48));
+            const y = Math.floor(list.top - 24 + Math.random() * (list.height + 48));
+            if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
+            total++;
+            // The question that matters: which target, if any, a tap removes.
+            const a = hitAt(geo, x, y);
+            const b = browserHit(pop, x, y);
+            const removes = (hit) => (hit?.kind === "remove" ? hit.index : -1);
+            if (removes(a) === removes(b)) agree++;
+            else if (nearEdge(x, y)) edge++;
+          }
+          return { agree, edge, total };
+        }
+        const checks = {};
+        function watchHitmaps() {
+          document.querySelectorAll("[data-hitmap]").forEach((cell) => {
+            drawHitmap(cell);
+            cell.dataset.mapped = "true";
+          });
+          const io = new IntersectionObserver(
+            (entries) => {
+              for (const entry of entries) {
+                if (!entry.isIntersecting) continue;
+                io.unobserve(entry.target);
+                const t = entry.target.dataset.hitmap;
+                const { agree, edge, total } = verifyHitmap(entry.target);
+                entry.target.inert = true;
+                entry.target.dataset.checked = "true";
+                const sum = checks[t] ?? { agree: 0, edge: 0, total: 0 };
+                checks[t] = { agree: sum.agree + agree, edge: sum.edge + edge, total: sum.total + total };
+                const out = document.getElementById(`check-${t}`);
+                if (out) {
+                  const { agree: a, edge: e, total: n } = checks[t];
+                  const off = n - a - e;
+                  out.textContent = `${a} of ${n} taps remove the same tag (or none)${e ? `; ${e} within 1px of a target’s edge` : ""}${off ? `; ${off} disagree` : ""}`;
+                  out.dataset.ok = String(off === 0);
+                }
+              }
+            },
+            { threshold: 0.9 },
+          );
+          document.querySelectorAll("[data-hitmap]").forEach((cell) => io.observe(cell));
+        }
+        const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+        function measureTouch() {
+          for (const t of ["t1", "t2", "t3"]) {
+            const cell = document.querySelector(`[data-measure="${t}"]`);
+            const chipsEls = [...cell.querySelectorAll(".cms-chip")];
+            const boxes = chipsEls.map((c) => ({
+              chip: c.getBoundingClientRect(),
+              label: c.querySelector(".cms-chip__label").getBoundingClientRect(),
+              x: c.querySelector(".cms-chip__remove").getBoundingClientRect(),
+            }));
+            let smallest = Infinity;
+            let xx = 0;
+            let xLabel = 0;
+            let xChip = 0;
+            boxes.forEach((b, i) => {
+              smallest = Math.min(smallest, b.x.width, b.x.height);
+              boxes.forEach((o, j) => {
+                if (overlap(b.x, o.label)) xLabel++;
+                if (i === j) return;
+                if (j > i && overlap(b.x, o.x)) xx++;
+                if (overlap(b.x, o.chip)) xChip++;
+              });
+            });
+            const list = cell.querySelector(".cms-chips").getBoundingClientRect();
+            const rows = new Set(boxes.map((b) => Math.round(b.chip.top))).size;
+            const row = (label, value, ok) =>
+              h("tr", {}, [h("th", {}, [label]), h("td", ok === undefined ? {} : { "data-ok": String(ok) }, [value])]);
+            document
+              .getElementById(`metrics-${t}`)
+              .replaceChildren(
+                row("Smallest touch target", `${Math.round(smallest)} × ${Math.round(smallest)}px`, smallest >= 44),
+                row("Targets overlapping a target", String(xx), xx === 0),
+                row("Targets over another chip", String(xChip), xChip === 0),
+                row("Targets over any tag’s text", String(xLabel), xLabel === 0),
+                row(`Rows for ${boxes.length} tags, list height`, `${rows} rows, ${Math.round(list.height)}px`),
+                h("tr", {}, [
+                  h("th", {}, ["Map checked against the browser"]),
+                  h("td", { id: `check-${t}` }, ["Checked when scrolled into view"]),
+                ]),
+              );
+          }
+        }
+
+        // ---------- Board 3: keyboard focus ----------
+        const K_ROWS = [
+          {
+            label: "Tab into the chips",
+            note: "Focus on “local”, the last chip focused.",
+            tags: TAGS,
+            focus: 1,
+          },
+          {
+            label: "Delete",
+            note: "“local” is gone; focus on the next chip, “print”.",
+            tags: ["design", "print", "zine"],
+            focus: 1,
+            said: "Removed local.",
+          },
+          {
+            label: "End, then Delete",
+            note: "“zine” was last; focus on the previous chip, “print”.",
+            tags: ["design", "print"],
+            focus: 1,
+            said: "Removed zine.",
+          },
+          {
+            label: "Delete on the last tag left",
+            note: "No chip left; focus on the input.",
+            tags: [],
+            focusInput: true,
+            said: "Removed design.",
+          },
+          {
+            label: "Backspace in the empty input",
+            note: "Focus on the last chip; nothing removed. A second Backspace removes it.",
+            tags: TAGS,
+            focus: 3,
+          },
+        ];
+        function buildFocusBoard() {
+          const board = document.getElementById("board-focus");
+          for (const k of ["k1", "k2"]) {
+            const body = [];
+            for (const row of K_ROWS) {
+              body.push(h("p", { class: "rowlabel" }, [`${row.label}. `, h("span", {}, [row.note])]));
+              const quad = h("div", { class: "cells cells--quad" });
+              for (const [theme, scheme, label] of COMBOS) {
+                const cell = h(
+                  "div",
+                  {
+                    class: ["cell", ...blockClasses({ k })].join(" "),
+                    "data-theme": theme,
+                    "data-scheme": scheme,
+                    inert: true,
+                  },
+                  [h("p", { class: "combo" }, [label])],
+                );
+                const pop = popover(row.tags, {
+                  title: false,
+                  actions: false,
+                  input: Boolean(row.focusInput) || row.label.startsWith("Backspace"),
+                  active: row.focus ?? 0,
+                });
+                if (row.focus !== undefined) {
+                  const c = pop.querySelectorAll(".cms-chip")[row.focus];
+                  c.classList.add("sim-focus-visible", "sim-focus-within");
+                }
+                if (row.focusInput) pop.querySelector(".cms-input").classList.add("sim-focus-visible");
+                cell.append(pop);
+                if (row.said) cell.append(h("p", { class: "said" }, [`Announced: “${row.said}”`]));
+                quad.append(cell);
+              }
+              body.push(quad);
+            }
+            board.append(
+              h("section", { class: `option${k === REC.k ? " is-rec" : ""}`, "aria-label": OPTIONS[k].name }, [
+                h("h3", {}, [OPTIONS[k].name, k === REC.k ? h("span", { class: "pick" }, ["Recommended"]) : null]),
+                h("p", {}, [OPTIONS[k].text]),
+                ...body,
+                h("details", {}, [h("summary", {}, ["CSS"]), h("pre", {}, [css(k)])]),
+              ]),
+            );
+          }
+        }
+
+        // ---------- A phone frame ----------
+        function buildFrame(params) {
+          const t = params.get("t") ?? REC.t;
+          const theme = params.get("theme") ?? "default";
+          const scheme = params.get("scheme") ?? "light";
+          document.documentElement.classList.add("framed");
+          const debug = params.get("debug") === "1";
+          document.body.classList.add(...blockClasses({ t }), "sim-touch");
+          if (debug) document.body.classList.add("debug");
+          document.body.dataset.theme = theme;
+          document.body.dataset.scheme = scheme;
+          const tags = ["design", "local", "print", "zine", "risograph", "letterpress", "ink", LONG];
+          const mock = h("div", { class: "mock" }, [
+            h("h1", { class: "mock-title" }, ["Spring open studios"]),
+            h("p", { class: "mock-tags" }, [
+              h("span", { class: "cms-field cms-field--editing" }, [tags.slice(0, 6).join(", ") + ", …"]),
+            ]),
+            h("p", { class: "mock-body" }, [
+              "Twelve studios open their doors for two weekends in April. Printmakers, binders and a type foundry show ",
+              "work in progress.",
+            ]),
+          ]);
+          const pop = popover(tags, { active: -1 });
+          document.body.append(mock, pop);
+          if (debug) requestAnimationFrame(() => requestAnimationFrame(() => drawHitmap(document.body)));
+        }
+
+        // ---------- Try it ----------
+        function mountTry() {
+          const stage = document.getElementById("try-stage");
+          const log = document.getElementById("try-log");
+          const form = document.getElementById("try-controls");
+          const pick = (name) => form.querySelector(`input[name="${name}"]:checked`).value;
+          const checked = (id) => document.getElementById(id).checked;
+          const say = (lines) => log.replaceChildren(...lines.map((line) => h("p", {}, [line])));
+          const start = ["design", "local", "print", "zine", "risograph", LONG];
+
+          function render() {
+            const classes = ["cell", ...blockClasses({ m: pick("try-m"), t: pick("try-t"), k: pick("try-k") })];
+            if (checked("try-touch")) classes.push("sim-touch");
+            if (checked("try-reduced")) classes.push("sim-reduced");
+            if (checked("try-debug")) classes.push("debug");
+            const cell = h("div", {
+              class: classes.join(" "),
+              "data-theme": pick("try-theme"),
+              "data-scheme": pick("try-scheme"),
+            });
+            let tags = [...start];
+            let active = 0;
+            let leaving;
+            const pop = popover(tags);
+            const grid = pop.querySelector(".cms-chips");
+            const hintId = grid.querySelector(".cms-chip").getAttribute("aria-describedby");
+            const input = pop.querySelector(".cms-input");
+            const done = pop.querySelector(".cms-tags > .cms-btn");
+            const cancel = pop.querySelector(".cms-popover__actions .cms-btn");
+
+            const focusChip = (i) => {
+              const els = grid.querySelectorAll(".cms-chip");
+              if (!els.length) return input.focus();
+              active = Math.max(0, Math.min(i, els.length - 1));
+              els.forEach((c, n) => c.setAttribute("tabindex", n === active ? "0" : "-1"));
+              els[active].focus();
+            };
+            const draw = () => {
+              clearTimeout(leaving);
+              grid.replaceChildren(...tags.map((tag, i) => chip(tag, i === Math.min(active, tags.length - 1), hintId)));
+              grid.querySelectorAll(".cms-chip").forEach((row, i) => {
+                row.querySelector(".cms-chip__remove").addEventListener("click", () => remove(i, "pointer"));
+                row.addEventListener("keydown", (event) => chipKey(event, i));
+                row.addEventListener("focus", () => {
+                  active = i;
+                  grid
+                    .querySelectorAll(".cms-chip")
+                    .forEach((c, n) => c.setAttribute("tabindex", n === i ? "0" : "-1"));
+                });
+              });
+            };
+            const remove = (i, via) => {
+              const [tag] = tags.splice(i, 1);
+              const exit = via === "pointer" && checked("try-exit") && !checked("try-reduced");
+              if (exit) {
+                const row = grid.querySelectorAll(".cms-chip")[i];
+                row.inert = true;
+                row.setAttribute("aria-hidden", "true");
+                flush(row);
+                row.classList.add("leaving");
+                leaving = setTimeout(draw, checked("try-slow") ? 640 : 160);
+              } else draw();
+              let where;
+              if (via === "key" && tags.length) {
+                focusChip(i < tags.length ? i : i - 1);
+                where = `the chip “${tags[active]}”`;
+              } else {
+                input.focus();
+                where = "the Add tag input";
+              }
+              say([`Announced (tagRemoved): “${ANNOUNCE(tag)}”`, `Focus: ${where}.`]);
+            };
+            const chipKey = (event, i) => {
+              if (event.target !== event.currentTarget) return;
+              const moves = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: tags.length - 1 };
+              if (event.key in moves) {
+                event.preventDefault();
+                focusChip(moves[event.key]);
+              } else if (event.key === "Delete" || event.key === "Backspace") {
+                event.preventDefault();
+                remove(i, "key");
+              }
+            };
+            const absorb = () => {
+              const parts = input.value.split(",");
+              const remainder = parts.pop() ?? "";
+              for (const part of parts.map((text) => text.trim())) if (part && !tags.includes(part)) tags.push(part);
+              input.value = remainder;
+              draw();
+            };
+            const commit = () => {
+              input.value += ",";
+              absorb();
+              say([`Committed: [${tags.map((t) => `“${t}”`).join(", ")}]. The popover would close.`]);
+            };
+            input.addEventListener("input", () => {
+              if (input.value.includes(",")) absorb();
+            });
+            input.addEventListener("keydown", (event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                if (input.value.trim()) {
+                  input.value += ",";
+                  absorb();
+                } else commit();
+              } else if (event.key === "Backspace" && input.value === "" && tags.length) {
+                event.preventDefault();
+                focusChip(tags.length - 1);
+                say([`Focus: the last chip, “${tags[tags.length - 1]}”. Nothing removed.`]);
+              }
+            });
+            done.addEventListener("click", commit);
+            const back = () => {
+              render();
+              say(["Cancelled: nothing written, the removed tags are back."]);
+            };
+            cancel.addEventListener("click", back);
+            pop.addEventListener("keydown", (event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                back();
+              }
+            });
+            draw();
+            cell.append(pop);
+            stage.replaceChildren(cell);
+            if (checked("try-debug")) {
+              requestAnimationFrame(() => drawHitmap(cell));
+              grid.addEventListener("pointerover", () => drawHitmap(cell));
+              new MutationObserver(() => requestAnimationFrame(() => drawHitmap(cell))).observe(grid, {
+                childList: true,
+              });
+            }
+          }
+          form.addEventListener("change", () => {
+            render();
+            say(["Nothing yet."]);
+          });
+          render();
+        }
+        // Slow motion: every transition that starts while it is on plays at a quarter speed.
+        document.addEventListener("transitionrun", () => {
+          if (!document.getElementById("try-slow")?.checked) return;
+          for (const a of document.getAnimations()) if (a.playbackRate === 1) a.playbackRate = 0.25;
+        });
+
+        // ---------- Players ----------
+        function buildPlayers() {
+          const host = document.getElementById("players");
+          const players = ["m1", "m2", "m3"].map((m) => {
+            const cell = h(
+              "div",
+              { class: ["cell", ...blockClasses({ m })].join(" "), "data-theme": "default", "data-scheme": "light" },
+              [h("p", { class: "combo" }, [OPTIONS[m].name])],
+            );
+            host.append(cell);
+            return cell;
+          });
+          const reset = (cell, reduced) => {
+            cell.querySelector(".cms-root")?.remove();
+            cell.classList.toggle("sim-reduced", reduced);
+            const { grid } = chips(TAGS, -1);
+            cell.append(h("div", { class: "cms-root" }, [grid]));
+          };
+          players.forEach((p) => reset(p, false));
+          const wait = (ms) =>
+            new Promise((r) => setTimeout(r, ms * (document.getElementById("try-slow").checked ? 4 : 1)));
+          const step = document.getElementById("player-step");
+          const on = (sel, cls, value) =>
+            players.forEach((p) => {
+              const target = sel(p);
+              if (target) target.classList.toggle(cls, value);
+            });
+          const local = (p) => p.querySelectorAll(".cms-chip")[1];
+          const x = (p) => local(p)?.querySelector(".cms-chip__remove");
+          let running = false;
+          document.getElementById("play").addEventListener("click", async () => {
+            if (running) return;
+            running = true;
+            for (const reduced of [false, true]) {
+              players.forEach((p) => reset(p, reduced));
+              step.textContent = reduced ? "Reduced motion." : "";
+              await wait(500);
+              step.textContent = `${reduced ? "Reduced motion. " : ""}Pointer onto “local”.`;
+              on(local, "sim-hover", true);
+              await wait(700);
+              step.textContent = `${reduced ? "Reduced motion. " : ""}Onto its ×.`;
+              on(x, "sim-hover", true);
+              await wait(700);
+              step.textContent = `${reduced ? "Reduced motion. " : ""}Press.`;
+              on(x, "sim-active", true);
+              await wait(300);
+              on(x, "sim-active", false);
+              step.textContent = `${reduced ? "Reduced motion. " : ""}Let go: removed at once.`;
+              players.forEach((p) => local(p)?.remove());
+              await wait(900);
+            }
+            players.forEach((p) => reset(p, false));
+            step.textContent = "Done. Play again, or try them by hand above.";
+            running = false;
+          });
+        }
+
+        // ---------- Checks ----------
+        async function checkPins() {
+          const out = document.getElementById("pin-check");
+          const scheme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+          const probe = (theme) => {
+            const holder = h("div", theme ? { "data-theme": theme, "data-scheme": scheme } : {}, [
+              h("div", { class: "cms-root", hidden: true }),
+            ]);
+            document.body.append(holder);
+            const style = getComputedStyle(holder.firstChild);
+            const values = Object.fromEntries(TOKENS.map((t) => [t, style.getPropertyValue(t).trim()]));
+            holder.remove();
+            return values;
+          };
+          const diff = (real, pinned, label) =>
+            TOKENS.filter((t) => real[t] !== pinned[t]).map(
+              (t) => `${label} ${t}: stylesheet “${real[t]}”, pin “${pinned[t]}”`,
+            );
+          const problems = diff(probe(), probe("default"), "default");
+          const link = document.getElementById("editorial-css");
+          if (!link.sheet) await new Promise((resolve) => link.addEventListener("load", resolve, { once: true }));
+          link.media = "all";
+          const editorialReal = probe();
+          link.media = "not all";
+          problems.push(...diff(editorialReal, probe("editorial"), "editorial"));
+          out.dataset.ok = String(problems.length === 0);
+          out.textContent = problems.length
+            ? `The token pins have drifted from the stylesheets (${scheme} scheme): ${problems.join("; ")}.`
+            : `Token pins: the copied light and dark values for both themes match chrome.css and editorial.css (checked in your browser’s ${scheme} scheme, ${TOKENS.length} tokens each).`;
+        }
+
+        // ---------- Go ----------
+        injectStyles();
+        const params = new URLSearchParams(location.hash.slice(1));
+        if (params.get("frame") === "phone") {
+          buildFrame(params);
+          return;
+        }
+        document.getElementById("code-rec").textContent = ["base", REC.m, REC.t, REC.k].map(css).join("\n\n");
+        document.getElementById("code-others").textContent = BLOCKS.filter(
+          (b) => !["base", ...Object.values(REC)].includes(b),
+        )
+          .map((b) => `/* ${OPTIONS[b].name} */\n${css(b)}`)
+          .join("\n\n");
+        buildMotionBoard();
+        buildTouchBoard();
+        buildFocusBoard();
+        mountTry();
+        buildPlayers();
+        requestAnimationFrame(() => {
+          freezeFrames();
+          measureTouch();
+          watchHitmaps();
+        });
+        checkPins();
+      })();
+    </script>
+  </body>
+</html>
