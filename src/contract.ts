@@ -310,6 +310,25 @@ export function runContentStoreContract(
         expect(await store.discardDraft("notes/first")).toBeNull();
         expect(await store.get("notes/first", { draft: true, includeRetired: true })).toBeNull();
       });
+      // The `discard` handler asks `canPublish` before a delete it reads off this view: a store that deletes on anything
+      // else (such as `publishedAt`) lets an editor delete history nobody asked a publisher about.
+      test("discardDraft deletes exactly when the published view, retired included, reads nothing", async () => {
+        await store.create("note", "draft", { title: "A", tags: [] });
+        await createPublished("live");
+        await store.writeField("notes/live", "title", "B");
+        await createPublished("unpublished");
+        await store.unpublish("notes/unpublished");
+        await createPublished("retired");
+        await store.writeField("notes/retired", "title", "B");
+        await store.retire("notes/retired");
+        const keys = ["notes/draft", "notes/live", "notes/unpublished", "notes/retired"];
+        const view = { draft: false, includeRetired: true, unvalidated: true };
+        const nothingPublished = await Promise.all(keys.map(async (key) => (await store.get(key, view)) === null));
+        expect(nothingPublished).toEqual([true, false, true, false]);
+        for (const key of keys)
+          expect((await store.discardDraft(key)) === null).toBe(nothingPublished[keys.indexOf(key)]);
+        expect(await store.get("notes/retired", { includeRetired: true })).toMatchObject({ payload: { title: "A" } });
+      });
     });
 
     describe("list", () => {
