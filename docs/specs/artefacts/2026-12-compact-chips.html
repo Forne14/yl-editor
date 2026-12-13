@@ -1,0 +1,1661 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Compact tag chips, remove × as a corner badge (#81)</title>
+    <!-- The real chrome stylesheet. Every popover on this page is drawn by it; the variants below sit on top of it. -->
+    <link rel="stylesheet" href="../../../src/chrome/chrome.css" />
+    <!-- The example theme, switched on only while the page checks its pinned copies against it (see "Token pins"). -->
+    <link id="editorial-css" rel="stylesheet" href="../../../examples/themes/editorial.css" media="not all" />
+
+    <!--
+      THE PROPOSALS. Each block is the CSS the build would put in chrome.css in place of today's .cms-tags / .cms-chips /
+      .cms-chip rules, word for word. media="not all" keeps it off the page: the script reads it, scopes it to the
+      variant's cells with CSS nesting, and adds a twin with :hover, :focus-visible, :focus-within and (hover: none)
+      turned into classes, so each state can be shown at rest.
+    -->
+    <style id="css-a" media="not all">
+      /* minmax(0, 1fr): a chip's text never widens the popover. */
+      :where(.cms-tags) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--cms-space-2);
+      }
+
+      /* The space-3 gap keeps every remove target off its neighbours; the start and end padding keep the badge over the
+         first row and the last chip inside the list. */
+      :where(.cms-chips) {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--cms-space-3);
+        margin: 0;
+        padding-block: var(--cms-space-2) 0;
+        padding-inline: 0 var(--cms-space-2);
+        list-style: none;
+      }
+
+      :where(.cms-chip) {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        gap: 0;
+        max-width: 100%;
+        padding-block: var(--cms-space-1);
+        /* The end side clears the badge and its focus ring, which reach 13px into the chip. */
+        padding-inline: var(--cms-space-2) var(--cms-space-3);
+        border: thin solid var(--cms-border);
+        border-radius: var(--cms-radius);
+        background: color-mix(in srgb, var(--cms-fg) 5%, var(--cms-bg));
+        font-size: var(--cms-size-sm);
+      }
+
+      :where(.cms-chip:focus-within) {
+        border-color: var(--cms-accent);
+      }
+
+      /* A long tag wraps inside its chip; nothing is cut off. */
+      :where(.cms-chip__label) {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+
+      /* The target is the button's own box, space-5 (24px) square, centred on the chip's top end corner. The badge drawn
+         in it is space-4 (16px). Hidden until the chip is hovered or holds focus; still in the tab order. */
+      :where(.cms-chip__remove) {
+        position: absolute;
+        inset-block-start: calc(var(--cms-space-5) / -2);
+        inset-inline-end: calc(var(--cms-space-5) / -2);
+        isolation: isolate;
+        display: grid;
+        place-items: center;
+        inline-size: var(--cms-space-5);
+        block-size: var(--cms-space-5);
+        margin: 0;
+        padding: 0;
+        border: 0;
+        border-radius: var(--cms-radius);
+        background: transparent;
+        color: var(--cms-bg);
+        font: inherit;
+        font-weight: 600;
+        line-height: 1;
+        cursor: pointer;
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      :where(.cms-chip__remove)::before {
+        content: "";
+        position: absolute;
+        inset: calc((var(--cms-space-5) - var(--cms-space-4)) / 2);
+        z-index: -1;
+        border-radius: var(--cms-radius);
+        background: var(--cms-fg);
+      }
+
+      :where(.cms-chip:hover, .cms-chip:focus-within) > :where(.cms-chip__remove) {
+        opacity: 1;
+        pointer-events: auto;
+      }
+
+      :where(.cms-chip__remove:hover)::before {
+        background: var(--cms-danger);
+      }
+
+      /* The chrome's ring, drawn just outside the badge rather than outside the 24px target. */
+      :where(.cms-root .cms-chip__remove:focus-visible) {
+        outline-offset: calc(var(--cms-space-1) * -1);
+      }
+
+      /* No hover to reveal it: every badge shows. */
+      @media (hover: none) {
+        :where(.cms-chip__remove) {
+          opacity: 1;
+          pointer-events: auto;
+        }
+      }
+    </style>
+
+    <!-- B adds these lines to A's block. The chip is focusable (a roving tabindex), so it draws the chrome's own ring. -->
+    <style id="css-b" media="not all">
+      :where(.cms-chip[tabindex]) {
+        cursor: default;
+      }
+
+      :where(.cms-root .cms-chip:focus-visible) {
+        outline-offset: calc(var(--cms-space-1) / 2);
+      }
+    </style>
+
+    <!-- C: A's block with the badge always shown, quiet at rest, full strength on hover or focus. -->
+    <style id="css-c" media="not all">
+      /* minmax(0, 1fr): a chip's text never widens the popover. */
+      :where(.cms-tags) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--cms-space-2);
+      }
+
+      :where(.cms-chips) {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--cms-space-3);
+        margin: 0;
+        padding-block: var(--cms-space-2) 0;
+        padding-inline: 0 var(--cms-space-2);
+        list-style: none;
+      }
+
+      :where(.cms-chip) {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        gap: 0;
+        max-width: 100%;
+        padding-block: var(--cms-space-1);
+        /* The end side clears the badge and its focus ring, which reach 13px into the chip. */
+        padding-inline: var(--cms-space-2) var(--cms-space-3);
+        border: thin solid var(--cms-border);
+        border-radius: var(--cms-radius);
+        background: color-mix(in srgb, var(--cms-fg) 5%, var(--cms-bg));
+        font-size: var(--cms-size-sm);
+      }
+
+      :where(.cms-chip:focus-within) {
+        border-color: var(--cms-accent);
+      }
+
+      :where(.cms-chip__label) {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+
+      :where(.cms-chip__remove) {
+        position: absolute;
+        inset-block-start: calc(var(--cms-space-5) / -2);
+        inset-inline-end: calc(var(--cms-space-5) / -2);
+        isolation: isolate;
+        display: grid;
+        place-items: center;
+        inline-size: var(--cms-space-5);
+        block-size: var(--cms-space-5);
+        margin: 0;
+        padding: 0;
+        border: 0;
+        border-radius: var(--cms-radius);
+        background: transparent;
+        color: var(--cms-muted);
+        font: inherit;
+        font-weight: 600;
+        line-height: 1;
+        cursor: pointer;
+      }
+
+      :where(.cms-chip__remove)::before {
+        content: "";
+        position: absolute;
+        inset: calc((var(--cms-space-5) - var(--cms-space-4)) / 2);
+        z-index: -1;
+        border: thin solid var(--cms-input-border);
+        border-radius: var(--cms-radius);
+        background: var(--cms-bg);
+      }
+
+      :where(.cms-chip:hover, .cms-chip:focus-within) > :where(.cms-chip__remove) {
+        color: var(--cms-bg);
+      }
+
+      :where(.cms-chip:hover, .cms-chip:focus-within) > :where(.cms-chip__remove)::before {
+        border-color: var(--cms-fg);
+        background: var(--cms-fg);
+      }
+
+      :where(.cms-chip__remove:hover)::before {
+        border-color: var(--cms-danger);
+        background: var(--cms-danger);
+      }
+
+      :where(.cms-root .cms-chip__remove:focus-visible) {
+        outline-offset: calc(var(--cms-space-1) * -1);
+      }
+    </style>
+
+    <!-- The ellipsis alternative to wrapping, shown in one row of each grid. Replaces the .cms-chip__label rule. -->
+    <style id="css-ellipsis" media="not all">
+      :where(.cms-chip__label) {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+    </style>
+
+    <style>
+      /* ---------- Prototype page only ---------- */
+      :root {
+        --fg: #16181d;
+        --muted: #5b6170;
+        --line: #d5d8e0;
+        --accent: #2557d6;
+        --paper: #fbfaf7;
+        font:
+          16px/1.55 ui-sans-serif,
+          system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+        color: var(--fg);
+        background: var(--paper);
+      }
+      body {
+        margin: 0;
+      }
+      main {
+        max-width: 1680px;
+        margin: 0 auto;
+        padding: 40px 24px 96px;
+      }
+      h1 {
+        font-size: 1.9rem;
+        line-height: 1.2;
+        margin: 0 0 8px;
+      }
+      h2 {
+        font-size: 1.35rem;
+        margin: 56px 0 12px;
+        padding-top: 16px;
+        border-top: 1px solid var(--line);
+      }
+      h3 {
+        font-size: 1.05rem;
+        margin: 24px 0 8px;
+      }
+      p,
+      li {
+        max-width: 84ch;
+      }
+      .lede {
+        color: var(--muted);
+        font-size: 1.05rem;
+      }
+      code {
+        font:
+          0.88em ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+        background: #eef0f4;
+        padding: 1px 4px;
+        border-radius: 4px;
+      }
+      pre {
+        max-width: 100%;
+        overflow: auto;
+        margin: 8px 0 16px;
+        padding: 12px 14px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: #f3f4f7;
+        font:
+          0.8rem/1.5 ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+      }
+      details {
+        margin: 8px 0 16px;
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 600;
+      }
+      .tag {
+        display: inline-block;
+        font-size: 0.75rem;
+        font-weight: 600;
+        padding: 1px 8px;
+        border-radius: 99px;
+        border: 1px solid var(--line);
+        margin-right: 6px;
+        vertical-align: 2px;
+      }
+      .rec {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+      .ask {
+        border-left: 4px solid var(--accent);
+        padding: 4px 16px;
+        background: #f1f4fc;
+      }
+      .ask li {
+        margin-bottom: 6px;
+      }
+      #pin-check {
+        font-size: 0.9rem;
+        color: var(--muted);
+      }
+      #pin-check[data-ok="false"] {
+        color: #b42318;
+        font-weight: 600;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        max-width: 1200px;
+        font-size: 0.95rem;
+      }
+      th,
+      td {
+        text-align: left;
+        vertical-align: top;
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--line);
+      }
+      th {
+        width: 13rem;
+      }
+      thead th {
+        width: auto;
+        border-bottom-width: 2px;
+      }
+      .table-scroll {
+        overflow-x: auto;
+      }
+
+      /* The state grids: one row per state, one column per theme and scheme. */
+      .states {
+        display: grid;
+        grid-template-columns: 11rem repeat(4, minmax(0, 1fr));
+        gap: 12px;
+        align-items: stretch;
+        margin: 12px 0 24px;
+      }
+      .states .colhead {
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: var(--muted);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        align-self: end;
+      }
+      .states .rowhead {
+        font-size: 0.9rem;
+      }
+      .states .rowhead b {
+        display: block;
+      }
+      .states .rowhead span {
+        display: block;
+        color: var(--muted);
+        font-size: 0.82rem;
+        line-height: 1.4;
+        margin-top: 2px;
+      }
+      .cell {
+        min-width: 0;
+        padding: 14px;
+        border-radius: 8px;
+        border: 1px solid #e3e5eb;
+      }
+      .cell[data-theme="default"][data-scheme="light"] {
+        background: #f4f5f8;
+      }
+      .cell[data-theme="default"][data-scheme="dark"] {
+        background: #0f1116;
+        border-color: #2a2d36;
+      }
+      .cell[data-theme="editorial"][data-scheme="light"] {
+        background: #efe6d8;
+        border-color: #e0d4c3;
+      }
+      .cell[data-theme="editorial"][data-scheme="dark"] {
+        background: #14100d;
+        border-color: #2e2620;
+      }
+      .cell .combo {
+        display: none;
+        margin: 0 0 8px;
+        font-size: 0.72rem;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+      .cell .said {
+        margin: 10px 0 0;
+        font-size: 0.8rem;
+        line-height: 1.4;
+      }
+      .cell[data-scheme="light"] .combo,
+      .cell[data-scheme="light"] .said {
+        color: #4b5160;
+      }
+      .cell[data-scheme="dark"] .combo,
+      .cell[data-scheme="dark"] .said {
+        color: #c3c8d4;
+      }
+      /* In the chrome a popover is placed under its field, or docked as a bottom sheet under 40em; here it sits in the
+         cell, at the cell's width. */
+      .cell .cms-popover {
+        position: static;
+        inset: auto;
+        transform: none;
+        width: auto;
+        max-height: none;
+        overflow: visible;
+        padding: var(--cms-space-3);
+        border-radius: var(--cms-radius);
+      }
+      @media (max-width: 1000px) {
+        .states {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .states .colhead {
+          display: none;
+        }
+        .states .rowhead {
+          margin-top: 12px;
+        }
+        .cell .combo {
+          display: block;
+        }
+      }
+
+      /* A still picture of the chrome's own focus ring (chrome.css, `.cms-root :focus-visible`). */
+      :where(.cms-root .sim-focus-visible) {
+        outline: medium solid var(--cms-accent);
+        outline-offset: var(--cms-space-1);
+      }
+
+      .phones {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 16px;
+        margin: 12px 0 24px;
+      }
+      .phones figure {
+        margin: 0;
+      }
+      .phones iframe {
+        display: block;
+        border: 1px solid #c9ccd6;
+        border-radius: 18px;
+        background: #fff;
+      }
+      .phones figcaption {
+        font-size: 0.85rem;
+        color: var(--muted);
+        margin-top: 6px;
+      }
+
+      /* Try it */
+      .try {
+        display: grid;
+        grid-template-columns: minmax(0, 26rem) minmax(0, 1fr);
+        gap: 24px;
+        align-items: start;
+      }
+      @media (max-width: 800px) {
+        .try {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      .controls fieldset {
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        margin: 0 0 10px;
+        padding: 6px 10px 8px;
+      }
+      .controls legend {
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: var(--muted);
+      }
+      .controls label {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        margin-right: 12px;
+        min-height: 28px;
+      }
+      .log {
+        min-height: 3.2em;
+        margin: 10px 0 0;
+        padding: 8px 10px;
+        border: 1px dashed var(--line);
+        border-radius: 6px;
+        font-size: 0.88rem;
+      }
+      .log p {
+        margin: 0;
+      }
+
+      /* ---------- A phone frame (this file loaded in an iframe with #frame=phone) ---------- */
+      html.framed body {
+        min-height: 100vh;
+      }
+      html.framed #doc {
+        display: none;
+      }
+      .mock {
+        padding: 20px 18px;
+        font-family: var(--cms-font);
+      }
+      .mock-kicker {
+        margin: 0;
+        font-size: 0.75rem;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+      .mock-title {
+        margin: 6px 0 10px;
+        font-size: 1.5rem;
+        line-height: 1.2;
+      }
+      .mock-tags {
+        margin: 0 0 14px;
+        font-size: 0.9rem;
+      }
+      .mock-body {
+        margin: 0;
+        font-size: 0.95rem;
+        line-height: 1.5;
+      }
+      body[data-theme="default"][data-scheme="light"] {
+        background: #f6f4ef;
+        color: #1d1d1b;
+      }
+      body[data-theme="default"][data-scheme="dark"] {
+        background: #121316;
+        color: #e8e8ea;
+      }
+      body[data-theme="editorial"][data-scheme="light"] {
+        background: #efe6d8;
+        color: #241c15;
+      }
+      body[data-theme="editorial"][data-scheme="dark"] {
+        background: #14100d;
+        color: #f3ebe1;
+      }
+    </style>
+  </head>
+  <body>
+    <main id="doc">
+      <h1>Compact tag chips, remove × as a corner badge</h1>
+      <p class="lede">
+        Issue #81 (Chrome: compact tag chips, remove × as a corner badge). Every popover on this page is the markup
+        <code>tagsWidget</code> builds, drawn by the real <code>src/chrome/chrome.css</code>. Each variant is a block of
+        CSS the build would put in <code>chrome.css</code> as it is, plus one markup change. Light and dark, the default
+        theme and Editorial, side by side; the phone frames are this file at a real 390px width, where the popover is
+        the chrome’s bottom sheet. Hover and focus are drawn as still pictures; “Try it” is live.
+      </p>
+      <p class="lede">
+        Still pictures of each grid and phone row, rendered in Chromium, sit beside this file for reading on GitHub:
+        <code>2026-12-compact-chips-{today,a,b,c}-states.png</code> and <code>…-phone.png</code>.
+      </p>
+      <p id="pin-check" data-ok="pending">Checking the token pins…</p>
+
+      <div class="ask">
+        <p><strong>Rulings, Yassine</strong> (recommendation first; the full list with options is section 9):</p>
+        <ol>
+          <li>
+            <strong>Variant:</strong> <strong>A</strong>, a compact chip whose × is a badge on its top end corner, shown
+            on hover and on focus, always shown on touch. Or B (A plus arrow keys and Delete on a focused chip), or C
+            (the badge always shown, quiet until hover). Recommendation: A.
+          </li>
+          <li>
+            <strong>Touch targets:</strong> the badge’s target is 24 × 24 px. That meets WCAG 2.2 AA (2.5.8), but
+            <code>docs/chrome.md</code> promises “at least <code>--cms-control-h</code> (44px)” for touch. Accept 24px
+            for this one control and say so in the doc, or keep 44px on touch with a different layout there.
+            Recommendation: accept 24px.
+          </li>
+          <li>
+            <strong>Announce a removal:</strong> a new strings key, <code>tagRemoved</code>, proposed wording
+            <q>Removed {tag}.</q> Today nothing is announced. New copy, so yours to word. Recommendation: add it.
+          </li>
+          <li>
+            <strong>Focus after a removal:</strong> the Add tag input, as today, or the next chip’s ×. Recommendation:
+            the input (a double Enter commits instead of removing a second tag).
+          </li>
+          <li><strong>A long tag:</strong> wraps inside its chip, or is cut with an ellipsis. Recommendation: wrap.</li>
+          <li>
+            <strong>Badge shape:</strong> follows <code>--cms-radius</code> (round-ish by default, square in Editorial),
+            or always round, which needs a raw <code>50%</code> or a new token. Recommendation: follow the token.
+          </li>
+        </ol>
+      </div>
+
+      <h2>1 · Try it</h2>
+      <p>
+        A live popover with the tagsWidget behaviour: a comma or Enter adds a tag, the × removes one, Enter in the empty
+        input or Done commits, Esc or Cancel backs out. The panel on the right shows what the live region would say and
+        where focus went. “Touch” applies the <code>(hover: none)</code> rules, which a desktop browser never matches.
+      </p>
+      <div class="try">
+        <div class="controls" id="try-controls">
+          <fieldset>
+            <legend>Variant</legend>
+            <label><input type="radio" name="try-v" value="today" /> Today</label>
+            <label><input type="radio" name="try-v" value="a" checked /> A</label>
+            <label><input type="radio" name="try-v" value="b" /> B</label>
+            <label><input type="radio" name="try-v" value="c" /> C</label>
+          </fieldset>
+          <fieldset>
+            <legend>Theme</legend>
+            <label><input type="radio" name="try-theme" value="default" checked /> Default</label>
+            <label><input type="radio" name="try-theme" value="editorial" /> Editorial</label>
+          </fieldset>
+          <fieldset>
+            <legend>Scheme</legend>
+            <label><input type="radio" name="try-scheme" value="light" checked /> Light</label>
+            <label><input type="radio" name="try-scheme" value="dark" /> Dark</label>
+          </fieldset>
+          <fieldset>
+            <legend>Options</legend>
+            <label><input type="checkbox" id="try-touch" /> Touch (hover: none)</label>
+            <label><input type="checkbox" id="try-ellipsis" /> Ellipsis for long tags</label>
+          </fieldset>
+        </div>
+        <div>
+          <div id="try-stage"></div>
+          <div class="log" id="try-log" role="status" aria-live="polite"><p>Nothing yet.</p></div>
+        </div>
+      </div>
+
+      <h2>2 · Today</h2>
+      <p>
+        Each chip is a bordered <code>li</code> holding the tag and a <code>.cms-btn.cms-btn--ghost</code> ×. The button
+        keeps the chrome’s 44 × 44 minimum, so a chip is 46px tall, and the × takes about half of a short tag’s chip.
+        Four short tags take two rows in a 330px popover. Removing one moves focus to the Add tag input; nothing is
+        announced, so a screen reader hears only “Add tag, edit text”.
+      </p>
+      <div class="states" id="grid-today"></div>
+      <div class="phones" id="phones-today"></div>
+
+      <h2>3 · <span class="tag rec">A · recommended</span>Compact chip, × as a corner badge on hover and focus</h2>
+      <p>
+        The chip is the tag in small text, 28px tall, with 8px of padding before it and 12px after, so the badge and its
+        focus ring never cover the text. The × is a 16px badge centred on the chip’s top end corner (top right in a
+        left-to-right page), drawn inside a 24 × 24 button that is the target. It is hidden at rest and shows while the
+        chip is hovered or holds focus; the chip’s border takes the accent while focus is in it, so the ring on the
+        small badge is tied to its tag. Under <code>(hover: none)</code> every badge shows. The badge turns
+        <code>--cms-danger</code> under the pointer.
+      </p>
+      <p>
+        <strong>Keyboard:</strong> unchanged. Each × is a button in the tab order with the name <q>Remove {tag}</q>; Tab
+        onto it shows it with the chrome’s ring. A hidden badge is <code>opacity: 0</code> and takes no pointer events,
+        so it can’t be clicked unseen, but it stays focusable and in the accessibility tree.
+        <strong>After a removal</strong> focus goes to the input, as today, and the live region says
+        <q>Removed {tag}.</q> (ruling 3).
+      </p>
+      <h3>Markup change in <code>tagsWidget</code></h3>
+      <pre>
+element("li", { class: "cms-chip" }, [
+  element("span", { class: "cms-chip__label" }, [tag]),
+  element("button", { type: "button", class: "cms-chip__remove", "aria-label": format(strings.removeTag, { tag }) }, ["×"]),
+])</pre>
+      <p>
+        The × is no longer a <code>.cms-btn</code> (that class carries the 44px minimum). Two new internal classes,
+        <code>cms-chip__label</code> and <code>cms-chip__remove</code>. The existing test that reads each chip’s
+        <code>firstChild.textContent</code> still reads the tag.
+      </p>
+      <details>
+        <summary>CSS (replaces today’s three rules)</summary>
+        <pre id="code-a"></pre>
+      </details>
+      <div class="states" id="grid-a"></div>
+      <div class="phones" id="phones-a"></div>
+
+      <h2>4 · <span class="tag">B</span>A, plus keyboard chips (arrows, Delete, Backspace)</h2>
+      <p>
+        A’s look. The chips become one tab stop: the list has a roving tabindex, ← and → (Home, End) move between chips,
+        and Delete or Backspace removes the focused chip. The × leaves the tab order (<code>tabindex="-1"</code>) but
+        stays a named button for the pointer and for screen readers. Backspace in the empty input focuses the last chip
+        without removing it. After a key removal focus goes to the next chip (else the previous, else the input) and the
+        live region says <q>Removed {tag}.</q>; a click on the × still sends focus to the input.
+      </p>
+      <p>
+        <strong>The cost:</strong> new key handling inside the popover (a small core and its tests), a focusable
+        <code>li</code>, which screen readers read as a list item with no hint that Delete removes it (a hint would be a
+        second new string, or <code>aria-keyshortcuts</code>, which few read), and a choice on touch: the badge always
+        shown (as A) or shown only after a tap on the chip. Both are in the grid below.
+      </p>
+      <details>
+        <summary>CSS (A’s block plus these lines)</summary>
+        <pre id="code-b"></pre>
+      </details>
+      <div class="states" id="grid-b"></div>
+      <div class="phones" id="phones-b"></div>
+
+      <h2>5 · <span class="tag">C</span>Quiet badge, always shown</h2>
+      <p>
+        A’s chip and target, but the badge never hides: at rest it is an outlined 16px badge with a muted ×, and on
+        hover or focus it fills in <code>--cms-fg</code>, and under the pointer in <code>--cms-danger</code>. Nothing
+        depends on hover, so touch, hybrid laptops and keyboard all see the same thing, and the × is discoverable
+        without moving the pointer. Keyboard and focus as A. It is not what was asked for (“shows on hover”) and it puts
+        a mark on every corner, which reads busier with many tags.
+      </p>
+      <details>
+        <summary>CSS (replaces today’s three rules)</summary>
+        <pre id="code-c"></pre>
+      </details>
+      <div class="states" id="grid-c"></div>
+      <div class="phones" id="phones-c"></div>
+
+      <h3>Long tags: the ellipsis alternative</h3>
+      <p>
+        Each grid has a row with this rule in place of the wrapping <code>.cms-chip__label</code> rule. It keeps every
+        chip one line, but the end of the tag can’t be read: the full text is only in the ×’s accessible name, and a
+        <code>title</code> tooltip would reach neither touch nor keyboard.
+      </p>
+      <pre id="code-ellipsis"></pre>
+
+      <h2>6 · Compared</h2>
+      <p>Measured in your browser from the “at rest” popovers above (default theme, light, four short tags).</p>
+      <div class="table-scroll">
+        <table id="compare">
+          <thead>
+            <tr>
+              <th></th>
+              <th>Today</th>
+              <th>A</th>
+              <th>B</th>
+              <th>C</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <h2>7 · Recommendation: A</h2>
+      <ul>
+        <li>
+          It is what was asked for: a compact chip with the × as a small badge on its corner that shows on hover. Four
+          short tags go from two 46px rows to one 28px row, and the tag text gets the whole chip.
+        </li>
+        <li>
+          It is the smallest change: CSS plus one markup change inside the popover. The × stays a real button in the tab
+          order with its name, so keyboard and screen reader use is today’s, and no new key handling needs a core, a
+          lifecycle table and tests.
+        </li>
+        <li>
+          It meets the AA bar by construction: the badge shows on focus (<code>:focus-within</code>) and on
+          <code>(hover: none)</code>, its target is a 24 × 24 box that covers no other chip, and its name is
+          <code>strings.removeTag</code>.
+        </li>
+        <li>
+          B’s keyboard model is worth having when tag lists get long (one tab stop instead of one per tag), but it can
+          follow A as its own ticket without changing A’s look. C is the most robust (nothing hidden) but not what was
+          asked, and busier.
+        </li>
+        <li>
+          With A: wrap long tags, keep focus on the input after a removal, and announce the removal (rulings 3–5).
+        </li>
+      </ul>
+
+      <h2>8 · Accessibility, per variant</h2>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th></th>
+              <th>A</th>
+              <th>B</th>
+              <th>C</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th>Badge visible on focus (2.4.7)</th>
+              <td>Yes: <code>:focus-within</code> on the chip shows it, and the chrome’s ring is drawn around it.</td>
+              <td>Yes: focus on the chip shows it; the ring is on the chip, which Delete removes.</td>
+              <td>Always visible; on focus it fills in and gets the ring.</td>
+            </tr>
+            <tr>
+              <th>Target size (2.5.8)</th>
+              <td colspan="3">
+                <span id="target-check">Measuring…</span> Met by size, not by the spacing exception: the target is the
+                button’s own 24 × 24 box (<code>--cms-space-5</code>), the 16px badge is drawn inside it. The chips’
+                12px gap means no target reaches another chip, and two targets are at least a chip apart. Below the 44px
+                the docs promise for touch (ruling 2).
+              </td>
+            </tr>
+            <tr>
+              <th>Accessible name</th>
+              <td colspan="3">
+                <q>Remove {tag}</q> from <code>strings.removeTag</code>, unchanged, on a real
+                <code>&lt;button&gt;</code>; the visible × is its text, not its name (2.5.3 is met: the name contains no
+                visible word to match).
+              </td>
+            </tr>
+            <tr>
+              <th>Keyboard (2.1.1)</th>
+              <td>Tab to each ×, Enter or Space removes, as today.</td>
+              <td>
+                One tab stop; ←, →, Home, End; Delete or Backspace removes; Backspace in the empty input goes to the
+                last chip.
+              </td>
+              <td>As A.</td>
+            </tr>
+            <tr>
+              <th>Hover-only content</th>
+              <td>
+                None: the badge has three ways to show (hover, focus, no-hover device). A hidden badge takes no clicks.
+              </td>
+              <td>As A, or, with the tap option, shown after a tap focuses the chip.</td>
+              <td>Nothing is hidden.</td>
+            </tr>
+            <tr>
+              <th>Announced on removal</th>
+              <td colspan="3">
+                Proposed: <q>Removed {tag}.</q> through the chrome’s one polite live region (<code>ctx.announce</code>),
+                a new key <code>tagRemoved</code> (ruling 3). Without it, focus landing on the input says nothing about
+                what happened.
+              </td>
+            </tr>
+            <tr>
+              <th>Contrast</th>
+              <td>
+                The × is <code>--cms-bg</code> on <code>--cms-fg</code>, or on <code>--cms-danger</code> under the
+                pointer: text pairs every theme already holds to 4.5:1.
+              </td>
+              <td>As A.</td>
+              <td>
+                At rest a <code>--cms-muted</code> × (4.5:1 on <code>--cms-bg</code>) in an
+                <code>--cms-input-border</code> ring (3:1).
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2>9 · Host contract</h2>
+      <table>
+        <tr>
+          <th>Source of truth</th>
+          <td>
+            The field’s stored value (an array of strings), as today: the popover is built from <code>ctx.value</code>
+            when the field opens, and the chips from that array on every change. Nothing is read from host markup or
+            from layout. The popover is chrome-owned.
+          </td>
+        </tr>
+        <tr>
+          <th>Added to host markup</th>
+          <td>
+            Nothing. The popover is a <code>.cms-root</code> node appended to <code>body</code>, and the chips live in
+            it. New internal classes on chrome nodes only: <code>cms-chip__label</code>,
+            <code>cms-chip__remove</code> (B: a <code>tabindex</code> on each <code>li</code>). No new tokens, no new
+            attributes on host elements, no inline <code>style=</code>.
+          </td>
+        </tr>
+        <tr>
+          <th>Host CSS it can’t support</th>
+          <td>
+            Theming is by tokens, as today: the badge takes <code>--cms-fg</code>, <code>--cms-bg</code>,
+            <code>--cms-danger</code>, <code>--cms-radius</code> and the space tokens. A host rule on the internal
+            classes is unsupported, as for every internal class. Every chrome rule has zero specificity, so a host’s
+            element rules on <code>button</code> or <code>li</code> (padding, min-height, a bullet, a border) reach the
+            badge and the chips; the badge is small, so it shows such leaks sooner than the 44px buttons did. A theme
+            that shrinks <code>--cms-space-3</code> below half of <code>--cms-space-5</code> lets a target reach the
+            next chip.
+          </td>
+        </tr>
+        <tr>
+          <th>Interactions</th>
+          <td>
+            Lists, groups and other fields are untouched: the popover is the same surface, placed under its field or
+            docked as the bottom sheet under 40em. The badge stays inside the popover’s padding (the list keeps 8px over
+            its first row and after its end), so the bottom sheet’s <code>overflow: auto</code> never clips it. In a
+            right-to-left page the badge sits on the top left (logical properties), though RTL stays a known limit of
+            the chrome.
+          </td>
+        </tr>
+        <tr>
+          <th>Lifecycle</th>
+          <td>
+            Unchanged, because the change is inside an open popover: opening the field builds it; Enter in the empty
+            input or Done commits; Esc and Cancel back out and write nothing, so removed tags come back; leaving the
+            popover, opening another field or a panel, a refresh, Done in the bar and <code>destroy()</code> commit or
+            close it as for every popover widget. Discard, Restore, a conflict catch-up and a list swap reach it the way
+            they reach any open popover widget today. No timers, no late work: nothing runs after close. The only
+            behaviour changes are the removal announcement (ruling 3) and, in B only, the key handling.
+          </td>
+        </tr>
+        <tr>
+          <th>Console warnings</th>
+          <td>None new.</td>
+        </tr>
+        <tr>
+          <th>Known limits</th>
+          <td>
+            <ul>
+              <li>
+                A hybrid laptop (touch screen, mouse present) reports <code>hover: hover</code>, so a tap shows the
+                badge through the browser’s emulated hover and a second tap removes: two taps. The chrome uses
+                <code>(hover: none)</code> everywhere else for the same split.
+              </li>
+              <li>The badge target is 24px, under the 44px touch size the docs promise (ruling 2).</li>
+              <li>
+                The × is a text glyph: its optical centre depends on <code>--cms-font</code> (see Editorial’s Georgia in
+                the grids).
+              </li>
+              <li>
+                In forced-colors mode the badge’s fill is dropped; the × still shows as button text, and focus as the
+                system ring.
+              </li>
+              <li>
+                Hover and focus in these grids are still pictures made from the same CSS with the pseudo-classes swapped
+                for classes; happy-dom proves none of this, so the build needs e2e for the geometry and the reveal.
+              </li>
+            </ul>
+          </td>
+        </tr>
+      </table>
+
+      <h2>10 · Open questions for Yassine</h2>
+      <ol>
+        <li><strong>Which variant?</strong> A (recommended), B or C. Reasons in section 7.</li>
+        <li>
+          <strong>Touch target size.</strong> (a) Accept a 24 × 24 target for the tag badge, the WCAG 2.2 AA minimum,
+          and change the Accessibility line to “at least 44px, except the tag chips’ remove badge (24px)”; (b) on
+          <code>(hover: none)</code> grow the target to 44px, which needs the chips 20px further apart in both
+          directions, or the target would cover the next chip; (c) on touch, keep today’s inline 44px × and use the
+          badge only with a pointer. Recommendation: (a). A miss lands on the chip or the gap, where nothing happens,
+          and Cancel undoes every removal in the popover.
+        </li>
+        <li>
+          <strong>Announce a removal: new copy.</strong> A new key <code>tagRemoved</code>, proposed
+          <q>Removed {tag}.</q>, matching <code>removedToast</code> (<q>Removed {item}.</q>). Other wordings:
+          <q>{tag} removed.</q>, or <q>Removed {tag}. {count} left.</q> like <code>itemRemoved</code>. Or no
+          announcement, as today. Recommendation: add <q>Removed {tag}.</q>; your wording.
+        </li>
+        <li>
+          <strong>Focus after a removal.</strong> (a) The Add tag input, as today; (b) the next chip’s × (else the
+          previous, else the input), quicker for removing several. Recommendation: (a). With (b) a second Enter, which
+          the docs say commits from the input, would remove the next tag instead, and a held Enter would remove a run of
+          them. (B moves to the next chip only after Delete or Backspace, where a second press means a second removal.)
+        </li>
+        <li>
+          <strong>Long tags.</strong> Wrap inside the chip (recommended: nothing is hidden) or ellipsis (one line per
+          chip, the end unreadable on screen).
+        </li>
+        <li>
+          <strong>Badge shape.</strong> Follow <code>--cms-radius</code> (recommended: square in Editorial like its
+          chips and buttons, near-round at the default 6px), or always round: a raw <code>50%</code> breaks the
+          stylesheet’s no-raw-radii rule, so it would need a new additive token such as <code>--cms-badge-radius</code>.
+        </li>
+        <li>
+          <strong>Only if B:</strong> tell screen readers that Delete removes a focused chip, with a second new string
+          (proposed <q>Delete removes it.</q>, in <code>aria-describedby</code>) or <code>aria-keyshortcuts</code>; and
+          on touch, the badge always shown or shown after a tap. Recommendation if B: the string, and always shown.
+        </li>
+      </ol>
+
+      <h2>11 · Done when (for the build)</h2>
+      <ul>
+        <li>
+          <code>tagsWidget</code> builds the chosen markup; <code>chrome.css</code> holds the chosen block in place of
+          today’s three rules; the two classes are listed under Internal classes in <code>docs/chrome.md</code>.
+        </li>
+        <li>
+          A removal announces the ruled string (a new <code>defaultStrings</code> key, in the Strings table) and focus
+          lands where ruled.
+        </li>
+        <li>
+          e2e on three engines: the target is at least 24 × 24 and overlaps no other chip; the badge is hidden at rest
+          and shown on hover, on Tab (with a ring) and under <code>hasTouch</code>; a long tag stays inside the popover;
+          the badge is not clipped in the bottom sheet at 390px.
+        </li>
+        <li>
+          <code>CHANGELOG.md</code> under [Unreleased]; the Accessibility line in <code>docs/chrome.md</code> if ruling
+          2 is (a).
+        </li>
+      </ul>
+    </main>
+
+    <script>
+      (() => {
+        // ---------- Data ----------
+        const TOKENS = [
+          "--cms-font",
+          "--cms-size-sm",
+          "--cms-size-md",
+          "--cms-line",
+          "--cms-bg",
+          "--cms-fg",
+          "--cms-muted",
+          "--cms-border",
+          "--cms-input-border",
+          "--cms-accent",
+          "--cms-accent-fg",
+          "--cms-danger",
+          "--cms-success",
+          "--cms-warning",
+          "--cms-outline",
+          "--cms-radius",
+          "--cms-shadow",
+          "--cms-list-line",
+          "--cms-list-tint",
+        ];
+        // Copies of the token blocks in chrome.css and examples/themes/editorial.css, so light and dark can sit side by
+        // side (both stylesheets pick a scheme with prefers-color-scheme, one for the whole page). Checked against the
+        // real stylesheets on every load, in whichever scheme the browser is in (see checkPins).
+        const DEFAULT_LIGHT = {
+          "--cms-font": 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif',
+          "--cms-size-sm": "0.8125rem",
+          "--cms-size-md": "0.9375rem",
+          "--cms-line": "1.4",
+          "--cms-bg": "#ffffff",
+          "--cms-fg": "#16181d",
+          "--cms-muted": "#5b6170",
+          "--cms-border": "#d5d8e0",
+          "--cms-input-border": "#878c98",
+          "--cms-accent": "#2557d6",
+          "--cms-accent-fg": "#ffffff",
+          "--cms-danger": "#b42318",
+          "--cms-success": "#1f7a45",
+          "--cms-warning": "#a15c07",
+          "--cms-outline": "2px dashed #2557d6",
+          "--cms-radius": "6px",
+          "--cms-shadow": "0 8px 28px rgb(15 18 30 / 18%)",
+          "--cms-list-line": "thin dashed var(--cms-accent)",
+          "--cms-list-tint": "color-mix(in srgb, var(--cms-accent) 7%, transparent)",
+        };
+        const DEFAULT_DARK = {
+          ...DEFAULT_LIGHT,
+          "--cms-bg": "#1b1d24",
+          "--cms-fg": "#f3f4f8",
+          "--cms-muted": "#aab0bf",
+          "--cms-border": "#3a3e4a",
+          "--cms-input-border": "#6e7383",
+          "--cms-accent": "#6b9bff",
+          "--cms-accent-fg": "#0b1020",
+          "--cms-danger": "#ff8a7a",
+          "--cms-success": "#5fd394",
+          "--cms-warning": "#f0b429",
+          "--cms-outline": "2px dashed #6b9bff",
+          "--cms-shadow": "0 10px 30px rgb(0 0 0 / 45%)",
+        };
+        const EDITORIAL_LIGHT = {
+          ...DEFAULT_LIGHT,
+          "--cms-font": 'Georgia, "Times New Roman", serif',
+          "--cms-line": "1.45",
+          "--cms-bg": "#fbf7f1",
+          "--cms-fg": "#241c15",
+          "--cms-muted": "#6b5d50",
+          "--cms-border": "#d9cdbf",
+          "--cms-input-border": "#93877a",
+          "--cms-accent": "#a3360f",
+          "--cms-accent-fg": "#fffaf3",
+          "--cms-danger": "#9f1d2b",
+          "--cms-success": "#2f6b3a",
+          "--cms-warning": "#8a5300",
+          "--cms-outline": "2px dotted var(--cms-accent)",
+          "--cms-radius": "0",
+          "--cms-shadow": "4px 4px 0 rgb(36 28 21 / 18%)",
+          "--cms-list-line": "thin dotted var(--cms-accent)",
+          "--cms-list-tint": "color-mix(in srgb, var(--cms-accent) 6%, transparent)",
+        };
+        const EDITORIAL_DARK = {
+          ...EDITORIAL_LIGHT,
+          "--cms-bg": "#1e1915",
+          "--cms-fg": "#f3ebe1",
+          "--cms-muted": "#b9a998",
+          "--cms-border": "#4a3f35",
+          "--cms-input-border": "#7a6c5f",
+          "--cms-accent": "#f08a5d",
+          "--cms-accent-fg": "#1e1915",
+          "--cms-danger": "#ff9b8f",
+          "--cms-success": "#8fd19e",
+          "--cms-warning": "#e8b04a",
+          "--cms-outline": "2px dotted var(--cms-accent)",
+          "--cms-shadow": "4px 4px 0 rgb(0 0 0 / 50%)",
+        };
+        const PINS = {
+          default: { light: DEFAULT_LIGHT, dark: DEFAULT_DARK },
+          editorial: { light: EDITORIAL_LIGHT, dark: EDITORIAL_DARK },
+        };
+        const COMBOS = [
+          ["default", "light", "Default · light"],
+          ["default", "dark", "Default · dark"],
+          ["editorial", "light", "Editorial · light"],
+          ["editorial", "dark", "Editorial · dark"],
+        ];
+        const TAGS = ["design", "local", "print", "zine"];
+        const LONG = "a long tag pasted from the spring programme notes, kept whole";
+        const MANY = [
+          "design",
+          "local",
+          "print",
+          "zine",
+          "risograph",
+          "letterpress",
+          "bookbinding",
+          "typography",
+          "paper",
+          "ink",
+          "workshop",
+          "exhibition",
+          "archive",
+          "poster",
+        ];
+        const ANNOUNCE = (tag) => `Removed ${tag}.`;
+
+        const css = (id) => document.getElementById(id).textContent.trim();
+        const VARIANT_CSS = {
+          today: "",
+          a: css("css-a"),
+          b: `${css("css-a")}\n\n${css("css-b")}`,
+          c: css("css-c"),
+        };
+
+        // ---------- Styles: pins, variants and their still-picture twins ----------
+        // A state twin: the same rules with the pseudo-classes as classes the grids can set.
+        const still = (text) =>
+          text
+            .replaceAll(":hover", ".sim-hover")
+            .replaceAll(":focus-visible", ".sim-focus-visible")
+            .replaceAll(":focus-within", ".sim-focus-within");
+        // Only the rules that name a state go into the twin: a copy of a rest rule, placed after the block, would
+        // override the real :hover and :focus-within rules in "Try it".
+        const stateRules = (text) => {
+          const sheet = new CSSStyleSheet();
+          sheet.replaceSync(text);
+          return [...sheet.cssRules]
+            .filter(
+              (rule) => rule instanceof CSSStyleRule && /:hover|:focus-visible|:focus-within/.test(rule.selectorText),
+            )
+            .map((rule) => still(rule.cssText))
+            .join("\n");
+        };
+        // The rules inside `@media (hover: none)`, to apply to a cell marked as touch.
+        const touchRules = (text) => {
+          const sheet = new CSSStyleSheet();
+          sheet.replaceSync(text);
+          return [...sheet.cssRules]
+            .filter((rule) => rule instanceof CSSMediaRule && rule.media.mediaText === "(hover: none)")
+            .flatMap((rule) => [...rule.cssRules].map((inner) => inner.cssText))
+            .join("\n");
+        };
+        function injectStyles() {
+          let out = "";
+          for (const [theme, schemes] of Object.entries(PINS)) {
+            for (const [scheme, tokens] of Object.entries(schemes)) {
+              const decls = Object.entries(tokens)
+                .map(([name, value]) => `${name}: ${value};`)
+                .join(" ");
+              out += `[data-theme="${theme}"][data-scheme="${scheme}"] :is(.cms-root, .cms-field) { ${decls} }\n`;
+            }
+          }
+          for (const [v, text] of Object.entries(VARIANT_CSS)) {
+            if (!text) continue;
+            out += `.v-${v} {\n${text}\n}\n.v-${v} {\n${stateRules(text)}\n}\n`;
+            const touch = touchRules(text);
+            if (touch) out += `.v-${v}.sim-touch {\n${still(touch)}\n}\n`;
+          }
+          out += `.alt-ellipsis {\n${css("css-ellipsis")}\n}\n`;
+          const style = document.createElement("style");
+          style.id = "prototype-generated";
+          style.textContent = out;
+          document.head.append(style);
+        }
+
+        // ---------- Markup: what tagsWidget builds ----------
+        let uid = 0;
+        function h(tag, attrs = {}, children = []) {
+          const node = document.createElement(tag);
+          for (const [name, value] of Object.entries(attrs)) {
+            if (value === undefined || value === false) continue;
+            node.setAttribute(name, value === true ? "" : value);
+          }
+          for (const child of children) {
+            if (child === null || child === undefined) continue;
+            node.append(typeof child === "string" ? document.createTextNode(child) : child);
+          }
+          return node;
+        }
+        function chip(v, tag, first) {
+          const name = `Remove ${tag}`;
+          if (v === "today") {
+            return h("li", { class: "cms-chip" }, [
+              tag,
+              h("button", { type: "button", class: "cms-btn cms-btn--ghost", "aria-label": name }, ["×"]),
+            ]);
+          }
+          return h("li", { class: "cms-chip", tabindex: v === "b" ? (first ? "0" : "-1") : undefined }, [
+            h("span", { class: "cms-chip__label" }, [tag]),
+            h(
+              "button",
+              { type: "button", class: "cms-chip__remove", "aria-label": name, tabindex: v === "b" ? "-1" : undefined },
+              ["×"],
+            ),
+          ]);
+        }
+        function popover(v, tags, { title = true, actions = true } = {}) {
+          const titleId = `cms-popover-title-${++uid}`;
+          const list = h(
+            "ul",
+            { class: "cms-chips", "aria-label": "Tags" },
+            tags.map((tag, i) => chip(v, tag, i === 0)),
+          );
+          const input = h("input", { class: "cms-input", type: "text", "aria-label": "Add tag" });
+          return h("div", { class: "cms-root cms-popover", role: "dialog", "aria-labelledby": titleId }, [
+            title ? h("p", { class: "cms-popover__title", id: titleId }, ["Tags"]) : null,
+            h("div", { class: "cms-tags" }, [
+              list,
+              input,
+              actions ? h("button", { type: "button", class: "cms-btn cms-btn--primary" }, ["Done"]) : null,
+            ]),
+            actions
+              ? h("div", { class: "cms-popover__actions" }, [
+                  h("button", { type: "button", class: "cms-btn cms-btn--ghost" }, ["Cancel"]),
+                ])
+              : null,
+          ]);
+        }
+
+        // ---------- The state grids ----------
+        // sim: chip index for hover / hoverX / focusX / focusChip / tapChip, or focusInput.
+        const STATES = {
+          rest: { label: "At rest, full popover", tags: TAGS, full: true },
+          hover: { label: "Pointer on a chip", note: "On “local”.", tags: TAGS, sim: { hover: 1 } },
+          hoverX: { label: "Pointer on its ×", note: "On local’s ×.", tags: TAGS, sim: { hover: 1, hoverX: 1 } },
+          focusX: {
+            label: "Keyboard focus on a ×",
+            note: "Tab onto “Remove local”: :focus-visible on the ×, :focus-within on the chip.",
+            tags: TAGS,
+            sim: { focusX: 1 },
+          },
+          focusChip: {
+            label: "Keyboard focus on a chip",
+            note: "Tab or → onto “local”: the chip’s ring, its × shown.",
+            tags: TAGS,
+            sim: { focusChip: 1 },
+          },
+          touch: { label: "Touch (hover: none)", note: "Every badge shows.", tags: TAGS, touch: true },
+          tapReveal: {
+            label: "Touch, tap-to-reveal option",
+            note: "Without the (hover: none) rule: after a tap on “local”, which focuses it (no ring).",
+            tags: TAGS,
+            sim: { tapChip: 1 },
+          },
+          longWrap: { label: "A long tag, wrapped", note: "Recommended.", tags: ["design", LONG, "print"] },
+          longEllipsis: {
+            label: "A long tag, ellipsis",
+            note: "The alternative rule.",
+            tags: ["design", LONG, "print"],
+            ellipsis: true,
+          },
+          many: { label: "Many tags", note: "Fourteen, wrapping.", tags: MANY, touch: true, noteTouch: true },
+          removed: {
+            label: "Just removed “local”",
+            note: "By keyboard, from “Remove local”.",
+            tags: ["design", "print", "zine"],
+            removed: true,
+          },
+        };
+        const GRIDS = {
+          today: ["rest", "hoverX", "focusX", "touch", "longWrap", "many", "removed"],
+          a: ["rest", "hover", "hoverX", "focusX", "touch", "longWrap", "longEllipsis", "many", "removed"],
+          b: [
+            "rest",
+            "hover",
+            "hoverX",
+            "focusChip",
+            "touch",
+            "tapReveal",
+            "longWrap",
+            "longEllipsis",
+            "many",
+            "removed",
+          ],
+          c: ["rest", "hover", "hoverX", "focusX", "touch", "longWrap", "longEllipsis", "many", "removed"],
+        };
+        const SAID = {
+          today: "Focus: the Add tag input. Announced: nothing; a screen reader hears “Add tag, edit text”.",
+          a: `Focus: the Add tag input. Announced (proposed): “${ANNOUNCE("local")}”`,
+          b: `By Delete on “local”. Focus: the next chip, “print”. Announced (proposed): “${ANNOUNCE("local")}”`,
+          c: `Focus: the Add tag input. Announced (proposed): “${ANNOUNCE("local")}”`,
+        };
+
+        function applySim(root, sim = {}) {
+          const chips = root.querySelectorAll(".cms-chip");
+          const x = (i) => chips[i].querySelector("button");
+          if (sim.hover !== undefined) chips[sim.hover].classList.add("sim-hover");
+          if (sim.hoverX !== undefined) x(sim.hoverX).classList.add("sim-hover");
+          if (sim.focusX !== undefined) {
+            chips[sim.focusX].classList.add("sim-focus-within");
+            x(sim.focusX).classList.add("sim-focus-visible");
+          }
+          if (sim.focusChip !== undefined) chips[sim.focusChip].classList.add("sim-focus-within", "sim-focus-visible");
+          if (sim.tapChip !== undefined) chips[sim.tapChip].classList.add("sim-focus-within");
+          if (sim.focusInput) root.querySelector(".cms-input").classList.add("sim-focus-visible");
+        }
+
+        function stateCell(v, [theme, scheme, comboLabel], key) {
+          const state = STATES[key];
+          const classes = ["cell", `v-${v}`];
+          if (state.touch) classes.push("sim-touch");
+          if (state.ellipsis) classes.push("alt-ellipsis");
+          const cell = h("div", { class: classes.join(" "), "data-theme": theme, "data-scheme": scheme, inert: true }, [
+            h("p", { class: "combo" }, [comboLabel]),
+          ]);
+          if (key === "rest" && theme === "default" && scheme === "light") cell.dataset.measure = v;
+          if (key === "many" && theme === "default" && scheme === "light") cell.dataset.targets = v;
+          const pop = popover(v, state.tags, { title: state.full, actions: state.full });
+          cell.append(pop);
+          let sim = state.sim;
+          if (state.removed) sim = v === "b" ? { focusChip: 1 } : { focusInput: true };
+          applySim(pop, sim);
+          if (state.removed) cell.append(h("p", { class: "said" }, [SAID[v]]));
+          return cell;
+        }
+
+        function buildGrid(v) {
+          const grid = document.getElementById(`grid-${v}`);
+          grid.append(h("div", { class: "colhead" }, ["State"]));
+          for (const combo of COMBOS) grid.append(h("div", { class: "colhead" }, [combo[2]]));
+          for (const key of GRIDS[v]) {
+            const state = STATES[key];
+            let note = state.note;
+            if (key === "many" && v !== "c") note = "Fourteen, wrapping; shown as on touch, every badge visible.";
+            if (key === "many" && v === "today") note = "Fourteen, wrapping.";
+            if (key === "touch" && v === "today") note = "Same as at rest.";
+            if (key === "touch" && v === "c") note = "Same as at rest: nothing depends on hover.";
+            if (key === "longWrap" && v === "today") note = "The text wraps beside a full-height ×.";
+            if (key === "removed")
+              note = v === "b" ? "By Delete on the focused chip." : "By keyboard, from “Remove local”.";
+            grid.append(
+              h("div", { class: "rowhead" }, [h("b", {}, [state.label]), note ? h("span", {}, [note]) : null]),
+            );
+            for (const combo of COMBOS) grid.append(stateCell(v, combo, key));
+          }
+        }
+
+        function buildPhones(v) {
+          const row = document.getElementById(`phones-${v}`);
+          for (const [theme, scheme, label] of COMBOS) {
+            const src = `${location.pathname.split("/").pop()}#frame=phone&v=${v}&theme=${theme}&scheme=${scheme}`;
+            row.append(
+              h("figure", {}, [
+                h("iframe", {
+                  src,
+                  width: "390",
+                  height: "640",
+                  loading: "lazy",
+                  title: `${v === "today" ? "Today" : `Variant ${v.toUpperCase()}`}, 390px phone, ${label}`,
+                }),
+                h("figcaption", {}, [`390px · ${label} · touch`]),
+              ]),
+            );
+          }
+        }
+
+        // ---------- A phone frame ----------
+        function buildFrame(params) {
+          const v = params.get("v") ?? "a";
+          const theme = params.get("theme") ?? "default";
+          const scheme = params.get("scheme") ?? "light";
+          document.documentElement.classList.add("framed");
+          document.body.classList.add(`v-${v}`, "sim-touch");
+          document.body.dataset.theme = theme;
+          document.body.dataset.scheme = scheme;
+          const tags = ["design", "local", "print", "zine", "risograph", "letterpress", LONG];
+          const mock = h("div", { class: "mock" }, [
+            h("p", { class: "mock-kicker" }, ["Programme"]),
+            h("h1", { class: "mock-title" }, ["Spring open studios"]),
+            h("p", { class: "mock-tags" }, [
+              h("span", { class: "cms-field cms-field--editing" }, [tags.slice(0, 6).join(", ") + ", …"]),
+            ]),
+            h("p", { class: "mock-body" }, [
+              "Twelve studios open their doors for two weekends in April. Printmakers, binders and a type foundry show ",
+              "work in progress, and most run a short workshop on the Saturday.",
+            ]),
+          ]);
+          document.body.append(mock, popover(v, tags));
+        }
+
+        // ---------- Try it ----------
+        function mountTry() {
+          const stage = document.getElementById("try-stage");
+          const log = document.getElementById("try-log");
+          const form = document.getElementById("try-controls");
+          const pick = (name) => form.querySelector(`input[name="${name}"]:checked`).value;
+          const say = (lines) => log.replaceChildren(...lines.map((line) => h("p", {}, [line])));
+          const start = ["design", "local", "print", "zine", LONG];
+
+          function render() {
+            const v = pick("try-v");
+            const theme = pick("try-theme");
+            const scheme = pick("try-scheme");
+            const classes = ["cell", `v-${v}`];
+            if (document.getElementById("try-touch").checked) classes.push("sim-touch");
+            if (document.getElementById("try-ellipsis").checked) classes.push("alt-ellipsis");
+            const cell = h("div", { class: classes.join(" "), "data-theme": theme, "data-scheme": scheme });
+            let tags = [...start];
+            let roving = 0;
+            const pop = popover(v, tags);
+            const list = pop.querySelector(".cms-chips");
+            const input = pop.querySelector(".cms-input");
+            const [done] = pop.querySelectorAll(".cms-tags > .cms-btn");
+            const cancel = pop.querySelector(".cms-popover__actions .cms-btn");
+
+            const focusChip = (i) => {
+              const chips = list.querySelectorAll(".cms-chip");
+              if (!chips.length) return input.focus();
+              roving = Math.max(0, Math.min(i, chips.length - 1));
+              chips.forEach((c, n) => c.setAttribute("tabindex", n === roving ? "0" : "-1"));
+              chips[roving].focus();
+            };
+            const draw = () => {
+              list.replaceChildren(...tags.map((tag, i) => chip(v, tag, i === Math.min(roving, tags.length - 1))));
+              list.querySelectorAll(".cms-chip").forEach((li, i) => {
+                li.querySelector("button").addEventListener("click", () => remove(i, "pointer"));
+                if (v === "b") li.addEventListener("keydown", (event) => chipKey(event, i));
+              });
+            };
+            const remove = (i, via) => {
+              const [tag] = tags.splice(i, 1);
+              draw();
+              let where;
+              if (v === "b" && via === "key" && tags.length) {
+                focusChip(i < tags.length ? i : i - 1);
+                where = `the chip “${tags[roving]}”`;
+              } else {
+                input.focus();
+                where = "the Add tag input";
+              }
+              say([
+                v === "today" ? "Announced: nothing." : `Announced (proposed tagRemoved): “${ANNOUNCE(tag)}”`,
+                `Focus: ${where}.`,
+              ]);
+            };
+            const chipKey = (event, i) => {
+              if (event.target !== event.currentTarget) return;
+              const moves = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: tags.length - 1 };
+              if (event.key in moves) {
+                event.preventDefault();
+                focusChip(moves[event.key]);
+              } else if (event.key === "Delete" || event.key === "Backspace") {
+                event.preventDefault();
+                remove(i, "key");
+              }
+            };
+            const absorb = () => {
+              const parts = input.value.split(",");
+              const remainder = parts.pop() ?? "";
+              for (const part of parts.map((text) => text.trim())) if (part && !tags.includes(part)) tags.push(part);
+              input.value = remainder;
+              draw();
+            };
+            const commit = () => {
+              input.value += ",";
+              absorb();
+              say([`Committed: [${tags.map((t) => `“${t}”`).join(", ")}]. The popover would close.`]);
+            };
+            input.addEventListener("input", () => {
+              if (input.value.includes(",")) absorb();
+            });
+            input.addEventListener("keydown", (event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                if (input.value.trim()) {
+                  input.value += ",";
+                  absorb();
+                } else commit();
+              } else if (event.key === "Backspace" && v === "b" && input.value === "" && tags.length) {
+                event.preventDefault();
+                focusChip(tags.length - 1);
+                say([`Focus: the last chip, “${tags[tags.length - 1]}”. Nothing removed.`]);
+              }
+            });
+            done.addEventListener("click", commit);
+            const back = () => {
+              render();
+              say(["Cancelled: nothing written, the removed tags are back."]);
+            };
+            cancel.addEventListener("click", back);
+            pop.addEventListener("keydown", (event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                back();
+              }
+            });
+            draw();
+            cell.append(pop);
+            stage.replaceChildren(cell);
+          }
+          form.addEventListener("change", () => {
+            render();
+            say(["Nothing yet."]);
+          });
+          render();
+        }
+
+        // ---------- Checks and measurements ----------
+        async function checkPins() {
+          const out = document.getElementById("pin-check");
+          const scheme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+          const probe = (theme) => {
+            const holder = h("div", theme ? { "data-theme": theme, "data-scheme": scheme } : {}, [
+              h("div", { class: "cms-root", hidden: true }),
+            ]);
+            document.body.append(holder);
+            const style = getComputedStyle(holder.firstChild);
+            const values = Object.fromEntries(TOKENS.map((t) => [t, style.getPropertyValue(t).trim()]));
+            holder.remove();
+            return values;
+          };
+          const diff = (real, pinned, label) =>
+            TOKENS.filter((t) => real[t] !== pinned[t]).map(
+              (t) => `${label} ${t}: stylesheet “${real[t]}”, pin “${pinned[t]}”`,
+            );
+          const problems = diff(probe(), probe("default"), "default");
+          const link = document.getElementById("editorial-css");
+          if (!link.sheet) await new Promise((resolve) => link.addEventListener("load", resolve, { once: true }));
+          link.media = "all";
+          const editorialReal = probe();
+          link.media = "not all";
+          problems.push(...diff(editorialReal, probe("editorial"), "editorial"));
+          out.dataset.ok = String(problems.length === 0);
+          out.textContent = problems.length
+            ? `The token pins have drifted from the stylesheets (${scheme} scheme): ${problems.join("; ")}.`
+            : `Token pins: the copied light and dark values for both themes match chrome.css and editorial.css (checked in your browser’s ${scheme} scheme, ${TOKENS.length} tokens each).`;
+        }
+
+        function measure() {
+          const body = document.querySelector("#compare tbody");
+          const rows = [
+            ["Chip height", (c) => `${Math.round(c.chip.height)}px`],
+            ["Rows for four short tags", (c) => String(c.rows)],
+            ["Chips area height", (c) => `${Math.round(c.list.height)}px`],
+            ["Popover height", (c) => `${Math.round(c.pop.height)}px`],
+            ["× target", (c) => `${Math.round(c.x.width)} × ${Math.round(c.x.height)}px`],
+            ["Tab stops in the chips, for n tags", (c) => (c.v === "b" ? "1" : "n")],
+            [
+              "Shows the × at rest",
+              (c) =>
+                ({ today: "Yes", a: "No (hover, focus, touch)", b: "No (hover, focus, touch)", c: "Yes, quiet" })[c.v],
+            ],
+            [
+              "New strings",
+              (c) =>
+                ({
+                  today: "—",
+                  a: "tagRemoved (proposed)",
+                  b: "tagRemoved, maybe a key hint",
+                  c: "tagRemoved (proposed)",
+                })[c.v],
+            ],
+            [
+              "New behaviour code",
+              (c) =>
+                ({
+                  today: "—",
+                  a: "Announce on removal",
+                  b: "Roving focus, Delete, Backspace, announce",
+                  c: "Announce on removal",
+                })[c.v],
+            ],
+          ];
+          const data = ["today", "a", "b", "c"].map((v) => {
+            const cell = document.querySelector(`[data-measure="${v}"]`);
+            const chips = [...cell.querySelectorAll(".cms-chip")].map((c) => c.getBoundingClientRect());
+            return {
+              v,
+              chip: chips[0],
+              rows: new Set(chips.map((r) => Math.round(r.top))).size,
+              list: cell.querySelector(".cms-chips").getBoundingClientRect(),
+              pop: cell.querySelector(".cms-popover").getBoundingClientRect(),
+              x: cell.querySelector(".cms-chip button").getBoundingClientRect(),
+            };
+          });
+          for (const [label, read] of rows) {
+            body.append(h("tr", {}, [h("th", {}, [label]), ...data.map((c) => h("td", {}, [read(c)]))]));
+          }
+
+          // 2.5.8: each target's size, and whether it reaches another chip or another target.
+          const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+          const results = ["a", "b", "c"].map((v) => {
+            const cell = document.querySelector(`[data-targets="${v}"]`);
+            const chips = [...cell.querySelectorAll(".cms-chip")];
+            let smallest = Infinity;
+            let hits = 0;
+            chips.forEach((li, i) => {
+              const x = li.querySelector("button").getBoundingClientRect();
+              smallest = Math.min(smallest, x.width, x.height);
+              chips.forEach((other, j) => {
+                if (i === j) return;
+                if (overlap(x, other.getBoundingClientRect())) hits++;
+                if (overlap(x, other.querySelector("button").getBoundingClientRect())) hits++;
+              });
+            });
+            return `${v.toUpperCase()}: smallest target ${Math.round(smallest)}px, ${hits} overlap${hits === 1 ? "" : "s"} with another chip or target`;
+          });
+          document.getElementById("target-check").textContent =
+            `Measured in the fourteen-tag grids: ${results.join("; ")}.`;
+        }
+
+        // ---------- Go ----------
+        injectStyles();
+        const params = new URLSearchParams(location.hash.slice(1));
+        if (params.get("frame") === "phone") {
+          buildFrame(params);
+          return;
+        }
+        document.getElementById("code-a").textContent = VARIANT_CSS.a;
+        document.getElementById("code-b").textContent = css("css-b");
+        document.getElementById("code-c").textContent = VARIANT_CSS.c;
+        document.getElementById("code-ellipsis").textContent = css("css-ellipsis");
+        for (const v of ["today", "a", "b", "c"]) {
+          buildGrid(v);
+          buildPhones(v);
+        }
+        mountTry();
+        measure();
+        checkPins();
+      })();
+    </script>
+  </body>
+</html>
