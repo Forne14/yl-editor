@@ -33,6 +33,14 @@ describe("value list strings (#68)", () => {
   });
 });
 
+describe("tag chip strings (#81)", () => {
+  test("a removal and the chip's key hint use the ruled words", () => {
+    const strings = defaultStrings as Record<string, string>;
+    expect(strings["tagRemoved"]).toBe("Removed {tag}.");
+    expect(strings["removeTagHint"]).toBe("Press Delete to remove.");
+  });
+});
+
 describe("media strings", () => {
   test("the ready-entry copy follows the background-save ruling", () => {
     expect(defaultStrings.mediaReadyBadge).toBe("{label} · ready to save");
