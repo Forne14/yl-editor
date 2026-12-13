@@ -1129,8 +1129,8 @@ target covers another target, another chip or any tag's text. A long tag wraps i
 The chips are one APG layout grid (`role="grid"`, one `row` per tag holding a `gridcell` with the text and the ×) and
 one Tab stop, before the Add tag input:
 
-- Tab lands on the chip last focused, else the first. ← and → move to the previous and next chip, Home and End to the
-  first and last; they don't wrap.
+- Tab lands on the chip last focused, else the first. ← and → (and ↑ and ↓, since each chip is its own grid row) move
+  to the previous and next chip, Home and End to the first and last; they don't wrap.
 - Delete or Backspace on a chip removes it. Focus goes to the next chip, else the previous, else the input.
 - Backspace in the empty input focuses the last chip without removing it; a second Backspace removes it. Only a fresh
   press removes or leaves the input: holding Backspace to clear the input, or holding Delete on a chip, removes nothing.
@@ -1139,7 +1139,8 @@ one Tab stop, before the Add tag input:
 - Every removal, by key or by the ×, is announced once (`tagRemoved`). Each chip is described by `removeTagHint`
   through `aria-describedby`, from one hidden node per popover.
 - Enter in the input adds what is typed, or commits when it is empty; Done commits; Esc and Cancel write nothing. Enter
-  on a chip does nothing. A key with Ctrl, Alt or Meta held is left to the browser.
+  on a chip does nothing. A key with Ctrl, Alt or Meta held, and an Enter that confirms an IME composition, are left to
+  the browser.
 
 The badge pops in (from 70%, fading, 160ms ease); under the pointer its fill swells from 16 to 20px and turns
 `--cms-danger`, and the chip takes a danger border and tint while its × is hovered or pressed (`:has()`, 120ms linear);

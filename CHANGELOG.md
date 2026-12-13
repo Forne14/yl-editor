@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- Tags widget keys (#81, compact tag chips): the chips are one Tab stop, an APG layout grid. ← → Home End move between
+- Tags widget keys (#81, compact tag chips): the chips are one Tab stop, an APG layout grid. ← → ↑ ↓ Home End move between
   them; Delete or Backspace on a chip removes it and focuses the next chip, else the previous, else the input; Backspace
   in the empty input focuses the last chip. See `docs/chrome.md` → Widgets → Tags.
 - Two strings (#81): `tagRemoved` ("Removed {tag}."), announced once after each removal by key or by the ×, and

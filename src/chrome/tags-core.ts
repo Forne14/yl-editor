@@ -21,10 +21,10 @@
 //
 // | Event                               | Situation           | Next state                 | Effects               |
 // | ----------------------------------- | ------------------- | -------------------------- | --------------------- |
-// | ← on chip i                         | i > 0               | active i-1                 | focus chip i-1        |
-// | ← on chip i                         | i = 0               | active 0                   | focus chip 0          |
-// | → on chip i                         | i < n-1             | active i+1                 | focus chip i+1        |
-// | → on chip i                         | i = n-1             | active n-1                 | focus chip n-1        |
+// | ← or ↑ on chip i                    | i > 0               | active i-1                 | focus chip i-1        |
+// | ← or ↑ on chip i                    | i = 0               | active 0                   | focus chip 0          |
+// | → or ↓ on chip i                    | i < n-1             | active i+1                 | focus chip i+1        |
+// | → or ↓ on chip i                    | i = n-1             | active n-1                 | focus chip n-1        |
 // | Home on chip i                      |                     | active 0                   | focus chip 0          |
 // | End on chip i                       |                     | active n-1                 | focus chip n-1        |
 // | Delete or Backspace on chip i       | i < n-1             | tag i gone, active i       | announce, focus chip i (the next) |
@@ -40,6 +40,7 @@
 // | Backspace in the input              | with a modifier     | ·                          | ·                     |
 // | Backspace in the input              | a repeat (held)     | ·                          | ·                     |
 // | Delete in the input                 |                     | ·                          | ·                     |
+// | Enter in the input                  | with a modifier or composing | ·                 | ·                     |
 // | Enter in the input                  | has text            | the text's tags added      | set input to ""       |
 // | Enter in the input                  | blank               | ·                          | commit (handled)      |
 // | Esc in the input                    |                     | ·                          | ·                     |
@@ -121,8 +122,9 @@ export function stepTags(state: TagsState, event: TagsEvent): TagsStep {
     case "chipKey": {
       const { index, key } = event;
       if (index < 0 || index >= count || event.modified) return NOTHING(state);
-      if (key === "ArrowLeft") return focusChip(state, index - 1);
-      if (key === "ArrowRight") return focusChip(state, index + 1);
+      // Each chip is its own grid row, so ↑ and ↓ move as ← and → do.
+      if (key === "ArrowLeft" || key === "ArrowUp") return focusChip(state, index - 1);
+      if (key === "ArrowRight" || key === "ArrowDown") return focusChip(state, index + 1);
       if (key === "Home") return focusChip(state, 0);
       if (key === "End") return focusChip(state, count - 1);
       if (key !== "Delete" && key !== "Backspace") return NOTHING(state);
@@ -144,6 +146,8 @@ export function stepTags(state: TagsState, event: TagsEvent): TagsStep {
       };
     }
     case "inputKey": {
+      // A modified Enter, or one confirming an IME composition (`modified` carries isComposing), is the browser's.
+      if (event.key === "Enter" && event.modified) return NOTHING(state);
       if (event.key === "Enter") {
         if (!event.value.trim()) return { state, effects: [{ type: "commit" }], handled: true };
         const { tags, remainder } = absorb(state.tags, `${event.value},`);
