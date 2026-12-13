@@ -207,7 +207,8 @@ export interface ErrorEnvelope {
     code: ErrorCode;
     message: string;
     issues?: unknown;
-    /** On `conflict`: the document as it is now (draft view), so the client can offer "take theirs". */
+    /** On `conflict`, for a caller that passes `canEdit`: the document as it is now (draft view), so the client
+     * can offer "take theirs". Left out for a caller who may only publish. */
     current?: WireDocument;
     /** On `too_large`: the limit in bytes, when the server knows it. */
     limit?: number;

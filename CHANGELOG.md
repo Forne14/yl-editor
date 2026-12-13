@@ -171,6 +171,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A discard whose history check can't read the revisions treats the document as having history and asks `canPublish`,
   instead of answering `500` (#31).
 - Untyped callers of the old shapes now fail loudly (#31): `createSqliteContentStore` throws on a clock function as its third argument or on a fourth argument, and a client write rejects a bare-number `expectedVersion`.
+- A `409 conflict` carries `current` (the draft) only for a caller that passes `canEdit` (#31). Before, a caller who
+  could publish but not edit read the whole draft through a stale `expectedVersion` on `publish`, `unpublish`,
+  `retire`, `restore` or `rename`. Clients must treat `current` as optional.
+- `discard` and `documents` decide "nothing published" from the published view, the same fact the store deletes on,
+  not from `publishedAt` (#31). A row with `publishedAt` set and no published payload no longer lets an edit-only
+  caller delete its history, nor shows its summary to a caller with no rights. Custom stores must pass the new
+  contract row: `discardDraft` deletes exactly when the published view, retired included, reads nothing.
 - The handlers cap JSON request bodies before parsing them (#31): new option `maxJsonBytes`, default 1 MiB. A larger
   body is `413 too_large`, refused from its `Content-Length` before anything is read. Before, any caller could send an
   unbounded body, read before access was checked.
