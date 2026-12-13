@@ -632,8 +632,10 @@
 }
 
 /* The preview: while its × is under the pointer or pressed, the chip about to go takes the danger colour. Without
-   :has() the chip simply doesn't tint. */
-:where(.cms-root .cms-chip) {
+   :has() the chip simply doesn't tint. The tint eases only while the pointer is on the chip: a transition on the chip
+   at rest would also fade a light/dark switch, and a check that reads the colours mid-fade (axe in WebKit, PR #85) sees
+   a background that is neither. */
+:where(.cms-root .cms-chip:hover) {
   transition:
     border-color 120ms linear,
     background-color 120ms linear;
@@ -658,7 +660,7 @@
     transition: none;
   }
 
-  :where(.cms-root .cms-chip) {
+  :where(.cms-root .cms-chip:hover) {
     transition: none;
   }
 }
