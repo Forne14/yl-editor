@@ -397,6 +397,18 @@ describe("the tags widget", () => {
     expect(labels()).toEqual(["soul"]);
   });
 
+  test("WebKit's confirming Enter (isComposing false, keyCode 229) is left to the browser too", () => {
+    const { ctx } = context("tags", ["soul"]);
+    defaultWidgets.tags.mount(ctx);
+    const input = popoverControl<HTMLInputElement>("input[type=text]");
+    input.value = "東京";
+    const event = new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true, cancelable: true });
+    input.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(input.value).toBe("東京");
+    expect(labels()).toEqual(["soul"]);
+  });
+
   test("typing splits on commas, and Enter on the empty input commits the list read", () => {
     const { ctx, commit } = context("tags", ["soul"]);
     defaultWidgets.tags.mount(ctx);
