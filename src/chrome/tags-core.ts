@@ -79,26 +79,91 @@ export interface TagsStep {
 }
 
 export function initialTags(tags: readonly string[]): TagsState {
-  void tags;
-  throw new Error("not implemented");
+  return { tags, active: 0 };
 }
 
 /** Splits `value` on commas: each trimmed, non-blank part before the last comma not already a tag is added. */
 export function absorb(tags: readonly string[], value: string): { tags: readonly string[]; remainder: string } {
-  void tags;
-  void value;
-  throw new Error("not implemented");
+  const parts = value.split(",");
+  const remainder = parts.pop() ?? "";
+  const next = [...tags];
+  for (const part of parts.map((text) => text.trim())) if (part && !next.includes(part)) next.push(part);
+  return { tags: next.length === tags.length ? tags : next, remainder };
 }
 
 /** The list a commit writes: the tags, plus whatever is still typed in the input. */
 export function readTags(state: TagsState, inputValue: string): string[] {
-  void state;
-  void inputValue;
-  throw new Error("not implemented");
+  return [...absorb(state.tags, `${inputValue},`).tags];
+}
+
+const NOTHING = (state: TagsState): TagsStep => ({ state, effects: [], handled: false });
+
+const focusChip = (state: TagsState, index: number): TagsStep => {
+  const active = Math.min(Math.max(index, 0), state.tags.length - 1);
+  return { state: { ...state, active }, effects: [{ type: "focusChip", index: active }], handled: true };
+};
+
+/** Takes tag `index` out. `active` stays on the chip it named, or the nearest one left if that was the chip removed. */
+function without(state: TagsState, index: number): TagsState {
+  const tags = state.tags.filter((_, n) => n !== index);
+  const active = state.active > index ? state.active - 1 : state.active;
+  return { tags, active: Math.max(0, Math.min(active, tags.length - 1)) };
 }
 
 export function stepTags(state: TagsState, event: TagsEvent): TagsStep {
-  void state;
-  void event;
-  throw new Error("not implemented");
+  const count = state.tags.length;
+  switch (event.type) {
+    case "chipKey": {
+      const { index, key } = event;
+      if (index < 0 || index >= count || event.modified) return NOTHING(state);
+      if (key === "ArrowLeft") return focusChip(state, index - 1);
+      if (key === "ArrowRight") return focusChip(state, index + 1);
+      if (key === "Home") return focusChip(state, 0);
+      if (key === "End") return focusChip(state, count - 1);
+      if (key !== "Delete" && key !== "Backspace") return NOTHING(state);
+      // Focus to the next chip, else the previous, else the input.
+      const tag = state.tags[index] ?? "";
+      const rest = without(state, index);
+      if (rest.tags.length === 0) {
+        return { state: rest, effects: [{ type: "announceRemoved", tag }, { type: "focusInput" }], handled: true };
+      }
+      const next = Math.min(index, rest.tags.length - 1);
+      return {
+        state: { ...rest, active: next },
+        effects: [
+          { type: "announceRemoved", tag },
+          { type: "focusChip", index: next },
+        ],
+        handled: true,
+      };
+    }
+    case "inputKey": {
+      if (event.key === "Enter") {
+        if (!event.value.trim()) return { state, effects: [{ type: "commit" }], handled: true };
+        const { tags, remainder } = absorb(state.tags, `${event.value},`);
+        return { state: { ...state, tags }, effects: [{ type: "setInput", value: remainder }], handled: true };
+      }
+      if (event.key === "Backspace" && event.value === "" && !event.modified && count > 0) {
+        return focusChip(state, count - 1);
+      }
+      return NOTHING(state);
+    }
+    case "typed": {
+      if (!event.value.includes(",")) return NOTHING(state);
+      const { tags, remainder } = absorb(state.tags, event.value);
+      return { state: { ...state, tags }, effects: [{ type: "setInput", value: remainder }], handled: false };
+    }
+    case "removeClick": {
+      if (event.index < 0 || event.index >= count) return NOTHING(state);
+      const tag = state.tags[event.index] ?? "";
+      return {
+        state: without(state, event.index),
+        effects: [{ type: "announceRemoved", tag }, { type: "focusInput" }],
+        handled: false,
+      };
+    }
+    case "chipFocus":
+      if (event.index < 0 || event.index >= count || event.index === state.active) return NOTHING(state);
+      return { state: { ...state, active: event.index }, effects: [], handled: false };
+  }
 }
