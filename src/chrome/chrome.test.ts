@@ -1,10 +1,17 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { groupByDocument, scanFields } from "./fields.ts";
-import { mountEditor, type ContentClient } from "./index.ts";
-import { ContentRequestError } from "../http/client.ts";
+import { mountEditor } from "./index.ts";
+import { ContentRequestError, type ContentClient } from "../http/client.ts";
 import { Session } from "./session.ts";
-import type { EditorHandle, EditorOptions, Widget, WidgetContext, WireDocument } from "./types.ts";
+import type {
+  DocumentForPublishResponse,
+  EditorHandle,
+  EditorOptions,
+  Widget,
+  WidgetContext,
+  WireDocument,
+} from "./types.ts";
 
 interface RecordedCall {
   method: string;
@@ -1113,8 +1120,12 @@ function published(key: string, version: number, payload: unknown) {
   return { ...wireDocument(key, version, payload), publishedAt: "2026-01-01T00:00:00.000Z" };
 }
 
+/** `GET document`'s `published`: none for null, else the payload as published. */
+const publishedState = (payload: unknown) =>
+  payload === null ? ({ state: "none" } as const) : ({ state: "ok", payload } as const);
+
 const documentResponse = (document: WireDocument, publishedPayload: unknown): Handler => {
-  return () => ({ json: { document, publishedPayload } });
+  return () => ({ json: { document, published: publishedState(publishedPayload) } });
 };
 
 const diffLines = (scope: ParentNode = document) =>
@@ -1418,7 +1429,11 @@ interface FakeDocument {
   scheduledAt: string | null;
 }
 
-function serve(initial: Record<string, Partial<FakeDocument>>) {
+/**
+ * `edit: false` serves a caller who may publish but not edit, as the handlers do since round 4 (#31): its summaries say
+ * so, `GET document` is forbidden, and a 409 carries no `current`.
+ */
+function serve(initial: Record<string, Partial<FakeDocument>>, { edit = true }: { edit?: boolean } = {}) {
   const stored = new Map<string, FakeDocument>(
     Object.entries(initial).map(([key, partial]) => [
       key,
@@ -1441,7 +1456,8 @@ function serve(initial: Record<string, Partial<FakeDocument>>) {
       const entry = stored.get(key);
       if (!entry) return { status: 404, json: { error: { code: "not_found", message: `No document ${key}` } } };
       if (body?.expectedVersion !== undefined && body.expectedVersion !== entry.version) {
-        return { status: 409, json: { error: { code: "conflict", message: "Stale", current: wire(key) } } };
+        const error = { code: "conflict", message: "Stale", ...(edit ? { current: wire(key) } : {}) };
+        return { status: 409, json: { error } };
       }
       write(entry, body as Record<string, unknown>);
       entry.version += 1;
@@ -1453,16 +1469,18 @@ function serve(initial: Record<string, Partial<FakeDocument>>) {
         [...stored].map(([key, entry]) => [
           key,
           {
-            ...summary(key, true, true, entry.version),
+            ...summary(key, edit, true, entry.version),
             publishedAt: entry.publishedPayload === null ? null : "2026-01-01T00:00:00.000Z",
+            ...(edit ? {} : { isDraft: JSON.stringify(entry.payload) !== JSON.stringify(entry.publishedPayload) }),
           },
         ]),
       ),
     },
   });
   handlers["GET /api/content/document"] = (_body, url) => {
+    if (!edit) return { status: 403, json: { error: { code: "forbidden", message: "Nope" } } };
     const key = url.searchParams.get("key") ?? "";
-    return { json: { document: wire(key), publishedPayload: stored.get(key)?.publishedPayload ?? null } };
+    return { json: { document: wire(key), published: publishedState(stored.get(key)?.publishedPayload ?? null) } };
   };
   handlers["GET /api/content/revisions"] = () => ({ json: { revisions: [revision(7, "publish", {})] } });
   handlers["POST /api/content/field"] = guarded((entry, body) => {
@@ -1618,6 +1636,36 @@ describe("publish sends the version the editor reviewed", () => {
     expect(posts("publish").map((call) => call.body)).toEqual([{ key: "pages/home", expectedVersion: 5 }]);
     expect(sheet.hidden).toBe(true);
     expect(toastText()).toContain("Published pages/home");
+  });
+
+  test("Schedule waits for an own save still on its way, so that save lands first and can't clear the schedule", async () => {
+    const server = serve({ "pages/home": home });
+    // Any draft write clears the schedule, as the handlers do since #31 (1.0 gate).
+    const write = handlers["POST /api/content/field"] as Handler;
+    handlers["POST /api/content/field"] = (body, url) => {
+      const entry = server.stored.get(String(body?.key));
+      if (entry && (body?.expectedVersion === undefined || body.expectedVersion === entry.version))
+        entry.scheduledAt = null;
+      return write(body, url);
+    };
+    await mount({ scheduling: true });
+    await editText("pages/home:title", "One");
+    const sheet = await openPublishSheet();
+    const { release } = hold("POST /api/content/field");
+    commitText("pages/home:lede", "Two");
+    await settle();
+    const input = sheet.querySelector<HTMLInputElement>("input[type=datetime-local]") as HTMLInputElement;
+    input.value = "2030-06-01T09:30";
+    input.dispatchEvent(new Event("input"));
+    buttonNamed("Schedule", sheet).click();
+    await settle();
+    expect(posts("publish")).toEqual([]);
+    release();
+    await settle();
+    expect(posts("publish").map((call) => call.body?.expectedVersion)).toEqual([5]);
+    expect(server.stored.get("pages/home")?.scheduledAt).toMatch(/^2030-06-01T09:30/);
+    expect(server.stored.get("pages/home")?.payload).toMatchObject({ title: "One", lede: "Two" });
+    expect(handle?.api.documents().get("pages/home")?.scheduledAt).toMatch(/^2030-06-01T09:30/);
   });
 
   test("several own saves after the review all count", async () => {
@@ -1840,6 +1888,79 @@ describe("Unpublish, Restore and Discard send the known version", () => {
     await expect(api.unpublish("pages/home")).rejects.toThrow("Stale");
     expect(lede.getAttribute("contenteditable")).not.toBeNull();
     expect(lede.textContent).toBe("Typing");
+  });
+});
+
+describe("a conflict without `current`: the caller may publish but not edit (#31, review round 5)", () => {
+  // Rule (mount.ts `catchUpWithoutCurrent`, Session.catchUpWithoutCurrent): the server sends `current` only to a
+  // caller `canEdit` allows. Without it, one summary read for that key; a summary saying the caller may not edit gives
+  // its version and lifecycle fields, so the next try is sent on the server's version. Anything else changes nothing.
+  const live = { publishedPayload: { title: "Hello" }, payload: { title: "Hello" } };
+  const summaryReads = () => calls.filter((call) => call.route.startsWith("GET /api/content/documents?"));
+  const actions: [string, string, string, (api: Api) => Promise<unknown>][] = [
+    ["Unpublish", "unpublish", "Unpublish did nothing: pages/home has changed", (api) => api.unpublish("pages/home")],
+    ["Publish", "publish", "pages/home changed since you reviewed it", (api) => api.publish("pages/home")],
+  ];
+
+  test.each(actions)(
+    "%s: the 409 re-reads the summary once, takes its version, and the next %s goes through",
+    async (_name, route, toast, act) => {
+      const server = serve({ "pages/home": live }, { edit: false });
+      const { api } = await mount();
+      server.theirWrite("pages/home", { title: "Theirs" });
+      await expect(act(api)).rejects.toThrow("Stale");
+      expect(visibleToast().textContent).toContain(toast);
+      expect(summaryReads()).toHaveLength(2);
+      expect(new URLSearchParams(summaryReads()[1]?.route.split("?")[1]).get("keys")).toBe("pages/home");
+      const state = api.documents().get("pages/home");
+      expect(state?.version).toBe(4);
+      expect(state?.isDraft).toBe(true);
+      expect(state?.publishedAt).toBe("2026-01-01T00:00:00.000Z");
+      // Fields the caller cannot edit are not repainted: the page still shows what it rendered.
+      expect(field("pages/home:title").textContent).toBe("Hello");
+      await act(api);
+      expect(posts(route).map((call) => call.body?.expectedVersion)).toEqual([3, 4]);
+      expect(summaryReads()).toHaveLength(2);
+    },
+  );
+
+  test.each([
+    ["answers an error", () => ({ status: 500, json: { error: { code: "internal", message: "Down" } } })],
+    [
+      "never answers (offline)",
+      () => {
+        throw new TypeError("Failed to fetch");
+      },
+    ],
+    ["omits the key", () => ({ json: { documents: {} } })],
+  ] as [string, Handler][])(
+    "a summary read that %s leaves the state as it was, and the conflict is what rejects",
+    async (_name, answer) => {
+      const server = serve({ "pages/home": live }, { edit: false });
+      const { api } = await mount();
+      server.theirWrite("pages/home", { title: "Theirs" });
+      handlers["GET /api/content/documents"] = answer;
+      await expect(api.unpublish("pages/home")).rejects.toThrow("Stale");
+      expect(summaryReads()).toHaveLength(2);
+      expect(visibleToast().textContent).toContain("Unpublish did nothing: pages/home has changed");
+      const state = api.documents().get("pages/home");
+      expect(state?.version).toBe(3);
+      expect(state?.isDraft).toBe(false);
+    },
+  );
+
+  test("a summary saying the caller may edit changes nothing: an editor is owed `current`", async () => {
+    const server = serve({ "pages/home": live });
+    const { api } = await mount();
+    server.theirWrite("pages/home", { title: "Theirs" });
+    handlers["POST /api/content/unpublish"] = () => ({
+      status: 409,
+      json: { error: { code: "conflict", message: "Stale" } },
+    });
+    await expect(api.unpublish("pages/home")).rejects.toThrow("Stale");
+    expect(summaryReads()).toHaveLength(2);
+    expect(api.documents().get("pages/home")?.version).toBe(3);
+    expect(field("pages/home:title").textContent).toBe("Hello");
   });
 });
 
@@ -2407,7 +2528,7 @@ test("Session: Retry on a slot holding a conflict sends nothing; Keep mine sends
   const current = wireDocument("pages/home", 4, { title: "Theirs" });
   const client = {
     documents: () => Promise.resolve({ "pages/home": summary("pages/home", true, true) }),
-    field: (_key: string, _path: string, value: unknown, expectedVersion?: number) => {
+    field: (_key: string, _path: string, value: unknown, { expectedVersion }: { expectedVersion?: number } = {}) => {
       sent.push({ value, expectedVersion });
       return Promise.resolve(wireDocument("pages/home", Number(expectedVersion) + 1, { title: value }));
     },
@@ -3659,18 +3780,27 @@ describe("two reads of one row's diff", () => {
 
 describe("a write landing during the sheet's read", () => {
   test("the pair is read again, so the document and the published payload come from one response", async () => {
-    const responses: ((response: { document: WireDocument; publishedPayload: unknown }) => void)[] = [];
+    const responses: ((response: DocumentForPublishResponse) => void)[] = [];
     const session = sessionWith(() => new Promise((resolve) => responses.push(resolve)));
     await session.load(["pages/home"]);
     const review = session.startReview("pages/home");
     const read = session.documentForPublish("pages/home");
     await settle();
     session.adopt(wireDocument("pages/home", 8, { title: "Newer" }));
-    responses[0]?.({ document: wireDocument("pages/home", 7, { title: "Older" }), publishedPayload: { title: "Old" } });
+    responses[0]?.({
+      document: wireDocument("pages/home", 7, { title: "Older" }),
+      published: { state: "ok", payload: { title: "Old" } },
+    });
     await settle();
     expect(review.version).toBeUndefined();
-    responses[1]?.({ document: wireDocument("pages/home", 8, { title: "Newer" }), publishedPayload: { title: "New" } });
-    expect(await read).toMatchObject({ document: { version: 8 }, publishedPayload: { title: "New" } });
+    responses[1]?.({
+      document: wireDocument("pages/home", 8, { title: "Newer" }),
+      published: { state: "ok", payload: { title: "New" } },
+    });
+    expect(await read).toMatchObject({
+      document: { version: 8 },
+      published: { state: "ok", payload: { title: "New" } },
+    });
     expect(review.version).toBe(8);
     expect(session.documents.get("pages/home")?.payload).toEqual({ title: "Newer" });
   });
@@ -3680,7 +3810,7 @@ describe("a write landing during the sheet's read", () => {
     const session: Session = sessionWith(() => {
       reads += 1;
       session.adopt(wireDocument("pages/home", 100 + reads, { title: `Write ${reads}` }));
-      return Promise.resolve({ document: wireDocument("pages/home", reads), publishedPayload: {} });
+      return Promise.resolve({ document: wireDocument("pages/home", reads), published: { state: "ok", payload: {} } });
     });
     await session.load(["pages/home"]);
     const review = session.startReview("pages/home");
@@ -3741,7 +3871,7 @@ describe("a published document whose published payload can't be read", () => {
     handlers["GET /api/content/document"] = () => ({
       json: {
         document: { ...wireDocument("pages/home", 9, { title: "One" }), publishedAt: "2026-01-01T00:00:00.000Z" },
-        publishedPayload: null,
+        published: { state: "none" },
       },
     });
     const sheet = await openPublishSheet();
@@ -3756,13 +3886,13 @@ describe("a published document whose published payload can't be read", () => {
     expect(posts("publish")[0]?.body?.expectedVersion).toBe(4);
   });
 
-  test("a string published payload is raw stored text: could-not-load, no diff, not a first publish", async () => {
+  test("an unreadable published payload: could-not-load, no diff, not a first publish", async () => {
     await mount();
     await editText("pages/home:title", "One");
     handlers["GET /api/content/document"] = () => ({
       json: {
         document: { ...wireDocument("pages/home", 9, { title: "One" }), publishedAt: "2026-01-01T00:00:00.000Z" },
-        publishedPayload: '{"title": broken',
+        published: { state: "unreadable", text: '{"title": broken' },
       },
     });
     const sheet = await openPublishSheet();
@@ -3777,11 +3907,26 @@ describe("a published document whose published payload can't be read", () => {
     expect(posts("publish")[0]?.body?.expectedVersion).toBe(4);
   });
 
+  test("a published JSON null is a payload to compare: neither unreadable nor a first publish", async () => {
+    await mount();
+    await editText("pages/home:title", "One");
+    handlers["GET /api/content/document"] = () => ({
+      json: {
+        document: { ...wireDocument("pages/home", 9, { title: "One" }), publishedAt: "2026-01-01T00:00:00.000Z" },
+        published: { state: "ok", payload: null },
+      },
+    });
+    const sheet = await openPublishSheet();
+    const item = sheet.querySelector('li[data-key="pages/home"]') as HTMLElement;
+    expect(item.querySelector(".cms-error")).toBeNull();
+    expect(item.textContent).not.toContain("Nothing is live");
+  });
+
   test("nothing published and no published payload is still a first publish", async () => {
     await mount();
     await editText("pages/home:title", "One");
     handlers["GET /api/content/document"] = () => ({
-      json: { document: wireDocument("pages/home", 4, { title: "One" }), publishedPayload: null },
+      json: { document: wireDocument("pages/home", 4, { title: "One" }), published: { state: "none" } },
     });
     const sheet = await openPublishSheet();
     expect(sheet.querySelector('li[data-key="pages/home"] .cms-diff')?.textContent).toContain("Nothing is live");
@@ -4268,7 +4413,7 @@ describe("a document listed only because its save was on its way", () => {
 
   test("a failed save of a document the user may not publish stops counting among the others", async () => {
     handlers["GET /api/content/document"] = () => ({
-      json: { document: wireDocument("pages/home", 4), publishedPayload: {} },
+      json: { document: wireDocument("pages/home", 4), published: { state: "ok", payload: {} } },
     });
     await mount();
     await editText("pages/home:title", "One");
@@ -4389,5 +4534,29 @@ describe("a field emptied because its value is gone", () => {
     note.click();
     await settle();
     expect(seen).toEqual([""]);
+  });
+});
+
+describe("right-to-left pages (#31)", () => {
+  afterEach(() => {
+    document.documentElement.removeAttribute("dir");
+    vi.restoreAllMocks();
+  });
+
+  test("a page whose root says dir=rtl gets one warning per mount: RTL is a documented limit", async () => {
+    document.documentElement.setAttribute("dir", "rtl");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await mount();
+    const rtl = warn.mock.calls.filter((call) => /right-to-left|rtl/i.test(String(call[0])));
+    expect(rtl).toHaveLength(1);
+    expect(String(rtl[0]?.[0])).toContain("[yl-editor]");
+    // Like every chrome warning, it ends by pointing at the section that documents the limit.
+    expect(String(rtl[0]?.[0])).toMatch(/ See docs\/chrome\.md → Right-to-left pages\.$/);
+  });
+
+  test("a left-to-right page gets no such warning", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await mount();
+    expect(warn.mock.calls.filter((call) => /right-to-left|rtl/i.test(String(call[0])))).toHaveLength(0);
   });
 });

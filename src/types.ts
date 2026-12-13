@@ -36,10 +36,6 @@ export interface RegistryEntry {
 export interface SchemaRegistry {
   entry(type: string): RegistryEntry | undefined;
   byCollection(collection: string): RegistryEntry | undefined;
-  /**
-   * Every registered entry. Optional: nothing in the library calls it; it exists for back-office listing (see #7).
-   */
-  entries?(): readonly RegistryEntry[];
 }
 
 /** The smallest description of a document an access check needs. */
@@ -76,7 +72,10 @@ export interface StoredDocument {
   retiredAt: string | null;
   /** Starts at 1 on create; increments on every draft write, publish, discard, retire, restore and rename. */
   version: number;
-  /** ISO time the draft is scheduled to publish at, or null. Cleared by publish, discardDraft and unpublish. */
+  /**
+   * ISO time the draft is scheduled to publish at, or null. Cleared by publish, discardDraft, unpublish and every draft
+   * write (writeField, arrayOp, restoreRevision).
+   */
   scheduledAt: string | null;
 }
 
@@ -151,6 +150,11 @@ export interface ContentStore {
    * belongs to another document, throws DocumentNotFoundError for `key`.
    */
   restoreRevision(key: string, revisionId: number, context?: WriteContext): Promise<StoredDocument>;
+  /**
+   * Drops the draft and returns the published document. With nothing published, deletes the document with its
+   * revisions and returns null. Whether the caller may delete history is the caller's question: the `discard` handler
+   * asks `canPublish` first when the document has revisions.
+   */
   discardDraft(key: string, context?: WriteContext): Promise<StoredDocument | null>;
   retire(key: string, context?: WriteContext): Promise<StoredDocument>;
   restore(key: string, context?: WriteContext): Promise<StoredDocument>;
@@ -284,9 +288,6 @@ export function mediaValue(): z.ZodType<MediaValue> {
       path: ["alt"],
     });
 }
-
-/** A hook called with the document after a publish. Optional wherever a store takes one. */
-export type OnPublish = (doc: StoredDocument) => Promise<void> | void;
 
 /** Thrown when a payload does not match its schema. `issues` holds the zod issues, with paths from the payload root. */
 export class ContentValidationError extends Error {

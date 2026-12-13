@@ -54,7 +54,8 @@ test("publishDue runs the real publish-due route, which only the cron role may c
   });
   expect((await demo.publishDue()).body).toEqual({ documents: [], failed: [] });
 
-  const due = await demo.publishDue({ now: "2030-01-01T09:00:00.000Z" });
+  await demo.setClock("2030-01-01T09:00:00.000Z");
+  const due = await demo.publishDue();
   expect(due.status).toBe(200);
   expect(due.body).toMatchObject({ documents: [{ key: "pages/about", scheduledAt: null }], failed: [] });
   expect((await demo.readDoc("pages/about"))?.published).toEqual({ title: "Scheduled title" });

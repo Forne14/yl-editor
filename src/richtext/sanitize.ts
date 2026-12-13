@@ -6,6 +6,21 @@
 // Safety comes from the output side, not the parser: the input is parsed loosely, then the result is written from
 // scratch with every piece of text escaped and only the tags and `href` below. However a browser would have read the
 // input, the output can only contain the stored shape.
+//
+// Parser invariants (`parse`):
+// - The open-element stack holds the root plus at most `MAX_DEPTH` elements. A start tag past that is flattened: not
+//   opened, counted in `flattened` by name so its end tag is skipped; `flattened` resets when the stack drops back
+//   under the cap.
+// - `openNames` counts each name on the stack, kept in step with every push and every `closeTo`. An end tag scans the
+//   stack only when its name is open, and that scan stops at the element it then closes, so the scan is paid for by
+//   the pops. A block start tag's implicit close scans at most the bounded stack. Every tag is O(stack) at most:
+//   linear overall.
+// - A dropped element (`DROPPED`) is a leaf on its parent, never on the stack. While it is open (`drop`), nothing is
+//   pushed and no text is kept: its content is dropped at any depth. Inside it, `drop.open` counts opens by name
+//   (O(1) a tag); an end tag of a name opened inside the drop closes that one, as on main. The drop ends at the end
+//   tag of its own element, or at the end tag of an element open outside it (on the stack or flattened), which then
+//   closes as it would without the drop. Raw text inside a drop is skipped as anywhere else.
+// - A self-closing dropped tag (`<svg/>`) is void: a leaf, no drop.
 /** A heading level a rich text field can allow: 2 or 3. */
 export type RichTextHeading = 2 | 3;
 
@@ -25,6 +40,9 @@ type TreeNode = ElementNode | string;
 /** Their content is text to the browser, and none of it belongs in the output. */
 const RAW_TEXT = new Set(["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript"]);
 /** Dropped with everything inside them. */
+/** Foreign-content roots, where a self-closing `/>` really closes the element. */
+const FOREIGN: ReadonlySet<string> = new Set(["svg", "math"]);
+
 const DROPPED = new Set([...RAW_TEXT, "svg", "math", "template", "object", "embed", "head", "select", "button"]);
 const VOID = new Set([
   "area",
@@ -98,11 +116,26 @@ const P_SCOPE = new Set(["li", "ul", "ol", "div", "blockquote", "td", "th"]);
 const LI_SCOPE = new Set(["ul", "ol"]);
 const rawTextEnd = new Map<string, RegExp>();
 
-/** An element that lays out blocks, or holds one somewhere inside: its content is blocks, not inline text. */
-function holdsBlocks(node: TreeNode): boolean {
+/** Counts work for the linearity tests: a block-ness check, or one step of a scan down the open-element stack. */
+export type Probe = (work: "holds" | "scan") => void;
+
+/**
+ * An element that lays out blocks, or holds one somewhere inside: its content is blocks, not inline text.
+ * `onVisit` is for the linearity test only; the package never passes it.
+ */
+function holdsBlocks(node: TreeNode, onVisit?: Probe): boolean {
+  onVisit?.("holds");
   if (typeof node === "string" || DROPPED.has(node.tag)) return false;
-  return BLOCKISH.has(node.tag) || node.children.some(holdsBlocks);
+  const known = blockCache.get(node);
+  if (known !== undefined) return known;
+  const result = BLOCKISH.has(node.tag) || node.children.some((child) => holdsBlocks(child, onVisit));
+  blockCache.set(node, result);
+  return result;
 }
+/** Each node's answer, so every node is decided once however deep the tree: linear, not quadratic, in its size. */
+const blockCache = new WeakMap<ElementNode, boolean>();
+/** Open elements past this are not opened: their text and the marks already open stay, so nesting cannot blow the stack. */
+const MAX_DEPTH = 100;
 
 const NAMED: Record<string, string> = {
   amp: "&",
@@ -144,23 +177,44 @@ const escapeText = (text: string): string =>
 const escapeAttribute = (text: string): string => escapeText(text).replace(/"/g, "&quot;");
 
 /** Builds a loose tree from HTML. Malformed input still gives a tree; what it holds only decides which text survives. */
-function parse(html: string): ElementNode {
+function parse(html: string, probe?: Probe): ElementNode {
   const root: ElementNode = { tag: "#root", attrs: new Map(), children: [] };
   const stack: ElementNode[] = [root];
   const current = () => stack[stack.length - 1] ?? root;
+  /** Start tags past `MAX_DEPTH`, per tag, whose end tags are skipped so they don't close an element below them. */
+  const flattened = new Map<string, number>();
+  /** How many of each name are on the stack, so an end tag naming nothing open costs no scan. */
+  const openNames = new Map<string, number>();
+  const push = (node: ElementNode) => {
+    stack.push(node);
+    openNames.set(node.tag, (openNames.get(node.tag) ?? 0) + 1);
+  };
   const closeTo = (index: number) => {
-    stack.length = Math.max(index, 1);
+    const keep = Math.max(index, 1);
+    for (let popped = keep; popped < stack.length; popped += 1) {
+      const name = stack[popped]?.tag ?? "";
+      openNames.set(name, (openNames.get(name) ?? 1) - 1);
+    }
+    stack.length = keep;
+    if (stack.length <= MAX_DEPTH) flattened.clear();
   };
   const lastIndexOf = (tag: string, stopAt?: Set<string>) => {
     for (let index = stack.length - 1; index > 0; index -= 1) {
+      probe?.("scan");
       const name = stack[index]?.tag;
       if (name === tag) return index;
       if (name !== undefined && stopAt?.has(name)) return -1;
     }
     return -1;
   };
+  /**
+   * Set while inside a dropped element: its descendants are never parsed into nodes or pushed. `open` counts the
+   * elements opened inside it by name, its own included, so an end tag closes the nearest one as on main. Each tag
+   * inside is O(1), and the map holds at most one entry per distinct tag name in the input.
+   */
+  let drop: { tag: string; open: Map<string, number> } | undefined;
   const text = (value: string) => {
-    if (value) current().children.push(decodeEntities(value.replace(/\0/g, "")));
+    if (value && !drop) current().children.push(decodeEntities(value.replace(/\0/g, "")));
   };
 
   let at = 0;
@@ -185,9 +239,24 @@ function parse(html: string): ElementNode {
     const endTag = /^<\/([a-zA-Z][^\s/>]*)[^>]*>?/.exec(rest);
     if (endTag) {
       const tag = (endTag[1] ?? "").toLowerCase();
-      const index = lastIndexOf(tag);
-      if (index > 0) closeTo(index);
       at = open + endTag[0].length;
+      if (drop) {
+        const inside = drop.open.get(tag) ?? 0;
+        if (inside > 0) {
+          drop.open.set(tag, inside - 1);
+          if (tag === drop.tag && inside === 1) drop = undefined;
+          continue;
+        }
+        // An element open outside the drop ends here, and the drop with it.
+        if (!flattened.get(tag) && !openNames.get(tag)) continue;
+        drop = undefined;
+      }
+      const skipped = flattened.get(tag) ?? 0;
+      if (skipped > 0) flattened.set(tag, skipped - 1);
+      else if (openNames.get(tag)) {
+        const index = lastIndexOf(tag);
+        if (index > 0) closeTo(index);
+      }
       continue;
     }
     const startTag = /^<([a-zA-Z][^\s/>]*)/.exec(rest);
@@ -200,8 +269,14 @@ function parse(html: string): ElementNode {
     // Attributes: names, then an optional `=` and a quoted or bare value, until the tag's `>`.
     const attrs = new Map<string, string>();
     let cursor = open + startTag[0].length;
+    /** The tag ends in `/>`: the slash comes straight before the `>`, not inside an attribute value. */
+    let selfClosing: boolean;
     for (;;) {
-      while (cursor < html.length && /[\s/]/.test(html[cursor] ?? "")) cursor += 1;
+      selfClosing = false;
+      while (cursor < html.length && /[\s/]/.test(html[cursor] ?? "")) {
+        selfClosing = html[cursor] === "/";
+        cursor += 1;
+      }
       if (cursor >= html.length || html[cursor] === ">") break;
       const name = /^[^\s/>=]+/.exec(html.slice(cursor))?.[0] ?? html[cursor] ?? "";
       cursor += name.length;
@@ -224,6 +299,9 @@ function parse(html: string): ElementNode {
       if (!attrs.has(key)) attrs.set(key, decodeEntities(value));
     }
     at = Math.min(cursor + 1, html.length);
+    /** Opens nothing: a void element, or a dropped element written self-closing (`<svg/>`). */
+    // Browsers honour `/>` only in foreign content: `<svg/>` and `<math/>` are empty, `<template/>` still opens.
+    const opensNothing = VOID.has(tag) || (selfClosing && FOREIGN.has(tag));
 
     if (RAW_TEXT.has(tag)) {
       let end = rawTextEnd.get(tag);
@@ -232,21 +310,36 @@ function parse(html: string): ElementNode {
       at = close ? at + close.index : html.length;
       continue;
     }
-    if (CLOSES_P.has(tag)) {
+    if (drop) {
+      if (!opensNothing) drop.open.set(tag, (drop.open.get(tag) ?? 0) + 1);
+      continue;
+    }
+    if (CLOSES_P.has(tag) && openNames.get("p")) {
       const p = lastIndexOf("p", P_SCOPE);
       if (p > 0) closeTo(p);
     }
-    if (tag === "li") {
+    if (tag === "li" && openNames.get("li")) {
       const li = lastIndexOf("li", LI_SCOPE);
       if (li > 0) closeTo(li);
     }
-    if (tag === "a") {
+    if (tag === "a" && openNames.get("a")) {
       const a = lastIndexOf("a");
       if (a > 0) closeTo(a);
     }
+    if (DROPPED.has(tag)) {
+      // Kept as a leaf the writer skips; what is inside it is never parsed, at any depth, so it cannot leak as text
+      // or grow the stack. The stack only ever holds non-dropped elements, at most `MAX_DEPTH` of them plus the root.
+      current().children.push({ tag, attrs, children: [] });
+      if (!opensNothing) drop = { tag, open: new Map([[tag, 1]]) };
+      continue;
+    }
+    if (!VOID.has(tag) && stack.length > MAX_DEPTH) {
+      flattened.set(tag, (flattened.get(tag) ?? 0) + 1);
+      continue;
+    }
     const node: ElementNode = { tag, attrs, children: [] };
     current().children.push(node);
-    if (!VOID.has(tag)) stack.push(node);
+    if (!VOID.has(tag)) push(node);
   }
   return root;
 }
@@ -259,9 +352,13 @@ export function isAllowedHref(href: string): boolean {
 }
 
 class Writer {
-  constructor(private readonly headings: ReadonlySet<string>) {}
+  constructor(
+    private readonly headings: ReadonlySet<string>,
+    private readonly onVisit?: Probe,
+  ) {}
 
-  inline(nodes: readonly TreeNode[], inLink: boolean): string {
+  /** `bold` and `italic` say a mark is already open outside, so the same mark inside it adds nothing. */
+  inline(nodes: readonly TreeNode[], inLink: boolean, bold = false, italic = false): string {
     let out = "";
     for (const node of nodes) {
       if (typeof node === "string") {
@@ -273,9 +370,11 @@ class Writer {
         out += "<br>";
         continue;
       }
-      const inner = this.inline(node.children, inLink || node.tag === "a");
-      if (node.tag === "strong" || node.tag === "b") out += inner ? `<strong>${inner}</strong>` : "";
-      else if (node.tag === "em" || node.tag === "i") out += inner ? `<em>${inner}</em>` : "";
+      const strong = node.tag === "strong" || node.tag === "b";
+      const em = node.tag === "em" || node.tag === "i";
+      const inner = this.inline(node.children, inLink || node.tag === "a", bold || strong, italic || em);
+      if (strong) out += inner ? (bold ? inner : `<strong>${inner}</strong>`) : "";
+      else if (em) out += inner ? (italic ? inner : `<em>${inner}</em>`) : "";
       else if (node.tag === "a") {
         const href = node.attrs.get("href");
         out +=
@@ -299,7 +398,7 @@ class Writer {
     for (let index = 0; index < nodes.length; index += 1) {
       const node = nodes[index];
       if (node === undefined) continue;
-      if (typeof node === "string" || !holdsBlocks(node)) {
+      if (typeof node === "string" || !holdsBlocks(node, this.onVisit)) {
         if (typeof node !== "string" && DROPPED.has(node.tag)) continue;
         run.push(node);
         continue;
@@ -361,11 +460,21 @@ class Writer {
  * and nested lists, and inside those `strong`, `em`, `br` and `a href`. Links keep only `https:`, `http:`, `mailto:`,
  * `tel:` or a path starting with one `/`; any other link keeps its text. Every other element is dropped, keeping its
  * text, except scripts, styles, embedded documents and foreign content, which go with their content. Attributes other
- * than a link's `href` are dropped. A value with no text left is `""`. Running it twice gives the same result.
+ * than a link's `href` are dropped. A value with no text left is `""`. Elements nested more than 100 deep are not opened: their text stays, and so
+ * do the marks already open (a mark inside the same mark adds nothing). Running it twice gives the same result.
  */
 export function sanitizeRichText(html: string, options: RichTextOptions = {}): string {
+  return sanitize(html, options);
+}
+
+/** Test seam, not exported from the package: `sanitizeRichText` that calls `onVisit` for each unit of work. */
+export function sanitizeRichTextProbed(html: string, options: RichTextOptions, onVisit: Probe): string {
+  return sanitize(html, options, onVisit);
+}
+
+function sanitize(html: string, options: RichTextOptions, onVisit?: Probe): string {
   const headings = new Set((options.headings ?? []).map((level) => `h${level}`));
-  const blocks = new Writer(headings).blocks(parse(html).children);
+  const blocks = new Writer(headings, onVisit).blocks(parse(html, onVisit).children);
   const output = blocks.join("");
   const hasText = /\S/.test(output.replace(/<[^>]*>|&nbsp;/g, ""));
   return hasText || output.includes("<br>") ? output : "";

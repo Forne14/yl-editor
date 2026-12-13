@@ -60,7 +60,7 @@ async function createTenant(id: string, sessionOf: SessionOf, seed: boolean): Pr
     changes: [],
     now: null,
   };
-  tenant.store = createSqliteContentStore(db, registry, () => tenant.now ?? new Date());
+  tenant.store = createSqliteContentStore(db, registry, { clock: () => tenant.now ?? new Date() });
   tenant.handlers = createContentHandlers({
     store: tenant.store,
     registry,

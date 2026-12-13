@@ -42,6 +42,47 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Breaking** (#31, 1.0 gate): one batch of public-surface changes before 1.0, after which breaks are avoided.
+  - `@yl/editor` exports an explicit list. `OnPublish`, `RevisionSchema` and `ArrayOpSchema` are no longer exported,
+    and `SchemaRegistry.entries` is gone (nothing called it).
+  - `EditableAttrs` is renamed `EditableFieldAttrs`, and the root now exports it (`Editable` already used it).
+  - `@yl/editor/chrome` no longer exports `defaultWidgets`, `createDefaultWidgets`, `missingWidget`, `startMediaTask` or
+    the `MediaTask*` types. `mountEditor({ widgets })` still merges your widgets over the defaults.
+  - `AccessEngine.can` is removed; use `holds`.
+  - `createSqliteContentStore(db, registry, { clock, onReadIssue })`: the clock moves into the options object.
+  - `defaultStrings` is frozen and `Strings` is read-only. The unused keys `reloadToSee`, `revisionsTitle`, `yes` and
+    `no` are removed. `itemRemoved` and `pasteAnnounce` take a `{shortcut}` placeholder, filled per platform (`⌘Z` and
+    `⌥F10` on a Mac, `Ctrl+Z` and `Alt+F10` elsewhere); an override must keep it.
+  - Only `cms-root`, `cms-field`, `cms-list`, `cms-list__add`, `cms-list__frame`, `cms-group`, `cms-group__frame`,
+    `cms-popover` and `cms-toolbar` stay stable for host CSS, with the `--cms-*` tokens. Every other chrome class is
+    internal and may change. See `docs/chrome.md`.
+- **Breaking** (#31, security): any draft write (`writeField`, `arrayOp`, `restoreRevision`) clears a scheduled
+  publish, so an editor without publish rights can no longer change what a publisher scheduled. Schedule again after
+  editing. A document that failed `publishDue` validation must also be scheduled again once repaired.
+- **Breaking** (#31, security): the `discard` handler also asks `canPublish` when the discard would delete a document
+  with history (nothing published, revisions stored), so edit rights alone can no longer delete a document's history.
+  Refused with `403 forbidden`. The discard is tied to the version both verdicts were asked about: a publish or
+  unpublish landing in between is `409 conflict`.
+- **Breaking** (#31, 1.0 gate): the content client has its own zod-free entry, `@yl/editor/client`
+  (`createContentClient`, `ContentRequestError`, the response types, `ErrorCode`, `isErrorEnvelope` and the media
+  helpers). `@yl/editor/http` and `@yl/editor/chrome` no longer export it. `@yl/editor/http` exports an explicit list:
+  the handlers, the request schemas and types, `ErrorCode` and `ErrorEnvelope`. `ERROR_STATUS`, `DEFAULT_BASE`,
+  `REQUESTED_WITH_HEADER`, `REQUESTED_WITH_VALUE`, `MAX_FILENAME_LENGTH` and `ErrorEnvelopeSchema` are gone from it.
+- **Breaking** (#31, wire): `GET document` answers `published: { state: "none" } | { state: "ok", payload } |
+  { state: "unreadable", text }` instead of `publishedPayload`, which held three meanings in one field.
+- **Breaking** (#31): every client write takes `{ expectedVersion }` as its last argument: `field`, `array`, `retire`,
+  `restore` and `rename` (the last three could not send one before). `publishDue()` takes no `now`.
+- **Breaking** (#31, wire): a `405` answers with the new `ErrorCode` `method_not_allowed` instead of `bad_request`, and
+  `ContentHandlers.routes` is `{ method, name }[]` instead of `"METHOD name"` strings. `retire`, `restore` and `rename`
+  accept an optional `expectedVersion`, like the other writes.
+- **Breaking** (#31, security): `GET documents` leaves out a key the caller can neither edit nor publish, as if it
+  were unknown, unless the document is live, so drafts, unpublished and retired documents can't be probed by slug. A
+  live one keeps its summary with access denied, so the chrome still names why it is locked.
+- **Breaking** (#31, security): `publish-due` no longer takes `now` from the request; the store clock decides what is
+  due. A `now` field is ignored.
+- Right-to-left pages are not supported (#31). The chrome warns once per mount on a `dir="rtl"` page. See
+  `docs/chrome.md` → Right-to-left pages.
+
 - The published package now carries `docs/*.md` and `CHANGELOG.md` (#30, agent DX), so an agent in
   `node_modules/@yl/editor` can read the docs the chrome's console warnings point to. `docs/specs/` and `docs/images/`
   stay out. The demo and the e2e specs still live in the repository only.
@@ -117,6 +158,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   on a page whose `body` is positioned (#69).
 - A popover on a field near the right edge no longer runs off the window, and a panel in a very short window no longer
   runs off the top (#69).
+
+### Security
+
+- The rich text sanitiser caps nesting at 100 open elements and decides each node's block content once (#31). Deeply
+  nested input (about 8,000 levels) overflowed the stack, and 36 KB of nested `<span>` blocked the server for seconds.
+- `GET document` answers `published` in state `unreadable` when the published payload's `migrate` throws (#31); it
+  used to send the unmigrated payload as if readable, so the publish sheet diffed it against the migrated draft.
+- The rich text sanitiser drops an unclosed dropped element (`svg`, `button`, …) only up to the end tag of an element
+  open outside it, and treats a self-closing `<svg/>` or `<math/>` as empty (#31). Known limit: badly mis-nested markup
+  inside a dropped element can lose text after it until an outer end tag.
+- A discard whose history check can't read the revisions treats the document as having history and asks `canPublish`,
+  instead of answering `500` (#31).
+- Untyped callers of the old shapes now fail loudly (#31): `createSqliteContentStore` throws on a clock function as its third argument or on a fourth argument, and a client write rejects a bare-number `expectedVersion`.
+- A `409 conflict` carries `current` (the draft) only for a caller that passes `canEdit` (#31). Before, a caller who
+  could publish but not edit read the whole draft through a stale `expectedVersion` on `publish`, `unpublish`,
+  `retire`, `restore` or `rename`. Clients must treat `current` as optional.
+- The chrome, after a `409` without `current` (a caller who may publish but not edit), reads that document's summary
+  once and takes its version, so the next Publish or Unpublish goes through instead of conflicting until a reload
+  (#31). Nothing is repainted.
+- `discard` and `documents` decide "nothing published" from the published view, the same fact the store deletes on,
+  not from `publishedAt` (#31). A row with `publishedAt` set and no published payload no longer lets an edit-only
+  caller delete its history, nor shows its summary to a caller with no rights. Custom stores must pass the new
+  contract row: `discardDraft` deletes exactly when the published view, retired included, reads nothing.
+- The handlers cap JSON request bodies before parsing them (#31): new option `maxJsonBytes`, default 1 MiB. A larger
+  body is `413 too_large`, refused from its `Content-Length` before anything is read. Before, any caller could send an
+  unbounded body, read before access was checked.
+- `create` checks the slug format before it asks `canEdit` (#31), so an `Access` never sees a key built from an invalid
+  slug. `docs/http.md` now has a Host responsibilities section, and says `rename` asks its verdict on the source key.
+- `@yl/editor/sqlite` types need `@types/better-sqlite3` in a strict TypeScript consumer; `docs/adopting.md` says so.
+- `SECURITY.md` lists what the package does and what the host must do.
 
 ## [0.6.0] - 2026-12-01
 

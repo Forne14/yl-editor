@@ -7,7 +7,7 @@ export type EditFieldType = "text" | "richtext" | "media" | "select" | "number" 
  * Optional extras the chrome reads: the choices for a `select`, a human label for the badge, and the heading levels a
  * `richtext` field allows (`data-edit-headings`; none by default).
  */
-export interface EditableAttrs {
+export interface EditableFieldAttrs {
   options?: readonly string[];
   label?: string;
   headings?: readonly (2 | 3)[];
@@ -59,7 +59,7 @@ export interface EditableItemAttrs {
 
 /** The attribute functions `editable` returns: one per field, plus `list` and `item` for keyed lists. */
 export interface Editable {
-  (path: string, type: EditFieldType, attrs?: EditableAttrs): Record<string, string>;
+  (path: string, type: EditFieldType, attrs?: EditableFieldAttrs): Record<string, string>;
   /** The list element's attributes. Its items are the elements carrying `item(...)`. */
   list(path: string, attrs?: EditableListAttrs): Record<string, string>;
   /**
@@ -82,7 +82,7 @@ export interface Editable {
     listPath: string,
     item: unknown,
     index: number,
-  ): (name: string, type: EditFieldType, attrs?: EditableAttrs) => Record<string, string>;
+  ): (name: string, type: EditFieldType, attrs?: EditableFieldAttrs) => Record<string, string>;
 }
 
 function limit(value: number | undefined, name: string): string | undefined {
@@ -109,7 +109,7 @@ function limit(value: number | undefined, name: string): string | undefined {
  * @see docs/chrome.md → `editable(docKey)(path, type, attrs?)`
  */
 export function editable(docKey: string | undefined): Editable {
-  const field = (path: string, type: EditFieldType, attrs?: EditableAttrs): Record<string, string> => {
+  const field = (path: string, type: EditFieldType, attrs?: EditableFieldAttrs): Record<string, string> => {
     if (docKey === undefined) return {};
     parsePath(path);
     const result: Record<string, string> = { "data-edit-field": `${docKey}:${path}`, "data-edit-type": type };
@@ -160,7 +160,7 @@ export function editable(docKey: string | undefined): Editable {
   };
   const itemFields = (listPath: string, value: unknown, index: number) => {
     const base = itemPath(listPath, value, index);
-    return (name: string, type: EditFieldType, attrs?: EditableAttrs) => field(`${base}.${name}`, type, attrs);
+    return (name: string, type: EditFieldType, attrs?: EditableFieldAttrs) => field(`${base}.${name}`, type, attrs);
   };
   const group = (): Record<string, string> => (docKey === undefined ? {} : { "data-edit-group": "" });
   return Object.assign(field, { list, item, itemFields, group });

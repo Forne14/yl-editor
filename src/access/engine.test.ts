@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { ALL, createAccessEngine, RoleError } from "./index.ts";
+import { ALL, createAccessEngine, holds, RoleError } from "./index.ts";
 import { customRole, fixtureCatalogue, fixtureRoles } from "./test-fixture.ts";
 
 const engine = createAccessEngine(fixtureCatalogue());
@@ -16,18 +16,18 @@ const allowed = { allowed: true };
 describe("atomsOfRole", () => {
   test("the owner holds * and therefore the reserved atom", () => {
     expect(owner).toEqual(new Set([ALL]));
-    expect(engine.can(owner, "owner.transfer")).toBe(true);
+    expect(holds(owner, "owner.transfer")).toBe(true);
   });
   test("admin is * minus the owner-reserved set", () => {
     expect(admin.has(ALL)).toBe(false);
-    expect(engine.can(admin, "owner.transfer")).toBe(false);
-    expect(engine.can(admin, "owner.*")).toBe(false);
+    expect(holds(admin, "owner.transfer")).toBe(false);
+    expect(holds(admin, "owner.*")).toBe(false);
     for (const definition of engine.catalogue.atoms) {
-      if (definition.atom !== "owner.transfer") expect(engine.can(admin, definition.atom), definition.atom).toBe(true);
+      if (definition.atom !== "owner.transfer") expect(holds(admin, definition.atom), definition.atom).toBe(true);
     }
   });
   test("admin keeps family wildcards, so a future atom in a known family is picked up", () =>
-    expect(engine.can(admin, "radio.schedule")).toBe(true));
+    expect(holds(admin, "radio.schedule")).toBe(true));
   test("a custom role holding * is admin-shaped, never owner-shaped", () =>
     expect(engine.atomsOfRole(customRole("everything", [ALL]))).toEqual(admin));
   test("a custom role naming a reserved atom has it stripped", () =>

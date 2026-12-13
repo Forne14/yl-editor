@@ -17,7 +17,7 @@ import {
   type BrowserContext,
   type Page,
 } from "@playwright/test";
-import type { ErrorEnvelope, PublishDueResponse } from "@yl/editor/http";
+import type { ErrorEnvelope, PublishDueResponse } from "@yl/editor/client";
 import type { Role } from "../examples/demo/content.ts";
 import type { RawDocument, RawSeedDocument } from "../examples/demo/tenants.ts";
 
@@ -124,8 +124,8 @@ export interface Demo {
   deleteDocs(...keys: string[]): Promise<void>;
   /** The row as stored, with its revisions, or null when there is none. */
   readDoc(key: string): Promise<StoredRow | null>;
-  /** `POST /api/content/publish-due` as `role` (default "cron"), with `now` in the body when given. */
-  publishDue(options?: { now?: string; role?: Role }): Promise<ContentResponse<PublishDueResponse>>;
+  /** `POST /api/content/publish-due` as `role` (default "cron"). The store's clock decides what is due: see `setClock`. */
+  publishDue(options?: { role?: Role }): Promise<ContentResponse<PublishDueResponse>>;
   /**
    * Any content API call, as `role` in this tenant, from outside the browser: e.g. another editor writing a field.
    * `route` is the part after /api/content/ (`"field"`, `"document?key=pages/home"`).
@@ -293,8 +293,7 @@ async function createDemo(
       return withParsed(document);
     },
     async publishDue(options = {}) {
-      const body = options.now === undefined ? {} : { now: options.now };
-      return content<PublishDueResponse>("POST", "publish-due", body, { role: options.role ?? "cron" });
+      return content<PublishDueResponse>("POST", "publish-due", {}, { role: options.role ?? "cron" });
     },
     content,
     async setClock(now) {

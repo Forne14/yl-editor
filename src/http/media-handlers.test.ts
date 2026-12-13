@@ -156,8 +156,13 @@ function spyStore(overrides: Partial<MediaStore> = {}) {
 
 describe("routes", () => {
   test("the media option adds four routes, two names with two methods each", () => {
-    expect(handlers.routes.slice(-4)).toEqual(["GET media", "POST media", "GET media-job", "DELETE media-job"]);
-    expect(handlersWith(undefined).routes).not.toContain("POST media");
+    expect(handlers.routes.slice(-4)).toEqual([
+      { method: "GET", name: "media" },
+      { method: "POST", name: "media" },
+      { method: "GET", name: "media-job" },
+      { method: "DELETE", name: "media-job" },
+    ]);
+    expect(handlersWith(undefined).routes).not.toContainEqual({ method: "POST", name: "media" });
   });
 
   test("without the option the media routes are 404, with one console.warn for the developer", async () => {
@@ -174,11 +179,25 @@ describe("routes", () => {
   test("a method a route doesn't take is 405 with every method it does take in Allow", async () => {
     const put = await call(new Request(url("media", field), { method: "PUT", headers: baseHeaders }));
     expect(put.status).toBe(405);
+    expect(put.body.error.code).toBe("method_not_allowed");
     expect(put.response.headers.get("Allow")).toBe("GET, POST");
     const post = await call(
       new Request(url("media-job", { ...field, job: "j" }), { method: "POST", headers: baseHeaders }),
     );
     expect(post.response.headers.get("Allow")).toBe("GET, DELETE");
+  });
+
+  test("an upload is capped by media.maxBytes, never by the JSON body cap (M1)", async () => {
+    const tight = createContentHandlers({
+      store: content,
+      registry: contractRegistry,
+      access: { canEdit: () => ({ allowed: true }), canPublish: () => ({ allowed: true }) },
+      locals: () => null,
+      maxJsonBytes: 16,
+      media: { store: media, maxBytes: MAX_BYTES },
+    });
+    expect(SAMPLE_PNG.byteLength).toBeGreaterThan(16);
+    expect((await call(upload(), tight)).status).toBe(201);
   });
 
   test("media routes need the X-Requested-With header", async () => {

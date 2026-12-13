@@ -251,7 +251,7 @@ describe("paste", () => {
     const row = toolbar().querySelector<HTMLElement>(".cms-toolbar__paste") as HTMLElement;
     expect(row.hidden).toBe(false);
     expect(row.textContent).toContain("Pasted with formatting.");
-    expect(announce).toHaveBeenCalledWith(defaultStrings.pasteAnnounce);
+    expect(announce).toHaveBeenCalledWith("Pasted with formatting. Press Alt+F10 for paste options.");
     expect(host.querySelector("strong")?.textContent).toBe("daily");
 
     button("Plain text").click();

@@ -689,7 +689,7 @@ describe("in the editor", () => {
           return new Response(
             JSON.stringify({
               document: document_({ hero: { id: "m1", alt: "Old" }, title: "Hello" }),
-              publishedPayload: null,
+              published: { state: "none" },
             }),
           );
         if (url.pathname === "/api/content/media")

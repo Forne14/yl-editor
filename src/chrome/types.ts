@@ -5,7 +5,7 @@ import type {
   ErrorCode,
   WireDocument,
   WireRevision,
-} from "../http/wire.ts";
+} from "../http/wire-types.ts";
 import type { Strings } from "./strings.ts";
 
 // The wire types live with the HTTP contract in src/http; the chrome re-exports them for host widgets and panels.

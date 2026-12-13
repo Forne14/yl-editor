@@ -1,4 +1,17 @@
 // `mountEditor`: wires the scanned fields, the save queue, the bar, the toast and the sheet together.
+//
+// Conflict catch-up invariants (#31, review round 5; the field-level rules are at `repaint`):
+// - A 409 carries `current` only to a caller `canEdit` allows (handlers.ts). Every chrome write that can meet one:
+//   field saves (`Session.flush`), list writes, Discard, Restore and Unpublish (`guarded`), and Publish.
+// - With `current`: `guarded` takes it (`Session.catchUp`) and repaints; Publish takes nothing and its review reads the
+//   document afresh; a field save holds it as a field conflict.
+// - Without it, `guarded` and Publish make one summary read (`catchUpWithoutCurrent`), inside the write's task on the
+//   document's chain, never after `destroy()`, never retried. Only a summary saying the caller may not edit is taken
+//   (version, `isDraft`, `publishedAt`, access): that caller has no dressed field, open widget or held conflict on the
+//   document, so nothing is repainted or re-pointed. A failed read, a missing key or a caller who may edit changes
+//   nothing, and the 409 is what the action rejects with, under its usual toast.
+// - A field save without `current` is a plain failure (Retry), never a blind take: taking a version there would make
+//   the next Retry overwrite another editor's change unseen. Its route is edit-gated, so the caller is owed `current`.
 import { diffPayloads, type DiffEntry } from "../diff.ts";
 import { renderRichText } from "../richtext/render.ts";
 import { ContentRequestError, createContentClient } from "../http/client.ts";
@@ -58,7 +71,7 @@ import {
   sameMediaValue,
 } from "./media-value.ts";
 import { ChangesUnavailableError, Session, type Review, type SaveSlot, type SaveState } from "./session.ts";
-import { format, mergeStrings, type Strings } from "./strings.ts";
+import { format, mergeStrings, shortcutFor, type Strings } from "./strings.ts";
 import type {
   DocumentState,
   EditorApi,
@@ -191,6 +204,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   const strings: Strings = mergeStrings(options.strings);
   const base = options.base ?? "/api/content";
   const scanRoot = options.root ?? document.body;
+  // Right-to-left is a documented limit (docs/chrome.md → Right-to-left pages): one warning per mount.
+  const isRtl = (node: Element) => node.getAttribute("dir") === "rtl" || getComputedStyle(node).direction === "rtl";
+  if (isRtl(document.documentElement) || isRtl(scanRoot))
+    console.warn(
+      "[yl-editor] This page is right-to-left, which the editor chrome doesn't support yet: its toolbars, bands and drag directions assume left-to-right and may be misplaced. See docs/chrome.md → Right-to-left pages.",
+    );
   const widgets: Partial<Record<string, Widget>> = { ...createDefaultWidgets(strings), ...options.widgets };
   const client = createContentClient({ base });
   const disposer = new Disposer();
@@ -1475,7 +1494,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           const current = await storedAt(list);
           const op = build(Array.isArray(current) ? current : [], current);
           if (!op) return;
-          const document = await client.array(key, path, op, expectedVersion);
+          const document = await client.array(key, path, op, { expectedVersion });
           session.applyWrite(expectedVersion, document);
           // Landed: a positional upload counting its index in this list may name another item now (rule 4).
           listLanded(key, path);
@@ -2590,7 +2609,13 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     }
     const fresh = copiesOf(list.id)[copy];
     if (may("written", "announce"))
-      toast.announce(format(strings.itemRemoved, { item: name, count: fresh?.items.length ?? 0 }));
+      toast.announce(
+        format(strings.itemRemoved, {
+          item: name,
+          count: fresh?.items.length ?? 0,
+          shortcut: shortcutFor(strings, "undo"),
+        }),
+      );
     const next = fresh?.items[position] ?? fresh?.items[position - 1];
     if (!may("written", "focus") || !focusIsFree(fresh)) return;
     if (next) focusTools(next);
@@ -2802,9 +2827,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
 
   /** `lines` null is a first publish. Fetched afresh each time, so another editor's change shows. */
   async function changesOf(key: string): Promise<{ lines: ChangeLine[] | null; payload: unknown }> {
-    const { document, publishedPayload } = await session.documentForPublish(key);
+    const { document, published } = await session.documentForPublish(key);
     updateBar();
-    if (publishedPayload === null) return { lines: null, payload: document.payload };
+    // `documentForPublish` rejects an unreadable one, so what is not `ok` here is nothing published.
+    if (published.state !== "ok") return { lines: null, payload: document.payload };
+    const publishedPayload = published.payload;
     const entries = diffPayloads(publishedPayload, document.payload);
     const media = mediaFieldsOf(key).map((record) => record.info.path);
     if (!renderer || media.length === 0)
@@ -3713,10 +3740,21 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           session.catchUp(error.current);
           repaint(key, error.current.payload, false);
           updateBar();
-        }
+        } else if (isConflict(error)) await catchUpWithoutCurrent(key);
         throw error;
       }
     };
+  }
+
+  /**
+   * A 409 without `current`: the server leaves it out for a caller `canEdit` does not allow (one who may publish but
+   * not edit). The session takes the version from one summary read so the next try can succeed; it repaints nothing,
+   * as the caller edits no field of that document. Runs inside the write's task, on the document's chain. Nothing is
+   * read after `destroy()`. Bound: one read per such conflict (`Session.catchUpWithoutCurrent`), no retry.
+   */
+  async function catchUpWithoutCurrent(key: string): Promise<void> {
+    if (destroyed) return;
+    if ((await session.catchUpWithoutCurrent(key)) && !destroyed) updateBar();
   }
 
   async function publish(key: string, at: string | undefined, review?: Review): Promise<void> {
@@ -3726,7 +3764,14 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       async () => {
         const expectedVersion = session.publishVersion(key, review);
         const known = session.documents.get(key)?.version;
-        const written = await client.publish(key, { ...(at !== undefined ? { at } : {}), expectedVersion });
+        const written = await client
+          .publish(key, { ...(at !== undefined ? { at } : {}), expectedVersion })
+          .catch(async (error: unknown) => {
+            // With `current` the review reads the document afresh and decides. Without it the caller may not edit, so
+            // it has no review (`GET document` is edit-gated): the summary's version is what its next publish sends.
+            if (isConflict(error) && !error.current) await catchUpWithoutCurrent(key);
+            throw error;
+          });
         // Scheduled, not published: the draft is still this session's change until it goes live.
         if (at !== undefined) session.applyWrite(expectedVersion, written);
         else session.settle(key, written);

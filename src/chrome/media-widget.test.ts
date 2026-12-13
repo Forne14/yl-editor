@@ -844,7 +844,7 @@ test("in mountEditor, the widget uploads through the editor's own client, on its
           }),
         );
       if (pathname.endsWith("/document"))
-        return new Response(JSON.stringify({ document: DOCUMENT, publishedPayload: null }));
+        return new Response(JSON.stringify({ document: DOCUMENT, published: { state: "none" } }));
       return new Response(JSON.stringify({ media: {} }));
     }),
   );
@@ -931,7 +931,7 @@ async function mountPage(html: string, payload: Record<string, unknown>) {
           }),
         );
       if (url.pathname.endsWith("/document"))
-        return new Response(JSON.stringify({ document: { ...DOCUMENT, payload }, publishedPayload: null }));
+        return new Response(JSON.stringify({ document: { ...DOCUMENT, payload }, published: { state: "none" } }));
       if (url.pathname.endsWith("/field")) {
         const body = JSON.parse(String(init?.body)) as { path: string; value: unknown };
         payload = { ...payload, [body.path]: body.value };

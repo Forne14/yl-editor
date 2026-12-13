@@ -17,6 +17,7 @@ import {
   type RegistryEntry,
   type ResolvedMedia,
   type SchemaRegistry,
+  type StoredDocument,
   type WriteContext,
 } from "./types.ts";
 
@@ -33,7 +34,6 @@ const noteEntry: RegistryEntry = {
 export const contractRegistry: SchemaRegistry = {
   entry: (type) => (type === noteEntry.type ? noteEntry : undefined),
   byCollection: (collection) => (collection === noteEntry.collection ? noteEntry : undefined),
-  entries: () => [noteEntry],
 };
 
 /** Builds a store over the same storage as the one under test, with a different registry. */
@@ -56,7 +56,6 @@ export interface ContentStoreContractOptions {
 const registryOf = (entry: RegistryEntry): SchemaRegistry => ({
   entry: (type) => (type === entry.type ? entry : undefined),
   byCollection: (collection) => (collection === entry.collection ? entry : undefined),
-  entries: () => [entry],
 });
 
 /** `note` at version 2: requires a `subtitle`, which `migrate` adds to version 1 payloads. */
@@ -112,10 +111,6 @@ export function runContentStoreContract(
     test("the registry carries the contract's note type", () => {
       expect(registry.entry("note")?.collection).toBe("notes");
       expect(registry.byCollection("notes")?.type).toBe("note");
-    });
-
-    test.skipIf(!registry.entries)("the registry's optional entries() lists the note type", () => {
-      expect(registry.entries?.().map((entry) => entry.type)).toContain("note");
     });
 
     describe("create and get", () => {
@@ -290,11 +285,49 @@ export function runContentStoreContract(
         expect(doc?.isDraft).toBe(false);
         expect((await store.get("notes/first", { draft: true }))?.payload).toEqual({ title: "A", tags: [] });
       });
-      test("discardDraft on a never-published document deletes it", async () => {
+      test("discardDraft on a document with no revisions deletes it", async () => {
         await store.create("note", "first", { title: "A", tags: [] });
+        await store.writeField("notes/first", "title", "B");
         expect(await store.discardDraft("notes/first")).toBeNull();
         expect(await store.get("notes/first", { draft: true })).toBeNull();
         await store.create("note", "first", { title: "Again", tags: [] });
+      });
+      // Whether the caller may delete a document with history is the handler's question (`canPublish`), not the store's.
+      test("discardDraft on a published, then unpublished document deletes it and its revisions", async () => {
+        await createPublished("first", { title: "A", tags: [] });
+        await store.writeField("notes/first", "title", "B");
+        await store.unpublish("notes/first");
+        expect(await store.discardDraft("notes/first")).toBeNull();
+        expect(await store.get("notes/first", { draft: true, includeRetired: true })).toBeNull();
+        await expect(store.revisions("notes/first")).rejects.toThrow(DocumentNotFoundError);
+        await store.create("note", "first", { title: "Again", tags: [] });
+        expect(await store.revisions("notes/first")).toEqual([]);
+      });
+      test("discardDraft on a never-published document with history (retired, then restored) deletes it", async () => {
+        await store.create("note", "first", { title: "A", tags: [] });
+        await store.retire("notes/first");
+        await store.restore("notes/first");
+        expect(await store.discardDraft("notes/first")).toBeNull();
+        expect(await store.get("notes/first", { draft: true, includeRetired: true })).toBeNull();
+      });
+      // The `discard` handler asks `canPublish` before a delete it reads off this view: a store that deletes on anything
+      // else (such as `publishedAt`) lets an editor delete history nobody asked a publisher about.
+      test("discardDraft deletes exactly when the published view, retired included, reads nothing", async () => {
+        await store.create("note", "draft", { title: "A", tags: [] });
+        await createPublished("live");
+        await store.writeField("notes/live", "title", "B");
+        await createPublished("unpublished");
+        await store.unpublish("notes/unpublished");
+        await createPublished("retired");
+        await store.writeField("notes/retired", "title", "B");
+        await store.retire("notes/retired");
+        const keys = ["notes/draft", "notes/live", "notes/unpublished", "notes/retired"];
+        const view = { draft: false, includeRetired: true, unvalidated: true };
+        const nothingPublished = await Promise.all(keys.map(async (key) => (await store.get(key, view)) === null));
+        expect(nothingPublished).toEqual([true, false, true, false]);
+        for (const key of keys)
+          expect((await store.discardDraft(key)) === null).toBe(nothingPublished[keys.indexOf(key)]);
+        expect(await store.get("notes/retired", { includeRetired: true })).toMatchObject({ payload: { title: "A" } });
       });
     });
 
@@ -622,6 +655,27 @@ export function runContentStoreContract(
         expect(await store.publishDue()).toEqual([]);
         expect(await store.get("notes/first")).toBeNull();
       });
+      // A schedule is a publish decision about the draft as it was then: an edit after it must not go live unreviewed.
+      const draftEdits: [string, () => Promise<StoredDocument>][] = [
+        ["writeField", () => store.writeField("notes/first", "title", "C")],
+        ["arrayOp", () => store.arrayOp("notes/first", "tags", { kind: "insert", index: 0, value: "t" })],
+        [
+          "restoreRevision",
+          async () => store.restoreRevision("notes/first", (await store.revisions("notes/first"))[0]!.id),
+        ],
+      ];
+      test.each(draftEdits)(
+        "%s on a scheduled draft clears the schedule; publishDue publishes nothing",
+        async (_, edit) => {
+          await createPublished("first");
+          await store.writeField("notes/first", "title", "B");
+          await store.publish("notes/first", { at: past });
+          expect((await edit()).scheduledAt).toBeNull();
+          expect((await store.get("notes/first", { draft: true }))?.scheduledAt).toBeNull();
+          expect(await store.publishDue()).toEqual([]);
+          expect((await store.get("notes/first"))?.payload).toEqual({ title: "A", tags: [] });
+        },
+      );
       test("a plain publish clears the schedule", async () => {
         await store.create("note", "first", { title: "A", tags: [] });
         await store.publish("notes/first", { at: future });
@@ -813,12 +867,13 @@ export function runContentStoreContract(
           expect((await next.get("notes/first", { draft: true }))?.payload).toEqual(valid);
         });
 
-        test("a never-published invalid draft can be retired and discarded, not unpublished", async () => {
+        test("a never-published invalid draft can be discarded, retired and restored, not unpublished", async () => {
           const next = await invalidNeverPublished();
           await expect(next.unpublish("notes/first")).rejects.toThrow(DocumentStateError);
+          expect(await next.discardDraft("notes/first")).toBeNull();
+          await store.create("note", "first", invalid);
           expect((await next.retire("notes/first")).payload).toEqual(invalid);
           expect((await next.restore("notes/first")).payload).toEqual(invalid);
-          expect(await next.discardDraft("notes/first")).toBeNull();
         });
 
         for (const [state, open] of Object.entries({ stalePublished, invalidDraft, invalidNeverPublished }))
@@ -944,7 +999,7 @@ export function runContentStoreContract(
           expect(await next.revisions("notes/good")).toMatchObject([{ action: "publish", actor: "cron" }]);
         });
 
-        test("retries it on the next run, and publishes it once repaired", async () => {
+        test("retries it on the next run; the repair clears the schedule, so it publishes once scheduled again", async () => {
           const next = await scheduleBoth();
           const failures: string[] = [];
           const onFailure = (key: string) => failures.push(key);
@@ -952,6 +1007,8 @@ export function runContentStoreContract(
           expect(await next.publishDue(undefined, { onFailure })).toEqual([]);
           expect(failures).toEqual(["notes/bad", "notes/bad"]);
           await next.writeField("notes/bad", "tags", ["fixed"]);
+          expect(await next.publishDue(undefined, { onFailure })).toEqual([]);
+          await next.publish("notes/bad", { at: first });
           const published = await next.publishDue(undefined, { onFailure });
           expect(published.map((doc) => doc.key)).toEqual(["notes/bad"]);
           expect(failures).toHaveLength(2);

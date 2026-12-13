@@ -122,7 +122,7 @@ function installFetch(): void {
       }
       if (route === "GET /api/content/document") {
         const doc = url.searchParams.get("key") === OTHER ? otherDocument() : wireDocument();
-        return json({ document: doc, publishedPayload: null });
+        return json({ document: doc, published: { state: "none" } });
       }
       if (route === "POST /api/content/array") {
         const body = JSON.parse(String(init.body)) as { op: ArrayOp; expectedVersion: unknown };
@@ -318,6 +318,7 @@ describe("list operations", () => {
     expect(arrayCalls[0]?.op).toEqual({ kind: "remove", index: 0 });
     expect(names()).toEqual(["Tobias"]);
     expect(liveText()).toContain("Mara removed. 1 left.");
+    expect(liveText()).toContain("Undo: press Ctrl+Z, or find the Undo button");
     const undo = [...document.querySelectorAll<HTMLButtonElement>(".cms-toast button")].find(
       (node) => node.textContent === "Undo",
     );

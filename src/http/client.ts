@@ -77,6 +77,16 @@ export interface ContentClientOptions {
   xhr?: () => UploadXhr;
 }
 
+/** Options of every client write: `expectedVersion` makes a stale version a `conflict` that writes nothing. */
+export interface WriteOptions {
+  expectedVersion?: number;
+}
+
+/** Options of `ContentClient.publish`: `at` (an ISO datetime with an offset) schedules instead of publishing now. */
+export interface PublishOptions extends WriteOptions {
+  at?: string;
+}
+
 /** A file to upload: a `File`, or any `Blob` with a name. */
 export type MediaUploadFile = Blob & { readonly name: string };
 
@@ -98,21 +108,21 @@ export interface ContentClient {
   documents(keys: string[]): Promise<Record<string, DocumentSummary>>;
   /** One document, draft view, retired included. */
   document(key: string): Promise<WireDocument>;
-  /** The same read with the payload published now beside it (null when none), for comparing before a publish. */
+  /** The same read with the payload published now beside it as `published`, for comparing before a publish. */
   documentForPublish(key: string): Promise<DocumentForPublishResponse>;
-  field(key: string, path: string, value: unknown, expectedVersion?: number): Promise<WireDocument>;
-  array(key: string, path: string, op: WireArrayOp, expectedVersion?: number): Promise<WireDocument>;
+  field(key: string, path: string, value: unknown, options?: WriteOptions): Promise<WireDocument>;
+  array(key: string, path: string, op: WireArrayOp, options?: WriteOptions): Promise<WireDocument>;
   /** Publishes now, or with `at` (an ISO datetime) schedules the draft for `publishDue`. */
-  publish(key: string, options?: { at?: string; expectedVersion?: number }): Promise<WireDocument>;
-  unpublish(key: string, options?: { expectedVersion?: number }): Promise<WireDocument>;
+  publish(key: string, options?: PublishOptions): Promise<WireDocument>;
+  unpublish(key: string, options?: WriteOptions): Promise<WireDocument>;
   /** Copies a revision's payload into the draft. */
-  restoreRevision(key: string, revisionId: number, options?: { expectedVersion?: number }): Promise<WireDocument>;
-  /** Publishes every scheduled draft due at `now` (default: the server's clock), reporting any that failed. */
-  publishDue(now?: string): Promise<PublishDueResponse>;
-  discard(key: string, options?: { expectedVersion?: number }): Promise<WireDocument | null>;
-  retire(key: string): Promise<WireDocument>;
-  restore(key: string): Promise<WireDocument>;
-  rename(key: string, slug: string): Promise<WireDocument>;
+  restoreRevision(key: string, revisionId: number, options?: WriteOptions): Promise<WireDocument>;
+  /** Publishes every scheduled draft due by the server's clock, reporting any that failed. */
+  publishDue(): Promise<PublishDueResponse>;
+  discard(key: string, options?: WriteOptions): Promise<WireDocument | null>;
+  retire(key: string, options?: WriteOptions): Promise<WireDocument>;
+  restore(key: string, options?: WriteOptions): Promise<WireDocument>;
+  rename(key: string, slug: string, options?: WriteOptions): Promise<WireDocument>;
   revisions(key: string): Promise<WireRevision[]>;
   create(type: string, slug: string, payload: unknown): Promise<WireDocument>;
   /**
@@ -292,7 +302,7 @@ const abortReason = (signal: AbortSignal): unknown =>
  *
  * @example
  * ```ts
- * // createContentClient comes from @yl/editor/http
+ * // createContentClient comes from @yl/editor/client
  * const content = createContentClient(); // base "/api/content", global fetch
  * const summaries = await content.documents(["pages/home"]);
  * ```
@@ -309,7 +319,7 @@ export function createContentClient(options: ContentClientOptions = {}): Content
     if (error.code === "route_not_found" && !warnedRoute) {
       warnedRoute = true;
       console.warn(
-        `[@yl/editor/http] ${route.split("?")[0]} answered route_not_found: the server has no such route under ${base}. ` +
+        `[@yl/editor/client] ${route.split("?")[0]} answered route_not_found: the server has no such route under ${base}. ` +
           "For media, pass createContentHandlers({ media: { store, maxBytes } }).",
       );
     }
@@ -433,6 +443,17 @@ export function createContentClient(options: ContentClientOptions = {}): Content
   const post = async (route: string, body: unknown) =>
     (await send<{ document: WireDocument }>("POST", route, body)).document;
 
+  /**
+   * A write's options. The pre-1.0 shape passed `expectedVersion` as a bare number: destructured, it would be dropped
+   * and the write sent with no version check, so it is refused. Called inside an async method, so it rejects.
+   */
+  const optionsOf = <Options extends WriteOptions>(method: string, options: Options | undefined): Partial<Options> => {
+    const given: unknown = options;
+    if (typeof given === "number")
+      throw new TypeError(`${method}: pass { expectedVersion: ${given} } as the options object, not a bare number`);
+    return options ?? {};
+  };
+
   const read = (key: string) => send<DocumentForPublishResponse>("GET", `document?${new URLSearchParams({ key })}`);
 
   return {
@@ -445,20 +466,45 @@ export function createContentClient(options: ContentClientOptions = {}): Content
       }
       return Object.fromEntries(entries);
     },
-    field: (key, path, value, expectedVersion) => post("field", { key, path, value, expectedVersion }),
-    array: (key, path, op, expectedVersion) => post("array", { key, path, op, expectedVersion }),
+    field: async (key, path, value, options) => {
+      const { expectedVersion } = optionsOf("field", options);
+      return post("field", { key, path, value, expectedVersion });
+    },
+    array: async (key, path, op, options) => {
+      const { expectedVersion } = optionsOf("array", options);
+      return post("array", { key, path, op, expectedVersion });
+    },
     document: async (key) => (await read(key)).document,
     documentForPublish: read,
-    publish: (key, { at, expectedVersion } = {}) => post("publish", { key, at, expectedVersion }),
-    unpublish: (key, { expectedVersion } = {}) => post("unpublish", { key, expectedVersion }),
-    restoreRevision: (key, revisionId, { expectedVersion } = {}) =>
-      post("restore-revision", { key, revisionId, expectedVersion }),
-    publishDue: (now) => send<PublishDueResponse>("POST", "publish-due", now !== undefined ? { now } : {}),
-    discard: async (key, { expectedVersion } = {}) =>
-      (await send<{ document: WireDocument | null }>("POST", "discard", { key, expectedVersion })).document,
-    retire: (key) => post("retire", { key }),
-    restore: (key) => post("restore", { key }),
-    rename: (key, slug) => post("rename", { key, slug }),
+    publish: async (key, options) => {
+      const { at, expectedVersion } = optionsOf("publish", options);
+      return post("publish", { key, at, expectedVersion });
+    },
+    unpublish: async (key, options) => {
+      const { expectedVersion } = optionsOf("unpublish", options);
+      return post("unpublish", { key, expectedVersion });
+    },
+    restoreRevision: async (key, revisionId, options) => {
+      const { expectedVersion } = optionsOf("restoreRevision", options);
+      return post("restore-revision", { key, revisionId, expectedVersion });
+    },
+    publishDue: () => send<PublishDueResponse>("POST", "publish-due", {}),
+    discard: async (key, options) => {
+      const { expectedVersion } = optionsOf("discard", options);
+      return (await send<{ document: WireDocument | null }>("POST", "discard", { key, expectedVersion })).document;
+    },
+    retire: async (key, options) => {
+      const { expectedVersion } = optionsOf("retire", options);
+      return post("retire", { key, expectedVersion });
+    },
+    restore: async (key, options) => {
+      const { expectedVersion } = optionsOf("restore", options);
+      return post("restore", { key, expectedVersion });
+    },
+    rename: async (key, slug, options) => {
+      const { expectedVersion } = optionsOf("rename", options);
+      return post("rename", { key, slug, expectedVersion });
+    },
     revisions: async (key) =>
       (await send<{ revisions: WireRevision[] }>("GET", `revisions?${new URLSearchParams({ key })}`)).revisions,
     create: (type, slug, payload) => post("create", { type, slug, payload }),

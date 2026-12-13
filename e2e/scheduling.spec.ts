@@ -113,11 +113,13 @@ test("a future time schedules with `at`, the bar says so, and publish-due publis
   const visitor = await openVisitorPage(demo);
   await expect(visitor.locator("#about-title")).toHaveText("About us");
 
-  const early = await demo.publishDue({ now: new Date(Date.parse(expectedAt) - 3_600_000).toISOString() });
+  await demo.setClock(new Date(Date.parse(expectedAt) - 3_600_000).toISOString());
+  const early = await demo.publishDue();
   expect(early.status).toBe(200);
   expect(early.body).toMatchObject({ documents: [], failed: [{ key: "pages/home", code: "validation" }] });
 
-  const due = await demo.publishDue({ now: new Date(Date.parse(expectedAt) + 3_600_000).toISOString() });
+  await demo.setClock(new Date(Date.parse(expectedAt) + 3_600_000).toISOString());
+  const due = await demo.publishDue();
   expect(due.status).toBe(200);
   expect(due.body).toMatchObject({
     documents: [{ key: "pages/about", scheduledAt: null }],

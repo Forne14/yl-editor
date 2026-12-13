@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { richText } from "./schema.ts";
-import { sanitizeRichText } from "./sanitize.ts";
+import { sanitizeRichText, sanitizeRichTextProbed } from "./sanitize.ts";
 
 describe("sanitizeRichText: the stored shape", () => {
   it("keeps what the widget writes unchanged", () => {
@@ -178,5 +178,138 @@ describe("richText", () => {
     const schema = z.object({ lede: richText({ headings: [2] }) });
     expect(schema.parse({ lede: '<h2 onclick="x">T</h2><script>1</script>' })).toEqual({ lede: "<h2>T</h2>" });
     expect(schema.safeParse({ lede: 3 }).success).toBe(false);
+  });
+});
+
+describe("sanitizeRichText: hostile nesting (#31, security M4)", () => {
+  const DEPTH = 10_000;
+
+  it("sanitises 10,000 nested <b> without throwing, keeps the text, and is idempotent", () => {
+    const out = sanitizeRichText(`${"<b>".repeat(DEPTH)}deep${"</b>".repeat(DEPTH)}`);
+    expect(out).toContain("deep");
+    expect(out.startsWith("<p>")).toBe(true);
+    expect(sanitizeRichText(out)).toBe(out);
+  });
+
+  it("sanitises 10,000 nested <span> and keeps the text", () => {
+    const out = sanitizeRichText(`${"<span>".repeat(DEPTH)}deep${"</span>".repeat(DEPTH)}`);
+    expect(out).toBe("<p>deep</p>");
+  });
+
+  it("sanitises 10,000 nested <ul><li> without throwing and stays valid and idempotent", () => {
+    const out = sanitizeRichText(`${"<ul><li>".repeat(DEPTH)}deep${"</li></ul>".repeat(DEPTH)}`);
+    expect(out).toContain("deep");
+    expect(out.startsWith("<ul><li>")).toBe(true);
+    expect(sanitizeRichText(out)).toBe(out);
+  });
+
+  it("decides what holds blocks once per node, not once per ancestor (linear work)", () => {
+    const depth = 90;
+    const html = `${"<span>".repeat(depth)}<div>x</div>${"</span>".repeat(depth)}`;
+    let visits = 0;
+    expect(sanitizeRichTextProbed(html, {}, (work) => work === "holds" && (visits += 1))).toBe("<p>x</p>");
+    expect(visits).toBeLessThanOrEqual(2 * (depth + 2));
+  });
+
+  describe("the open-element stack is bounded whatever the input (M4)", () => {
+    const N = 20_000;
+    const scans = (html: string): { out: string; scans: number } => {
+      let count = 0;
+      const out = sanitizeRichTextProbed(html, {}, (work) => work === "scan" && (count += 1));
+      return { out, scans: count };
+    };
+    const cases: Array<[string, string]> = [
+      ["nested <svg> under the cap, ended by tags that match nothing", "<svg>".repeat(N) + "</x>".repeat(N)],
+      ["nested <template> ended by tags that match nothing", "<template>".repeat(N) + "</x>".repeat(N)],
+      ["nested <svg> past the cap", "<span>".repeat(150) + "<svg>".repeat(N) + "</x>".repeat(N)],
+      ["nested <svg><template> with a <p> in each", "<svg><template><p>".repeat(N / 3)],
+      ["nested <svg> then matching end tags", "<svg>".repeat(N) + "</svg>".repeat(N) + "after"],
+      ["unknown end tags under 100 open spans", "<span>".repeat(100) + "</x>".repeat(N)],
+      ["a drop past the cap ended by the open spans", "<span>".repeat(150) + "<svg>".repeat(N) + "</span>".repeat(N)],
+      ["drops each ended by an open element's end tag", "<div><svg><circle></div>".repeat(N / 4)],
+      ["self-closing dropped tags inside a paragraph", "<p>" + "a<svg/>".repeat(N / 2)],
+    ];
+    for (const [name, html] of cases)
+      it(`does linear scan work for ${name}`, () => {
+        expect(scans(html).scans).toBeLessThanOrEqual(10 * N);
+      });
+    it("the drop still ends at its own matching end tag", () => {
+      expect(scans("<svg>".repeat(N) + "</svg>".repeat(N) + "after").out).toBe("<p>after</p>");
+      expect(scans("<svg>a<svg>b</svg>c</svg>after").out).toBe("<p>after</p>");
+    });
+  });
+
+  describe("an element dropped with its content is dropped at any depth", () => {
+    const cap = (tags: string) => "<span>".repeat(100) + tags;
+    for (const levels of [99, 100, 101, 150]) {
+      it(`<template> after ${levels} open spans keeps none of its content`, () => {
+        expect(sanitizeRichText("<span>".repeat(levels) + "<template>secret markup text</template>")).toBe("");
+      });
+    }
+    it("every dropped element drops its content past the cap", () => {
+      for (const tag of ["svg", "math", "template", "object", "select", "button", "head", "script", "style"])
+        expect(sanitizeRichText(`${cap(`<${tag}>secret</${tag}>`)}`)).toBe("");
+    });
+    it("a dropped element nested in a dropped element past the cap drops all of it, and text after it stays", () => {
+      expect(sanitizeRichText(cap("<svg>a<math>b</math>c</svg>after"))).toBe("<p>after</p>");
+    });
+  });
+
+  // Main (before the drop mode) is the reference for these, except where it kept dropped content or opened a
+  // self-closing dropped tag: a self-closing dropped tag is void, and an end tag of an element open outside the drop
+  // ends it there.
+  describe("a drop ends where its element would, so the text after it stays", () => {
+    it.each([
+      [
+        "a self-closing <svg/> is void",
+        "<p>Hello <svg/> world</p><p>Second para</p>",
+        "<p>Hello  world</p><p>Second para</p>",
+      ],
+      ["a self-closing <math/> is void", "<math/><p>x</p>", "<p>x</p>"],
+      // Browsers honour `/>` only in foreign content (svg, math): an HTML element written self-closing still opens.
+      ["a self-closing <template/> still drops its content", "<p>a<template/>Secret</template>b</p>", "<p>ab</p>"],
+      ["a self-closing <button/> still drops its content", "<p>a<button/>Click</button>b</p>", "<p>ab</p>"],
+      [
+        "a self-closing <select/> still drops its content",
+        "<p>a<select/><option>Opt</option></select>b</p>",
+        "<p>ab</p>",
+      ],
+      ["a bare slash value does not self-close", "<p>a<svg x=/>b</svg>c</p>", "<p>ac</p>"],
+      ["an unclosed <svg> ends at its parent's end tag", "<div><svg><circle></div><p>After</p>", "<p>After</p>"],
+      [
+        "an unclosed <button> ends at the paragraph's end tag",
+        "<p>a<button>b</p><p>Important</p>",
+        "<p>a</p><p>Important</p>",
+      ],
+      [
+        "an unclosed <math> ends at the list item's end tag",
+        "<ul><li>a<math><mi>x</li><li>b</li></ul>",
+        "<ul><li><p>a</p></li><li><p>b</p></li></ul>",
+      ],
+      ["an unclosed <select> ends at the paragraph's end tag", "<p>a<select><option>x</p>b", "<p>a</p><p>b</p>"],
+      ["an unclosed <object> ends at the paragraph's end tag", "<p>a<object>x</p><p>b</p>", "<p>a</p><p>b</p>"],
+      ["an unclosed <svg> ends at an open mark's end tag", "<p><b>a<svg><g></b>c</p>", "<p><strong>a</strong>c</p>"],
+      ["a <template> ends at the paragraph's end tag", "<p>a<template>t</p></template>z</p>", "<p>a</p><p>z</p>"],
+      [
+        "an end tag of an element opened inside the drop does not end it",
+        "<div><svg><div>x</div>y</svg>z</div>",
+        "<p>z</p>",
+      ],
+      ["a nested drop of the same name ends at its own end tag", "<p>a<svg><svg></svg>in</svg>out</p>", "<p>aout</p>"],
+      ["a script inside a drop is raw text", "<button><script></button>x</script></button>after", "<p>after</p>"],
+      [
+        "an end tag of a flattened element past the cap ends the drop",
+        "<span>".repeat(150) + "a<svg>s</span>b",
+        "<p>ab</p>",
+      ],
+    ])("%s", (_name, html, expected) => {
+      expect(sanitizeRichText(html)).toBe(expected);
+      expect(sanitizeRichText(expected)).toBe(expected);
+    });
+  });
+
+  it("keeps text that follows a flattened run of unclosed tags", () => {
+    const out = sanitizeRichText(`${"<span>".repeat(500)}a</span>b`);
+    expect(out).toBe("<p>ab</p>");
   });
 });
