@@ -13,13 +13,20 @@ import {
 
 const FOUR = ["design", "local", "print", "zine"];
 const at = (active: number, tags: readonly string[] = FOUR): TagsState => ({ tags, active });
-const chipKey = (index: number, key: string, modified = false): TagsEvent => ({
+const chipKey = (index: number, key: string, modified = false, repeat = false): TagsEvent => ({
   type: "chipKey",
   index,
   key,
   modified,
+  repeat,
 });
-const inputKey = (key: string, value = "", modified = false): TagsEvent => ({ type: "inputKey", key, value, modified });
+const inputKey = (key: string, value = "", modified = false, repeat = false): TagsEvent => ({
+  type: "inputKey",
+  key,
+  value,
+  modified,
+  repeat,
+});
 
 interface Row {
   name: string;
@@ -140,6 +147,31 @@ const ROWS: Row[] = [
   unchanged("Tab on a chip is left to the browser", at(1), chipKey(1, "Tab")),
   unchanged("a letter on a chip does nothing", at(1), chipKey(1, "a")),
   unchanged("a key on a chip that is gone does nothing", at(0, ["design"]), chipKey(3, "Delete")),
+  // A held key repeats, and the repeats land wherever focus has moved: only a fresh press removes (PR #85 review).
+  {
+    name: "a held Delete on a chip (a repeat) removes nothing, and its default is held back",
+    state: at(1),
+    event: chipKey(1, "Delete", false, true),
+    next: at(1),
+    effects: [],
+    handled: true,
+  },
+  {
+    name: "a held Backspace on a chip (a repeat) removes nothing, and its default is held back",
+    state: at(3),
+    event: chipKey(3, "Backspace", false, true),
+    next: at(3),
+    effects: [],
+    handled: true,
+  },
+  {
+    name: "a held arrow on a chip (a repeat) still moves",
+    state: at(1),
+    event: chipKey(1, "ArrowRight", false, true),
+    next: at(2),
+    effects: [{ type: "focusChip", index: 2 }],
+    handled: true,
+  },
 
   // The input
   {
@@ -156,6 +188,11 @@ const ROWS: Row[] = [
     "Backspace in the empty input with a modifier is left to the browser",
     at(0),
     inputKey("Backspace", "", true),
+  ),
+  unchanged(
+    "a held Backspace that empties the input (a repeat) stays in the input",
+    at(0),
+    inputKey("Backspace", "", false, true),
   ),
   unchanged("Delete in the empty input does nothing to the chips", at(0), inputKey("Delete")),
   unchanged("Esc in the input is left to the popover (Cancel)", at(0), inputKey("Escape")),

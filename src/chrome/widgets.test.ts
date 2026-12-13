@@ -285,8 +285,8 @@ test("leaving a changed popover commits", () => {
 describe("the tags widget", () => {
   const chips = () => [...document.querySelectorAll<HTMLElement>(".cms-popover .cms-chip")];
   const labels = () => chips().map((chip) => chip.querySelector(".cms-chip__label")?.textContent);
-  const keydown = (target: HTMLElement, key: string) => {
-    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+  const keydown = (target: HTMLElement, key: string, repeat = false) => {
+    const event = new KeyboardEvent("keydown", { key, repeat, bubbles: true, cancelable: true });
     target.dispatchEvent(event);
     return event;
   };
@@ -369,6 +369,20 @@ describe("the tags widget", () => {
     expect(keydown(input, "Backspace").defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(chips()[0]);
     expect(labels()).toEqual(["soul"]);
+  });
+
+  test("a held key's repeats reach the core as repeats, so holding Backspace never removes a tag", () => {
+    const { ctx, announce } = context("tags", ["soul", "jazz"]);
+    defaultWidgets.tags.mount(ctx);
+    const input = popoverControl<HTMLInputElement>("input[type=text]");
+    input.focus();
+    input.value = "";
+    keydown(input, "Backspace", true);
+    expect(document.activeElement).toBe(input);
+    chips()[1]?.focus();
+    expect(keydown(chips()[1] as HTMLElement, "Backspace", true).defaultPrevented).toBe(true);
+    expect(labels()).toEqual(["soul", "jazz"]);
+    expect(announce).not.toHaveBeenCalled();
   });
 
   test("typing splits on commas, and Enter on the empty input commits the list read", () => {
