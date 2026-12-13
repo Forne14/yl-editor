@@ -45,7 +45,10 @@ async function addTags(input: Locator, tags: readonly string[]): Promise<void> {
   await expect(input).toHaveValue("");
 }
 
-/** The ruled hit map, from rendered boxes: how many targets overlap a target, another chip, or any tag's text. */
+/**
+ * The ruled hit map, from rendered boxes: how many targets overlap a target, another chip, any tag's text, or the
+ * popover's title above the chips (PR #85 review round 4).
+ */
 const overlaps = (page: Page) =>
   page.evaluate(() => {
     const overlap = (a: DOMRect, b: DOMRect) =>
@@ -57,6 +60,10 @@ const overlaps = (page: Page) =>
       target: row.querySelector(".cms-chip__remove")?.getBoundingClientRect() ?? new DOMRect(),
     }));
     const found: string[] = [];
+    const title = document.querySelector(".cms-popover .cms-popover__title")?.getBoundingClientRect();
+    chips.forEach((a, i) => {
+      if (title && overlap(a.target, title)) found.push(`target ${i} over the title`);
+    });
     chips.forEach((a, i) =>
       chips.forEach((b, j) => {
         if (b.lines.some((line) => overlap(a.target, line))) found.push(`target ${i} over the text of chip ${j}`);
