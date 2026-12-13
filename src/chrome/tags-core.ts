@@ -11,6 +11,9 @@
 // - Every removal announces once (`tagRemoved` with the tag), whether by key or by the ×.
 // - Keys the core leaves alone come back `handled: false`, and the shell lets the browser have them: Tab, Esc (the
 //   popover cancels), Enter on a chip, letters, and Backspace or Delete with a modifier or while the input has text.
+// - Only a fresh press removes or leaves the input: a held key's repeats land wherever focus has moved, so a repeated
+//   Delete or Backspace on a chip is swallowed (handled, nothing removed) and a repeated Backspace in the empty input
+//   stays there. Arrows repeat as usual.
 // - Tags are unique and never blank; typing adds them in the order typed. The core never reorders them.
 //
 // The table: one row per event and situation, as `tags-core.test.ts` names them. n is the number of tags, i the chip
@@ -28,12 +31,14 @@
 // | Delete or Backspace on chip i       | i = n-1, n > 1      | tag i gone, active i-1     | announce, focus chip i-1 (the previous) |
 // | Delete or Backspace on chip i       | n = 1               | no tags, active 0          | announce, focus input |
 // | Delete or Backspace on chip i       | with a modifier     | ·                          | ·                     |
+// | Delete or Backspace on chip i       | a repeat (held)     | no change                  | none (handled)        |
 // | Enter, Esc, Tab or a letter on chip |                     | ·                          | ·                     |
 // | any key on chip i                   | i ≥ n (gone)        | ·                          | ·                     |
 // | Backspace in the input              | empty, n > 0        | active n-1                 | focus chip n-1        |
 // | Backspace in the input              | empty, n = 0        | ·                          | ·                     |
 // | Backspace in the input              | has text            | ·                          | ·                     |
 // | Backspace in the input              | with a modifier     | ·                          | ·                     |
+// | Backspace in the input              | a repeat (held)     | ·                          | ·                     |
 // | Delete in the input                 |                     | ·                          | ·                     |
 // | Enter in the input                  | has text            | the text's tags added      | set input to ""       |
 // | Enter in the input                  | blank               | ·                          | commit (handled)      |
@@ -54,9 +59,9 @@ export interface TagsState {
 
 export type TagsEvent =
   /** A key on chip `index`. `modified`: Ctrl, Alt or Meta was held, or an IME composition is under way. */
-  | { type: "chipKey"; index: number; key: string; modified: boolean }
+  | { type: "chipKey"; index: number; key: string; modified: boolean; repeat?: boolean }
   /** A key in the Add tag input, with the input's value before the key acts. */
-  | { type: "inputKey"; key: string; value: string; modified: boolean }
+  | { type: "inputKey"; key: string; value: string; modified: boolean; repeat?: boolean }
   /** The input's value after the editor typed or pasted. */
   | { type: "typed"; value: string }
   /** A click or tap on chip `index`'s ×. */
@@ -121,6 +126,7 @@ export function stepTags(state: TagsState, event: TagsEvent): TagsStep {
       if (key === "Home") return focusChip(state, 0);
       if (key === "End") return focusChip(state, count - 1);
       if (key !== "Delete" && key !== "Backspace") return NOTHING(state);
+      if (event.repeat) return { state, effects: [], handled: true };
       // Focus to the next chip, else the previous, else the input.
       const tag = state.tags[index] ?? "";
       const rest = without(state, index);
@@ -143,7 +149,7 @@ export function stepTags(state: TagsState, event: TagsEvent): TagsStep {
         const { tags, remainder } = absorb(state.tags, `${event.value},`);
         return { state: { ...state, tags }, effects: [{ type: "setInput", value: remainder }], handled: true };
       }
-      if (event.key === "Backspace" && event.value === "" && !event.modified && count > 0) {
+      if (event.key === "Backspace" && event.value === "" && !event.modified && !event.repeat && count > 0) {
         return focusChip(state, count - 1);
       }
       return NOTHING(state);

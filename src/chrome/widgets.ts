@@ -735,7 +735,7 @@ function tagsWidget(strings: Strings): Widget {
       );
       row.addEventListener("keydown", (event) => {
         if (event.target !== row) return;
-        dispatch({ type: "chipKey", index, key: event.key, modified: modified(event) }, event);
+        dispatch({ type: "chipKey", index, key: event.key, modified: modified(event), repeat: event.repeat }, event);
       });
       row.addEventListener("focus", () => dispatch({ type: "chipFocus", index }));
       return row;
@@ -748,7 +748,10 @@ function tagsWidget(strings: Strings): Widget {
 
     input.addEventListener("input", () => dispatch({ type: "typed", value: input.value }));
     input.addEventListener("keydown", (event) =>
-      dispatch({ type: "inputKey", key: event.key, value: input.value, modified: modified(event) }, event),
+      dispatch(
+        { type: "inputKey", key: event.key, value: input.value, modified: modified(event), repeat: event.repeat },
+        event,
+      ),
     );
     render();
     const read = () => readTags(state, input.value);

@@ -1132,7 +1132,8 @@ one Tab stop, before the Add tag input:
 - Tab lands on the chip last focused, else the first. ← and → move to the previous and next chip, Home and End to the
   first and last; they don't wrap.
 - Delete or Backspace on a chip removes it. Focus goes to the next chip, else the previous, else the input.
-- Backspace in the empty input focuses the last chip without removing it; a second Backspace removes it.
+- Backspace in the empty input focuses the last chip without removing it; a second Backspace removes it. Only a fresh
+  press removes or leaves the input: holding Backspace to clear the input, or holding Delete on a chip, removes nothing.
 - A click or tap on a chip's × removes it and focuses the input. The × has its own name (`removeTag`) and is out of the
   Tab order (`tabindex="-1"`).
 - Every removal, by key or by the ×, is announced once (`tagRemoved`). Each chip is described by `removeTagHint`
