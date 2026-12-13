@@ -687,13 +687,14 @@ function tagsWidget(strings: Strings): Widget {
     const grid = element("div", { class: "cms-chips", role: "grid", "aria-label": fieldLabel(ctx) });
     const input = element("input", { class: "cms-input", type: "text", "aria-label": strings.addTag });
     const chips = () => [...grid.children] as HTMLElement[];
-    // WebKit ends a composition before the Enter that confirms it, which then arrives with isComposing false and
-    // keyCode 229. Android keyboards send 229 for most keys, so 229 counts as composing only within 500ms of a
-    // compositionend, once (as ProseMirror does for Safari).
+    // Ruling B on #81: Safari ends a composition before the Enter that confirms it, which then arrives with
+    // isComposing false. On Safari only (detected as ProseMirror does), an Enter within 500ms of a compositionend is
+    // the IME's, once. Elsewhere, Android included, an Enter after compositionend is a normal Enter.
+    const safari = /Apple Computer/.test(navigator.vendor);
     let compositionEndedAt = Number.NEGATIVE_INFINITY;
     input.addEventListener("compositionend", () => (compositionEndedAt = Date.now()));
     const justComposed = (event: KeyboardEvent) => {
-      if (event.keyCode !== 229 || Date.now() - compositionEndedAt >= 500) return false;
+      if (!safari || event.key !== "Enter" || Date.now() - compositionEndedAt >= 500) return false;
       compositionEndedAt = Number.NEGATIVE_INFINITY;
       return true;
     };
