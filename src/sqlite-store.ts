@@ -132,6 +132,11 @@ export function createSqliteContentStore(
   registry: SchemaRegistry,
   options: SqliteContentStoreOptions = {},
 ): ContentStore {
+  // The pre-1.0 third argument was the clock: read as options it would be ignored, so it is refused.
+  if (typeof (options as unknown) === "function")
+    throw new TypeError(
+      "createSqliteContentStore: pass the clock as { clock } in the options object, not as a function",
+    );
   const clock = options.clock ?? (() => new Date());
   const onReadIssue = options.onReadIssue ?? warnOnce;
   const now = () => clock().toISOString();

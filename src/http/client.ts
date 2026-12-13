@@ -443,6 +443,17 @@ export function createContentClient(options: ContentClientOptions = {}): Content
   const post = async (route: string, body: unknown) =>
     (await send<{ document: WireDocument }>("POST", route, body)).document;
 
+  /**
+   * A write's options. The pre-1.0 shape passed `expectedVersion` as a bare number: destructured, it would be dropped
+   * and the write sent with no version check, so it is refused. Called inside an async method, so it rejects.
+   */
+  const optionsOf = <Options extends WriteOptions>(method: string, options: Options | undefined): Partial<Options> => {
+    const given: unknown = options;
+    if (typeof given === "number")
+      throw new TypeError(`${method}: pass { expectedVersion: ${given} } as the options object, not a bare number`);
+    return options ?? {};
+  };
+
   const read = (key: string) => send<DocumentForPublishResponse>("GET", `document?${new URLSearchParams({ key })}`);
 
   return {
@@ -455,20 +466,45 @@ export function createContentClient(options: ContentClientOptions = {}): Content
       }
       return Object.fromEntries(entries);
     },
-    field: (key, path, value, { expectedVersion } = {}) => post("field", { key, path, value, expectedVersion }),
-    array: (key, path, op, { expectedVersion } = {}) => post("array", { key, path, op, expectedVersion }),
+    field: async (key, path, value, options) => {
+      const { expectedVersion } = optionsOf("field", options);
+      return post("field", { key, path, value, expectedVersion });
+    },
+    array: async (key, path, op, options) => {
+      const { expectedVersion } = optionsOf("array", options);
+      return post("array", { key, path, op, expectedVersion });
+    },
     document: async (key) => (await read(key)).document,
     documentForPublish: read,
-    publish: (key, { at, expectedVersion } = {}) => post("publish", { key, at, expectedVersion }),
-    unpublish: (key, { expectedVersion } = {}) => post("unpublish", { key, expectedVersion }),
-    restoreRevision: (key, revisionId, { expectedVersion } = {}) =>
-      post("restore-revision", { key, revisionId, expectedVersion }),
+    publish: async (key, options) => {
+      const { at, expectedVersion } = optionsOf("publish", options);
+      return post("publish", { key, at, expectedVersion });
+    },
+    unpublish: async (key, options) => {
+      const { expectedVersion } = optionsOf("unpublish", options);
+      return post("unpublish", { key, expectedVersion });
+    },
+    restoreRevision: async (key, revisionId, options) => {
+      const { expectedVersion } = optionsOf("restoreRevision", options);
+      return post("restore-revision", { key, revisionId, expectedVersion });
+    },
     publishDue: () => send<PublishDueResponse>("POST", "publish-due", {}),
-    discard: async (key, { expectedVersion } = {}) =>
-      (await send<{ document: WireDocument | null }>("POST", "discard", { key, expectedVersion })).document,
-    retire: (key, { expectedVersion } = {}) => post("retire", { key, expectedVersion }),
-    restore: (key, { expectedVersion } = {}) => post("restore", { key, expectedVersion }),
-    rename: (key, slug, { expectedVersion } = {}) => post("rename", { key, slug, expectedVersion }),
+    discard: async (key, options) => {
+      const { expectedVersion } = optionsOf("discard", options);
+      return (await send<{ document: WireDocument | null }>("POST", "discard", { key, expectedVersion })).document;
+    },
+    retire: async (key, options) => {
+      const { expectedVersion } = optionsOf("retire", options);
+      return post("retire", { key, expectedVersion });
+    },
+    restore: async (key, options) => {
+      const { expectedVersion } = optionsOf("restore", options);
+      return post("restore", { key, expectedVersion });
+    },
+    rename: async (key, slug, options) => {
+      const { expectedVersion } = optionsOf("rename", options);
+      return post("rename", { key, slug, expectedVersion });
+    },
     revisions: async (key) =>
       (await send<{ revisions: WireRevision[] }>("GET", `revisions?${new URLSearchParams({ key })}`)).revisions,
     create: (type, slug, payload) => post("create", { type, slug, payload }),
