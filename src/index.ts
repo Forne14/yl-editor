@@ -23,6 +23,7 @@ export {
   type MediaValue,
   type PathSegment,
   type PublishDueContext,
+  type PublishPathEntry,
   type ReadOptions,
   type RegistryEntry,
   type ResolvedMedia,

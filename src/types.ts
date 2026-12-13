@@ -58,6 +58,17 @@ export interface WriteContext {
   expectedVersion?: number;
 }
 
+/** One entry of `ContentStore.publishPaths`: a path, and optionally the value that goes live at it. */
+export interface PublishPathEntry {
+  /** A path in the `docs/paths.md` grammar, keyed item paths included. */
+  path: string;
+  /**
+   * The value to put live at `path`, and into the draft when there is one. Left out (not `undefined`-valued: the key
+   * is absent), the draft's value at `path` goes live, which needs a draft.
+   */
+  value?: unknown;
+}
+
 /** A document as a store keeps it: its identity, payload, publish state and version. `WireDocument` mirrors it. */
 export interface StoredDocument {
   id: number;
@@ -140,6 +151,18 @@ export interface ContentStore {
    * still publish, unless the database itself is failing, which stops the run and reports the rest as failed too.
    */
   publishDue(now?: string, context?: PublishDueContext): Promise<StoredDocument[]>;
+  /**
+   * Puts the entries' values live without publishing the rest of the draft. The new published payload is the
+   * published one with each path set, validated as a whole. One version bump, one `publish` revision, `publishedAt` set.
+   * The values also go into the draft when there is one; the draft is dropped, with its schedule, when it then equals
+   * the published payload, and otherwise kept with its schedule. Throws `PathError` for an empty list, a duplicate or
+   * nested path, a path the published payload cannot take (a draft-only item) and a no-value path undefined in the
+   * draft; `DocumentStateError` for a never-published document and for a no-value entry with no draft;
+   * `ContentValidationError` when the result fails the schema. A refusal writes nothing.
+   *
+   * @see docs/store.md → publishPaths
+   */
+  publishPaths(key: string, entries: PublishPathEntry[], context?: WriteContext): Promise<StoredDocument>;
   /**
    * Published to draft-only, without retiring. Throws DocumentStateError when never published. Keeps an existing
    * draft, otherwise the published payload becomes the draft.

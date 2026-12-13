@@ -1,7 +1,8 @@
 import type Database from "better-sqlite3";
 import { z } from "zod";
 import { SLUG } from "./keys.ts";
-import { applyArrayOp, parsePath, setAt } from "./path.ts";
+import { isDeepStrictEqual } from "node:util";
+import { applyArrayOp, getAt, parsePath, setAt, type Segment } from "./path.ts";
 import {
   ArrayOpSchema,
   ConflictError,
@@ -13,6 +14,7 @@ import {
   SlugError,
   type ArrayOp,
   type ContentStore,
+  type PublishPathEntry,
   type ReadOptions,
   type Revision,
   type SchemaRegistry,
@@ -331,6 +333,38 @@ export function createSqliteContentStore(
    *   row and its revisions.
    */
 
+  /*
+   * `publishPaths` invariants (#82):
+   * - One `mutate` transaction: the row read, every check and every write are atomic. A refusal (empty list, a bad,
+   *   duplicate or nested path, a path the published payload cannot take, a never-published document, a no-value entry
+   *   with no draft or whose draft value is undefined, a payload failing the schema, a stale version) throws before the
+   *   first write, so it writes nothing.
+   * - What goes live: the published payload, migrated, with each entry's value set at its path, validated as a whole.
+   *   A value is the entry's own, or else the draft's value at the path. Nothing else of the draft goes live.
+   * - One version bump, `publishedAt` set, `payload_version` current, one `publish` revision holding what went live,
+   *   with `context.actor`.
+   * - The draft after: entries with a value are also set in it (validated; `draft_updated_at` moves only if the draft
+   *   changed). It is dropped, with `scheduled_at`, when it deep-equals the new published payload (structurally, not
+   *   as text); otherwise it stays and `scheduled_at` is KEPT, because the draft is as approved and its published paths
+   *   already match it. This is the one draft-touching write that does not clear the schedule.
+   * - Paths are applied to each payload separately, so keyed paths resolve in each; an item only in the draft fails on
+   *   the published payload.
+   */
+
+  /** Whether two parsed paths address the same value or one lies inside the other. An index and a key at one depth count as the same step. */
+  const pathsOverlap = (left: readonly Segment[], right: readonly Segment[]): boolean => {
+    const sameStep = (a: Segment, b: Segment): boolean => {
+      const keyA = typeof a === "object" ? a.key : undefined;
+      const keyB = typeof b === "object" ? b.key : undefined;
+      if (keyA !== undefined && keyB !== undefined) return keyA === keyB;
+      if (keyA !== undefined || keyB !== undefined) return typeof a === "number" || typeof b === "number";
+      return a === b;
+    };
+    const shared = Math.min(left.length, right.length);
+    for (let i = 0; i < shared; i++) if (!sameStep(left[i] as Segment, right[i] as Segment)) return false;
+    return true;
+  };
+
   /**
    * Persists a draft under the entry's current version and clears any schedule. One `payload_version` covers both columns, so a stale
    * published payload is migrated in the same statement; otherwise it would be misread as current. A published payload
@@ -409,6 +443,59 @@ export function createSqliteContentStore(
           return mustDoc(key);
         }
         return promote(row, context);
+      });
+    },
+
+    async publishPaths(key, entries: PublishPathEntry[], context = {}) {
+      if (entries.length === 0) throw new PathError("publishPaths needs at least one entry");
+      const parsed = entries.map((entry) => ({
+        segments: parsePath(entry.path),
+        value: entry.value,
+        hasValue: entry.value !== undefined,
+      }));
+      parsed.forEach((entry, index) =>
+        parsed.slice(index + 1).forEach((other) => {
+          if (pathsOverlap(entry.segments, other.segments))
+            throw new PathError("publishPaths paths must not repeat or contain one another");
+        }),
+      );
+      return mutate(key, context, (row) => {
+        if (row.published_payload === null)
+          throw new DocumentStateError(`Document ${key} is not published: use publish`);
+        const draftColumn = row.draft_payload;
+        if (draftColumn === null && parsed.some((entry) => !entry.hasValue))
+          throw new DocumentStateError(`Document ${key} has no draft to take a value from`);
+        const published = migrated(row, parseColumn(key, "published_payload", row.published_payload, z.unknown()));
+        const draft =
+          draftColumn === null ? undefined : migrated(row, parseColumn(key, "draft_payload", draftColumn, z.unknown()));
+        let nextPublished = published;
+        let nextDraft = draft;
+        for (const { segments, value, hasValue } of parsed) {
+          const live = hasValue ? value : getAt(draft, segments);
+          if (live === undefined) throw new PathError("publishPaths: no value in the draft at the path");
+          nextPublished = setAt(nextPublished, segments, live);
+          if (hasValue && draftColumn !== null) nextDraft = setAt(nextDraft, segments, live);
+        }
+        const validPublished = validate(key, row.type, nextPublished);
+        const edited = parsed.some((entry) => entry.hasValue);
+        // A draft this call leaves as it was need not pass the schema: the kill switch must work around it.
+        const settledDraft =
+          draftColumn === null
+            ? undefined
+            : edited
+              ? validate(key, row.type, nextDraft)
+              : (entryFor(row.type, key).schema.safeParse(nextDraft).data ?? nextDraft);
+        const dropped = draftColumn !== null && isDeepStrictEqual(settledDraft, validPublished);
+        const sets = ["published_payload = ?", "payload_version = ?", "published_at = ?", "version = version + 1"];
+        const args: unknown[] = [JSON.stringify(validPublished), currentVersion(row.type, key), now()];
+        if (dropped) sets.push("draft_payload = NULL", "draft_updated_at = NULL", "scheduled_at = NULL");
+        else if (draftColumn !== null) {
+          sets.push("draft_payload = ?", "draft_updated_at = ?");
+          args.push(JSON.stringify(settledDraft), isDeepStrictEqual(nextDraft, draft) ? row.draft_updated_at : now());
+        }
+        db.prepare(`UPDATE documents SET ${sets.join(", ")} WHERE id = ?`).run(...args, row.id);
+        addRevision(row, "publish", JSON.stringify(validPublished), context);
+        return settledDoc(key);
       });
     },
 
