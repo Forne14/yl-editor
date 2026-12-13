@@ -4,8 +4,15 @@
 // - `GET document`: `published` is `ok` only with the payload the validated read gave. When that read throws (an
 //   unparseable column, a `migrate` that throws) it is `unreadable` with the payload as stored, so a client never diffs
 //   an unmigrated payload against a migrated draft, and never reads it as a first publish (`none`).
-// - `discard`: `canEdit` always; `canPublish` too when nothing is published and the document may have history. History
-//   it cannot read counts as history. The delete is pinned to the version of the row the verdicts answered for.
+// - `discard`: `canEdit` always; `canPublish` too when the discard deletes and the document may have history. It deletes
+//   when the published view (`draft: false, includeRetired, unvalidated`) reads null: the fact the store deletes on (no
+//   published payload), never `publishedAt`. A published view or history it cannot read counts as a delete and as
+//   history. The write is pinned to the version of the row the verdicts answered for, so a read that saw a later row
+//   can only make the write a 409.
+// - `documents`: a caller with neither verdict sees a document only when it is live, read from the published view
+//   (`get(key, { unvalidated: true })` non-null), never from `publishedAt`. A view it cannot read is not live.
+// - A conflict carries `current` (the draft view) only to a caller whose `canEdit` allows that document, the verdict
+//   `GET document` asks before serving the same view. A verdict that denies or throws leaves it out; the 409 stands.
 import type { z } from "zod";
 import {
   ConflictError,
@@ -792,9 +799,16 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
               access.canPublish(context.locals, ref),
             ]);
             // A caller who may do nothing with a document that isn't live learns nothing about it: left out, like an
-            // unknown key (M2). A live one is public anyway, and its summary lets the chrome say why it is locked.
-            const live = document.publishedAt !== null && document.retiredAt === null;
-            if (!edit.allowed && !publish.allowed && !live) return null;
+            // unknown key (M2). A live one is public anyway, and its summary lets the chrome say why it is locked. Live
+            // is what a visitor reads, the published view, never `publishedAt`; a view that cannot be read is not
+            // live. Bound: one unvalidated read per key, only for a caller with neither verdict.
+            if (!edit.allowed && !publish.allowed) {
+              const live = await store.get(key, { unvalidated: true }).then(
+                (published) => published !== null,
+                () => false,
+              );
+              if (!live) return null;
+            }
             return [
               key,
               {
@@ -931,22 +945,29 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
         /*
          * Discard gating (#31, F1): `canEdit` always. A discard with nothing published deletes the document, and its
          * revisions with it, so when the stored row has revisions `canPublish` is asked too: deleting history is a
-         * publisher's call. The verdicts answer for the row as read here, so the write is pinned to that row's version:
-         * a publish or unpublish landing in between is a 409 `conflict`, never a canEdit-only delete of history nobody
-         * was asked about. A caller's `expectedVersion` that already differs from that row is the same 409.
-         * Bound: one extra `revisions` read, only when nothing is published. That read parses every revision; when it
-         * throws (a revision it cannot parse), the document counts as having history, so `canPublish` decides.
+         * publisher's call. "Nothing published" is what the store deletes on, a published view that reads null, never
+         * `publishedAt`: a row with `publishedAt` set and no published payload is deleted all the same. The verdicts
+         * answer for the row as read here, so the write is pinned to that row's version: a publish or unpublish landing
+         * in between is a 409 `conflict`, never a canEdit-only delete of history nobody was asked about. A caller's
+         * `expectedVersion` that already differs from that row is the same 409.
+         * Bound: one unvalidated published-view read, plus one `revisions` read only when the discard deletes. A read
+         * that throws counts against the caller: an unreadable published view as a delete, unreadable revisions as
+         * history, so `canPublish` decides.
          */
         const body = await parseBody(context.request, DiscardRequestSchema);
         const stored = await gate(context, body.key, "canEdit");
         if (body.expectedVersion !== undefined && body.expectedVersion !== stored.version)
           throw new ConflictError(body.key, body.expectedVersion, stored.version);
+        const deletes = await store.get(body.key, { draft: false, includeRetired: true, unvalidated: true }).then(
+          (published) => published === null,
+          () => true,
+        );
         const hasHistory = () =>
           store.revisions(body.key).then(
             (revisions) => revisions.length > 0,
             () => true,
           );
-        if (stored.publishedAt === null && (await hasHistory()))
+        if (deletes && (await hasHistory()))
           deny(await access.canPublish(context.locals, { type: stored.type, key: stored.key }));
         const document = await store.discardDraft(body.key, context.writeContext(stored.version));
         return { body: { document }, change: { action: "discard", key: body.key, document } };
@@ -989,15 +1010,32 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
 
   let warnedMediaOff = false;
 
-  /** Maps a thrown error onto the wire. Unexpected errors are logged and never leak their message. */
-  const toResponse = async (error: unknown): Promise<Response> => {
+  /**
+   * The draft view a conflict carries as `current`, or null. It is what `GET document` serves, so it goes only to a
+   * caller `canEdit` allows on it: the routes gated by `canPublish` alone never asked. Bound: one draft read and one
+   * verdict per conflict answer. A verdict that throws leaves `current` out and the 409 stands.
+   */
+  const conflictCurrent = async (key: string, locals: unknown): Promise<StoredDocument | null> => {
+    // The document may fail its schema: a conflict during a repair still shows what is stored.
+    const current = await store
+      .get(key, DRAFT_VIEW)
+      .catch(() => store.get(key, { ...DRAFT_VIEW, unvalidated: true }))
+      .catch(() => null);
+    if (!current) return null;
+    const verdict = await Promise.resolve()
+      .then(() => access.canEdit(locals, { type: current.type, key: current.key }))
+      .catch(() => null);
+    return verdict?.allowed ? current : null;
+  };
+
+  /**
+   * Maps a thrown error onto the wire. Unexpected errors are logged and never leak their message. `caller` is the
+   * request's resolved locals; without it (they failed to resolve) a conflict carries no `current`.
+   */
+  const toResponse = async (error: unknown, caller?: { locals: unknown }): Promise<Response> => {
     const { code, message, extra, headers } = describeError(error);
     if (error instanceof ConflictError) {
-      // The document may fail its schema: a conflict during a repair still shows what is stored.
-      const current = await store
-        .get(error.key, DRAFT_VIEW)
-        .catch(() => store.get(error.key, { ...DRAFT_VIEW, unvalidated: true }))
-        .catch(() => null);
+      const current = caller ? await conflictCurrent(error.key, caller.locals) : null;
       return errorResponse(code, message, current ? { current } : {});
     }
     return errorResponse(code, message, extra, headers);
@@ -1014,6 +1052,7 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
   };
 
   async function handle(request: Request): Promise<Response> {
+    let caller: { locals: unknown } | undefined;
     try {
       const url = new URL(request.url);
       const pathname = url.pathname;
@@ -1037,6 +1076,7 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
       if (sameOrigin && isCrossSite(request, url)) return errorResponse("forbidden", "Cross-site request refused");
 
       const locals = await options.locals(request);
+      caller = { locals };
       const actor = options.actor?.(locals);
       const context: RequestContext = {
         request,
@@ -1056,7 +1096,7 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
         void notify({ ...change, ...(actor !== undefined ? { actor } : {}) });
       return response;
     } catch (error) {
-      return toResponse(error);
+      return toResponse(error, caller);
     }
   }
 

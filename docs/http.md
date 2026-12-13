@@ -154,7 +154,10 @@ words joined by hyphens, the rule the SQLite store applies) and answers `400 slu
 Known limit: on the routes that name one document, a key that does not exist is `404` and one the caller may not use
 is `403`, so a caller can learn that a key exists. `documents` does not tell them apart: it leaves both out.
 
-`discard` on a document with nothing published deletes it, and its revisions with it. When the stored row has
+`discard` on a document with nothing published deletes it, and its revisions with it. Nothing published means what the
+store deletes on: the published view (`{ draft: false, includeRetired: true, unvalidated: true }`) reads `null`. A row
+with `publishedAt` set and no published payload counts, and a published view the store cannot read counts as a delete
+too. When the stored row has
 revisions (it was published, then unpublished; or retired, then restored), deleting history is a publisher's call, so
 `discard` asks `canPublish` after `canEdit` and answers `403 forbidden` with that verdict's reason when it is denied;
 the row and its revisions stay as they were. A document never published and with no revisions needs `canEdit` only, and
@@ -174,7 +177,8 @@ take that into account: whoever may publish a document may move it to any free s
 
 `documents` lists a document the caller may edit or publish. A verdict that denies is reported as `false` in
 `access`, so an editing interface can grey out what the caller may not do. A document the caller can neither edit nor
-publish is left out. When a verdict denies on any other route, its `reason` becomes the error `message`.
+publish is left out unless it is live: its published view (`get(key, { unvalidated: true })`) reads a document, which
+a visitor sees anyway. `publishedAt` alone does not make it live. When a verdict denies on any other route, its `reason` becomes the error `message`.
 
 `restore-revision` needs only `canEdit` because it writes the draft, never the published payload. Scheduling with
 `publish { at }` needs `canPublish`, like publishing now.
@@ -196,7 +200,8 @@ callers get a plain `403` either way, with no payload or issues.
 | `publish`, `publish { at }`      | `409 state`: no draft                             | `422 validation`: never goes live                    |
 
 The routes that answer `200` without validating only move stored payloads, so their `document` can carry a payload that
-fails its schema. docs/store.md explains why. A `conflict` on such a document still carries `current`, as stored.
+fails its schema. docs/store.md explains why. A `conflict` on such a document still carries `current`, as stored, to a
+caller `canEdit` allows.
 
 A published payload that cannot be read at all (malformed JSON, or a `migrate` that throws on it) behaves like a stale
 one for `GET document` and `restore-revision`, and for `field` and `array` over a draft. It stays as stored through those
@@ -341,7 +346,7 @@ Every failure has the same shape:
 | `too_large`          | 413    | A JSON body past `maxJsonBytes`, an upload past `maxBytes` or the store's limit; `limit` when known |
 | `unsupported`        | 415    | A file type the store doesn't take                                                                  |
 | `busy`               | 503    | The media store is busy; `Retry-After` header                                                       |
-| `conflict`           | 409    | Stale `expectedVersion`; `current` holds the document as it is now                                  |
+| `conflict`           | 409    | Stale `expectedVersion`; `current` holds the document as it is now, for a caller with `canEdit`     |
 | `validation`         | 422    | The payload fails its schema, or `create` names an unknown type; `issues`                           |
 | `path`               | 400    | A path the store cannot follow                                                                      |
 | `state`              | 409    | A lifecycle step that does not apply, such as retiring a retired document                           |
@@ -354,7 +359,11 @@ A wrong method answers `405 method_not_allowed` with an `Allow` header. An unexp
 `console.error` and never reaches the response, so a database message cannot leak a path or a query.
 
 `current` on a conflict is the draft view of the document, so the client can offer to take the other person's version
-or to reapply its own change on top with the new `version`.
+or to reapply its own change on top with the new `version`. It is what `GET document` serves, so it is sent only when
+`canEdit` allows the caller on that document: the routes gated by `canPublish` alone (`publish`, `unpublish`, `retire`,
+`restore`, `rename`) ask it while answering the conflict. A caller it denies, or a verdict that throws, gets the `409`
+without `current`; so does a conflict whose document can no longer be read. Clients must handle a conflict without
+it.
 
 ## `onChange`: the activity-log seam
 
@@ -457,7 +466,8 @@ const summaries = await content.documents(["pages/home", "pages/about"]);
 try {
   await content.field("pages/home", "hero.title", "Hello", { expectedVersion: summaries["pages/home"]?.version });
 } catch (error) {
-  if (error instanceof ContentRequestError && error.code === "conflict") showTheirs(error.current);
+  // `current` is absent when the caller may not edit the document.
+  if (error instanceof ContentRequestError && error.code === "conflict" && error.current) showTheirs(error.current);
   else throw error;
 }
 ```
