@@ -116,8 +116,8 @@ export interface ContentClient {
   /** Publishes now, or with `at` (an ISO datetime) schedules the draft for `publishDue`. */
   publish(key: string, options?: PublishOptions): Promise<WireDocument>;
   /**
-   * Puts the entries' values live without publishing the rest of the draft, and answers the document as an editor
-   * sees it (the draft, when it still differs). One to 100 entries; an entry without `value` takes the draft's.
+   * Puts the entries' values live without publishing the rest of the draft, and answers the published document, as
+   * `publish` does: never draft content. One to 100 entries; an entry without `value` takes the draft's.
    */
   publishPaths(key: string, entries: WirePublishPathEntry[], options?: WriteOptions): Promise<WireDocument>;
   unpublish(key: string, options?: WriteOptions): Promise<WireDocument>;

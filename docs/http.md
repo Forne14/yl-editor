@@ -59,8 +59,9 @@ All bodies are JSON. `{base}` is the configured base.
 - `publish-paths` puts some values live without publishing the rest of the draft (`store.publishPaths`, see
   [store.md](store.md#publishpaths)). `entries` is 1 to 100 items (`MAX_PUBLISH_PATHS`; none or more is `400 bad_request`),
   each `{ path, value? }`: with `value` that value goes live (and into the draft), without it the draft's value at `path`
-  does. Paths are not parsed by the route: like `field`, the store checks them (`400 path`). It answers the document as
-  an editor sees it, and notifies `onChange` with `action: "publish"`, so a host's cache rebuild still runs. A
+  does. Paths are not parsed by the route: like `field`, the store checks them (`400 path`). It answers the published
+  document, as `publish` does, never draft content, and notifies `onChange` with `action: "publish"` and that same
+  document, so a host's cache rebuild still runs and serves only what went live. A
   never-published document, or an entry without `value` and no draft, is `409 state`.
 - `op` is `{ kind: "insert", index, value }`, `{ kind: "move", from, to }` or `{ kind: "remove", index }`.
 - `document` is the `StoredDocument` as JSON:
@@ -384,7 +385,8 @@ After every successful write the handlers call `onChange` with:
 ```
 
 `key` is the key the request named (for `rename`, the old key; `document.key` is the new one). `publish` with `at`
-fires `publish` with the scheduled draft, and `publish-due` fires one `publish` per document it published. Reads never fire it,
+fires `publish` with the scheduled draft, `publish-paths` fires `publish` with the published document, and `publish-due` fires one `publish` per document it
+published. Reads never fire it,
 and neither do refused or failed writes. It runs after the response is built and is not awaited on the response path; its errors are logged with
 `console.error`, not returned. The write's response is unchanged: the change has already happened, and a broken activity log must not tell the editor it
 failed.

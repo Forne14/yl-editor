@@ -336,14 +336,15 @@ describe("publish-paths", () => {
     fake.calls.length = 0;
   });
 
-  test("an entry without a value asks canPublish only, answers the document and notifies a publish", async () => {
+  test("an entry without a value asks canPublish only, answers the published view and notifies a publish", async () => {
     const { status, body } = await call(post("publish-paths", { key: "notes/first", entries: [{ path: "title" }] }));
     expect(status).toBe(200);
-    expect(body.document).toMatchObject({ isDraft: true, payload: { title: "B", tags: ["y"] } });
+    // What went live, never the draft's unpublished tags: a cache rebuild from the change must not serve them.
+    const published = { isDraft: false, payload: { title: "B", tags: [] } };
+    expect(body.document).toMatchObject(published);
     expect((await store.get("notes/first"))?.payload).toEqual({ title: "B", tags: [] });
     expect(fake.calls.map((entry) => entry.check)).toEqual(["canPublish"]);
-    expect(events).toMatchObject([{ action: "publish", key: "notes/first", actor: "ada" }]);
-    expect(events[0]?.document?.key).toBe("notes/first");
+    expect(events).toMatchObject([{ action: "publish", key: "notes/first", actor: "ada", document: published }]);
   });
 
   test("an entry with a value asks canPublish and canEdit; a null value is a value", async () => {
