@@ -397,17 +397,37 @@ describe("the tags widget", () => {
     expect(labels()).toEqual(["soul"]);
   });
 
-  test("WebKit's confirming Enter (isComposing false, keyCode 229, right after compositionend) is the browser's", () => {
+  // Ruling B on #81: only Safari ends a composition before the Enter that confirms it.
+  const asSafari = () => vi.spyOn(navigator, "vendor", "get").mockReturnValue("Apple Computer, Inc.");
+
+  test("Safari's confirming Enter (isComposing false, right after compositionend) is the browser's", () => {
+    const vendor = asSafari();
+    try {
+      const { ctx } = context("tags", ["soul"]);
+      defaultWidgets.tags.mount(ctx);
+      const input = popoverControl<HTMLInputElement>("input[type=text]");
+      input.value = "東京";
+      input.dispatchEvent(new CompositionEvent("compositionend", { data: "東京", bubbles: true }));
+      const event = new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true, cancelable: true });
+      input.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+      expect(input.value).toBe("東京");
+      expect(labels()).toEqual(["soul"]);
+    } finally {
+      vendor.mockRestore();
+    }
+  });
+
+  test("outside Safari, an Enter right after compositionend (how Android ends a typed word) adds the tag", () => {
     const { ctx } = context("tags", ["soul"]);
     defaultWidgets.tags.mount(ctx);
     const input = popoverControl<HTMLInputElement>("input[type=text]");
-    input.value = "東京";
-    input.dispatchEvent(new CompositionEvent("compositionend", { data: "東京", bubbles: true }));
+    input.value = "rye";
+    input.dispatchEvent(new CompositionEvent("compositionend", { data: "rye", bubbles: true }));
     const event = new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true, cancelable: true });
     input.dispatchEvent(event);
-    expect(event.defaultPrevented).toBe(false);
-    expect(input.value).toBe("東京");
-    expect(labels()).toEqual(["soul"]);
+    expect(event.defaultPrevented).toBe(true);
+    expect(labels()).toEqual(["soul", "rye"]);
   });
 
   test("an Android keyboard's Enter (keyCode 229, no composition just ended) still adds the tag", () => {
