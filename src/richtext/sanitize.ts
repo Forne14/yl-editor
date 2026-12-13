@@ -40,6 +40,9 @@ type TreeNode = ElementNode | string;
 /** Their content is text to the browser, and none of it belongs in the output. */
 const RAW_TEXT = new Set(["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript"]);
 /** Dropped with everything inside them. */
+/** Foreign-content roots, where a self-closing `/>` really closes the element. */
+const FOREIGN: ReadonlySet<string> = new Set(["svg", "math"]);
+
 const DROPPED = new Set([...RAW_TEXT, "svg", "math", "template", "object", "embed", "head", "select", "button"]);
 const VOID = new Set([
   "area",
@@ -297,7 +300,8 @@ function parse(html: string, probe?: Probe): ElementNode {
     }
     at = Math.min(cursor + 1, html.length);
     /** Opens nothing: a void element, or a dropped element written self-closing (`<svg/>`). */
-    const opensNothing = VOID.has(tag) || (selfClosing && DROPPED.has(tag));
+    // Browsers honour `/>` only in foreign content: `<svg/>` and `<math/>` are empty, `<template/>` still opens.
+    const opensNothing = VOID.has(tag) || (selfClosing && FOREIGN.has(tag));
 
     if (RAW_TEXT.has(tag)) {
       let end = rawTextEnd.get(tag);

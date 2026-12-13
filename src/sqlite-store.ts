@@ -131,7 +131,13 @@ export function createSqliteContentStore(
   db: Database.Database,
   registry: SchemaRegistry,
   options: SqliteContentStoreOptions = {},
+  ...extra: never[]
 ): ContentStore {
+  // The pre-1.0 shape took options fourth: read now, that argument would be dropped without a word.
+  if (extra.length > 0)
+    throw new TypeError(
+      "createSqliteContentStore: takes (db, registry, { clock, onReadIssue }); a fourth argument is the pre-1.0 shape",
+    );
   // The pre-1.0 third argument was the clock: read as options it would be ignored, so it is refused.
   if (typeof (options as unknown) === "function")
     throw new TypeError(
