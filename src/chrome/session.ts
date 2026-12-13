@@ -373,6 +373,38 @@ export class Session {
   }
 
   /**
+   * A lifecycle or list write's 409 came without `current`, which the server sends only to a caller `canEdit` allows.
+   * Re-reads the document's summary and, when it says this caller may not edit, takes its version, lifecycle fields and
+   * access, so the next write is sent on the server's version. Its cached draft goes when the version moved, as in
+   * `load`. Called from the write's own task on the document's chain, so it never waits on `pending` (that would wait
+   * on itself), and no write of this session lands during the read. Bound: one `GET documents` naming this one key per
+   * call, no retry. A failed read, a summary that omits the key, or one that says the caller may edit changes nothing
+   * and never throws: an editor is owed `current`, and its next try's 409 carries it. Returns whether it took the summary.
+   */
+  async catchUpWithoutCurrent(key: string): Promise<boolean> {
+    let summary: DocumentSummary | undefined;
+    try {
+      summary = (await this.client.documents([key]))[key];
+    } catch {
+      return false;
+    }
+    const state = this.documents.get(key);
+    if (!summary || !state || summary.access.edit === true) return false;
+    if (summary.version !== state.version) {
+      this.fetched.delete(key);
+      state.payload = undefined;
+      state.scheduledAt = null;
+    }
+    // Taken whatever its order: it is the server's word after the conflict (a document recreated restarts at 1).
+    state.version = summary.version;
+    state.isDraft = summary.isDraft;
+    state.publishedAt = summary.publishedAt;
+    state.access = { edit: false, publish: summary.access.publish === true };
+    this.noteWrite(key);
+    return true;
+  }
+
+  /**
    * Overwrite: adopt the server's version so the next write is accepted, then resend our value. The value is queued
    * before the document is taken, so the chrome sees this slot's save on its way and leaves a widget open on it
    * unmarked; the save itself reads the version only once the chain runs it, after the take.

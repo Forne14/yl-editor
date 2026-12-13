@@ -212,6 +212,11 @@ sees the error.
   changed, so the choice can come up for a field they didn't touch (the store will decide that: #51). A held field sends
   only through Keep mine: reopening it, Retry or `destroy()` never send it. `destroy()` drops a widget left open this way
   without sending it. Any other open widget is still committed by `destroy()`, but the page is no longer repainted from its save.
+- A conflict on Publish, Unpublish, Restore, Discard or a list write that comes without `current` (the server sends it
+  only to a caller `canEdit` allows, so a caller who may publish but not edit gets none) makes one `GET documents` read
+  of that key: if the summary says the caller may not edit, the session takes its version, `isDraft`, `publishedAt`
+  and access, repaints nothing, and the next try is sent on that version. A failed read, a missing key or a caller who
+  may edit leaves the session as it was; the action still rejects with the conflict and shows its usual toast.
 - `api.publish(key, { at })` schedules whatever `scheduling` says, and refuses nothing: a host panel checks its own time.
 - An existing `scheduledAt` always shows in the bar as "<key> scheduled for <time>" with **Publish now**, which
   publishes the draft immediately and clears the schedule, by the rule above.
