@@ -174,6 +174,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A `409 conflict` carries `current` (the draft) only for a caller that passes `canEdit` (#31). Before, a caller who
   could publish but not edit read the whole draft through a stale `expectedVersion` on `publish`, `unpublish`,
   `retire`, `restore` or `rename`. Clients must treat `current` as optional.
+- The chrome, after a `409` without `current` (a caller who may publish but not edit), reads that document's summary
+  once and takes its version, so the next Publish or Unpublish goes through instead of conflicting until a reload
+  (#31). Nothing is repainted.
 - `discard` and `documents` decide "nothing published" from the published view, the same fact the store deletes on,
   not from `publishedAt` (#31). A row with `publishedAt` set and no published payload no longer lets an edit-only
   caller delete its history, nor shows its summary to a caller with no rights. Custom stores must pass the new
