@@ -412,6 +412,10 @@ export function createSqliteContentStore(
       });
     },
 
+    async publishPaths() {
+      throw new Error("not implemented");
+    },
+
     async publishDue(at, context = {}) {
       const cutoff = at === undefined ? now() : normalizeAt(at);
       const report = (key: string, error: unknown) => {
