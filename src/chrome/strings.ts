@@ -246,7 +246,7 @@ export function mergeStrings(overrides: Partial<Strings> | undefined): Strings {
     if (typeof value === "string") strings[key] = value;
     else
       console.warn(
-        `[yl-editor] strings.${key} is ${value === null ? "null" : typeof value}, not a string, so the default is used.`,
+        `[yl-editor] strings.${key} is ${value === null ? "null" : typeof value}, not a string, so the default is used. See docs/chrome.md → Strings.`,
       );
   }
   return strings as Strings;

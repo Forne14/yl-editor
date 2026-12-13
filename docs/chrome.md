@@ -192,7 +192,7 @@ sees the error.
   sheet says the changes could not be loaded for that document, and Publish stays available. A draft failing its schema
   is one such failure (`GET document` answers `422`); publishing it answers with the validation error. Reads that keep
   being overtaken are another, and so is an unreadable published version: `published` in state `unreadable` (the
-  stored text of an unparseable column), or `none` with `publishedAt` set. That shows no diff and is never a first
+  stored text of an unparseable column, or the stored payload when its `migrate` throws), or `none` with `publishedAt` set. That shows no diff and is never a first
   publish. A published JSON `null` is state `ok` and compares like any payload.
 - **Publish never overwrites a change the editor hasn't seen.** It sends as `expectedVersion` the version whose diff the
   sheet showed, per document. The editor's own writes after that move it forward, by this rule: a write sent with the

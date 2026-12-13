@@ -163,6 +163,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The rich text sanitiser caps nesting at 100 open elements and decides each node's block content once (#31). Deeply
   nested input (about 8,000 levels) overflowed the stack, and 36 KB of nested `<span>` blocked the server for seconds.
+- `GET document` answers `published` in state `unreadable` when the published payload's `migrate` throws (#31); it
+  used to send the unmigrated payload as if readable, so the publish sheet diffed it against the migrated draft.
+- The rich text sanitiser drops an unclosed dropped element (`svg`, `button`, …) only up to the end tag of an element
+  open outside it, and treats a self-closing `<svg/>` or `<math/>` as empty (#31). Known limit: badly mis-nested markup
+  inside a dropped element can lose text after it until an outer end tag.
+- A discard whose history check can't read the revisions treats the document as having history and asks `canPublish`,
+  instead of answering `500` (#31).
+- Untyped callers of the old shapes now fail loudly (#31): `createSqliteContentStore` throws on a clock function as its
+  third argument, and a client write rejects a bare-number `expectedVersion`.
 - The handlers cap JSON request bodies before parsing them (#31): new option `maxJsonBytes`, default 1 MiB. A larger
   body is `413 too_large`, refused from its `Content-Length` before anything is read. Before, any caller could send an
   unbounded body, read before access was checked.
