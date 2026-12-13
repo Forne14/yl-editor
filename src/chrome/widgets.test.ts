@@ -297,9 +297,12 @@ describe("the tags widget", () => {
     const grid = popoverControl<HTMLElement>(".cms-chips");
     expect(grid.getAttribute("role")).toBe("grid");
     expect(grid.getAttribute("aria-label")).toBe("p");
-    expect(chips().map((chip) => [chip.getAttribute("role"), chip.getAttribute("tabindex")])).toEqual([
-      ["row", "0"],
-      ["row", "-1"],
+    // Each row is named by its tag alone, so a screen reader reads "soul", not "soul Remove soul".
+    expect(
+      chips().map((chip) => [chip.getAttribute("role"), chip.getAttribute("tabindex"), chip.getAttribute("aria-label")]),
+    ).toEqual([
+      ["row", "0", "soul"],
+      ["row", "-1", "jazz"],
     ]);
     const hintIds = new Set(chips().map((chip) => chip.getAttribute("aria-describedby")));
     expect(hintIds.size).toBe(1);
