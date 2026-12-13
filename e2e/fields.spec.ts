@@ -314,17 +314,19 @@ test.describe("the tags widget", () => {
     await page.locator("#home-tags").click();
     const widget = popover(page);
     const input = widget.getByRole("textbox", { name: "Add tag" });
+    // The × shows on hover (#81): the pointer comes onto the chip first, as it would for a user.
+    await widget.locator(".cms-chip", { hasText: "bakery" }).hover();
     await widget.getByRole("button", { name: "Remove bakery" }).click();
     await expect(widget.locator(".cms-chip")).toHaveText(["local×"]);
     await expect(widget).toBeVisible();
     await expect(input).toBeFocused();
     expect(await demo.changes()).toEqual([]);
 
-    // The same with the keyboard: Shift+Tab back to the remaining chip's button, Enter. Safari's Tab skips buttons
-    // unless "Press Tab to highlight each item" is on; Option+Tab reaches them either way.
+    // The same with the keyboard: Shift+Tab back to the remaining chip (the × is out of the Tab order), Delete.
+    // Option+Tab in Safari, as elsewhere.
     await page.keyboard.press(browserName === "webkit" ? "Alt+Shift+Tab" : "Shift+Tab");
-    await expect(widget.getByRole("button", { name: "Remove local" })).toBeFocused();
-    await page.keyboard.press("Enter");
+    await expect(widget.locator(".cms-chip", { hasText: "local" })).toBeFocused();
+    await page.keyboard.press("Delete");
     await expect(widget.locator(".cms-chip")).toHaveCount(0);
     await expect(widget).toBeVisible();
     await expect(input).toBeFocused();
