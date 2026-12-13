@@ -688,9 +688,17 @@ function tagsWidget(strings: Strings): Widget {
     const input = element("input", { class: "cms-input", type: "text", "aria-label": strings.addTag });
     const chips = () => [...grid.children] as HTMLElement[];
     // WebKit ends a composition before the Enter that confirms it, which then arrives with isComposing false and
-    // keyCode 229 (the IME's "process" key): count either as composing.
+    // keyCode 229. Android keyboards send 229 for most keys, so 229 counts as composing only within 500ms of a
+    // compositionend, once (as ProseMirror does for Safari).
+    let compositionEndedAt = Number.NEGATIVE_INFINITY;
+    input.addEventListener("compositionend", () => (compositionEndedAt = Date.now()));
+    const justComposed = (event: KeyboardEvent) => {
+      if (event.keyCode !== 229 || Date.now() - compositionEndedAt >= 500) return false;
+      compositionEndedAt = Number.NEGATIVE_INFINITY;
+      return true;
+    };
     const modified = (event: KeyboardEvent) =>
-      event.ctrlKey || event.altKey || event.metaKey || event.isComposing || event.keyCode === 229;
+      event.ctrlKey || event.altKey || event.metaKey || event.isComposing || justComposed(event);
 
     const dispatch = (event: TagsEvent, keyEvent?: KeyboardEvent) => {
       const before = state;

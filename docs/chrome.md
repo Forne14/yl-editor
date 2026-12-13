@@ -1140,7 +1140,7 @@ one Tab stop, before the Add tag input:
   through `aria-describedby`, from one hidden node per popover.
 - Enter in the input adds what is typed, or commits when it is empty; Done commits; Esc and Cancel write nothing. Enter
   on a chip does nothing. A key with Ctrl, Alt or Meta held, and an Enter that confirms an IME composition (in WebKit it
-  arrives as `keyCode` 229), are left to the browser.
+  arrives as `keyCode` 229 just after `compositionend`; a 229 on its own, as Android keyboards send, is a normal key), are left to the browser.
 
 The badge pops in (from 70%, fading, 160ms ease); under the pointer its fill swells from 16 to 20px and turns
 `--cms-danger`, and the chip takes a danger border and tint while its × is hovered or pressed (`:has()`, 120ms linear);
