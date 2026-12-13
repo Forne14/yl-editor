@@ -6,6 +6,21 @@
 // Safety comes from the output side, not the parser: the input is parsed loosely, then the result is written from
 // scratch with every piece of text escaped and only the tags and `href` below. However a browser would have read the
 // input, the output can only contain the stored shape.
+//
+// Parser invariants (`parse`):
+// - The open-element stack holds the root plus at most `MAX_DEPTH` elements. A start tag past that is flattened: not
+//   opened, counted in `flattened` by name so its end tag is skipped; `flattened` resets when the stack drops back
+//   under the cap.
+// - `openNames` counts each name on the stack, kept in step with every push and every `closeTo`. An end tag scans the
+//   stack only when its name is open, and that scan stops at the element it then closes, so the scan is paid for by
+//   the pops. A block start tag's implicit close scans at most the bounded stack. Every tag is O(stack) at most:
+//   linear overall.
+// - A dropped element (`DROPPED`) is a leaf on its parent, never on the stack. While it is open (`drop`), nothing is
+//   pushed and no text is kept: its content is dropped at any depth. Inside it, `drop.open` counts opens by name
+//   (O(1) a tag); an end tag of a name opened inside the drop closes that one, as on main. The drop ends at the end
+//   tag of its own element, or at the end tag of an element open outside it (on the stack or flattened), which then
+//   closes as it would without the drop. Raw text inside a drop is skipped as anywhere else.
+// - A self-closing dropped tag (`<svg/>`) is void: a leaf, no drop.
 /** A heading level a rich text field can allow: 2 or 3. */
 export type RichTextHeading = 2 | 3;
 
@@ -165,8 +180,19 @@ function parse(html: string, probe?: Probe): ElementNode {
   const current = () => stack[stack.length - 1] ?? root;
   /** Start tags past `MAX_DEPTH`, per tag, whose end tags are skipped so they don't close an element below them. */
   const flattened = new Map<string, number>();
+  /** How many of each name are on the stack, so an end tag naming nothing open costs no scan. */
+  const openNames = new Map<string, number>();
+  const push = (node: ElementNode) => {
+    stack.push(node);
+    openNames.set(node.tag, (openNames.get(node.tag) ?? 0) + 1);
+  };
   const closeTo = (index: number) => {
-    stack.length = Math.max(index, 1);
+    const keep = Math.max(index, 1);
+    for (let popped = keep; popped < stack.length; popped += 1) {
+      const name = stack[popped]?.tag ?? "";
+      openNames.set(name, (openNames.get(name) ?? 1) - 1);
+    }
+    stack.length = keep;
     if (stack.length <= MAX_DEPTH) flattened.clear();
   };
   const lastIndexOf = (tag: string, stopAt?: Set<string>) => {
@@ -179,10 +205,11 @@ function parse(html: string, probe?: Probe): ElementNode {
     return -1;
   };
   /**
-   * Set while inside a dropped element: its descendants are never parsed into nodes or pushed, only its own tag is
-   * counted (`nested` opens of the same name) so the drop ends at its own end tag. Each tag inside is O(1).
+   * Set while inside a dropped element: its descendants are never parsed into nodes or pushed. `open` counts the
+   * elements opened inside it by name, its own included, so an end tag closes the nearest one as on main. Each tag
+   * inside is O(1), and the map holds at most one entry per distinct tag name in the input.
    */
-  let drop: { tag: string; nested: number } | undefined;
+  let drop: { tag: string; open: Map<string, number> } | undefined;
   const text = (value: string) => {
     if (value && !drop) current().children.push(decodeEntities(value.replace(/\0/g, "")));
   };
@@ -209,21 +236,24 @@ function parse(html: string, probe?: Probe): ElementNode {
     const endTag = /^<\/([a-zA-Z][^\s/>]*)[^>]*>?/.exec(rest);
     if (endTag) {
       const tag = (endTag[1] ?? "").toLowerCase();
+      at = open + endTag[0].length;
       if (drop) {
-        if (tag === drop.tag) {
-          if (drop.nested > 0) drop.nested -= 1;
-          else drop = undefined;
+        const inside = drop.open.get(tag) ?? 0;
+        if (inside > 0) {
+          drop.open.set(tag, inside - 1);
+          if (tag === drop.tag && inside === 1) drop = undefined;
+          continue;
         }
-        at = open + endTag[0].length;
-        continue;
+        // An element open outside the drop ends here, and the drop with it.
+        if (!flattened.get(tag) && !openNames.get(tag)) continue;
+        drop = undefined;
       }
       const skipped = flattened.get(tag) ?? 0;
       if (skipped > 0) flattened.set(tag, skipped - 1);
-      else {
+      else if (openNames.get(tag)) {
         const index = lastIndexOf(tag);
         if (index > 0) closeTo(index);
       }
-      at = open + endTag[0].length;
       continue;
     }
     const startTag = /^<([a-zA-Z][^\s/>]*)/.exec(rest);
@@ -236,8 +266,14 @@ function parse(html: string, probe?: Probe): ElementNode {
     // Attributes: names, then an optional `=` and a quoted or bare value, until the tag's `>`.
     const attrs = new Map<string, string>();
     let cursor = open + startTag[0].length;
+    /** The tag ends in `/>`: the slash comes straight before the `>`, not inside an attribute value. */
+    let selfClosing: boolean;
     for (;;) {
-      while (cursor < html.length && /[\s/]/.test(html[cursor] ?? "")) cursor += 1;
+      selfClosing = false;
+      while (cursor < html.length && /[\s/]/.test(html[cursor] ?? "")) {
+        selfClosing = html[cursor] === "/";
+        cursor += 1;
+      }
       if (cursor >= html.length || html[cursor] === ">") break;
       const name = /^[^\s/>=]+/.exec(html.slice(cursor))?.[0] ?? html[cursor] ?? "";
       cursor += name.length;
@@ -260,11 +296,9 @@ function parse(html: string, probe?: Probe): ElementNode {
       if (!attrs.has(key)) attrs.set(key, decodeEntities(value));
     }
     at = Math.min(cursor + 1, html.length);
+    /** Opens nothing: a void element, or a dropped element written self-closing (`<svg/>`). */
+    const opensNothing = VOID.has(tag) || (selfClosing && DROPPED.has(tag));
 
-    if (drop) {
-      if (tag === drop.tag && !VOID.has(tag)) drop.nested += 1;
-      continue;
-    }
     if (RAW_TEXT.has(tag)) {
       let end = rawTextEnd.get(tag);
       if (!end) rawTextEnd.set(tag, (end = new RegExp(`</${tag}[\\s/>]`, "i")));
@@ -272,23 +306,27 @@ function parse(html: string, probe?: Probe): ElementNode {
       at = close ? at + close.index : html.length;
       continue;
     }
-    if (CLOSES_P.has(tag)) {
+    if (drop) {
+      if (!opensNothing) drop.open.set(tag, (drop.open.get(tag) ?? 0) + 1);
+      continue;
+    }
+    if (CLOSES_P.has(tag) && openNames.get("p")) {
       const p = lastIndexOf("p", P_SCOPE);
       if (p > 0) closeTo(p);
     }
-    if (tag === "li") {
+    if (tag === "li" && openNames.get("li")) {
       const li = lastIndexOf("li", LI_SCOPE);
       if (li > 0) closeTo(li);
     }
-    if (tag === "a") {
+    if (tag === "a" && openNames.get("a")) {
       const a = lastIndexOf("a");
       if (a > 0) closeTo(a);
     }
-    if (DROPPED.has(tag) && !VOID.has(tag)) {
+    if (DROPPED.has(tag)) {
       // Kept as a leaf the writer skips; what is inside it is never parsed, at any depth, so it cannot leak as text
       // or grow the stack. The stack only ever holds non-dropped elements, at most `MAX_DEPTH` of them plus the root.
       current().children.push({ tag, attrs, children: [] });
-      drop = { tag, nested: 0 };
+      if (!opensNothing) drop = { tag, open: new Map([[tag, 1]]) };
       continue;
     }
     if (!VOID.has(tag) && stack.length > MAX_DEPTH) {
@@ -297,7 +335,7 @@ function parse(html: string, probe?: Probe): ElementNode {
     }
     const node: ElementNode = { tag, attrs, children: [] };
     current().children.push(node);
-    if (!VOID.has(tag)) stack.push(node);
+    if (!VOID.has(tag)) push(node);
   }
   return root;
 }
