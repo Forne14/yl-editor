@@ -668,8 +668,11 @@
 /* On touch the target is 44px centred on the badge, so it reaches 22px past its chip's top and end: chips and rows keep
    space-5 (24px) apart. */
 @media (hover: none) {
+  /* The first row's targets reach 22px above it: with the popover's space-2 gap, the grid's top padding keeps them off
+     the title. */
   :where(.cms-root .cms-chips) {
     gap: var(--cms-space-5);
+    padding-block-start: calc(var(--cms-control-h) / 2 - var(--cms-space-2));
     padding-inline-end: var(--cms-space-5);
   }
 

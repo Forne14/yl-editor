@@ -687,7 +687,10 @@ function tagsWidget(strings: Strings): Widget {
     const grid = element("div", { class: "cms-chips", role: "grid", "aria-label": fieldLabel(ctx) });
     const input = element("input", { class: "cms-input", type: "text", "aria-label": strings.addTag });
     const chips = () => [...grid.children] as HTMLElement[];
-    const modified = (event: KeyboardEvent) => event.ctrlKey || event.altKey || event.metaKey || event.isComposing;
+    // WebKit ends a composition before the Enter that confirms it, which then arrives with isComposing false and
+    // keyCode 229 (the IME's "process" key): count either as composing.
+    const modified = (event: KeyboardEvent) =>
+      event.ctrlKey || event.altKey || event.metaKey || event.isComposing || event.keyCode === 229;
 
     const dispatch = (event: TagsEvent, keyEvent?: KeyboardEvent) => {
       const before = state;
