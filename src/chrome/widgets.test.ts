@@ -299,7 +299,11 @@ describe("the tags widget", () => {
     expect(grid.getAttribute("aria-label")).toBe("p");
     // Each row is named by its tag alone, so a screen reader reads "soul", not "soul Remove soul".
     expect(
-      chips().map((chip) => [chip.getAttribute("role"), chip.getAttribute("tabindex"), chip.getAttribute("aria-label")]),
+      chips().map((chip) => [
+        chip.getAttribute("role"),
+        chip.getAttribute("tabindex"),
+        chip.getAttribute("aria-label"),
+      ]),
     ).toEqual([
       ["row", "0", "soul"],
       ["row", "-1", "jazz"],
