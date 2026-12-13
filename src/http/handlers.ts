@@ -1,3 +1,11 @@
+// Route invariants this file keeps (see docs/http.md):
+// - Every route that names one document reads the stored row unvalidated first, so its verdict and its 404/403 never
+//   depend on the payload.
+// - `GET document`: `published` is `ok` only with the payload the validated read gave. When that read throws (an
+//   unparseable column, a `migrate` that throws) it is `unreadable` with the payload as stored, so a client never diffs
+//   an unmigrated payload against a migrated draft, and never reads it as a first publish (`none`).
+// - `discard`: `canEdit` always; `canPublish` too when nothing is published and the document may have history. History
+//   it cannot read counts as history. The delete is pinned to the version of the row the verdicts answered for.
 import type { z } from "zod";
 import {
   ConflictError,
@@ -825,15 +833,16 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
           const live = await store.get(key, view);
           published = live ? { state: "ok", payload: live.payload } : { state: "none" };
         } catch {
-          // The validated read could not run: an unparseable column, or a `migrate` that throws. As stored, text is
-          // the column it could not parse (payloads are parsed JSON, and schemas are objects); anything else is a
-          // payload, unmigrated.
+          // The validated read could not run: an unparseable column, or a `migrate` that throws. Either way there is no
+          // payload to compare in the current shape, so it is `unreadable`. As stored, text is the column it could not
+          // parse (payloads are parsed JSON, and schemas are objects), or the unmigrated payload as JSON.
           const stored = await store.get(key, { ...view, unvalidated: true });
           published = !stored
             ? { state: "none" }
-            : typeof stored.payload === "string"
-              ? { state: "unreadable", text: stored.payload }
-              : { state: "ok", payload: stored.payload };
+            : {
+                state: "unreadable",
+                text: typeof stored.payload === "string" ? stored.payload : JSON.stringify(stored.payload),
+              };
         }
         const body: DocumentForPublishResponse = { document, published };
         return { body };
@@ -925,13 +934,19 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
          * publisher's call. The verdicts answer for the row as read here, so the write is pinned to that row's version:
          * a publish or unpublish landing in between is a 409 `conflict`, never a canEdit-only delete of history nobody
          * was asked about. A caller's `expectedVersion` that already differs from that row is the same 409.
-         * Bound: one extra `revisions` read, only when nothing is published.
+         * Bound: one extra `revisions` read, only when nothing is published. That read parses every revision; when it
+         * throws (a revision it cannot parse), the document counts as having history, so `canPublish` decides.
          */
         const body = await parseBody(context.request, DiscardRequestSchema);
         const stored = await gate(context, body.key, "canEdit");
         if (body.expectedVersion !== undefined && body.expectedVersion !== stored.version)
           throw new ConflictError(body.key, body.expectedVersion, stored.version);
-        if (stored.publishedAt === null && (await store.revisions(body.key)).length > 0)
+        const hasHistory = () =>
+          store.revisions(body.key).then(
+            (revisions) => revisions.length > 0,
+            () => true,
+          );
+        if (stored.publishedAt === null && (await hasHistory()))
           deny(await access.canPublish(context.locals, { type: stored.type, key: stored.key }));
         const document = await store.discardDraft(body.key, context.writeContext(stored.version));
         return { body: { document }, change: { action: "discard", key: body.key, document } };

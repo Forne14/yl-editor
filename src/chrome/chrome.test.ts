@@ -4470,6 +4470,8 @@ describe("right-to-left pages (#31)", () => {
     const rtl = warn.mock.calls.filter((call) => /right-to-left|rtl/i.test(String(call[0])));
     expect(rtl).toHaveLength(1);
     expect(String(rtl[0]?.[0])).toContain("[yl-editor]");
+    // Like every chrome warning, it ends by pointing at the section that documents the limit.
+    expect(String(rtl[0]?.[0])).toMatch(/ See docs\/chrome\.md → Right-to-left pages\.$/);
   });
 
   test("a left-to-right page gets no such warning", async () => {

@@ -709,12 +709,14 @@ describe("document with a published payload that cannot be read", () => {
     expect(body.published).toEqual({ state: "ok", payload: null });
   });
 
-  test("a migrate that throws with no draft answers the stored payload on both sides", async () => {
+  // A published payload the validated read could not produce is never `ok`: the publish sheet would diff an
+  // unmigrated payload against a migrated draft. It is `unreadable`, with the payload as stored, as JSON.
+  test("a migrate that throws with no draft answers the stored payload, published as unreadable", async () => {
     await publishLive();
     const { status, body } = await readWith(migrating(blowUp));
     expect(status).toBe(200);
     expect(body.document).toMatchObject({ isDraft: false, payload: live, publishedAt: expect.any(String) });
-    expect(body.published).toEqual({ state: "ok", payload: live });
+    expect(body.published).toEqual({ state: "unreadable", text: JSON.stringify(live) });
   });
 
   test("a migrate that throws only on the published payload answers the valid draft beside it", async () => {
@@ -725,7 +727,7 @@ describe("document with a published payload that cannot be read", () => {
     );
     expect(status).toBe(200);
     expect(body.document).toMatchObject({ isDraft: true, payload: { title: "Draft", tags: [] } });
-    expect(body.published).toEqual({ state: "ok", payload: live });
+    expect(body.published).toEqual({ state: "unreadable", text: JSON.stringify(live) });
   });
 
   test("a migrate that throws on every payload answers the draft as stored", async () => {
@@ -734,7 +736,7 @@ describe("document with a published payload that cannot be read", () => {
     const { status, body } = await readWith(migrating(blowUp));
     expect(status).toBe(200);
     expect(body.document).toMatchObject({ isDraft: true, payload: { title: "Draft", tags: [] } });
-    expect(body.published).toEqual({ state: "ok", payload: live });
+    expect(body.published).toEqual({ state: "unreadable", text: JSON.stringify(live) });
   });
 
   test("a draft failing its schema is 422 even beside malformed published JSON", async () => {
@@ -1210,6 +1212,22 @@ describe("discard gating", () => {
     expect(body.document).toMatchObject({ isDraft: false, payload: note });
     expect(checks()).toEqual(["canEdit"]);
     expect(revisionRows()).toHaveLength(1);
+  });
+
+  // The history check reads the revisions; one it cannot parse must not make discard a 500. Unknown history counts as
+  // history, so the publisher's verdict decides.
+  test.each([
+    ["an editor without publish rights is 403", publishersOnly, 403],
+    ["a publisher deletes it", undefined, 200],
+  ] as const)("revisions that cannot be read count as history: %s", async (_name, verdict, expected) => {
+    await store.create("note", "first", note);
+    if (verdict) fake.verdicts.publish = verdict;
+    vi.spyOn(store, "revisions").mockRejectedValueOnce(new Error("revision payload is not JSON"));
+    const { status } = await call(post("discard", { key }));
+    expect(status).toBe(expected);
+    expect(checks()).toEqual(["canEdit", "canPublish"]);
+    if (expected === 200) expect(storedRow()).toBeUndefined();
+    else expect(storedRow()).toBeDefined();
   });
 
   // The verdicts answer for the row as read: a write landing between that read and the discard must not let a

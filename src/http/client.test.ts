@@ -373,6 +373,29 @@ describe("content client expectedVersion", () => {
     await client.rename("notes/other", "renamed");
     expect(seenRequests.at(-1)?.body).toEqual({ key: "notes/other", slug: "renamed" });
   });
+
+  // The pre-1.0 shape passed `expectedVersion` as a bare number. Destructured as options it would be dropped, and the
+  // write would go through with no version check, so an untyped caller on the old shape is refused instead.
+  test.each<[string, (version: never) => Promise<unknown>]>([
+    ["field", (version) => client.field("notes/first", "title", "X", version)],
+    ["array", (version) => client.array("notes/first", "tags", { kind: "insert", index: 0, value: "x" }, version)],
+    ["publish", (version) => client.publish("notes/first", version)],
+    ["unpublish", (version) => client.unpublish("notes/first", version)],
+    ["discard", (version) => client.discard("notes/first", version)],
+    ["restoreRevision", (version) => client.restoreRevision("notes/first", 1, version)],
+    ["retire", (version) => client.retire("notes/first", version)],
+    ["restore", (version) => client.restore("notes/first", version)],
+    ["rename", (version) => client.rename("notes/first", "second", version)],
+  ])(
+    "%s refuses a bare number for its options, naming { expectedVersion }, and sends nothing",
+    async (_name, write) => {
+      const sent = seenRequests.length;
+      await expect(async () => write(current as never)).rejects.toThrow(
+        new TypeError(`${_name}: pass { expectedVersion: ${current} } as the options object, not a bare number`),
+      );
+      expect(seenRequests).toHaveLength(sent);
+    },
+  );
 });
 
 describe("response types", () => {

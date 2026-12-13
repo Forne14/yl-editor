@@ -195,7 +195,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   const isRtl = (node: Element) => node.getAttribute("dir") === "rtl" || getComputedStyle(node).direction === "rtl";
   if (isRtl(document.documentElement) || isRtl(scanRoot))
     console.warn(
-      "[yl-editor] This page is right-to-left, which the editor chrome doesn't support yet: its toolbars, bands and drag directions assume left-to-right and may be misplaced.",
+      "[yl-editor] This page is right-to-left, which the editor chrome doesn't support yet: its toolbars, bands and drag directions assume left-to-right and may be misplaced. See docs/chrome.md → Right-to-left pages.",
     );
   const widgets: Partial<Record<string, Widget>> = { ...createDefaultWidgets(strings), ...options.widgets };
   const client = createContentClient({ base });

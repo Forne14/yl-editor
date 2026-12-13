@@ -71,8 +71,9 @@ All bodies are JSON. `{base}` is the configured base.
   is `{ state: "unreadable", text }`, with its stored text, so a client never reads it as a first publish. With no
   draft, `document.payload` is that same text. The handlers tell it apart by the store's validated read failing and the
   stored value being a string; payloads are parsed JSON and schemas are objects. A stored JSON `null` is
-  `{ state: "ok", payload: null }`. A `migrate` that throws on a payload does not fail `document` either: that payload
-  comes back as stored, unmigrated, on whichever side it is (state `ok` for the published one).
+  `{ state: "ok", payload: null }`. A `migrate` that throws on a payload does not fail `document` either: as `document`,
+  that payload comes back as stored, unmigrated. As `published`, it is `{ state: "unreadable", text }`, with `text` the
+  stored payload as JSON: it is not in the current shape, so a publish sheet must not compare a draft against it. `published` is `ok` only when the store's validated read produced it.
 - A `documents` summary is `{ key, type, version, isDraft, draftUpdatedAt, publishedAt, access: { edit, publish } }`.
   Unknown keys are left out, and so are keys the caller can neither edit nor publish unless the document is live
   (published and not retired): the answer is the same as for a key that does not exist, so it tells such a caller
@@ -161,6 +162,11 @@ so does one with a live version, whose discard only drops the draft. The verdict
 discard is pinned to that row's version: a write landing between the read and the discard, or an `expectedVersion` that
 already differs from it, is a `409 conflict` and nothing is written. Without `expectedVersion` that is the only
 conflict a discard can get.
+
+The history check reads the document's revisions with the store's `revisions`. When that read fails (a revision whose
+payload the store cannot parse), the document counts as having history: `canPublish` decides, and the discard is never a
+`500`. Known limit: the check loads the document's whole history to learn whether it has any; the store has no count
+method.
 
 `rename` asks `canPublish` about the document under its current key, and about nothing else. The new key is the same
 document under another slug, so no verdict is asked about it. An `Access` that grants by key prefix or by slug should
