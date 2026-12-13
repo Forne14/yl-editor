@@ -81,8 +81,8 @@ const handlers = createContentHandlers({ store, registry, access, locals, actor 
    origin. Allow `img-src blob:` for the media preview.
 7. **Chrome text goes through strings.** Change wording with `strings: { publish: "Make live" }`. Don't patch the DOM.
    Keep owner-facing wording in your own settings, not in code.
-8. **Read the changelog for Breaking marks.** Before 1.0 a breaking change can land in any minor version. Some are host
-   CSS changes, so check your theme too.
+8. **Read the changelog for Breaking and Deprecated marks.** From 1.0 a breaking change comes only in a new major
+   version, after a **Deprecated** mark. Some are host CSS changes, so check your theme too.
 9. **Escape plain text.** Only a `richText` field is HTML, because its schema sanitises it. Item paths that must
    survive a reorder use keys: `items[_key=abc].title`.
 10. **The chrome gives your markup back as found** after Done or `destroy()`, and writes nothing to it while nobody

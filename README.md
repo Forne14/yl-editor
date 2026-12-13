@@ -75,7 +75,7 @@ Releases are git tags, and nothing is on the npm registry. Pin a tag, never a br
 installing needs no build step and runs no install scripts.
 
 ```json
-"@yl/editor": "github:Forne14/yl-editor#v0.6.0"
+"@yl/editor": "github:Forne14/yl-editor#v1.0.0"
 ```
 
 You need Node 24 or later. `zod` is a required peer. The others are optional: `better-sqlite3` (for

@@ -44,7 +44,7 @@ Releases are git tags, and nothing is on the npm registry. Pin a tag, never a br
 installing needs no build step and runs no install scripts.
 
 ```json
-"@yl/editor": "github:Forne14/yl-editor#v0.6.0"
+"@yl/editor": "github:Forne14/yl-editor#v1.0.0"
 ```
 
 You need Node 24 or later and `zod` `^4`. The other peers are optional, so install only what you import:
@@ -435,8 +435,9 @@ behaviour, so try your page in a real browser before you ship.
 
 ## 7. Upgrading
 
-1. Read the [changelog](../CHANGELOG.md) from your pinned tag to the new one and look for **Breaking** marks. Before 1.0
-   a breaking change can land in any minor version. Some are host CSS changes, such as a token that now needs a unit or
+1. Read the [changelog](../CHANGELOG.md) from your pinned tag to the new one and look for **Breaking** and
+   **Deprecated** marks. From 1.0 a breaking change comes only in a new major version, and what it replaces is marked
+   **Deprecated** first. Some are host CSS changes, such as a token that now needs a unit or
    a rule you override that now needs `transform: none`, so check your theme too.
 2. Look for new numbered files in `migrations/`. Apply them **before** you upgrade the code. The changelog says so for
    each one. Never edit a file that has shipped, in the package or in your copy.
