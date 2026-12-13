@@ -1159,6 +1159,14 @@ describe("discard gating", () => {
       await store.retire(key);
       await store.restore(key);
     },
+    // A server that disagrees with itself (the demo seeds one): `publishedAt` is set, the published payload is gone.
+    // The store deletes on the missing payload, so the gate must decide from that, not from `publishedAt`.
+    "published at a time, with no published payload": async () => {
+      await store.create("note", "first", note);
+      await store.publish(key);
+      await store.writeField(key, "title", "Draft");
+      db.prepare("UPDATE documents SET published_payload = NULL WHERE key = ?").run(key);
+    },
   };
 
   test.each(Object.entries(withHistory))(
@@ -1228,6 +1236,23 @@ describe("discard gating", () => {
     expect(checks()).toEqual(["canEdit", "canPublish"]);
     if (expected === 200) expect(storedRow()).toBeUndefined();
     else expect(storedRow()).toBeDefined();
+  });
+
+  // Whether the discard deletes is read from the published view; a read that fails may hide a delete, so it counts as
+  // one: with history, the publisher's verdict decides.
+  test("a published view that cannot be read counts as a delete: an editor without publish rights is 403", async () => {
+    await store.create("note", "first", note);
+    await store.publish(key);
+    await store.writeField(key, "title", "Draft");
+    fake.verdicts.publish = publishersOnly;
+    const get = store.get.bind(store);
+    vi.spyOn(store, "get").mockImplementation(async (asked, options) =>
+      options?.draft === false ? Promise.reject(new Error("published column is not JSON")) : get(asked, options),
+    );
+    const { status } = await call(post("discard", { key }));
+    expect(status).toBe(403);
+    expect(checks()).toEqual(["canEdit", "canPublish"]);
+    expect(storedRow()).toBeDefined();
   });
 
   // The verdicts answer for the row as read: a write landing between that read and the discard must not let a
@@ -1306,6 +1331,57 @@ describe("retire, restore and rename expectedVersion", () => {
     const before = await open();
     const { status } = await call(post(route, { key: "notes/first", ...extra, expectedVersion: before.version }));
     expect(status).toBe(200);
+  });
+});
+
+// A conflict's `current` is the draft view, which `GET document` serves only to a caller with `canEdit`. The routes
+// gated by `canPublish` alone must not hand it to a caller who may publish but not edit (#31).
+describe("conflict current needs canEdit", () => {
+  const key = "notes/first";
+  const editorsOnly = () => ({ allowed: false, reason: "Editors only" }) as const;
+  const withDraft = async () => {
+    await store.create("note", "first", note);
+    return store.writeField(key, "title", "Theirs");
+  };
+  const published = async () => {
+    await store.create("note", "first", note);
+    await store.publish(key);
+    return store.writeField(key, "title", "Theirs");
+  };
+  const retired = async () => {
+    await published();
+    return store.retire(key);
+  };
+  const cases: [string, () => Promise<{ version: number }>, Record<string, unknown>][] = [
+    ["publish", withDraft, {}],
+    ["unpublish", published, {}],
+    ["retire", published, {}],
+    ["restore", retired, {}],
+    ["rename", published, { slug: "moved" }],
+  ];
+
+  test.each(cases)("%s: a publisher without canEdit gets the 409 without current", async (route, open, extra) => {
+    const before = await open();
+    fake.verdicts.edit = editorsOnly;
+    const { status, body } = await call(post(route, { key, ...extra, expectedVersion: before.version - 1 }));
+    expect(status).toBe(409);
+    expect(body).toEqual({ error: { code: "conflict", message: expect.any(String) } });
+    expect(fake.calls).toEqual([
+      { check: "canPublish", locals: session, ref: { type: "note", key } },
+      { check: "canEdit", locals: session, ref: { type: "note", key } },
+    ]);
+  });
+
+  // The verdict is asked while answering a conflict that already happened: one that throws must not turn the 409 into
+  // a 500, and without a verdict nothing is shown.
+  test("a canEdit verdict that throws while answering the conflict leaves current out", async () => {
+    const before = await withDraft();
+    fake.verdicts.edit = () => {
+      throw new Error("session store down");
+    };
+    const { status, body } = await call(post("publish", { key, expectedVersion: before.version - 1 }));
+    expect(status).toBe(409);
+    expect(body).toEqual({ error: { code: "conflict", message: expect.any(String) } });
   });
 });
 
