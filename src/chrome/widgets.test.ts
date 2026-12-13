@@ -385,6 +385,18 @@ describe("the tags widget", () => {
     expect(announce).not.toHaveBeenCalled();
   });
 
+  test("an Enter that confirms an IME composition reaches the core as modified and is left to the browser", () => {
+    const { ctx } = context("tags", ["soul"]);
+    defaultWidgets.tags.mount(ctx);
+    const input = popoverControl<HTMLInputElement>("input[type=text]");
+    input.value = "とうきょう";
+    const event = new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true });
+    input.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(input.value).toBe("とうきょう");
+    expect(labels()).toEqual(["soul"]);
+  });
+
   test("typing splits on commas, and Enter on the empty input commits the list read", () => {
     const { ctx, commit } = context("tags", ["soul"]);
     defaultWidgets.tags.mount(ctx);

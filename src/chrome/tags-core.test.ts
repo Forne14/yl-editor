@@ -80,6 +80,23 @@ const ROWS: Row[] = [
     effects: [{ type: "focusChip", index: 3 }],
     handled: true,
   },
+  // Each chip is its own grid row, so ↑ and ↓ move between rows as ← and → do (PR #85 review round 2).
+  {
+    name: "↑ on a chip after the first focuses the previous one",
+    state: at(2),
+    event: chipKey(2, "ArrowUp"),
+    next: at(1),
+    effects: [{ type: "focusChip", index: 1 }],
+    handled: true,
+  },
+  {
+    name: "↓ on a chip before the last focuses the next one",
+    state: at(1),
+    event: chipKey(1, "ArrowDown"),
+    next: at(2),
+    effects: [{ type: "focusChip", index: 2 }],
+    handled: true,
+  },
   {
     name: "Home on a chip focuses the first",
     state: at(2),
@@ -204,6 +221,13 @@ const ROWS: Row[] = [
     effects: [{ type: "setInput", value: "" }],
     handled: true,
   },
+  // An Enter that confirms an IME composition arrives with isComposing, folded into `modified` by the shell.
+  unchanged(
+    "Enter with a modifier or during an IME composition is left to the browser",
+    at(2),
+    inputKey("Enter", "とうきょう", true),
+  ),
+  unchanged("Enter with a modifier in a blank input does not commit", at(2), inputKey("Enter", "", true)),
   {
     name: "Enter in a blank input commits",
     state: at(2),
