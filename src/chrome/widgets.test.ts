@@ -397,16 +397,29 @@ describe("the tags widget", () => {
     expect(labels()).toEqual(["soul"]);
   });
 
-  test("WebKit's confirming Enter (isComposing false, keyCode 229) is left to the browser too", () => {
+  test("WebKit's confirming Enter (isComposing false, keyCode 229, right after compositionend) is the browser's", () => {
     const { ctx } = context("tags", ["soul"]);
     defaultWidgets.tags.mount(ctx);
     const input = popoverControl<HTMLInputElement>("input[type=text]");
     input.value = "東京";
+    input.dispatchEvent(new CompositionEvent("compositionend", { data: "東京", bubbles: true }));
     const event = new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true, cancelable: true });
     input.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(false);
     expect(input.value).toBe("東京");
     expect(labels()).toEqual(["soul"]);
+  });
+
+  test("an Android keyboard's Enter (keyCode 229, no composition just ended) still adds the tag", () => {
+    // Samsung Keyboard and Gboard send 229 for most keys (PR #85 review round 5).
+    const { ctx } = context("tags", ["soul"]);
+    defaultWidgets.tags.mount(ctx);
+    const input = popoverControl<HTMLInputElement>("input[type=text]");
+    input.value = "rye";
+    const event = new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true, cancelable: true });
+    input.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(labels()).toEqual(["soul", "rye"]);
   });
 
   test("typing splits on commas, and Enter on the empty input commits the list read", () => {
