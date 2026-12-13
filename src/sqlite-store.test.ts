@@ -84,6 +84,16 @@ describe("lifecycle timestamps", () => {
   });
 });
 
+describe("options shape", () => {
+  // The pre-1.0 shape passed the clock as the third argument. Read as options it would be ignored, and the store would
+  // run on the wall clock, so an untyped caller on the old shape is refused instead.
+  test("a clock function as the third argument is a TypeError naming { clock }", () => {
+    expect(() => createSqliteContentStore(db, contractRegistry, clock as never)).toThrow(
+      new TypeError("createSqliteContentStore: pass the clock as { clock } in the options object, not as a function"),
+    );
+  });
+});
+
 describe("timestamps come from the injected clock", () => {
   test("publish stamps publishedAt and the revision from the clock", async () => {
     await store.create("note", "first", { title: "A", tags: [] });
