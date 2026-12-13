@@ -1429,7 +1429,11 @@ interface FakeDocument {
   scheduledAt: string | null;
 }
 
-function serve(initial: Record<string, Partial<FakeDocument>>) {
+/**
+ * `edit: false` serves a caller who may publish but not edit, as the handlers do since round 4 (#31): its summaries say
+ * so, `GET document` is forbidden, and a 409 carries no `current`.
+ */
+function serve(initial: Record<string, Partial<FakeDocument>>, { edit = true }: { edit?: boolean } = {}) {
   const stored = new Map<string, FakeDocument>(
     Object.entries(initial).map(([key, partial]) => [
       key,
@@ -1452,7 +1456,8 @@ function serve(initial: Record<string, Partial<FakeDocument>>) {
       const entry = stored.get(key);
       if (!entry) return { status: 404, json: { error: { code: "not_found", message: `No document ${key}` } } };
       if (body?.expectedVersion !== undefined && body.expectedVersion !== entry.version) {
-        return { status: 409, json: { error: { code: "conflict", message: "Stale", current: wire(key) } } };
+        const error = { code: "conflict", message: "Stale", ...(edit ? { current: wire(key) } : {}) };
+        return { status: 409, json: { error } };
       }
       write(entry, body as Record<string, unknown>);
       entry.version += 1;
@@ -1464,14 +1469,16 @@ function serve(initial: Record<string, Partial<FakeDocument>>) {
         [...stored].map(([key, entry]) => [
           key,
           {
-            ...summary(key, true, true, entry.version),
+            ...summary(key, edit, true, entry.version),
             publishedAt: entry.publishedPayload === null ? null : "2026-01-01T00:00:00.000Z",
+            ...(edit ? {} : { isDraft: JSON.stringify(entry.payload) !== JSON.stringify(entry.publishedPayload) }),
           },
         ]),
       ),
     },
   });
   handlers["GET /api/content/document"] = (_body, url) => {
+    if (!edit) return { status: 403, json: { error: { code: "forbidden", message: "Nope" } } };
     const key = url.searchParams.get("key") ?? "";
     return { json: { document: wire(key), published: publishedState(stored.get(key)?.publishedPayload ?? null) } };
   };
@@ -1881,6 +1888,79 @@ describe("Unpublish, Restore and Discard send the known version", () => {
     await expect(api.unpublish("pages/home")).rejects.toThrow("Stale");
     expect(lede.getAttribute("contenteditable")).not.toBeNull();
     expect(lede.textContent).toBe("Typing");
+  });
+});
+
+describe("a conflict without `current`: the caller may publish but not edit (#31, review round 5)", () => {
+  // Rule (mount.ts `catchUpWithoutCurrent`, Session.catchUpWithoutCurrent): the server sends `current` only to a
+  // caller `canEdit` allows. Without it, one summary read for that key; a summary saying the caller may not edit gives
+  // its version and lifecycle fields, so the next try is sent on the server's version. Anything else changes nothing.
+  const live = { publishedPayload: { title: "Hello" }, payload: { title: "Hello" } };
+  const summaryReads = () => calls.filter((call) => call.route.startsWith("GET /api/content/documents?"));
+  const actions: [string, string, string, (api: Api) => Promise<unknown>][] = [
+    ["Unpublish", "unpublish", "Unpublish did nothing: pages/home has changed", (api) => api.unpublish("pages/home")],
+    ["Publish", "publish", "pages/home changed since you reviewed it", (api) => api.publish("pages/home")],
+  ];
+
+  test.each(actions)(
+    "%s: the 409 re-reads the summary once, takes its version, and the next %s goes through",
+    async (_name, route, toast, act) => {
+      const server = serve({ "pages/home": live }, { edit: false });
+      const { api } = await mount();
+      server.theirWrite("pages/home", { title: "Theirs" });
+      await expect(act(api)).rejects.toThrow("Stale");
+      expect(visibleToast().textContent).toContain(toast);
+      expect(summaryReads()).toHaveLength(2);
+      expect(new URLSearchParams(summaryReads()[1]?.route.split("?")[1]).get("keys")).toBe("pages/home");
+      const state = api.documents().get("pages/home");
+      expect(state?.version).toBe(4);
+      expect(state?.isDraft).toBe(true);
+      expect(state?.publishedAt).toBe("2026-01-01T00:00:00.000Z");
+      // Fields the caller cannot edit are not repainted: the page still shows what it rendered.
+      expect(field("pages/home:title").textContent).toBe("Hello");
+      await act(api);
+      expect(posts(route).map((call) => call.body?.expectedVersion)).toEqual([3, 4]);
+      expect(summaryReads()).toHaveLength(2);
+    },
+  );
+
+  test.each([
+    ["answers an error", () => ({ status: 500, json: { error: { code: "internal", message: "Down" } } })],
+    [
+      "never answers (offline)",
+      () => {
+        throw new TypeError("Failed to fetch");
+      },
+    ],
+    ["omits the key", () => ({ json: { documents: {} } })],
+  ] as [string, Handler][])(
+    "a summary read that %s leaves the state as it was, and the conflict is what rejects",
+    async (_name, answer) => {
+      const server = serve({ "pages/home": live }, { edit: false });
+      const { api } = await mount();
+      server.theirWrite("pages/home", { title: "Theirs" });
+      handlers["GET /api/content/documents"] = answer;
+      await expect(api.unpublish("pages/home")).rejects.toThrow("Stale");
+      expect(summaryReads()).toHaveLength(2);
+      expect(visibleToast().textContent).toContain("Unpublish did nothing: pages/home has changed");
+      const state = api.documents().get("pages/home");
+      expect(state?.version).toBe(3);
+      expect(state?.isDraft).toBe(false);
+    },
+  );
+
+  test("a summary saying the caller may edit changes nothing: an editor is owed `current`", async () => {
+    const server = serve({ "pages/home": live });
+    const { api } = await mount();
+    server.theirWrite("pages/home", { title: "Theirs" });
+    handlers["POST /api/content/unpublish"] = () => ({
+      status: 409,
+      json: { error: { code: "conflict", message: "Stale" } },
+    });
+    await expect(api.unpublish("pages/home")).rejects.toThrow("Stale");
+    expect(summaryReads()).toHaveLength(2);
+    expect(api.documents().get("pages/home")?.version).toBe(3);
+    expect(field("pages/home:title").textContent).toBe("Hello");
   });
 });
 
