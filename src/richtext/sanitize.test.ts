@@ -224,6 +224,10 @@ describe("sanitizeRichText: hostile nesting (#31, security M4)", () => {
       ["nested <svg> past the cap", "<span>".repeat(150) + "<svg>".repeat(N) + "</x>".repeat(N)],
       ["nested <svg><template> with a <p> in each", "<svg><template><p>".repeat(N / 3)],
       ["nested <svg> then matching end tags", "<svg>".repeat(N) + "</svg>".repeat(N) + "after"],
+      ["unknown end tags under 100 open spans", "<span>".repeat(100) + "</x>".repeat(N)],
+      ["a drop past the cap ended by the open spans", "<span>".repeat(150) + "<svg>".repeat(N) + "</span>".repeat(N)],
+      ["drops each ended by an open element's end tag", "<div><svg><circle></div>".repeat(N / 4)],
+      ["self-closing dropped tags inside a paragraph", "<p>" + "a<svg/>".repeat(N / 2)],
     ];
     for (const [name, html] of cases)
       it(`does linear scan work for ${name}`, () => {
@@ -248,6 +252,51 @@ describe("sanitizeRichText: hostile nesting (#31, security M4)", () => {
     });
     it("a dropped element nested in a dropped element past the cap drops all of it, and text after it stays", () => {
       expect(sanitizeRichText(cap("<svg>a<math>b</math>c</svg>after"))).toBe("<p>after</p>");
+    });
+  });
+
+  // Main (before the drop mode) is the reference for these, except where it kept dropped content or opened a
+  // self-closing dropped tag: a self-closing dropped tag is void, and an end tag of an element open outside the drop
+  // ends it there.
+  describe("a drop ends where its element would, so the text after it stays", () => {
+    it.each([
+      [
+        "a self-closing <svg/> is void",
+        "<p>Hello <svg/> world</p><p>Second para</p>",
+        "<p>Hello  world</p><p>Second para</p>",
+      ],
+      ["a self-closing <math/> is void", "<math/><p>x</p>", "<p>x</p>"],
+      ["a bare slash value does not self-close", "<p>a<svg x=/>b</svg>c</p>", "<p>ac</p>"],
+      ["an unclosed <svg> ends at its parent's end tag", "<div><svg><circle></div><p>After</p>", "<p>After</p>"],
+      [
+        "an unclosed <button> ends at the paragraph's end tag",
+        "<p>a<button>b</p><p>Important</p>",
+        "<p>a</p><p>Important</p>",
+      ],
+      [
+        "an unclosed <math> ends at the list item's end tag",
+        "<ul><li>a<math><mi>x</li><li>b</li></ul>",
+        "<ul><li><p>a</p></li><li><p>b</p></li></ul>",
+      ],
+      ["an unclosed <select> ends at the paragraph's end tag", "<p>a<select><option>x</p>b", "<p>a</p><p>b</p>"],
+      ["an unclosed <object> ends at the paragraph's end tag", "<p>a<object>x</p><p>b</p>", "<p>a</p><p>b</p>"],
+      ["an unclosed <svg> ends at an open mark's end tag", "<p><b>a<svg><g></b>c</p>", "<p><strong>a</strong>c</p>"],
+      ["a <template> ends at the paragraph's end tag", "<p>a<template>t</p></template>z</p>", "<p>a</p><p>z</p>"],
+      [
+        "an end tag of an element opened inside the drop does not end it",
+        "<div><svg><div>x</div>y</svg>z</div>",
+        "<p>z</p>",
+      ],
+      ["a nested drop of the same name ends at its own end tag", "<p>a<svg><svg></svg>in</svg>out</p>", "<p>aout</p>"],
+      ["a script inside a drop is raw text", "<button><script></button>x</script></button>after", "<p>after</p>"],
+      [
+        "an end tag of a flattened element past the cap ends the drop",
+        "<span>".repeat(150) + "a<svg>s</span>b",
+        "<p>ab</p>",
+      ],
+    ])("%s", (_name, html, expected) => {
+      expect(sanitizeRichText(html)).toBe(expected);
+      expect(sanitizeRichText(expected)).toBe(expected);
     });
   });
 
