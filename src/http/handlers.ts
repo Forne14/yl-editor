@@ -9,6 +9,8 @@
 //   published payload), never `publishedAt`. A published view or history it cannot read counts as a delete and as
 //   history. The write is pinned to the version of the row the verdicts answered for, so a read that saw a later row
 //   can only make the write a 409.
+// - `documents`: a caller with neither verdict sees a document only when it is live, read from the published view
+//   (`get(key, { unvalidated: true })` non-null), never from `publishedAt`. A view it cannot read is not live.
 // - A conflict carries `current` (the draft view) only to a caller whose `canEdit` allows that document, the verdict
 //   `GET document` asks before serving the same view. A verdict that denies or throws leaves it out; the 409 stands.
 import type { z } from "zod";
@@ -797,9 +799,16 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
               access.canPublish(context.locals, ref),
             ]);
             // A caller who may do nothing with a document that isn't live learns nothing about it: left out, like an
-            // unknown key (M2). A live one is public anyway, and its summary lets the chrome say why it is locked.
-            const live = document.publishedAt !== null && document.retiredAt === null;
-            if (!edit.allowed && !publish.allowed && !live) return null;
+            // unknown key (M2). A live one is public anyway, and its summary lets the chrome say why it is locked. Live
+            // is what a visitor reads, the published view, never `publishedAt`; a view that cannot be read is not
+            // live. Bound: one unvalidated read per key, only for a caller with neither verdict.
+            if (!edit.allowed && !publish.allowed) {
+              const live = await store.get(key, { unvalidated: true }).then(
+                (published) => published !== null,
+                () => false,
+              );
+              if (!live) return null;
+            }
             return [
               key,
               {
