@@ -722,6 +722,7 @@ function tagsWidget(strings: Strings): Widget {
         {
           class: "cms-chip",
           role: "row",
+          "aria-label": tag,
           tabindex: index === state.active ? "0" : "-1",
           "aria-describedby": hint.id,
         },
