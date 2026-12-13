@@ -156,6 +156,19 @@ describe("routes", () => {
     expect(body.documents["notes/live"].access).toEqual({ edit: false, publish: false });
   });
 
+  // Live is what a visitor can read, the published view, not `publishedAt`: a row that disagrees with itself (a time,
+  // no published payload) is not public, so a caller who may do nothing with it learns nothing about it (M2).
+  test("documents leaves out a row with publishedAt set and no published payload from a caller with no verdict (M2)", async () => {
+    await store.create("note", "hollow", note);
+    await store.publish("notes/hollow");
+    await store.writeField("notes/hollow", "title", "Draft");
+    db.prepare("UPDATE documents SET published_payload = NULL WHERE key = ?").run("notes/hollow");
+    fake.verdicts.edit = () => ({ allowed: false, reason: "Not yours" });
+    fake.verdicts.publish = () => ({ allowed: false, reason: "Not yours" });
+    const { body } = await call(get("documents?keys=notes/hollow"));
+    expect(body).toEqual({ documents: {} });
+  });
+
   test("documents lists a document the caller may only publish, or only edit, with the denied verdict greyed", async () => {
     await store.create("note", "first", note);
     await store.create("note", "second", note);
