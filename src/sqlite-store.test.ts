@@ -92,6 +92,15 @@ describe("options shape", () => {
       new TypeError("createSqliteContentStore: pass the clock as { clock } in the options object, not as a function"),
     );
   });
+
+  test("a fourth argument (the old options position) is a TypeError naming { clock, onReadIssue }", () => {
+    const create = createSqliteContentStore as (...args: unknown[]) => unknown;
+    expect(() => create(db, contractRegistry, undefined, { onReadIssue: () => {} })).toThrow(
+      new TypeError(
+        "createSqliteContentStore: takes (db, registry, { clock, onReadIssue }); a fourth argument is the pre-1.0 shape",
+      ),
+    );
+  });
 });
 
 describe("timestamps come from the injected clock", () => {

@@ -266,6 +266,14 @@ describe("sanitizeRichText: hostile nesting (#31, security M4)", () => {
         "<p>Hello  world</p><p>Second para</p>",
       ],
       ["a self-closing <math/> is void", "<math/><p>x</p>", "<p>x</p>"],
+      // Browsers honour `/>` only in foreign content (svg, math): an HTML element written self-closing still opens.
+      ["a self-closing <template/> still drops its content", "<p>a<template/>Secret</template>b</p>", "<p>ab</p>"],
+      ["a self-closing <button/> still drops its content", "<p>a<button/>Click</button>b</p>", "<p>ab</p>"],
+      [
+        "a self-closing <select/> still drops its content",
+        "<p>a<select/><option>Opt</option></select>b</p>",
+        "<p>ab</p>",
+      ],
       ["a bare slash value does not self-close", "<p>a<svg x=/>b</svg>c</p>", "<p>ac</p>"],
       ["an unclosed <svg> ends at its parent's end tag", "<div><svg><circle></div><p>After</p>", "<p>After</p>"],
       [
