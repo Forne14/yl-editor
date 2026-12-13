@@ -154,11 +154,14 @@ export interface ContentStore {
   /**
    * Puts the entries' values live without publishing the rest of the draft. The new published payload is the
    * published one with each path set, validated as a whole. One version bump, one `publish` revision, `publishedAt` set.
-   * The values also go into the draft when there is one; the draft is dropped, with its schedule, when it then equals
-   * the published payload, and otherwise kept with its schedule. Throws `PathError` for an empty list, a duplicate or
-   * nested path, a path the published payload cannot take (a draft-only item) and a no-value path undefined in the
-   * draft; `DocumentStateError` for a never-published document and for a no-value entry with no draft;
-   * `ContentValidationError` when the result fails the schema. A refusal writes nothing.
+   * The values also go into the draft when there is one (validated only if the draft passed its schema before); the
+   * draft is dropped, with its schedule, when it then equals the published payload, and otherwise kept with its
+   * schedule. Returns the published view, as `publish` does: never draft content. Throws `PathError` for an empty list,
+   * a duplicate or nested path, a path the published payload or an existing draft cannot take (a draft-only item), an
+   * index step whose items carry different `_key`s in the two payloads, and a no-value path undefined in the draft;
+   * `DocumentStateError` for a never-published document and for a no-value entry with no draft;
+   * `ContentValidationError` when the published result fails the schema or a valid draft would become invalid. A
+   * refusal writes nothing.
    *
    * @see docs/store.md → publishPaths
    */

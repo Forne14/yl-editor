@@ -83,9 +83,15 @@ contract's `publishPaths` cases.
   payload and the draft. A path missing from the published payload behaves as `writeField` does on it.
 - **One write.** One version bump, `publishedAt` set, and one `publish` revision holding the new live payload, with
   `actor`. The revision does not record the paths (that needs a new column). `expectedVersion` gives `ConflictError`
-  as usual. The returned document is the draft view: the draft while one remains, else the published payload.
-- **The draft after.** An entry with `value` also sets it in the draft when there is one (validated; `draftUpdatedAt`
-  moves only if the draft changed). With no draft, none is created. When the draft now deep-equals the published
+  as usual. The returned document is the published view (`isDraft: false`), as `publish` returns: what went live,
+  never draft content, so a host that rebuilds a cache from it serves nothing unapproved. Read the draft with
+  `get(key, { draft: true })`.
+- **The draft after.** An entry with `value` also sets it in the draft when there is one (`draftUpdatedAt` moves only
+  if the draft changed). With no draft, none is created. The draft must take the path: a value whose path does not
+  resolve in an existing draft is a `PathError`, because the draft must hold every value that went live, or the kept
+  schedule would later undo it. The draft written is validated only when it passed its schema before the call: a value
+  that makes a valid draft invalid is `ContentValidationError`, while a draft that already failed (after a schema
+  change, say) is stored with the values set and stays unvalidated, so the kill switch still works around it. When the draft now deep-equals the published
   payload (compared structurally, not as JSON text) it is dropped, and its `scheduledAt` with it. Otherwise it is kept
   and so is `scheduledAt`: the rest of the draft is still as approved, and the published paths already match it, so the
   scheduled publish later carries the same values. This is the one write on a draft that does not clear the schedule.
@@ -93,8 +99,12 @@ contract's `publishPaths` cases.
   - `PathError`: an empty `entries` list; a malformed path; the same path twice, or one path inside another. Overlap is
     judged on the parsed segments, and an index segment and a `_key` segment at the same depth count as the same step
     (`tags.0` and `tags[_key=a]` overlap). An item that is only in the draft cannot go live this way (use `publish`):
-    its path does not resolve in the published payload. An entry without `value` whose path is not a defined value in
-    the draft.
+    its path does not resolve in the published payload. A value whose path does not resolve in an existing draft. An
+    index step that reaches items with different `_key`s in the published payload and the draft (the items were
+    reordered): every entry's path, with or without `value`, is walked in both, and the index would name one item live
+    and another in the draft. Use the keyed form, `items[_key=a].title`. An entry without `value` whose path is not a
+    defined value in the draft.
+  - `ContentValidationError`: the new published payload fails the schema, or a value makes a valid draft invalid.
   - `DocumentStateError`: a never-published document (nothing live to merge into: use `publish`), an unpublished one
     likewise, and an entry without `value` when there is no draft.
   - A retired document is handled as `publish` handles one: it works, and the document stays retired.

@@ -17,11 +17,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - `publishPaths` on the store (#82): puts each entry's value live, `{ path, value? }` (without `value`, the draft's
-  value at `path`), and leaves the rest of the draft unpublished. One version bump and one `publish` revision. The
-  draft is dropped when it then equals the published payload, and kept, with its schedule, otherwise. `PublishPathEntry`
-  is exported from `@yl/editor`.
-- `POST publish-paths` (#82): body `{ key, entries, expectedVersion? }` with 1 to 100 entries, answers `{ document }`,
-  notifies `onChange` as `action: "publish"`. It asks `canPublish`, and `canEdit` too when an entry carries a `value`.
+  value at `path`), and leaves the rest of the draft unpublished. One version bump and one `publish` revision. It
+  returns the published view, as `publish` does. The draft is dropped when it then equals the published payload, and
+  kept, with its schedule, otherwise. An index step whose items carry different `_key`s in the published payload and
+  the draft is refused. `PublishPathEntry` is exported from `@yl/editor`.
+- `POST publish-paths` (#82): body `{ key, entries, expectedVersion? }` with 1 to 100 entries, answers the published
+  `{ document }`, notifies `onChange` as `action: "publish"` with it. It asks `canPublish`, and `canEdit` too when an entry carries a `value`.
   `ContentClient.publishPaths(key, entries, { expectedVersion })`, `PublishPathsRequestSchema` and
   `WirePublishPathEntry`. See `docs/http.md`.
 

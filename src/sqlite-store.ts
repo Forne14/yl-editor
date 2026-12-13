@@ -334,21 +334,32 @@ export function createSqliteContentStore(
    */
 
   /*
-   * `publishPaths` invariants (#82):
-   * - One `mutate` transaction: the row read, every check and every write are atomic. A refusal (empty list, a bad,
-   *   duplicate or nested path, a path the published payload cannot take, a never-published document, a no-value entry
-   *   with no draft or whose draft value is undefined, a payload failing the schema, a stale version) throws before the
-   *   first write, so it writes nothing.
+   * `publishPaths` invariants (#82, review round 1 of PR #88):
+   * - Claim: one `mutate` transaction. The row read, every check and every write are atomic. A refusal (empty list, a
+   *   bad, duplicate or nested path, a path the published payload or an existing draft cannot take, an index step whose
+   *   items carry different `_key`s in the two payloads, a never-published document, a no-value entry with no draft or
+   *   whose draft value is undefined, a published payload failing the schema, a valid draft made invalid, a stale
+   *   version) throws before the first write, so it writes nothing.
    * - What goes live: the published payload, migrated, with each entry's value set at its path, validated as a whole.
    *   A value is the entry's own, or else the draft's value at the path. Nothing else of the draft goes live.
-   * - One version bump, `publishedAt` set, `payload_version` current, one `publish` revision holding what went live,
-   *   with `context.actor`.
-   * - The draft after: entries with a value are also set in it (validated; `draft_updated_at` moves only if the draft
-   *   changed). It is dropped, with `scheduled_at`, when it deep-equals the new published payload (structurally, not
-   *   as text); otherwise it stays and `scheduled_at` is KEPT, because the draft is as approved and its published paths
-   *   already match it. This is the one draft-touching write that does not clear the schedule.
-   * - Paths are applied to each payload separately, so keyed paths resolve in each; an item only in the draft fails on
-   *   the published payload.
+   * - Same item: every entry's path, with or without a value, is walked in the published payload and the draft (when
+   *   there is one). At each index step where both elements are objects carrying `_key`, the keys are equal; otherwise
+   *   the index names different items in the two payloads, and the call throws `PathError`.
+   * - The draft holds what went live: with a draft, a value entry is also set in it, and a path the draft cannot take
+   *   is a `PathError`. Rulings 3 and 5 keep the schedule because the draft already matches the published paths; a
+   *   draft that did not would undo them when the schedule fires.
+   * - Draft validation: the draft written is validated only when it passed its schema before the call (a valid draft
+   *   made invalid is `ContentValidationError`). A draft that already failed is stored with the values set, unvalidated:
+   *   the kill switch must work around it.
+   * - Counters: one version bump, `publishedAt` set, `payload_version` current, one `publish` revision holding what went
+   *   live, with `context.actor`. `draft_updated_at` moves only if the draft changed.
+   * - Reset: the draft is dropped, with `scheduled_at`, when it deep-equals the new published payload (structurally,
+   *   not as text). Otherwise it stays and `scheduled_at` is KEPT. This is the one draft-touching write that does not
+   *   clear the schedule.
+   * - Return: the published view (`isDraft: false`), as `publish` returns. It never carries draft content, so the
+   *   handler's `{ document }` and its `publish` change carry only what went live.
+   * - Bounds: no retry, cache or background step. Work is linear in entries times path length; the route caps entries
+   *   at `MAX_PUBLISH_PATHS`.
    */
 
   /** Whether two parsed paths address the same value or one lies inside the other. An index and a key at one depth count as the same step. */
@@ -363,6 +374,27 @@ export function createSqliteContentStore(
     const shared = Math.min(left.length, right.length);
     for (let i = 0; i < shared; i++) if (!sameStep(left[i] as Segment, right[i] as Segment)) return false;
     return true;
+  };
+
+  const hasOwnKey = (node: unknown): node is { _key: unknown } =>
+    typeof node === "object" && node !== null && !Array.isArray(node) && Object.hasOwn(node, "_key");
+
+  /**
+   * Throws `PathError` when an index step of `segments` reaches items with different `_key`s in the published payload
+   * and the draft: the index would name one item live and another in the draft. Missing steps are left to `setAt`/`getAt`.
+   */
+  const requireSameItems = (published: unknown, draft: unknown, segments: readonly Segment[]): void => {
+    let live = published;
+    let pending = draft;
+    for (const segment of segments) {
+      live = getAt(live, [segment]);
+      pending = getAt(pending, [segment]);
+      if (live === undefined || pending === undefined) return;
+      if (typeof segment === "number" && hasOwnKey(live) && hasOwnKey(pending) && live._key !== pending._key)
+        throw new PathError(
+          `publishPaths: index ${segment} is a different item in the published payload and the draft`,
+        );
+    }
   };
 
   /**
@@ -468,6 +500,7 @@ export function createSqliteContentStore(
         const published = migrated(row, parseColumn(key, "published_payload", row.published_payload, z.unknown()));
         const draft =
           draftColumn === null ? undefined : migrated(row, parseColumn(key, "draft_payload", draftColumn, z.unknown()));
+        if (draftColumn !== null) for (const { segments } of parsed) requireSameItems(published, draft, segments);
         let nextPublished = published;
         let nextDraft = draft;
         for (const { segments, value, hasValue } of parsed) {
@@ -477,14 +510,15 @@ export function createSqliteContentStore(
           if (hasValue && draftColumn !== null) nextDraft = setAt(nextDraft, segments, live);
         }
         const validPublished = validate(key, row.type, nextPublished);
-        const edited = parsed.some((entry) => entry.hasValue);
-        // A draft this call leaves as it was need not pass the schema: the kill switch must work around it.
-        const settledDraft =
-          draftColumn === null
-            ? undefined
-            : edited
-              ? validate(key, row.type, nextDraft)
-              : (entryFor(row.type, key).schema.safeParse(nextDraft).data ?? nextDraft);
+        let settledDraft: unknown;
+        if (draftColumn !== null) {
+          const { schema } = entryFor(row.type, key);
+          const checked = schema.safeParse(nextDraft);
+          if (checked.success) settledDraft = checked.data;
+          // A draft that already failed its schema is stored as it is, values set: the kill switch must work around it.
+          else if (schema.safeParse(draft).success) throw new ContentValidationError(key, checked.error.issues);
+          else settledDraft = nextDraft;
+        }
         const dropped = draftColumn !== null && isDeepStrictEqual(settledDraft, validPublished);
         const sets = ["published_payload = ?", "payload_version = ?", "published_at = ?", "version = version + 1"];
         const args: unknown[] = [JSON.stringify(validPublished), currentVersion(row.type, key), now()];
@@ -495,7 +529,7 @@ export function createSqliteContentStore(
         }
         db.prepare(`UPDATE documents SET ${sets.join(", ")} WHERE id = ?`).run(...args, row.id);
         addRevision(row, "publish", JSON.stringify(validPublished), context);
-        return settledDoc(key);
+        return mustDoc(key, false);
       });
     },
 
