@@ -238,6 +238,79 @@
       }
     </style>
 
+    <!--
+      PICKED (2026-12-13): M2 Swell combined with M3 Pop and preview. M3's reveal (the badge grows in from 70% as it
+      fades, 160ms ease) and its preview (the chip takes the danger border and tint while its × is hovered or pressed,
+      120ms linear); M2's fill (it swells from 16px to 20px under the pointer, 160ms ease, and gives back to 18px on a
+      press) in place of M3's squash. Reduced motion: nothing scales, opacity only, 120ms linear.
+    -->
+    <style id="css-picked" media="not all">
+      /* The reveal: the badge grows in from 70% as it fades in, the popover's own 160ms ease. */
+      :where(.cms-chip__remove) {
+        transform: scale(0.7);
+        transition:
+          opacity 160ms ease,
+          transform 160ms ease;
+      }
+
+      :where(.cms-chip:hover, .cms-chip:focus-within) :where(.cms-chip__remove) {
+        transform: none;
+      }
+
+      @media (hover: none) {
+        :where(.cms-chip__remove) {
+          transform: none;
+        }
+      }
+
+      /* Under the pointer the fill swells from 16px to 20px and turns danger; a press gives back to 18px. */
+      :where(.cms-chip__remove)::before {
+        transition:
+          transform 160ms ease,
+          background-color 120ms linear;
+      }
+
+      :where(.cms-chip__remove:hover)::before {
+        transform: scale(1.25);
+      }
+
+      :where(.cms-chip__remove:active)::before {
+        transform: scale(1.1);
+        transition-duration: 120ms;
+      }
+
+      /* The preview: while its × is under the pointer or pressed, the chip about to go takes the danger colour. */
+      :where(.cms-chip) {
+        transition:
+          border-color 120ms linear,
+          background-color 120ms linear;
+      }
+
+      :where(.cms-chip:has(.cms-chip__remove:hover), .cms-chip:has(.cms-chip__remove:active)) {
+        border-color: var(--cms-danger);
+        background: color-mix(in srgb, var(--cms-danger) 10%, var(--cms-bg));
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        :where(.cms-chip__remove) {
+          transform: none;
+          transition: opacity 120ms linear;
+        }
+
+        :where(.cms-chip__remove:hover, .cms-chip__remove:active)::before {
+          transform: none;
+        }
+
+        :where(.cms-chip__remove)::before {
+          transition: none;
+        }
+
+        :where(.cms-chip) {
+          transition: none;
+        }
+      }
+    </style>
+
     <!-- T1 · Up and out: on touch the target grows to 44px away from the chip only, and the chips move apart to match. -->
     <style id="css-t1" media="not all">
       @media (hover: none) {
@@ -812,6 +885,23 @@
         font-weight: 600;
         cursor: pointer;
       }
+      .players--four {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+      @media (max-width: 800px) {
+        .players--four {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+      .picked-strip {
+        max-width: 56rem;
+        margin: 12px 0 0;
+        overflow-x: auto;
+      }
+      /* On a phone the strip scrolls sideways: a frame narrower than a touch chip would break "ink" letter by letter. */
+      .picked-strip .strip {
+        min-width: 30rem;
+      }
       .player-step {
         font-size: 0.85rem;
         color: var(--muted);
@@ -885,6 +975,44 @@
         and 390px.
       </p>
       <p id="pin-check" data-ok="pending">Checking the token pins…</p>
+
+      <section id="picked" aria-labelledby="picked-title">
+        <h2 id="picked-title">Picked (Yassine, 2026-12-13)</h2>
+        <p>
+          <strong>Motion: M2 Swell combined with M3 Pop and preview.</strong> The badge pops in (from 70%, fading, 160ms
+          ease). Under the pointer its fill swells from 16 to 20px and turns danger; while the × is hovered or pressed
+          the chip takes a danger border and tint (<code>:has()</code>, 120ms linear); a press gives back to 18px.
+          Reduced motion: opacity only, 120ms linear. Only the chrome’s existing fixed durations, no new tokens.
+          <strong>Touch: T2 Centred</strong>, a 44px box centred on the corner badge, wider gaps and end padding on
+          <code>(hover: none)</code>. <strong>Focus: K1 Ring.</strong> The rest is section 5. The build takes base, this
+          block, T2 and K1, printed under the player.
+        </p>
+        <p>
+          The strip is the real transitions paused at their start, middle and end (in each frame, from the top: default
+          light, default dark, Editorial light, Editorial dark). Its last two rows are states, not motion: a chip with
+          keyboard focus, and the chip on touch at rest.
+        </p>
+        <div class="option is-rec picked-strip" aria-label="Picked motion, frame by frame" id="picked-strip"></div>
+        <div class="player-bar">
+          <button type="button" id="play-picked">Play the picked motion</button>
+          <span class="player-step" id="picked-step" aria-live="polite"></span>
+        </div>
+        <p>
+          The player runs the script of section 1 in the four themes: the pointer onto “local” (the badge pops in), onto
+          its × (the fill swells, the chip previews), a press and the release (removed at once); then the same with
+          reduced motion.
+        </p>
+        <div class="players players--four" id="players-picked"></div>
+        <p class="rowlabel">
+          On touch (T2), the whole popover.
+          <span>Every badge shows; the gaps and the chips’ end padding grow to 24px.</span>
+        </p>
+        <div class="cells cells--quad" id="picked-touch"></div>
+        <details>
+          <summary>The picked set for chrome.css: base, the picked motion, T2, K1</summary>
+          <pre id="code-picked"></pre>
+        </details>
+      </section>
 
       <div class="ask">
         <p><strong>Rulings, Yassine</strong> (recommendation first):</p>
@@ -1445,9 +1573,14 @@ element("div", { class: "cms-chips", role: "grid", "aria-label": fieldLabel(ctx)
         const HINT = "Press Delete to remove.";
         const ANNOUNCE = (tag) => `Removed ${tag}.`;
 
-        const BLOCKS = ["base", "m1", "m2", "m3", "t1", "t2", "t3", "k1", "k2"];
+        const BLOCKS = ["base", "picked", "m1", "m2", "m3", "t1", "t2", "t3", "k1", "k2"];
         const REC = { m: "m3", t: "t3", k: "k1" };
+        const PICKED = { m: "picked", t: "t2", k: "k1" };
         const OPTIONS = {
+          picked: {
+            name: "Picked · M2 Swell with M3 Pop and preview",
+            text: "M3’s pop in (160ms ease) and its danger preview on the chip (120ms linear); M2’s fill, which swells from 16px to 20px under the pointer (160ms ease) and gives back to 18px on a press.",
+          },
           m1: {
             name: "M1 · Pop",
             text: "The badge grows from 70% as it fades in (160ms ease). Under the pointer it turns danger (120ms linear); pressed, it gives to 85% (120ms).",
@@ -1611,6 +1744,21 @@ element("div", { class: "cms-chips", role: "grid", "aria-label": fieldLabel(ctx)
             go: [["chip", "sim-hover"]],
           },
         ];
+        // The picked strip adds two states: keyboard focus (K1) and touch at rest (T2).
+        const PICKED_PHASES = [
+          ...PHASES,
+          {
+            key: "focus",
+            label: "Keyboard focus",
+            note: "Tab onto the chip",
+            pre: [],
+            go: [
+              ["chip", "sim-focus-visible"],
+              ["chip", "sim-focus-within"],
+            ],
+          },
+          { key: "touch", label: "Touch", note: "at rest, every badge shows", touch: true, pre: [], go: [] },
+        ];
         const FRAMES = ["start", "mid", "end"];
         function swatch(theme, scheme) {
           const { grid } = chips(["ink"]);
@@ -1618,28 +1766,31 @@ element("div", { class: "cms-chips", role: "grid", "aria-label": fieldLabel(ctx)
             h("div", { class: "cms-root" }, [grid]),
           ]);
         }
+        function buildStrip(blocks, phases) {
+          const strip = h("div", { class: "strip" }, [
+            h("div"),
+            ...FRAMES.map((f) => h("div", { class: "head" }, [f === "start" ? "0ms" : f === "mid" ? "middle" : "end"])),
+          ]);
+          for (const phase of phases) {
+            strip.append(h("div", { class: "phase" }, [phase.label, h("span", {}, [phase.note])]));
+            for (const frame of FRAMES) {
+              const classes = ["frame", ...blocks];
+              if (phase.reduced) classes.push("sim-reduced");
+              if (phase.touch) classes.push("sim-touch");
+              const cell = h(
+                "div",
+                { class: classes.join(" "), "data-phase": phase.key, "data-frame": frame, inert: true },
+                COMBOS.map(([theme, scheme]) => swatch(theme, scheme)),
+              );
+              strip.append(cell);
+            }
+          }
+          return strip;
+        }
         function buildMotionBoard() {
           const board = document.getElementById("board-motion");
           for (const m of ["m1", "m2", "m3"]) {
-            const strip = h("div", { class: "strip" }, [
-              h("div"),
-              ...FRAMES.map((f) =>
-                h("div", { class: "head" }, [f === "start" ? "0ms" : f === "mid" ? "middle" : "end"]),
-              ),
-            ]);
-            for (const phase of PHASES) {
-              strip.append(h("div", { class: "phase" }, [phase.label, h("span", {}, [phase.note])]));
-              for (const frame of FRAMES) {
-                const classes = ["frame", ...blockClasses({ m })];
-                if (phase.reduced) classes.push("sim-reduced");
-                const cell = h(
-                  "div",
-                  { class: classes.join(" "), "data-phase": phase.key, "data-frame": frame, inert: true },
-                  COMBOS.map(([theme, scheme]) => swatch(theme, scheme)),
-                );
-                strip.append(cell);
-              }
-            }
+            const strip = buildStrip(blockClasses({ m }), PHASES);
             board.append(
               h("section", { class: `option${m === REC.m ? " is-rec" : ""}`, "aria-label": OPTIONS[m].name }, [
                 h("h3", {}, [OPTIONS[m].name, m === REC.m ? h("span", { class: "pick" }, ["Recommended"]) : null]),
@@ -1659,7 +1810,7 @@ element("div", { class: "cms-chips", role: "grid", "aria-label": fieldLabel(ctx)
         // Pause each frame's real transitions at its start, middle or end.
         function freezeFrames() {
           for (const cell of document.querySelectorAll(".frame[data-phase]")) {
-            const phase = PHASES.find((p) => p.key === cell.dataset.phase);
+            const phase = PICKED_PHASES.find((p) => p.key === cell.dataset.phase);
             const at = cell.dataset.frame;
             for (const sw of cell.querySelectorAll(".swatch")) {
               applyPairs(sw, phase.pre);
@@ -1686,6 +1837,31 @@ element("div", { class: "cms-chips", role: "grid", "aria-label": fieldLabel(ctx)
               }
             }
           }
+        }
+
+        // ---------- Picked ----------
+        function buildPicked() {
+          document.getElementById("picked-strip").append(buildStrip(blockClasses(PICKED), PICKED_PHASES));
+          const quad = document.getElementById("picked-touch");
+          for (const [theme, scheme, label] of COMBOS) {
+            const cell = h(
+              "div",
+              {
+                class: ["cell", ...blockClasses(PICKED), "sim-touch"].join(" "),
+                "data-theme": theme,
+                "data-scheme": scheme,
+                inert: true,
+              },
+              [h("p", { class: "combo" }, [`${label}, touch`])],
+            );
+            cell.append(
+              popover(["design", "local", "print", "zine", "risograph", "letterpress"], { actions: false, active: -1 }),
+            );
+            quad.append(cell);
+          }
+          document.getElementById("code-picked").textContent = ["base", PICKED.m, PICKED.t, PICKED.k]
+            .map(css)
+            .join("\n\n");
         }
 
         // ---------- Board 2: touch targets and hit maps ----------
@@ -2201,12 +2377,31 @@ element("div", { class: "cms-chips", role: "grid", "aria-label": fieldLabel(ctx)
 
         // ---------- Players ----------
         function buildPlayers() {
-          const host = document.getElementById("players");
-          const players = ["m1", "m2", "m3"].map((m) => {
+          buildPlayer(
+            "players",
+            "play",
+            "player-step",
+            ["m1", "m2", "m3"].map((m) => ({
+              blocks: blockClasses({ m }),
+              theme: "default",
+              scheme: "light",
+              label: OPTIONS[m].name,
+            })),
+          );
+          buildPlayer(
+            "players-picked",
+            "play-picked",
+            "picked-step",
+            COMBOS.map(([theme, scheme, label]) => ({ blocks: blockClasses(PICKED), theme, scheme, label })),
+          );
+        }
+        function buildPlayer(hostId, buttonId, stepId, specs) {
+          const host = document.getElementById(hostId);
+          const players = specs.map(({ blocks, theme, scheme, label }) => {
             const cell = h(
               "div",
-              { class: ["cell", ...blockClasses({ m })].join(" "), "data-theme": "default", "data-scheme": "light" },
-              [h("p", { class: "combo" }, [OPTIONS[m].name])],
+              { class: ["cell", ...blocks].join(" "), "data-theme": theme, "data-scheme": scheme },
+              [h("p", { class: "combo" }, [label])],
             );
             host.append(cell);
             return cell;
@@ -2220,7 +2415,7 @@ element("div", { class: "cms-chips", role: "grid", "aria-label": fieldLabel(ctx)
           players.forEach((p) => reset(p, false));
           const wait = (ms) =>
             new Promise((r) => setTimeout(r, ms * (document.getElementById("try-slow").checked ? 4 : 1)));
-          const step = document.getElementById("player-step");
+          const step = document.getElementById(stepId);
           const on = (sel, cls, value) =>
             players.forEach((p) => {
               const target = sel(p);
@@ -2229,7 +2424,7 @@ element("div", { class: "cms-chips", role: "grid", "aria-label": fieldLabel(ctx)
           const local = (p) => p.querySelectorAll(".cms-chip")[1];
           const x = (p) => local(p)?.querySelector(".cms-chip__remove");
           let running = false;
-          document.getElementById("play").addEventListener("click", async () => {
+          document.getElementById(buttonId).addEventListener("click", async () => {
             if (running) return;
             running = true;
             for (const reduced of [false, true]) {
@@ -2296,10 +2491,11 @@ element("div", { class: "cms-chips", role: "grid", "aria-label": fieldLabel(ctx)
         }
         document.getElementById("code-rec").textContent = ["base", REC.m, REC.t, REC.k].map(css).join("\n\n");
         document.getElementById("code-others").textContent = BLOCKS.filter(
-          (b) => !["base", ...Object.values(REC)].includes(b),
+          (b) => !["base", "picked", ...Object.values(REC)].includes(b),
         )
           .map((b) => `/* ${OPTIONS[b].name} */\n${css(b)}`)
           .join("\n\n");
+        buildPicked();
         buildMotionBoard();
         buildTouchBoard();
         buildFocusBoard();

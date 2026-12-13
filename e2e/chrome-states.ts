@@ -283,6 +283,14 @@ export const STATES: ChromeState[] = [
   popoverState("select", "#home-status", (popover) => expect(popover.getByRole("combobox")).toBeFocused()),
   popoverState("number", "#home-price", (popover) => expect(popover.getByRole("spinbutton")).toBeFocused()),
   popoverState("tags", "#home-tags", (popover) => expect(popover.locator(".cms-chip")).toHaveCount(2)),
+  // A chip with keyboard focus (#81): its ring and its remove badge show. Backspace in the empty input gets there in
+  // every engine, whatever Safari's Tab setting.
+  popoverState("tags, a chip focused by keyboard,", "#home-tags", async (popover) => {
+    await expect(popover.getByRole("textbox", { name: "Add tag" })).toBeFocused();
+    await popover.page().keyboard.press("Backspace");
+    await expect(popover.locator(".cms-chip").last()).toBeFocused();
+    await expect(popover.locator(".cms-chip__remove").last()).toHaveCSS("opacity", "1");
+  }),
   popoverState("date", "#home-date", (popover) => expect(popover.locator("input[type=date]")).toBeFocused()),
   popoverState("url", "#home-link", (popover) => expect(popover.getByRole("textbox")).toBeFocused()),
   // A real badInput, refused on Enter: "1e" in the number, one emptied segment of the date. Every engine here makes one.

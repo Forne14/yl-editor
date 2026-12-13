@@ -81,6 +81,8 @@ const base = {
   invalidValueKept: "{label} wasn’t complete or valid, so it keeps the saved value.",
   addTag: "Add tag",
   removeTag: "Remove {tag}",
+  tagRemoved: "Removed {tag}.",
+  removeTagHint: "Press Delete to remove.",
   loadFieldFailed: "Couldn’t load this field: {message}",
   loadFieldFallback: "Couldn’t load this field, so it starts from the page’s value: {message}",
   restore: "Restore",
