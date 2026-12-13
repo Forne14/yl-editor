@@ -277,7 +277,7 @@ test.describe("every widget by keyboard", () => {
     expect((await draftOf(demo, "pages/home"))["link"]).toBe("https://example.com/new");
   });
 
-  test("tags: Enter adds a chip, a chip's remove button works by keyboard, Enter on empty commits", async ({
+  test("tags: Enter adds a chip, the chips' keys remove one, Enter on empty commits", async ({
     page,
     demo,
     browserName,
@@ -294,12 +294,18 @@ test.describe("every widget by keyboard", () => {
     await expect(popover.locator(".cms-chip")).toHaveText([/bakery/, /local/, /fresh/]);
     await expect(input).toHaveValue("");
 
-    const removeLocal = popover.getByRole("button", { name: "Remove local" });
-    await tabTo(page, browserName, removeLocal, { back: true, limit: 6 });
-    await page.keyboard.press("Enter");
+    // The chips are one Tab stop before the input (#81): Shift+Tab lands on the first, → moves to "local", Delete
+    // removes it and focuses the next chip. The × buttons are out of the Tab order.
+    const chip = (name: string) => popover.locator(".cms-chip", { hasText: name });
+    await tabTo(page, browserName, chip("bakery"), { back: true, limit: 2 });
+    await page.keyboard.press("ArrowRight");
+    await expect(chip("local")).toBeFocused();
+    await page.keyboard.press("Delete");
     await expect(popover.locator(".cms-chip")).toHaveText([/bakery/, /fresh/]);
-    // Removing a chip moves focus back to the input, so Enter there commits.
-    await expect(input).toBeFocused();
+    await expect(chip("fresh")).toBeFocused();
+    await expect(page.locator(".cms-live")).toHaveText("Removed local.");
+    // Tab goes on to the input, where Enter on empty commits.
+    await tabTo(page, browserName, input, { limit: 1 });
     await page.keyboard.press("Enter");
     await expect(popover).toHaveCount(0);
     await expect(field).toBeFocused();

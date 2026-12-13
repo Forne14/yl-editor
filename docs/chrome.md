@@ -1000,7 +1000,8 @@ actions added these: `restore`, `restoreRevisionLabel`, `restoreConfirm`, `resto
 `firstPublish`, `noDifferences`, `diffRoot`, `diffAdded`, `diffRemoved`, `diffChanged`, `loadFieldFailed`,
 `loadFieldFallback`, `actionConflict`, `publishConflict`, `reviewChanges`, `bulkDone`, `bulkPartial`, `bulkStopped`,
 `scheduleInPast`, `scheduleIncomplete`, `changesKeptMoving`, `changesUnreadable`, `discardDeletes`, `bulkLeftOut`.
-The number and date widgets added `invalidValue` (Enter on a half-typed date or invalid number) and `invalidValueKept`
+The tags widget added `tagRemoved` ("Removed {tag}.", announced after each removal) and `removeTagHint` ("Press
+Delete to remove.", each chip's description). The number and date widgets added `invalidValue` (Enter on a half-typed date or invalid number) and `invalidValueKept`
 (leaving one). Lists added `listTag`, `listTagNoMax`, `listAdd`, `listEmpty`, `listFull`, `listAtMin`, `itemFallback`,
 `itemChip`, `itemChipOpen`, `itemToolbar`, `itemActions`, `itemMoveUp`, `itemMoveDown`, `itemDuplicate`, `itemRemove`,
 `itemIsFirst`, `itemIsLast`, `itemDrag`, `itemMoved`, `itemSorted`, `itemAdded`, `itemDuplicated`, `itemRemoved`, `itemRestored`, `removedToast`,
@@ -1087,7 +1088,7 @@ both.
 
 The defaults: `text` (plain-text contenteditable; paste and drop are reduced to text), `number`, `url`, `date`
 (`<input type="date">`), `toggle`, `select` (a native `<select>` from `data-edit-options`) and `tags` (chips and a
-text input; commas split). `richtext` falls back to the text widget with a visible note asking the host to register
+text input; commas split; see Tags below). `richtext` falls back to the text widget with a visible note asking the host to register
 a rich widget, such as the one in `@yl/editor/richtext` (see Rich text below). `media` is the default media widget
 (see Media fields → The default media widget). A type with nothing registered shows "No editor registered for
 <type>"; it never throws.
@@ -1117,6 +1118,42 @@ What it doesn't do:
 - It doesn't handle Esc, Enter or a focus trap, commit or cancel anything, or return focus to the field: the host's
   widget does that through its `WidgetContext`, and the chrome returns focus when the widget closes.
 - With no `onLeave` it listens to nothing.
+
+### Tags
+
+The tags widget shows each tag as a compact chip with a remove badge (×) on its top end corner. The badge shows while
+the chip is hovered or holds focus, and always on touch (`hover: none`). Its target is 24 × 24px with a pointer and
+44 × 44px on touch, centred on the badge; on touch the chips, their rows and each chip's end make room for it, so no
+target covers another target, another chip or any tag's text. A long tag wraps inside its chip.
+
+The chips are one APG layout grid (`role="grid"`, one `row` per tag holding a `gridcell` with the text and the ×) and
+one Tab stop, before the Add tag input:
+
+- Tab lands on the chip last focused, else the first. ← and → (and ↑ and ↓, since each chip is its own grid row) move
+  to the previous and next chip, Home and End to the first and last; they don't wrap.
+- Delete or Backspace on a chip removes it. Focus goes to the next chip, else the previous, else the input.
+- Backspace in the empty input focuses the last chip without removing it; a second Backspace removes it. Only a fresh
+  press removes or leaves the input: holding Backspace to clear the input, or holding Delete on a chip, removes nothing.
+- A click or tap on a chip's × removes it and focuses the input. The × has its own name (`removeTag`) and is out of the
+  Tab order (`tabindex="-1"`).
+- Every removal, by key or by the ×, is announced once (`tagRemoved`). Each chip is described by `removeTagHint`
+  through `aria-describedby`, from one hidden node per popover.
+- Enter in the input adds what is typed, or commits when it is empty; Done commits; Esc and Cancel write nothing. Enter
+  on a chip does nothing. A key with Ctrl, Alt or Meta held, and an Enter that confirms an IME composition (on Safari,
+  an Enter within 500ms of `compositionend`; elsewhere only `isComposing`, so Android's Enter after a typed word adds the tag), are left to the browser.
+
+The badge pops in (from 70%, fading, 160ms ease); under the pointer its fill swells from 16 to 20px and turns
+`--cms-danger`, and the chip takes a danger border and tint while its × is hovered or pressed (`:has()`, 120ms linear);
+a press gives back to 18px. A removed chip goes at once, with no exit animation. Under `prefers-reduced-motion: reduce`
+nothing scales: opacity only, 120ms. These are the chrome's fixed durations; a host that wants no motion sets
+`.cms-root * { transition: none; }`.
+
+Known limits: a hybrid laptop (touch screen and trackpad) reports `hover: hover`, so a finger gets the 24px target and
+two taps (the first shows the badge), as for the chrome's other `(hover: none)` rules. After a click on a ×, the chips
+after it shift; if the next chip's corner lands under the pointer, its badge shows at once. VoiceOver on iOS reads
+"Press Delete to remove." though a phone has no Delete key. A host `div` or `button` rule with padding or a size reaches
+the 44px touch box, whose padding places the badge, and a theme that shrinks `--cms-space-*` below the chrome's
+defaults can let a touch target reach the next chip.
 
 ### Rich text
 
@@ -1432,7 +1469,7 @@ Every other class is internal. They carry the chrome's own look and state, and t
 geometry does, with no changelog entry: don't style or query them from a host. A host that needs one more hook should
 open an issue so it can be promoted here.
 
-Internal: `cms-badge`, `cms-bar`, `cms-bar__actions`, `cms-bar__actor`, `cms-bar__changes`, `cms-bar__schedule`, `cms-bar__scheduled`, `cms-bar__state`, `cms-btn`, `cms-chip`, `cms-chips`, `cms-diff`, `cms-enter`, `cms-error`, `cms-field-label`, `cms-input`, `cms-item`, `cms-item__chip`, `cms-item__grip`, `cms-item__remove`, `cms-item__tools`, `cms-list__add-button`, `cms-list__empty`, `cms-list__reason`, `cms-list__tag`, `cms-list__tag-label`, `cms-list__undo`, `cms-media`, `cms-media-veil`, `cms-media-veil__text`, `cms-media__drop`, `cms-media__drop-hint`, `cms-media__file`, `cms-media__meta`, `cms-media__name`, `cms-media__preview`, `cms-media__status`, `cms-media__thumb`, `cms-muted`, `cms-panel`, `cms-popover__actions`, `cms-popover__title`, `cms-progress`, `cms-revisions`, `cms-richtext`, `cms-sheet`, `cms-sheet__actions`, `cms-sheet__body`, `cms-sheet__header`, `cms-sheet__title`, `cms-switch`, `cms-tags`, `cms-toast`, `cms-toast__actions`, `cms-toast__message`, `cms-toggle`, `cms-toolbar__actions`, `cms-toolbar__btn`, `cms-toolbar__group`, `cms-toolbar__italic`, `cms-toolbar__link`, `cms-toolbar__link-row`, `cms-toolbar__paste`, `cms-toolbar__sep`, `cms-tooltip`, `cms-badge--locked`, `cms-badge--ready`, `cms-badge--warning`, `cms-btn--danger`, `cms-btn--ghost`, `cms-btn--primary`, `cms-field--drop`, `cms-field--editing`, `cms-field--failed`, `cms-field--locked`, `cms-field--saved`, `cms-field--saving`, `cms-group--locked`, `cms-item--dragging`, `cms-media__status--warn`, `cms-popover--note`.
+Internal: `cms-badge`, `cms-bar`, `cms-bar__actions`, `cms-bar__actor`, `cms-bar__changes`, `cms-bar__schedule`, `cms-bar__scheduled`, `cms-bar__state`, `cms-btn`, `cms-chip`, `cms-chip__cell`, `cms-chip__label`, `cms-chip__remove`, `cms-chips`, `cms-diff`, `cms-enter`, `cms-error`, `cms-field-label`, `cms-input`, `cms-item`, `cms-item__chip`, `cms-item__grip`, `cms-item__remove`, `cms-item__tools`, `cms-list__add-button`, `cms-list__empty`, `cms-list__reason`, `cms-list__tag`, `cms-list__tag-label`, `cms-list__undo`, `cms-media`, `cms-media-veil`, `cms-media-veil__text`, `cms-media__drop`, `cms-media__drop-hint`, `cms-media__file`, `cms-media__meta`, `cms-media__name`, `cms-media__preview`, `cms-media__status`, `cms-media__thumb`, `cms-muted`, `cms-panel`, `cms-popover__actions`, `cms-popover__title`, `cms-progress`, `cms-revisions`, `cms-richtext`, `cms-sheet`, `cms-sheet__actions`, `cms-sheet__body`, `cms-sheet__header`, `cms-sheet__title`, `cms-switch`, `cms-tags`, `cms-toast`, `cms-toast__actions`, `cms-toast__message`, `cms-toggle`, `cms-toolbar__actions`, `cms-toolbar__btn`, `cms-toolbar__group`, `cms-toolbar__italic`, `cms-toolbar__link`, `cms-toolbar__link-row`, `cms-toolbar__paste`, `cms-toolbar__sep`, `cms-tooltip`, `cms-badge--locked`, `cms-badge--ready`, `cms-badge--warning`, `cms-btn--danger`, `cms-btn--ghost`, `cms-btn--primary`, `cms-field--drop`, `cms-field--editing`, `cms-field--failed`, `cms-field--locked`, `cms-field--saved`, `cms-field--saving`, `cms-group--locked`, `cms-item--dragging`, `cms-media__status--warn`, `cms-popover--note`.
 
 Layout helpers are internal too, listed as patterns: `cms-item__band*` (the hover band behind a list item),
 `cms-item__sep*` and `cms-group__sep*` (the lines between items and between fields), `cms-item__chip-open` and
@@ -1483,7 +1520,8 @@ gap to the window's edge, or the inset where that is larger. Without `viewport-f
   This covers `ctx.announce` and `api.status` too.
 - An error is shown in text, not only announced (WCAG 3.3.1): a number or date the browser can't read, refused on Enter,
   shows a line under its input that the input names with `aria-describedby` and marks with `aria-invalid="true"`.
-- Touch targets are at least `--cms-control-h` (44px). Under 40em the bar, panels and popovers become bottom
+- Touch targets are at least `--cms-control-h` (44px). A smaller visible control, such as a tag's remove badge, keeps a
+  44px target on touch (`hover: none`) and a 24px one with a pointer. Under 40em the bar, panels and popovers become bottom
   sheets. All of them respect the safe-area insets at every width (Theming → Safe area).
 - With `prefers-reduced-motion: reduce` transitions are opacity-only and at most 120ms.
 

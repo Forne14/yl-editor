@@ -6,6 +6,7 @@
 import type { EditFieldType } from "../editable.ts";
 import { button, element, uniqueId } from "./dom.ts";
 import { defaultStrings, format, type Strings } from "./strings.ts";
+import { initialTags, readTags, stepTags, type TagsEvent } from "./tags-core.ts";
 import type { Widget, WidgetContext, WidgetHandle } from "./types.ts";
 // An import cycle (media-widget.ts uses this file's popover and status), safe: neither reads the other at load time.
 import { mediaWidget } from "./media-widget.ts";
@@ -674,59 +675,103 @@ function selectWidget(strings: Strings): Widget {
   });
 }
 
+/**
+ * Tags: a grid of chips, one Tab stop, and an input that splits on commas. Which key does what and where focus goes is
+ * the pure core in tags-core.ts; this shell renders its state, carries out its effects and prevents the default of the
+ * keys it handled. Chips are rebuilt only when the list changes, so a chip taking focus keeps its node.
+ */
 function tagsWidget(strings: Strings): Widget {
   return formWidget(strings, (ctx, outcome) => {
-    const tags: string[] = Array.isArray(ctx.value) ? ctx.value.map(String) : [];
-    const list = element("ul", { class: "cms-chips", "aria-label": fieldLabel(ctx) });
+    let state = initialTags(Array.isArray(ctx.value) ? ctx.value.map(String) : []);
+    const hint = element("span", { id: uniqueId("cms-tag-hint"), hidden: true }, [strings.removeTagHint]);
+    const grid = element("div", { class: "cms-chips", role: "grid", "aria-label": fieldLabel(ctx) });
     const input = element("input", { class: "cms-input", type: "text", "aria-label": strings.addTag });
-    const render = () =>
-      list.replaceChildren(
-        ...tags.map((tag, index) =>
-          element("li", { class: "cms-chip" }, [
-            tag,
-            button(
-              "×",
-              () => {
-                tags.splice(index, 1);
-                render();
-                input.focus();
-              },
-              "ghost",
-              { "aria-label": format(strings.removeTag, { tag }) },
-            ),
-          ]),
-        ),
-      );
-    const absorb = () => {
-      const parts = input.value.split(",");
-      const remainder = parts.pop() ?? "";
-      for (const part of parts.map((text) => text.trim())) if (part && !tags.includes(part)) tags.push(part);
-      input.value = remainder;
-      render();
+    const chips = () => [...grid.children] as HTMLElement[];
+    // Ruling B on #81: Safari ends a composition before the Enter that confirms it, which then arrives with
+    // isComposing false. On Safari only (detected as ProseMirror does), an Enter within 500ms of a compositionend is
+    // the IME's, once. Elsewhere, Android included, an Enter after compositionend is a normal Enter.
+    const safari = /Apple Computer/.test(navigator.vendor);
+    let compositionEndedAt = Number.NEGATIVE_INFINITY;
+    input.addEventListener("compositionend", () => (compositionEndedAt = Date.now()));
+    const justComposed = (event: KeyboardEvent) => {
+      if (!safari || event.key !== "Enter" || Date.now() - compositionEndedAt >= 500) return false;
+      compositionEndedAt = Number.NEGATIVE_INFINITY;
+      return true;
     };
-    const read = () => {
-      input.value += ",";
-      absorb();
-      return [...tags];
-    };
-    input.addEventListener("input", () => {
-      if (input.value.includes(",")) absorb();
-    });
-    input.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter") return;
-      event.preventDefault();
-      if (input.value.trim()) {
-        input.value += ",";
-        absorb();
-      } else {
-        outcome.commit(read());
+    const modified = (event: KeyboardEvent) =>
+      event.ctrlKey || event.altKey || event.metaKey || event.isComposing || justComposed(event);
+
+    const dispatch = (event: TagsEvent, keyEvent?: KeyboardEvent) => {
+      const before = state;
+      const result = stepTags(state, event);
+      state = result.state;
+      if (result.handled) keyEvent?.preventDefault();
+      if (state.tags !== before.tags) render();
+      else chips().forEach((chip, index) => chip.setAttribute("tabindex", index === state.active ? "0" : "-1"));
+      for (const effect of result.effects) {
+        if (effect.type === "focusChip") chips()[effect.index]?.focus();
+        else if (effect.type === "focusInput") input.focus();
+        else if (effect.type === "announceRemoved") ctx.announce(format(strings.tagRemoved, { tag: effect.tag }));
+        else if (effect.type === "setInput") input.value = effect.value;
+        else outcome.commit(readTags(state, input.value));
       }
-    });
+    };
+
+    const chip = (tag: string, index: number) => {
+      const remove = element(
+        "button",
+        {
+          type: "button",
+          class: "cms-chip__remove",
+          tabindex: "-1",
+          "aria-label": format(strings.removeTag, { tag }),
+        },
+        ["×"],
+      );
+      remove.addEventListener("click", () => dispatch({ type: "removeClick", index }));
+      const row = element(
+        "div",
+        {
+          class: "cms-chip",
+          role: "row",
+          "aria-label": tag,
+          tabindex: index === state.active ? "0" : "-1",
+          "aria-describedby": hint.id,
+        },
+        [
+          element("div", { class: "cms-chip__cell", role: "gridcell" }, [
+            element("span", { class: "cms-chip__label" }, [tag]),
+            remove,
+          ]),
+        ],
+      );
+      row.addEventListener("keydown", (event) => {
+        if (event.target !== row) return;
+        dispatch({ type: "chipKey", index, key: event.key, modified: modified(event), repeat: event.repeat }, event);
+      });
+      row.addEventListener("focus", () => dispatch({ type: "chipFocus", index }));
+      return row;
+    };
+
+    const render = () => {
+      grid.replaceChildren(...state.tags.map(chip));
+      grid.hidden = state.tags.length === 0;
+    };
+
+    input.addEventListener("input", () => dispatch({ type: "typed", value: input.value }));
+    input.addEventListener("keydown", (event) =>
+      dispatch(
+        { type: "inputKey", key: event.key, value: input.value, modified: modified(event), repeat: event.repeat },
+        event,
+      ),
+    );
     render();
+    const read = () => readTags(state, input.value);
     const control = element("div", { class: "cms-tags" }, [
-      list,
+      grid,
       input,
       button(strings.done, () => outcome.commit(read()), "primary"),
+      hint,
     ]);
     return { control, read, focusTarget: input };
   });

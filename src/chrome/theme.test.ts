@@ -163,6 +163,9 @@ function derivePairs(): Pair[] {
   const add = (pair: Pair) => pairs.set(label(pair), pair);
   for (const block of chromeBlocks) {
     if (block.selector === chromeTokenSelector || block.selector.includes("progress")) continue;
+    // A tag's remove badge: its button's box is transparent and its ::before paints the fill, so no one rule holds the
+    // pair. Added below.
+    if (block.selector.includes("cms-chip__remove")) continue;
     const text = /(?<![-\w])color:\s*var\(--cms-([\w-]+)\)/.exec(block.body)?.[1];
     const background = /(?<![-\w])background(?:-color)?:\s*var\(--cms-([\w-]+)\)/.exec(block.body)?.[1];
     const opacity = /(?<![-\w])opacity:\s*([\d.]+)/.exec(block.body)?.[1];
@@ -174,6 +177,9 @@ function derivePairs(): Pair[] {
   for (const text of ["fg", "accent", "muted"]) add({ text, on: "list-tint" });
   // The success colour only paints borders and badges in chrome.css, but a host-styled status line can use it on --cms-bg.
   add({ text: "success", on: "bg" });
+  // The remove badge's × (--cms-bg) on its fill: --cms-fg at rest, --cms-danger under the pointer or pressed.
+  add({ text: "bg", on: "fg" });
+  add({ text: "bg", on: "danger" });
   return [...pairs.values()];
 }
 

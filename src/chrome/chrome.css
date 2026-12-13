@@ -499,27 +499,204 @@
   accent-color: var(--cms-accent);
 }
 
-:where(.cms-tags) {
+/*
+ * Tags (#81, docs/specs/artefacts/2026-12-compact-chips-r2.html, picked 2026-12-13): compact chips, each with a remove
+ * badge on its top end corner, shown on hover and focus and always on touch. The badge is drawn in the button's
+ * ::before; the button's own box is the target: space-5 (24px) with a pointer, control-h (44px) on touch, centred on the
+ * badge. Motion uses only the chrome's fixed 160ms ease and 120ms linear; with reduced motion it is opacity only.
+ */
+
+/* minmax(0, 1fr): a chip's text never widens the popover. */
+:where(.cms-root .cms-tags) {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--cms-space-2);
 }
 
-:where(.cms-chips) {
+/* One APG layout grid: one Tab stop, ← → Home End between chips. The start padding keeps the badges of the first row
+   inside the popover, the end padding those of a full-width chip. */
+:where(.cms-root .cms-chips) {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--cms-space-1);
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  gap: var(--cms-space-3);
+  padding-block: var(--cms-space-2) 0;
+  padding-inline: 0 var(--cms-space-2);
 }
 
-:where(.cms-chip) {
+:where(.cms-root .cms-chip) {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: var(--cms-space-1);
-  padding-inline-start: var(--cms-space-2);
+  max-width: 100%;
+  padding-block: var(--cms-space-1);
+  /* The end side clears the badge and the part of its target that reaches into the chip. */
+  padding-inline: var(--cms-space-2) var(--cms-space-3);
   border: thin solid var(--cms-border);
   border-radius: var(--cms-radius);
+  background: color-mix(in srgb, var(--cms-fg) 5%, var(--cms-bg));
+  font-size: var(--cms-size-sm);
+  cursor: default;
+}
+
+/* A long tag wraps inside its chip; nothing is cut off. */
+:where(.cms-root .cms-chip__cell) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The target is the button's own box, space-5 (24px) square, centred on the chip's top end corner; the badge drawn in
+   it is space-4 (16px). z-index 1 keeps a target above the chips after it. Hidden until the chip is hovered or holds
+   focus; it takes no pointer while hidden. */
+:where(.cms-root .cms-chip__remove) {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: calc(var(--cms-space-5) / -2);
+  inset-inline-end: calc(var(--cms-space-5) / -2);
+  display: grid;
+  place-items: center;
+  inline-size: var(--cms-space-5);
+  block-size: var(--cms-space-5);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--cms-radius);
+  background: transparent;
+  color: var(--cms-bg);
+  font: inherit;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+}
+
+:where(.cms-root .cms-chip__remove)::before {
+  content: "";
+  position: absolute;
+  inset: calc((var(--cms-space-5) - var(--cms-space-4)) / 2);
+  z-index: -1;
+  border-radius: var(--cms-radius);
+  background: var(--cms-fg);
+}
+
+:where(.cms-root .cms-chip:hover, .cms-root .cms-chip:focus-within) :where(.cms-chip__remove) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Under the pointer, and while pressed (the only feedback a finger gets), the badge is the danger colour. */
+:where(.cms-root .cms-chip__remove:hover, .cms-root .cms-chip__remove:active)::before {
+  background: var(--cms-danger);
+}
+
+/* No hover to reveal it: every badge shows. */
+@media (hover: none) {
+  :where(.cms-root .cms-chip__remove) {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+/* The reveal: the badge grows in from 70% as it fades in, the popover's own 160ms ease. */
+:where(.cms-root .cms-chip__remove) {
+  transform: scale(0.7);
+  transition:
+    opacity 160ms ease,
+    transform 160ms ease;
+}
+
+:where(.cms-root .cms-chip:hover, .cms-root .cms-chip:focus-within) :where(.cms-chip__remove) {
+  transform: none;
+}
+
+@media (hover: none) {
+  :where(.cms-root .cms-chip__remove) {
+    transform: none;
+  }
+}
+
+/* Under the pointer the fill swells from 16px to 20px and turns danger; a press gives back to 18px. */
+:where(.cms-root .cms-chip__remove)::before {
+  transition:
+    transform 160ms ease,
+    background-color 120ms linear;
+}
+
+:where(.cms-root .cms-chip__remove:hover)::before {
+  transform: scale(1.25);
+}
+
+:where(.cms-root .cms-chip__remove:active)::before {
+  transform: scale(1.1);
+  transition-duration: 120ms;
+}
+
+/* The preview: while its × is under the pointer or pressed, the chip about to go takes the danger colour. Without
+   :has() the chip simply doesn't tint. The tint eases only while the pointer is on the chip: a transition on the chip
+   at rest would also fade a light/dark switch, and a check that reads the colours mid-fade (axe in WebKit, PR #85) sees
+   a background that is neither. */
+:where(.cms-root .cms-chip:hover) {
+  transition:
+    border-color 120ms linear,
+    background-color 120ms linear;
+}
+
+:where(.cms-root .cms-chip:has(.cms-chip__remove:hover), .cms-root .cms-chip:has(.cms-chip__remove:active)) {
+  border-color: var(--cms-danger);
+  background: color-mix(in srgb, var(--cms-danger) 10%, var(--cms-bg));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where(.cms-root .cms-chip__remove) {
+    transform: none;
+    transition: opacity 120ms linear;
+  }
+
+  :where(.cms-root .cms-chip__remove:hover, .cms-root .cms-chip__remove:active)::before {
+    transform: none;
+  }
+
+  :where(.cms-root .cms-chip__remove)::before {
+    transition: none;
+  }
+
+  :where(.cms-root .cms-chip:hover) {
+    transition: none;
+  }
+}
+
+/* On touch the target is 44px centred on the badge, so it reaches 22px past its chip's top and end: chips and rows keep
+   space-5 (24px) apart. */
+@media (hover: none) {
+  /* The first row's targets reach 22px above it: with the popover's space-2 gap, the grid's top padding keeps them off
+     the title. */
+  :where(.cms-root .cms-chips) {
+    gap: var(--cms-space-5);
+    padding-block-start: calc(var(--cms-control-h) / 2 - var(--cms-space-2));
+    padding-inline-end: var(--cms-space-5);
+  }
+
+  /* ...and 22px into its own chip, so the chip keeps space-5 after its text: a tap on the text never removes. */
+  :where(.cms-root .cms-chip) {
+    padding-inline-end: var(--cms-space-5);
+  }
+
+  :where(.cms-root .cms-chip__remove) {
+    inset-block-start: calc(var(--cms-control-h) / -2);
+    inset-inline-end: calc(var(--cms-control-h) / -2);
+    inline-size: var(--cms-control-h);
+    block-size: var(--cms-control-h);
+    padding: calc((var(--cms-control-h) - var(--cms-space-5)) / 2);
+  }
+
+  :where(.cms-root .cms-chip__remove)::before {
+    inset: calc((var(--cms-control-h) - var(--cms-space-4)) / 2);
+  }
+}
+
+/* Keyboard focus: the chrome's own ring, 2px out from the chip; its badge shows. */
+:where(.cms-root .cms-chip:focus-visible) {
+  outline-offset: calc(var(--cms-space-1) / 2);
 }
 
 /* ---------- Rich text (@yl/editor/richtext) ---------- */

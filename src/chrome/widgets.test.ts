@@ -280,19 +280,189 @@ test("leaving a changed popover commits", () => {
   expect(commit).toHaveBeenCalledWith("https://b.test");
 });
 
-test("tags split on commas into chips and commit the list", () => {
-  const { ctx, commit } = context("tags", ["soul"]);
-  defaultWidgets.tags.mount(ctx);
-  const input = popoverControl<HTMLInputElement>("input[type=text]");
-  input.value = "grime, jazz,";
-  input.dispatchEvent(new Event("input"));
-  expect([...document.querySelectorAll(".cms-chip")].map((chip) => chip.firstChild?.textContent)).toEqual([
-    "soul",
-    "grime",
-    "jazz",
-  ]);
-  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true }));
-  expect(commit).toHaveBeenCalledWith(["soul", "grime", "jazz"]);
+// The tags widget's shell (#81). Its rules (which key does what, where focus goes) are tags-core.test.ts; these cover
+// one kind of effect each: the markup, the announcement, focus carried out, a handled key's default, and the list read.
+describe("the tags widget", () => {
+  const chips = () => [...document.querySelectorAll<HTMLElement>(".cms-popover .cms-chip")];
+  const labels = () => chips().map((chip) => chip.querySelector(".cms-chip__label")?.textContent);
+  const keydown = (target: HTMLElement, key: string, repeat = false) => {
+    const event = new KeyboardEvent("keydown", { key, repeat, bubbles: true, cancelable: true });
+    target.dispatchEvent(event);
+    return event;
+  };
+
+  test("builds a labelled grid of rows, one tab stop, each described by one hidden hint", () => {
+    const { ctx } = context("tags", ["soul", "jazz"]);
+    defaultWidgets.tags.mount(ctx);
+    const grid = popoverControl<HTMLElement>(".cms-chips");
+    expect(grid.getAttribute("role")).toBe("grid");
+    expect(grid.getAttribute("aria-label")).toBe("p");
+    // Each row is named by its tag alone, so a screen reader reads "soul", not "soul Remove soul".
+    expect(
+      chips().map((chip) => [
+        chip.getAttribute("role"),
+        chip.getAttribute("tabindex"),
+        chip.getAttribute("aria-label"),
+      ]),
+    ).toEqual([
+      ["row", "0", "soul"],
+      ["row", "-1", "jazz"],
+    ]);
+    const hintIds = new Set(chips().map((chip) => chip.getAttribute("aria-describedby")));
+    expect(hintIds.size).toBe(1);
+    const hint = document.getElementById([...hintIds][0] ?? "");
+    expect(hint?.hidden).toBe(true);
+    expect(hint?.textContent).toBe("Press Delete to remove.");
+    expect(document.querySelectorAll(`[id="${hint?.id}"]`)).toHaveLength(1);
+    const cell = chips()[0]?.firstElementChild as HTMLElement;
+    expect(cell.getAttribute("role")).toBe("gridcell");
+    expect(cell.querySelector(".cms-chip__label")?.textContent).toBe("soul");
+    const remove = cell.querySelector<HTMLButtonElement>("button.cms-chip__remove");
+    expect(remove?.getAttribute("tabindex")).toBe("-1");
+    expect(remove?.getAttribute("aria-label")).toBe("Remove soul");
+    expect(remove?.type).toBe("button");
+  });
+
+  test("with no tags the grid is hidden, so Tab goes straight to the input", () => {
+    const { ctx } = context("tags", []);
+    defaultWidgets.tags.mount(ctx);
+    expect(popoverControl<HTMLElement>(".cms-chips").hidden).toBe(true);
+  });
+
+  test("a removal by key announces once, renders the list and carries out the focus effect", () => {
+    const { ctx, announce } = context("tags", ["soul", "jazz", "funk"]);
+    defaultWidgets.tags.mount(ctx);
+    chips()[1]?.focus();
+    const event = keydown(chips()[1] as HTMLElement, "Delete");
+    expect(event.defaultPrevented).toBe(true);
+    expect(announce.mock.calls).toEqual([["Removed jazz."]]);
+    expect(labels()).toEqual(["soul", "funk"]);
+    expect(document.activeElement).toBe(chips()[1]);
+    expect(chips().map((chip) => chip.getAttribute("tabindex"))).toEqual(["-1", "0"]);
+  });
+
+  test("a click on a × announces once and focuses the input", () => {
+    const { ctx, announce } = context("tags", ["soul", "jazz"]);
+    defaultWidgets.tags.mount(ctx);
+    chips()[0]?.querySelector<HTMLButtonElement>(".cms-chip__remove")?.click();
+    expect(announce.mock.calls).toEqual([["Removed soul."]]);
+    expect(labels()).toEqual(["jazz"]);
+    expect(document.activeElement).toBe(popoverControl("input[type=text]"));
+  });
+
+  test("a chip that takes focus becomes the tab stop without being rebuilt", () => {
+    const { ctx } = context("tags", ["soul", "jazz"]);
+    defaultWidgets.tags.mount(ctx);
+    const second = chips()[1] as HTMLElement;
+    second.focus();
+    expect(chips()[1]).toBe(second);
+    expect(chips().map((chip) => chip.getAttribute("tabindex"))).toEqual(["-1", "0"]);
+  });
+
+  test("a key the core handles has its default prevented; one it leaves alone keeps it", () => {
+    const { ctx } = context("tags", ["soul"]);
+    defaultWidgets.tags.mount(ctx);
+    const input = popoverControl<HTMLInputElement>("input[type=text]");
+    input.value = "ja";
+    expect(keydown(input, "Backspace").defaultPrevented).toBe(false);
+    input.value = "";
+    expect(keydown(input, "Backspace").defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(chips()[0]);
+    expect(labels()).toEqual(["soul"]);
+  });
+
+  test("a held key's repeats reach the core as repeats, so holding Backspace never removes a tag", () => {
+    const { ctx, announce } = context("tags", ["soul", "jazz"]);
+    defaultWidgets.tags.mount(ctx);
+    const input = popoverControl<HTMLInputElement>("input[type=text]");
+    input.focus();
+    input.value = "";
+    keydown(input, "Backspace", true);
+    expect(document.activeElement).toBe(input);
+    chips()[1]?.focus();
+    expect(keydown(chips()[1] as HTMLElement, "Backspace", true).defaultPrevented).toBe(true);
+    expect(labels()).toEqual(["soul", "jazz"]);
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  test("an Enter that confirms an IME composition reaches the core as modified and is left to the browser", () => {
+    const { ctx } = context("tags", ["soul"]);
+    defaultWidgets.tags.mount(ctx);
+    const input = popoverControl<HTMLInputElement>("input[type=text]");
+    input.value = "とうきょう";
+    const event = new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true });
+    input.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(input.value).toBe("とうきょう");
+    expect(labels()).toEqual(["soul"]);
+  });
+
+  // Ruling B on #81: only Safari ends a composition before the Enter that confirms it.
+  const asSafari = () => vi.spyOn(navigator, "vendor", "get").mockReturnValue("Apple Computer, Inc.");
+
+  test("Safari's confirming Enter (isComposing false, right after compositionend) is the browser's", () => {
+    const vendor = asSafari();
+    try {
+      const { ctx } = context("tags", ["soul"]);
+      defaultWidgets.tags.mount(ctx);
+      const input = popoverControl<HTMLInputElement>("input[type=text]");
+      input.value = "東京";
+      input.dispatchEvent(new CompositionEvent("compositionend", { data: "東京", bubbles: true }));
+      const event = new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true, cancelable: true });
+      input.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+      expect(input.value).toBe("東京");
+      expect(labels()).toEqual(["soul"]);
+    } finally {
+      vendor.mockRestore();
+    }
+  });
+
+  test("outside Safari, an Enter right after compositionend (how Android ends a typed word) adds the tag", () => {
+    const { ctx } = context("tags", ["soul"]);
+    defaultWidgets.tags.mount(ctx);
+    const input = popoverControl<HTMLInputElement>("input[type=text]");
+    input.value = "rye";
+    input.dispatchEvent(new CompositionEvent("compositionend", { data: "rye", bubbles: true }));
+    const event = new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true, cancelable: true });
+    input.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(labels()).toEqual(["soul", "rye"]);
+  });
+
+  test("an Android keyboard's Enter (keyCode 229, no composition just ended) still adds the tag", () => {
+    // Samsung Keyboard and Gboard send 229 for most keys (PR #85 review round 5).
+    const { ctx } = context("tags", ["soul"]);
+    defaultWidgets.tags.mount(ctx);
+    const input = popoverControl<HTMLInputElement>("input[type=text]");
+    input.value = "rye";
+    const event = new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true, cancelable: true });
+    input.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(labels()).toEqual(["soul", "rye"]);
+  });
+
+  test("typing splits on commas, and Enter on the empty input commits the list read", () => {
+    const { ctx, commit } = context("tags", ["soul"]);
+    defaultWidgets.tags.mount(ctx);
+    const input = popoverControl<HTMLInputElement>("input[type=text]");
+    input.value = "grime, jazz,";
+    input.dispatchEvent(new Event("input"));
+    expect(labels()).toEqual(["soul", "grime", "jazz"]);
+    expect(input.value).toBe("");
+    keydown(input, "Enter");
+    expect(commit).toHaveBeenCalledWith(["soul", "grime", "jazz"]);
+  });
+
+  test("Done reads what is still typed into the list", () => {
+    const { ctx, commit } = context("tags", ["soul"]);
+    defaultWidgets.tags.mount(ctx);
+    popoverControl<HTMLInputElement>("input[type=text]").value = "dub";
+    [...document.querySelectorAll<HTMLButtonElement>(".cms-popover button")]
+      .find((button) => button.textContent === defaultStrings.done)
+      ?.click();
+    expect(commit).toHaveBeenCalledWith(["soul", "dub"]);
+  });
 });
 
 test("Esc in a popover widget cancels", () => {

@@ -848,6 +848,8 @@ test.describe("under 40em popovers are bottom sheets", () => {
     await demo.openEditor();
     await page.locator("#home-tags").click();
     await expectBottomSheet(page);
+    // The × shows on hover (#81); this width still has a mouse.
+    await popover(page).locator(".cms-chip", { hasText: "local" }).hover();
     await popover(page).getByRole("button", { name: "Remove local" }).click();
     await expect(popover(page).getByRole("textbox", { name: "Add tag" })).toBeFocused();
     await page.keyboard.type("rye");

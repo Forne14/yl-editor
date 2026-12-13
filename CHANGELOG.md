@@ -7,6 +7,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Tags widget keys (#81, compact tag chips): the chips are one Tab stop, an APG layout grid. ← → ↑ ↓ Home End move between
+  them; Delete or Backspace on a chip removes it and focuses the next chip, else the previous, else the input; Backspace
+  in the empty input focuses the last chip. See `docs/chrome.md` → Widgets → Tags.
+- Two strings (#81): `tagRemoved` ("Removed {tag}."), announced once after each removal by key or by the ×, and
+  `removeTagHint` ("Press Delete to remove."), each chip's description.
+
+### Changed
+
+- Tag chips are compact (#81): a smaller chip with its remove × as a badge on the top end corner, shown on hover and
+  keyboard focus and always on touch. Its target is 24px with a pointer and 44px on touch, centred on the badge, with
+  wider gaps on touch so no target covers another chip or a tag's text. The badge pops in and swells under the pointer,
+  and the chip previews its removal in the danger colour; opacity only with reduced motion. A long tag wraps inside its
+  chip. The chip markup (`div`s with grid roles, new internal classes `cms-chip__cell`, `cms-chip__label` and
+  `cms-chip__remove`) is internal; the × is out of the Tab order, reached through the chip's keys.
+
 ## [1.0.0] - 2026-12-13
 
 ### Added
