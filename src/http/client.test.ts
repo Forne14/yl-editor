@@ -167,7 +167,7 @@ describe("content client round trip", () => {
 });
 
 describe("content client publishPaths", () => {
-  test("posts the entries to publish-paths and returns the draft view", async () => {
+  test("posts the entries to publish-paths and returns the published view", async () => {
     await client.create("note", "first", note);
     await client.publish("notes/first");
     await client.field("notes/first", "tags", ["y"]);
@@ -177,7 +177,7 @@ describe("content client publishPaths", () => {
       url: "http://host/api/content/publish-paths",
       body: { key: "notes/first", entries: [{ path: "title", value: "B" }] },
     });
-    expect(doc).toMatchObject({ isDraft: true, payload: { title: "B", tags: ["y"] } });
+    expect(doc).toMatchObject({ isDraft: false, payload: { title: "B", tags: [] } });
     expect((await store.get("notes/first"))?.payload).toEqual({ title: "B", tags: [] });
     expect((await store.revisions("notes/first")).at(-1)).toMatchObject({ action: "publish", actor: "grace" });
   });
