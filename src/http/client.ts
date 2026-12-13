@@ -19,6 +19,7 @@ import {
   type WireMedia,
   type WireMediaField,
   type WireMediaRender,
+  type WirePublishPathEntry,
   type WireRevision,
 } from "./wire-types.ts";
 import { MAX_DOCUMENT_KEYS } from "./limits.ts";
@@ -114,6 +115,11 @@ export interface ContentClient {
   array(key: string, path: string, op: WireArrayOp, options?: WriteOptions): Promise<WireDocument>;
   /** Publishes now, or with `at` (an ISO datetime) schedules the draft for `publishDue`. */
   publish(key: string, options?: PublishOptions): Promise<WireDocument>;
+  /**
+   * Puts the entries' values live without publishing the rest of the draft, and answers the document as an editor
+   * sees it (the draft, when it still differs). One to 100 entries; an entry without `value` takes the draft's.
+   */
+  publishPaths(key: string, entries: WirePublishPathEntry[], options?: WriteOptions): Promise<WireDocument>;
   unpublish(key: string, options?: WriteOptions): Promise<WireDocument>;
   /** Copies a revision's payload into the draft. */
   restoreRevision(key: string, revisionId: number, options?: WriteOptions): Promise<WireDocument>;
@@ -479,6 +485,10 @@ export function createContentClient(options: ContentClientOptions = {}): Content
     publish: async (key, options) => {
       const { at, expectedVersion } = optionsOf("publish", options);
       return post("publish", { key, at, expectedVersion });
+    },
+    publishPaths: async (key, entries, options) => {
+      const { expectedVersion } = optionsOf("publishPaths", options);
+      return post("publish-paths", { key, entries, expectedVersion });
     },
     unpublish: async (key, options) => {
       const { expectedVersion } = optionsOf("unpublish", options);

@@ -50,6 +50,7 @@ import {
   mediaFilename,
   MediaQuerySchema,
   PublishDueRequestSchema,
+  PublishPathsRequestSchema,
   PublishRequestSchema,
   RenameRequestSchema,
   REQUESTED_WITH_HEADER,
@@ -897,6 +898,20 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
         await gate(context, body.key, "canPublish");
         const write = context.writeContext(body.expectedVersion);
         const document = await store.publish(body.key, body.at !== undefined ? { ...write, at: body.at } : write);
+        return { body: { document }, change: { action: "publish", key: body.key, document } };
+      },
+    },
+    "publish-paths": {
+      POST: async (context) => {
+        const body = await parseBody(context.request, PublishPathsRequestSchema);
+        await gate(context, body.key, "canPublish");
+        // A value is content no editor saved, so it also needs the right to edit.
+        if (body.entries.some((entry) => entry.value !== undefined)) await gate(context, body.key, "canEdit");
+        const document = await store.publishPaths(
+          body.key,
+          body.entries.map((entry) => (entry.value === undefined ? { path: entry.path } : entry)),
+          context.writeContext(body.expectedVersion),
+        );
         return { body: { document }, change: { action: "publish", key: body.key, document } };
       },
     },
