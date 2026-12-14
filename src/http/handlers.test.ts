@@ -86,6 +86,7 @@ describe("routes", () => {
       { method: "POST", name: "array" },
       { method: "POST", name: "publish" },
       { method: "POST", name: "publish-paths" },
+      { method: "POST", name: "publish-check" },
       { method: "POST", name: "unpublish" },
       { method: "POST", name: "restore-revision" },
       { method: "POST", name: "publish-due" },
@@ -325,6 +326,71 @@ describe("guards", () => {
     const { status, body } = await call(post("create", { type: "note", slug: "Not A Slug", payload: note }));
     expect([status, body.error.code]).toEqual([400, "slug"]);
     expect(fake.calls).toEqual([]);
+  });
+});
+
+describe("publish rule on the wire", () => {
+  const wip = { title: "W", tags: ["wip"] };
+  const ruleIssues = [{ code: "custom", path: ["tags"], message: "Remove the wip tag before publishing" }];
+
+  test("publish answers 422 validation with the issues and rule publish, and writes nothing", async () => {
+    await store.create("note", "first", wip);
+    const { status, body } = await call(post("publish", { key: "notes/first" }));
+    expect(status).toBe(422);
+    expect(body.error).toMatchObject({ code: "validation", rule: "publish", issues: ruleIssues });
+    expect(await store.get("notes/first")).toBeNull();
+    expect(events).toEqual([]);
+  });
+
+  test("publish with at, and publish-paths, answer the same 422", async () => {
+    await store.create("note", "first", wip);
+    const scheduled = await call(post("publish", { key: "notes/first", at: "2999-01-01T00:00:00Z" }));
+    expect([scheduled.status, scheduled.body.error.rule]).toEqual([422, "publish"]);
+    await store.create("note", "second", note);
+    await store.publish("notes/second");
+    await store.writeField("notes/second", "tags", ["wip"]);
+    const paths = await call(post("publish-paths", { key: "notes/second", entries: [{ path: "tags" }] }));
+    expect([paths.status, paths.body.error.rule]).toEqual([422, "publish"]);
+  });
+
+  test("a schema failure is a plain 422 validation without rule", async () => {
+    await store.create("note", "first", note);
+    const { status, body } = await call(post("field", { key: "notes/first", path: "title", value: "" }));
+    expect([status, body.error.code, body.error.rule]).toEqual([422, "validation", undefined]);
+  });
+
+  describe("publish-check", () => {
+    test("answers ready for a draft that passes", async () => {
+      await store.create("note", "first", note);
+      const { status, body } = await call(post("publish-check", { key: "notes/first" }));
+      expect([status, body]).toEqual([200, { ready: true }]);
+    });
+
+    test("answers the issues as path and message for a draft that fails, writing nothing", async () => {
+      const created = await store.create("note", "first", wip);
+      const { status, body } = await call(post("publish-check", { key: "notes/first" }));
+      expect(status).toBe(200);
+      expect(body).toEqual({
+        ready: false,
+        issues: [{ path: ["tags"], message: "Remove the wip tag before publishing" }],
+      });
+      expect((await store.get("notes/first", { draft: true }))?.version).toBe(created.version);
+      expect(events).toEqual([]);
+    });
+
+    test("is gated by canEdit or canPublish, 403 when neither allows, 404 for an unknown document", async () => {
+      await store.create("note", "first", note);
+      fake.verdicts.edit = () => ({ allowed: false, reason: "no edit" });
+      expect((await call(post("publish-check", { key: "notes/first" }))).status).toBe(200);
+      fake.verdicts.edit = () => allowed;
+      fake.verdicts.publish = () => ({ allowed: false, reason: "no publish" });
+      expect((await call(post("publish-check", { key: "notes/first" }))).status).toBe(200);
+      fake.verdicts.edit = () => ({ allowed: false, reason: "no edit" });
+      const denied = await call(post("publish-check", { key: "notes/first" }));
+      expect([denied.status, denied.body.error.code]).toEqual([403, "forbidden"]);
+      const missing = await call(post("publish-check", { key: "notes/none" }));
+      expect([missing.status, missing.body.error.code]).toEqual([404, "not_found"]);
+    });
   });
 });
 

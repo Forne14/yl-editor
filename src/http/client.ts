@@ -13,6 +13,7 @@ import {
   type ErrorCode,
   type MediaJobResponse,
   type MediaUploadResult,
+  type PublishCheckResponse,
   type PublishDueResponse,
   type WireArrayOp,
   type WireDocument,
@@ -30,18 +31,21 @@ export class ContentRequestError extends Error {
   readonly retryAfterMs?: number;
   /** From a `too_large` envelope: the server's limit in bytes. */
   readonly limit?: number;
+  /** From a `validation` envelope: `"publish"` when the document failed the publish rule, not its schema. */
+  readonly rule?: "publish";
   constructor(
     readonly status: number,
     readonly code: ErrorCode,
     message: string,
     readonly issues?: unknown,
     readonly current?: WireDocument,
-    details: { retryAfterMs?: number; limit?: number } = {},
+    details: { retryAfterMs?: number; limit?: number; rule?: "publish" } = {},
   ) {
     super(message);
     this.name = "ContentRequestError";
     if (details.retryAfterMs !== undefined) this.retryAfterMs = details.retryAfterMs;
     if (details.limit !== undefined) this.limit = details.limit;
+    if (details.rule !== undefined) this.rule = details.rule;
   }
 }
 
@@ -126,6 +130,11 @@ export interface ContentClient {
   restoreRevision(key: string, revisionId: number, options?: WriteOptions): Promise<WireDocument>;
   /** Publishes every scheduled draft due by the server's clock, reporting any that failed. */
   publishDue(): Promise<PublishDueResponse>;
+  /**
+   * Whether the draft passes the entry's publish rule right now, and the issues when it does not. Gated by `canEdit`
+   * or `canPublish`. Asks the server; the check is not repeated by `publish`, which still refuses a failing draft.
+   */
+  publishCheck(key: string): Promise<PublishCheckResponse>;
   discard(key: string, options?: WriteOptions): Promise<WireDocument | null>;
   retire(key: string, options?: WriteOptions): Promise<WireDocument>;
   restore(key: string, options?: WriteOptions): Promise<WireDocument>;
@@ -160,9 +169,10 @@ function errorFrom(status: number, body: unknown, retryAfter: string | null): Co
       undefined,
       details,
     );
-  const { code, message, issues, current, limit } = body.error;
+  const { code, message, issues, current, limit, rule } = body.error;
   return new ContentRequestError(status, code, message, issues, current, {
     ...details,
+    ...(rule === "publish" ? { rule } : {}),
     ...(isPositive(limit) ? { limit } : {}),
   });
 }
@@ -503,6 +513,7 @@ export function createContentClient(options: ContentClientOptions = {}): Content
       return post("restore-revision", { key, revisionId, expectedVersion });
     },
     publishDue: () => send<PublishDueResponse>("POST", "publish-due", {}),
+    publishCheck: (key) => send<PublishCheckResponse>("POST", "publish-check", { key }),
     discard: async (key, options) => {
       const { expectedVersion } = optionsOf("discard", options);
       return (await send<{ document: WireDocument | null }>("POST", "discard", { key, expectedVersion })).document;

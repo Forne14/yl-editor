@@ -34,6 +34,11 @@ export const KeyRequestSchema = z.object({ key, expectedVersion });
 /** Body of `retire` and `restore`, as parsed. */
 export type KeyRequest = z.infer<typeof KeyRequestSchema>;
 
+/** Body of `publish-check`: the document whose draft is checked against the publish rule. */
+export const PublishCheckRequestSchema = z.object({ key });
+/** Body of `publish-check`, as parsed. */
+export type PublishCheckRequest = z.infer<typeof PublishCheckRequestSchema>;
+
 /** Body of `publish`. With `at`, the draft is scheduled instead of published now. */
 export const PublishRequestSchema = z.object({ key, at: isoDateTime.optional(), expectedVersion });
 /** Body of `publish`, as parsed. */
