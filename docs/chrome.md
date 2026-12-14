@@ -637,7 +637,7 @@ each document still lacks before anyone presses Publish.
 - **No host event.** There is no `cms:readiness` event in this release; a host panel can call
   `ContentClient.publishCheck` itself.
 - **Known limit.** A scheduled publish that fails the rule when it comes due loses its schedule (see
-  [store.md](store.md#when-a-due-document-fails)); the chrome doesn't say so yet (#79).
+  [store.md](store.md#when-a-due-document-fails)); the chrome doesn’t say so yet (#79, tell the editor when the store’s lifecycle rules apply).
 
 ### Media fields
 
