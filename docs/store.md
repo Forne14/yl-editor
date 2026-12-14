@@ -81,6 +81,13 @@ contract's `publishPaths` cases.
   (`ContentValidationError`, nothing written). With `value`, that value; without it, the draft's value at `path`. Paths
   use the [paths](paths.md) grammar, keyed item paths included, and are resolved separately against the published
   payload and the draft. A path missing from the published payload behaves as `writeField` does on it.
+- **Index paths need keyed items when there is a draft.** With a draft, every index step of every entry, with or
+  without `value`, must land on items that carry the same `_key` in the published payload and the draft. An index
+  alone can't tell that an item moved, was removed or was inserted, so it could name one item live and another in the
+  draft (published `tags` `["x", "y"]`, draft `["y"]`: `tags.0` is a different tag on each side). An unkeyed item, a
+  `_key` on one side only, or two different keys give `PathError`. For a plain array such as `tags`, publish the whole
+  array (`tags`) or use a keyed path (`items[_key=a].title`). With no draft, index paths resolve against the published
+  payload alone. `_key` segments match by key on each side, as before.
 - **One write.** One version bump, `publishedAt` set, and one `publish` revision holding the new live payload, with
   `actor`. The revision does not record the paths (that needs a new column). `expectedVersion` gives `ConflictError`
   as usual. The returned document is the published view (`isDraft: false`), as `publish` returns: what went live,
@@ -99,15 +106,20 @@ contract's `publishPaths` cases.
   - `PathError`: an empty `entries` list; a malformed path; the same path twice, or one path inside another. Overlap is
     judged on the parsed segments, and an index segment and a `_key` segment at the same depth count as the same step
     (`tags.0` and `tags[_key=a]` overlap). An item that is only in the draft cannot go live this way (use `publish`):
-    its path does not resolve in the published payload. A value whose path does not resolve in an existing draft. An
-    index step that reaches items with different `_key`s in the published payload and the draft (the items were
-    reordered): every entry's path, with or without `value`, is walked in both, and the index would name one item live
-    and another in the draft. Use the keyed form, `items[_key=a].title`. An entry without `value` whose path is not a
-    defined value in the draft.
+    its path does not resolve in the published payload. A value whose path does not resolve in an existing draft. With
+    a draft, an index step that does not land on same-`_key` items on both sides (see above). An entry without
+    `value` whose path is not a defined value in the draft.
   - `ContentValidationError`: the new published payload fails the schema, or a value makes a valid draft invalid.
   - `DocumentStateError`: a never-published document (nothing live to merge into: use `publish`), an unpublished one
     likewise, and an entry without `value` when there is no draft.
   - A retired document is handled as `publish` handles one: it works, and the document stays retired.
+- **Known limits: broken stored content.** A draft that only fails the schema is tolerated: the values are set in it
+  and it is stored as is (above). Two cases refuse instead, writing nothing, and the host fixes them with a migration
+  (a `migrate` on the registry entry, or a data fix):
+  - a draft that can't be read or migrated: invalid JSON gives `ContentValidationError`, and a `migrate` that throws
+    on it passes its error on;
+  - a live result that fails the schema, for instance because the stored published payload no longer matches it:
+    `ContentValidationError`.
   - `DocumentNotFoundError`, `ConflictError` as on every write.
 - A stored payload behind the entry's `version` is migrated before the paths are set, and the kept draft is migrated
   with it, as `writeDraft` does, since one `payload_version` covers both columns.
