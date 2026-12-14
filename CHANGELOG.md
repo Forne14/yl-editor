@@ -20,6 +20,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   and `restore_revision`; the document's payload version for `retire`, `restore`, `rename` and `unpublish`), return
   it from `revisions()`, and pass the two new contract cases, which need the new `forgetRevisionVersions` option next to
   `reopen`. See `docs/store.md` → Restoring an old revision.
+- #89 (a scheduled publish fires a `schedule` event): `POST publish` with `at` now notifies `onChange` as `action:
+  "schedule"`, with the scheduled draft as `document`, and no longer as `publish`. The `ChangeAction` union gains
+  `schedule`, so a host with an exhaustive switch over `action` must handle it, and a cache rebuild listening to
+  `publish` no longer sees draft content. `publish` without `at`, `publish-paths` and `publish-due` still fire
+  `publish`. This ships as 2.0.0.
 
 ### Added
 
