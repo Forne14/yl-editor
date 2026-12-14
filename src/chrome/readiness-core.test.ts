@@ -15,6 +15,7 @@ import {
   type ReadinessEffect,
   type ReadinessEvent,
   type ReadinessState,
+  rowView,
 } from "./readiness-core.ts";
 
 const A = "pages/atlas";
@@ -614,6 +615,12 @@ const TABLE: Row[] = [
     expected: { phase: "failed", ticket: 1 },
   },
   {
+    name: "Access lost × not ready, marked: a 403 from the check (both rights gone) ends the row and takes the markers off",
+    state: open("notReady", { marks: MARKS }),
+    event: { type: "accessLost", key: A, publish: true, edit: true },
+    expected: { phase: "gone", effects: [unmarkAll()] },
+  },
+  {
     name: "Access lost × stale: publish gone, aborted, none",
     state: open("stale"),
     event: { type: "accessLost", key: A, publish: true, edit: false },
@@ -723,6 +730,34 @@ const TABLE: Row[] = [
 
 describe("lifecycle table, one row per cell", () => {
   test.each(TABLE.map((row) => [row.name, row] as const))("%s", (_name, row) => check(row));
+});
+
+// Review round 3: a count is drawn only from a list that has issues; a ready row a save made stale is still checking.
+describe("what a sheet row draws", () => {
+  test("none: nothing", () => {
+    expect(rowView(undefined)).toEqual({ kind: "none" });
+    expect(rowView(doc("none"))).toEqual({ kind: "none" });
+  });
+  test("ready: nothing", () => {
+    expect(rowView(doc("ready"))).toEqual({ kind: "none" });
+  });
+  test("checking: the checking line", () => {
+    expect(rowView(doc("checking"))).toEqual({ kind: "checking" });
+  });
+  test("check failed: the failed line", () => {
+    expect(rowView(doc("failed"))).toEqual({ kind: "failed" });
+  });
+  test("not ready: the issue list", () => {
+    expect(rowView(doc("notReady"))).toEqual({ kind: "issues", stale: false, issues: ISSUES });
+  });
+  test("stale with issues (it was not ready): the old list, muted", () => {
+    expect(rowView(doc("stale"))).toEqual({ kind: "issues", stale: true, issues: ISSUES });
+  });
+  test("stale with no issues (it was ready, then a save landed): the checking line, never 0 things to fix", () => {
+    const step = stepReadiness(open("ready"), SAVED);
+    expect(step.state.docs[A]?.phase).toBe("stale");
+    expect(rowView(step.state.docs[A])).toEqual({ kind: "checking" });
+  });
 });
 
 describe("Confirm's plan (Publish and Publish at)", () => {
@@ -1035,6 +1070,10 @@ describe("invariants over random event sequences", () => {
           expect(state.sheet, `${why}: ${key} has a request with the sheet closed`).toBe(true);
           expect(["checking", "stale"], why).toContain(d.phase);
         }
+        // ROW VIEW: a row never draws a count of zero things to fix.
+        const view = rowView(d);
+        if (view.kind === "issues")
+          expect(view.issues.length, `${why}: ${key} draws 0 things to fix`).toBeGreaterThan(0);
         // Issues are only held in not ready and stale.
         if (d.phase !== "notReady" && d.phase !== "stale") expect(d.issues, why).toEqual([]);
         // Kept only while it has something.

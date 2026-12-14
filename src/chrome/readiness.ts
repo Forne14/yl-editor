@@ -28,6 +28,14 @@
 // - REDRAW. `sync()` from the outside (a scan, a swap, a dressing, a refresh) notifies the subscribers, so a sheet row
 //   that shows Go to field, Not on this page or Needs edit access redraws when the fields, payload or edit access it
 //   was drawn from change.
+// - WHAT THE HOST OWES (review round 3, in `mount.ts`). The sheet row draws `rowView` from the core, never a count from
+//   a bare phase. While `isMarked(record)`, the field's label badge stays hidden: the marker badge takes its place, and
+//   the next hover or focus after the marker goes shows the label again. A state the field's own badge shows (ready to
+//   save, drop here) wins instead: the marker badge is hidden (`yieldTo`) while that badge shows, and shows again when
+//   it goes, if the marker still stands. At most one field yields at a time, the one the floating badge is on. `forbidden` (a 403) drops edit and publish
+//   access and sends `accessLost` with both. A refresh sends `moved` only for a version this session didn't write: it
+//   compares the version taken from the summaries against the versions its own writes produced while it ran, read once
+//   the document's writes have settled. A catch-up (`took`) is always another editor's document.
 // Bounds: one controller and at most one timer per running request (at most four, the core's limit), both gone when
 // the request ends; one badge per marked field element; scroll and resize listeners exist only while a badge does.
 import { ContentRequestError, type ContentClient } from "../http/client.ts";
@@ -175,7 +183,10 @@ export interface ReadinessHost {
   announce(text: string): void;
   /** Writes the field's save state again, as `showField` does, once a marker leaves it. */
   restate(record: FieldRecord): void;
-  /** The check answered 403: the publisher lost access to this document. */
+  /**
+   * The check answered 403. The route allows canEdit OR canPublish, so both rights are gone: the host drops both and
+   * sends `accessLost` with `publish` and `edit` (review round 3), which ends the row and takes the markers off.
+   */
   forbidden(key: string): void;
   timeoutMs?: number;
 }
@@ -194,6 +205,11 @@ export interface Readiness {
   /** Writes `unready` on a marked field whose save state is idle (the caller just wrote its state). */
   restateMarked(record: FieldRecord): void;
   isMarked(record: FieldRecord): boolean;
+  /**
+   * The field whose own badge shows a state (ready to save, drop here): its marker badge is hidden while it does.
+   * `undefined` when no state badge shows, so every marker badge shows (review round 3).
+   */
+  yieldTo(node: HTMLElement | undefined): void;
   destroy(): void;
 }
 
@@ -224,6 +240,8 @@ export function createReadiness(host: ReadinessHost): Readiness {
   const applied = new Map<HTMLElement, Applied>();
   const warned = new Set<string>();
   let watching = false;
+  /** The one field whose state badge shows now, if any: its marker badge is hidden. */
+  let yielding: HTMLElement | undefined;
 
   const place = ({ record, badge }: Applied) => {
     const box = record.element.getBoundingClientRect();
@@ -292,6 +310,7 @@ export function createReadiness(host: ReadinessHost): Readiness {
         watch(true);
       }
       entry.badge.textContent = mark.messages.join(" · ");
+      entry.badge.hidden = node === yielding;
       place(entry);
       markState(record);
     }
@@ -421,6 +440,10 @@ export function createReadiness(host: ReadinessHost): Readiness {
       if (applied.has(record.element)) markState(record);
     },
     isMarked: (record) => applied.has(record.element),
+    yieldTo(node) {
+      yielding = node;
+      for (const [marked, entry] of applied) entry.badge.hidden = marked === yielding;
+    },
     destroy() {
       dispatch({ type: "destroy" });
       destroyed = true;
