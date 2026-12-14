@@ -631,7 +631,8 @@ each document still lacks before anyone presses Publish.
 - **Publish all skips** a not-ready document and says so: Confirm reads `publishSome` ("Publish 2 of 3"), or
   `scheduleSome` with a time set, a line under the rows says what stays a draft, and a toast after the run names the
   held documents (`readinessScheduledSkipped` when a time was set), with `readinessShow` to reopen the sheet on all
-  of them. When nothing is ready, Confirm is disabled and
+  of them. The toast's `readinessShow` goes away on Done. A document that loses publish access during the run is
+  left unsent and named as not done. When nothing is ready, Confirm is disabled and
   `readinessAllHeld` says why. A not-ready draft is never scheduled.
 - **A check that fails** (network, 5xx, or 10 s for the request itself, counted once the document's saves have
   finished) shows `readinessFailed` with Retry and never blocks: the server refuses
