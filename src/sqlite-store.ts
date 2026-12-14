@@ -615,6 +615,8 @@ export function createSqliteContentStore(
      *   entry's runs `migrate(version, payload)` first; a `migrate` that throws passes its error on. An unknown version
      *   is validated as stored, never migrated (no guessing), and a failure is `DocumentStateError`. Every refusal
      *   throws inside the `mutate` transaction before the draft write, so it writes nothing.
+     * - The contract's "restoreRevision and the revision's payload version (#86)" block proves each rule above for any
+     *   store; only the 0005 backfill is tested in `sqlite-store.test.ts`.
      */
     async restoreRevision(key, revisionId, context = {}) {
       return mutate(key, context, (row) => {
