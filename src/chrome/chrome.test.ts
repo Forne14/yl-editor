@@ -135,6 +135,7 @@ beforeEach(() => {
       },
     }),
     "POST /api/content/field": echoField,
+    "POST /api/content/publish-check": () => ({ json: { ready: true } }),
     "POST /api/content/publish": (body) => ({
       json: { document: { ...wireDocument(String(body?.key), 9), isDraft: false } },
     }),
@@ -1246,7 +1247,9 @@ test("the sheet waits for the document's queued writes before it reads", async (
   press(title, "Enter");
   buttonNamed("Publish").click();
   await settle();
-  const routes = calls.map((call) => call.route).filter((route) => !route.startsWith("GET /api/content/documents"));
+  const routes = calls
+    .map((call) => call.route)
+    .filter((route) => !route.startsWith("GET /api/content/documents") && !route.includes("publish-check"));
   expect(routes.at(-2)).toBe("POST /api/content/field");
   expect(routes.at(-1)).toBe("GET /api/content/document?key=pages%2Fhome");
 });

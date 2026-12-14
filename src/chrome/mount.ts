@@ -70,6 +70,8 @@ import {
   readMediaValue,
   sameMediaValue,
 } from "./media-value.ts";
+import { confirmPlan, type Issue } from "./readiness-core.ts";
+import { createReadiness, marksOf, type ResolvedIssue } from "./readiness.ts";
 import { ChangesUnavailableError, Session, type Review, type SaveSlot, type SaveState } from "./session.ts";
 import { format, mergeStrings, shortcutFor, type Strings } from "./strings.ts";
 import type {
@@ -393,6 +395,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           record.cleared = undefined;
           if (!TEXT_TYPES.has(record.info.type)) render(record, value);
         }
+        // Saving a marked field drops its marker without asking the server again; an open sheet asks again.
+        readiness.dispatch({ type: "save", key: slot.key, path: slot.path });
         if (slot.state === "saved") {
           toast.show(strings.saved, "saved");
           settleDataOrder(slot);
@@ -426,6 +430,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         conflictToasts.set(slot.id, shown);
       },
       took(document) {
+        readiness.dispatch({ type: "catchUp", key: document.key });
         // That slot's save goes out after the take whatever the widget does, and the widget started from it.
         const open = active;
         if (open?.record.info.key === document.key && !open.slot.pending && !open.slot.sending) open.theirs = document;
@@ -446,6 +451,27 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     },
     base,
   );
+
+  const readiness = createReadiness({
+    client,
+    strings,
+    container: chrome,
+    fields: () => fields,
+    payload: (key) => session.documents.get(key)?.payload,
+    canEdit: (key) => session.documents.get(key)?.access.edit === true,
+    settled: async (key) => {
+      do {
+        await session.pending(key);
+      } while (session.isSaving(key));
+    },
+    announce: (text) => toast.announce(text),
+    restate: (record) => showField(record, session.slot(record.info.key, record.info.path).state),
+    forbidden: (key) => {
+      const state = session.documents.get(key);
+      if (state) state.access = { ...state.access, publish: false };
+      readiness.dispatch({ type: "accessLost", key, publish: true, edit: false });
+    },
+  });
 
   const tasks = new TaskRegistry(
     { world: lifecycleWorld, effect: carryOutLifecycle, report: reportHostTaskError },
@@ -627,6 +653,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     if (destroyed) return;
     const entry = tasks.get(record.id);
     showState(record, shownFieldState(base, entry ? tasks.phase(entry) : undefined));
+    // A marked field that is otherwise idle shows what is missing (#84); any other state wins.
+    readiness.restateMarked(record);
     describeMedia(record);
     if (isMedia(record)) queueVeils();
   }
@@ -878,6 +906,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    */
   function listLanded(key: string, path: string): void {
     lifecycleStep({ type: "listLanded", key, path });
+    readiness.dispatch({ type: "listChange", key });
   }
 
   /** Whether a write to one of the lists `entry`'s positional address counts its index in is queued or on the wire. */
@@ -1210,6 +1239,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       // Nothing uploads or waits while not editing: Done drops what is left (failed tasks; ready values the editor
       // chose not to save), and their toasts.
       lifecycleStep({ type: "done" });
+      // Markers first: they hand the host's markup back before the fields let go of theirs.
+      readiness.dispatch({ type: "done" });
       hideBadge();
       // Not editing: no guard, no veil (§8.7).
       syncMediaChrome();
@@ -1902,6 +1933,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     else outlines.schedule();
     updateBar();
     syncMediaChrome();
+    readiness.sync();
   }
 
   /** Whether `node` is inside a list whose document's markup is about to be swapped. */
@@ -2905,13 +2937,28 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     review: Review | undefined;
     /** The newest diff read for this row: an older one still in flight renders nothing. */
     ticket: number;
+    /** Publish only: what the readiness check says about the document (#84). */
+    readiness: HTMLElement;
+    /** What `readiness` shows now (phase and ticket), so a notification that changes nothing redraws nothing. */
+    drawn: string;
+  }
+
+  /** The issues of a publish refusal (422 `rule: "publish"`), or none when the body isn't that shape. */
+  function issuesOfRefusal(error: unknown): Issue[] {
+    if (!(error instanceof ContentRequestError) || error.rule !== "publish" || !Array.isArray(error.issues)) return [];
+    return (error.issues as unknown[]).flatMap((entry) => {
+      const issue = entry as { path?: unknown; message?: unknown };
+      return Array.isArray(issue.path) && typeof issue.message === "string"
+        ? [{ path: issue.path as (string | number)[], message: issue.message }]
+        : [];
+    });
   }
 
   /**
    * Bulk publish and discard act on touched documents the user may publish, listed before anything happens. `only`
    * lists one document instead, touched or not, after a publish of it conflicted.
    */
-  function openBulk(kind: "publish" | "discard", opener: HTMLElement, only?: string): void {
+  function openBulk(kind: "publish" | "discard", opener: HTMLElement, only?: string, quiet = false): void {
     const title = kind === "publish" ? strings.publishTitle : strings.discardTitle;
     openSheet(
       title,
@@ -2987,6 +3034,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         const rows = new Map<string, SheetRow>();
         const leftOut: string[] = [];
         const leftOutNote = element("p", { class: "cms-muted", hidden: true });
+        /** Publish only: the rows the readiness check holds back, and the line that says so. */
+        const heldNote = element("p", { class: "cms-muted", hidden: true });
         const othersNote = element("p", { class: "cms-muted", hidden: true });
         const otherKeys = touched.filter((state) => !eligible.includes(state)).map((state) => state.key);
         const syncOthers = () => {
@@ -3018,6 +3067,10 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
          * its way, and which that save never changed, is another editor's to publish or discard, or to lose: it goes.
          * `only` listed its document on purpose, touched or not.
          */
+        /** A row that leaves the sheet ends its check: the core takes it as the row's access ending. */
+        const leave = (key: string) => {
+          if (kind === "publish") readiness.dispatch({ type: "accessLost", key, publish: true, edit: false });
+        };
         const recheckRows = () => {
           syncOthers();
           const gone: string[] = [];
@@ -3030,6 +3083,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             if (row.review) session.endReview(key, row.review);
             rows.delete(key);
             uploadRows.delete(key);
+            leave(key);
             gone.push(key);
           }
           syncUploads();
@@ -3085,7 +3139,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             eligible.map((state) => {
               const changes = element("div", { class: "cms-diff" });
               const count = document.createTextNode(` · ${changeCount(state)}`);
-              const item = element("li", { "data-key": state.key }, [element("b", {}, [state.key]), count]);
+              const readinessBlock = element("div");
+              const item = element("li", { "data-key": state.key }, [
+                element("b", {}, [state.key]),
+                count,
+                ...(kind === "publish" ? [readinessBlock] : []),
+              ]);
               // Publish notes the document's uploads; Discard says first what it does to them, redrawn as they change.
               const uploads = element("div", { class: "cms-diff" });
               uploadRows.set(state.key, uploads);
@@ -3099,6 +3158,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
                 deletes: undefined,
                 review: undefined,
                 ticket: 0,
+                readiness: readinessBlock,
+                drawn: "",
               };
               rows.set(state.key, row);
               if (kind === "publish") void review(state.key, row);
@@ -3108,7 +3169,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         );
         syncDeleteWarnings();
         syncOthers();
-        body.append(uploadsApart, othersNote, leftOutNote);
+        body.append(heldNote, uploadsApart, othersNote, leftOutNote);
         syncUploads();
         watchUploads();
         for (const { key } of touched) {
@@ -3118,9 +3179,110 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             if (isOpen && !running) recheckRows();
           });
         }
-        if (only !== undefined && kind === "publish") {
+        if (only !== undefined && kind === "publish" && !quiet) {
           for (const row of rows.values()) showNotice(row, format(strings.publishConflict, { key: only }));
         }
+
+        /** Resolves once none of `keys` is waiting for an answer, or the sheet has closed. */
+        const untilAnswered = (keys: string[]) =>
+          new Promise<void>((resolve) => {
+            let stop = () => {};
+            const check = () => {
+              if (isOpen && confirmPlan(readiness.state(), keys).wait.length > 0) return;
+              stop();
+              resolve();
+            };
+            stop = readiness.subscribe(check);
+            check();
+          });
+        /** One issue of a not ready row: its message, and Go to field, or why there isn't one. */
+        const issueItem = (key: string, issue: ResolvedIssue, resolved: readonly ResolvedIssue[], muted: boolean) => {
+          let action: HTMLElement | null = null;
+          if (!muted && issue.status === "field") {
+            action = button(
+              strings.readinessGoTo,
+              () => {
+                const path = issue.path;
+                if (path === undefined) return;
+                // The sheet closes first (its teardown ends the check), then the markers go on and the field takes focus.
+                sheet.close(false);
+                readiness.dispatch({ type: "goTo", key, path, marks: marksOf(resolved) });
+              },
+              "ghost",
+              { "aria-label": format(strings.readinessGoToFor, { message: issue.message }) },
+            );
+          } else if (!muted) {
+            action = element("span", { class: "cms-muted" }, [
+              issue.status === "locked" ? strings.readinessLocked : strings.readinessOffPage,
+            ]);
+          }
+          return element("li", { class: "cms-readiness__item" }, [
+            element("span", { class: "cms-readiness__text" }, [issue.message]),
+            action,
+          ]);
+        };
+        /** Draws every row's check from the core's state; a row whose state didn't change keeps its nodes (and focus). */
+        const drawReadiness = () => {
+          for (const [key, row] of rows) {
+            const doc = readiness.state().docs[key];
+            const signature = doc ? `${doc.phase}:${doc.ticket}:${doc.issues.length}` : "none";
+            if (signature === row.drawn) continue;
+            row.drawn = signature;
+            const focusWasInside = row.readiness.contains(document.activeElement);
+            const title = (count: number) =>
+              count === 1 ? strings.readinessOne : format(strings.readinessMany, { count });
+            let content: HTMLElement | null = null;
+            if (doc?.phase === "checking") {
+              content = element("div", { class: "cms-diff" }, [
+                element("p", { class: "cms-muted", "aria-busy": "true" }, [format(strings.readinessChecking, { key })]),
+              ]);
+            } else if (doc?.phase === "failed") {
+              content = element("div", { class: "cms-diff" }, [
+                element("p", { class: "cms-error" }, [format(strings.readinessFailed, { key })]),
+                button(strings.retry, () => readiness.dispatch({ type: "retry", key }), "ghost"),
+              ]);
+            } else if (doc?.phase === "notReady" || doc?.phase === "stale") {
+              const stale = doc.phase === "stale";
+              const resolved = readiness.resolve(key, doc.issues);
+              content = element(
+                "div",
+                {
+                  class: "cms-readiness",
+                  ...(stale ? { "aria-busy": "true" } : { role: "group", "aria-label": title(resolved.length) }),
+                },
+                [
+                  element("p", { class: stale ? "cms-readiness__title cms-muted" : "cms-readiness__title" }, [
+                    title(resolved.length),
+                  ]),
+                  element(
+                    "ul",
+                    { class: "cms-readiness__list" },
+                    resolved.map((issue) => issueItem(key, issue, resolved, stale)),
+                  ),
+                  stale ? element("p", { class: "cms-muted" }, [strings.readinessStale]) : null,
+                ],
+              );
+            }
+            row.readiness.replaceChildren(...(content ? [content] : []));
+            if (focusWasInside) (row.readiness.querySelector("button") ?? sheet.node.querySelector("button"))?.focus();
+          }
+        };
+        const unsubscribeReadiness =
+          kind === "publish"
+            ? readiness.subscribe(() => {
+                // A row whose publisher access went (a 403, a refresh) leaves, as it does when its save never changed it.
+                for (const [key, row] of [...rows]) {
+                  if (session.documents.get(key)?.access.publish === true) continue;
+                  row.item.remove();
+                  row.ticket += 1;
+                  if (row.review) session.endReview(key, row.review);
+                  rows.delete(key);
+                  uploadRows.delete(key);
+                }
+                drawReadiness();
+                syncConfirm();
+              })
+            : () => {};
 
         const pastNote = element("div", { class: "cms-diff", id: uniqueId("cms-publish-at-note"), hidden: true });
         const publishAt =
@@ -3137,14 +3299,31 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         };
         const syncConfirm = () => {
           if (running) return;
+          const plan = kind === "publish" ? confirmPlan(readiness.state(), [...rows.keys()]) : undefined;
+          const sending = plan ? plan.go.length + plan.wait.length : rows.size;
+          const allHeld = plan !== undefined && rows.size > 0 && sending === 0;
+          const someHeld = plan !== undefined && plan.held.length > 0 && !allHeld;
+          const heldText = allHeld
+            ? strings.readinessAllHeld
+            : someHeld
+              ? format(strings.readinessSkipNote, { held: plan.held.length, total: rows.size })
+              : "";
+          if (heldNote.textContent !== heldText) heldNote.textContent = heldText;
+          heldNote.hidden = heldText === "";
+          const scheduling = publishAt !== null && at() !== undefined;
+          const heldLabel = scheduling ? strings.scheduleSome : strings.publishSome;
+          const heldTitle = someHeld ? format(heldLabel, { ready: sending, total: rows.size }) : undefined;
           if (!publishAt) {
-            confirm.disabled = false;
+            if (heldTitle !== undefined && confirm.textContent !== heldTitle) confirm.textContent = heldTitle;
+            if (heldTitle === undefined && kind === "publish" && confirm.textContent !== strings.publish)
+              confirm.textContent = strings.publish;
+            confirm.disabled = allHeld;
             return;
           }
           // Setting `min`, even to the same value, empties a half-typed datetime-local in Chromium.
           const min = localInputValue(new Date());
           if (!publishAt.validity.badInput && publishAt.min !== min) publishAt.min = min;
-          const label = at() !== undefined ? strings.schedule : strings.publish;
+          const label = heldTitle ?? (at() !== undefined ? strings.schedule : strings.publish);
           // Runs on the blur a click on Confirm causes: replacing its text then loses that click in WebKit.
           if (confirm.textContent !== label) confirm.textContent = label;
           const past = inPast();
@@ -3161,7 +3340,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             if (reason !== undefined) publishAt.setAttribute("aria-invalid", "true");
             else publishAt.removeAttribute("aria-invalid");
           }
-          confirm.disabled = incomplete || past;
+          confirm.disabled = incomplete || past || allHeld;
         };
         /** Back to a sheet that can be confirmed, after a run that left something to do. */
         const resume = () => {
@@ -3194,6 +3373,18 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             if (!isOpen) return;
             recheckRows();
             if (rows.size === 0) return;
+            // Rows still being asked wait for their answer: each ends within the check's own timeout.
+            if (kind === "publish") await untilAnswered([...rows.keys()]);
+            if (!isOpen) return;
+            recheckRows();
+            if (rows.size === 0) return;
+            const plan = kind === "publish" ? confirmPlan(readiness.state(), [...rows.keys()]) : undefined;
+            if (plan && plan.go.length === 0) {
+              // Every row is held back: nothing goes, and the sheet says why (Confirm is disabled).
+              resume();
+              return;
+            }
+            const held = plan?.held ?? [];
             // A document can lose its published version while the sheet is open. Say so before acting on it.
             const newWarnings = syncDeleteWarnings();
             if (newWarnings.length > 0) toast.announce(newWarnings.join(" "));
@@ -3204,7 +3395,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             const when = at();
             const action =
               kind === "discard" ? strings.discard : when !== undefined ? strings.schedule : strings.publish;
-            const keys = [...rows.keys()];
+            const keys = plan ? plan.go : [...rows.keys()];
             for (const [key, row] of rows) {
               row.notice?.remove();
               row.notice = undefined;
@@ -3227,6 +3418,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
                 row.item.remove();
                 rows.delete(key);
                 uploadRows.delete(key);
+                leave(key);
                 if (row.review) session.endReview(key, row.review);
               } catch (error) {
                 // Reported below and by `lifecycle`; carry on with the rest.
@@ -3238,7 +3430,21 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             const total = keys.length;
             const notDone = keys.filter((key) => rows.has(key));
             if (notDone.length === 0) {
-              if (total > 1) toast.show(format(strings.bulkDone, { action, total }), "saved");
+              if (held.length > 0) {
+                const [first] = held;
+                toast.show(
+                  format(strings.readinessSkipped, { done: total, total: total + held.length, keys: held.join(", ") }),
+                  "info",
+                  [
+                    {
+                      label: strings.readinessShow,
+                      onClick: () => openBulk("publish", publishButton, first, true),
+                      variant: "primary",
+                    },
+                    { label: strings.close, onClick: () => toast.hide(), variant: "ghost" },
+                  ],
+                );
+              } else if (total > 1) toast.show(format(strings.bulkDone, { action, total }), "saved");
               if (isOpen) sheet.close();
               return;
             }
@@ -3261,6 +3467,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
               failed.map(({ key, error }) => {
                 const row = rows.get(key);
                 if (!row) return undefined;
+                // The server's rule refused it: the row draws the issues, as a check would have.
+                const refused = issuesOfRefusal(error);
+                if (refused.length > 0) {
+                  readiness.dispatch({ type: "refused", key, issues: refused });
+                  return undefined;
+                }
                 const conflict = kind === "publish" ? strings.publishConflict : strings.actionConflict;
                 showNotice(row, failureText(action, key, error, conflict));
                 return kind === "publish" && isConflict(error) ? review(key, row) : undefined;
@@ -3311,8 +3523,15 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           body.append(element("label", { class: "cms-field-label" }, [strings.publishAt, publishAt]), pastNote);
         }
         body.append(actions);
+        if (kind === "publish") {
+          // The sheet owns every request: one per listed document, asked now, after its writes settle (#84).
+          readiness.dispatch({ type: "sheetOpened", keys: [...rows.keys()] });
+          syncConfirm();
+        }
         return () => {
           isOpen = false;
+          unsubscribeReadiness();
+          if (kind === "publish") readiness.dispatch({ type: "sheetClosed" });
           unwatchUploads();
           for (const [key, row] of rows) if (row.review && key !== inFlight) session.endReview(key, row.review);
         };
@@ -3828,6 +4047,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         const written = await client.discard(key, { expectedVersion });
         session.clearFailed(key);
         forgetRemovals(key);
+        readiness.dispatch({ type: "discard", key });
         session.settle(key, written);
         if (written) repaint(key, written.payload, true);
         else {
@@ -3890,6 +4110,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         session.applyWrite(expectedVersion, written);
         session.clearFailed(key);
         forgetRemovals(key);
+        readiness.dispatch({ type: "restore", key });
         session.touch(
           key,
           diffPayloads(before, written.payload).map((entry) => entry.path),
@@ -3922,6 +4143,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     }
     updateBar();
     syncMediaChrome();
+    readiness.sync();
   }
 
   function dressRecord(record: FieldRecord): void {
@@ -3959,6 +4181,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     unpublish,
     restoreRevision,
     async refresh() {
+      const known = new Map(
+        [...session.documents].map(([key, state]) => [key, { version: state.version, access: state.access }]),
+      );
       openTicket += 1;
       closeActive(false, true);
       scan();
@@ -3979,6 +4204,17 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             .map((key) => session.document(key).catch(() => undefined)),
         );
         lifecycleStep({ type: "refreshed", editable });
+        for (const key of Object.keys(readiness.state().docs)) {
+          const before = known.get(key);
+          const now = session.documents.get(key);
+          if (!before || !now) continue;
+          const lost = {
+            publish: before.access.publish && !now.access.publish,
+            edit: before.access.edit && !now.access.edit,
+          };
+          if (lost.publish || lost.edit) readiness.dispatch({ type: "accessLost", key, ...lost });
+          readiness.dispatch({ type: "refresh", key, moved: before.version !== now.version });
+        }
       } catch (error) {
         loadError = `${strings.loadFailed}: ${errorMessage(error, strings)}`;
         loadFailureToast = toast.show(loadError, "error", [
@@ -4008,6 +4244,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       // ready value dropped, writing nothing (rule 7).
       closeActive(false, true);
       lifecycleStep({ type: "destroy" });
+      readiness.destroy();
       renderer?.destroy();
       dropGuard?.set(false);
       veils?.destroy();
