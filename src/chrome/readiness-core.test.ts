@@ -954,7 +954,7 @@ describe("invariants over random event sequences", () => {
       );
       for (const [key] of dropped) {
         expect(
-          step.effects.some((effect) => effect.type === "unmark" && effect.key === key),
+          step.effects.some((effect) => (effect.type === "unmark" || effect.type === "mark") && effect.key === key),
           `${why}: ${key} lost markers silently`,
         ).toBe(true);
       }

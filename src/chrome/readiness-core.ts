@@ -85,6 +85,7 @@ export type ReadinessEvent =
 export type ReadinessEffect =
   | { type: "ask"; key: string; ticket: number }
   | { type: "abort"; key: string; ticket: number }
+  /** The document's markers are exactly these now: the shell draws them and takes off any it had besides. */
   | { type: "mark"; key: string; marks: Mark[] }
   /** `paths` are field paths; without them, every marker of the document. */
   | { type: "unmark"; key: string; paths?: string[] }
@@ -99,19 +100,231 @@ export interface ReadinessStep {
 
 export const initialReadiness = (): ReadinessState => ({ sheet: false, docs: {}, queue: [], floor: 0 });
 
-export function stepReadiness(_state: ReadinessState, _event: ReadinessEvent): ReadinessStep {
-  throw new Error("not implemented");
+/** Phases in which an answer is on its way: the row waits, and Confirm waits with it. */
+const asking = (phase: Phase) => phase === "checking" || phase === "stale";
+
+/** Starts queued requests while a place is free, oldest first. */
+function pump(state: ReadinessState, effects: ReadinessEffect[]): void {
+  let running = inFlight(state);
+  while (running < MAX_IN_FLIGHT && state.queue.length > 0) {
+    const key = state.queue.shift() as string;
+    const doc = state.docs[key];
+    if (!doc || doc.request !== "queued") continue;
+    doc.request = "running";
+    running += 1;
+    effects.push({ type: "ask", key, ticket: doc.ticket });
+  }
+}
+
+/** Ends the document's request: a running one is aborted, a queued one is forgotten. */
+function release(state: ReadinessState, key: string, effects: ReadinessEffect[]): void {
+  const doc = state.docs[key];
+  if (!doc) return;
+  if (doc.request === "running") effects.push({ type: "abort", key, ticket: doc.ticket });
+  if (doc.request === "queued") state.queue = state.queue.filter((queued) => queued !== key);
+  doc.request = "idle";
+}
+
+/** A new ticket and a queued request, superseding whatever the document had. `pump` starts it. */
+function reask(state: ReadinessState, key: string, phase: Phase, effects: ReadinessEffect[]): void {
+  const doc = state.docs[key];
+  if (!doc) return;
+  release(state, key, effects);
+  doc.ticket += 1;
+  doc.request = "queued";
+  doc.phase = phase;
+  state.queue.push(key);
+}
+
+/** The draft moved under an open sheet: a row that was answered, or asked, or failed asks again. */
+function draftMoved(state: ReadinessState, key: string, effects: ReadinessEffect[]): void {
+  const doc = state.docs[key];
+  if (!state.sheet || !doc || doc.phase === "none") return;
+  reask(state, key, doc.phase === "checking" || doc.phase === "failed" ? "checking" : "stale", effects);
+}
+
+/** Drops the document's entry once it holds nothing, remembering its ticket. */
+function tidy(state: ReadinessState, key: string): void {
+  const doc = state.docs[key];
+  if (!doc || doc.request !== "idle" || doc.phase !== "none" || doc.marks.length > 0) return;
+  state.floor = Math.max(state.floor, doc.ticket);
+  delete state.docs[key];
+}
+
+function unmarkAll(state: ReadinessState, key: string, effects: ReadinessEffect[]): void {
+  const doc = state.docs[key];
+  if (!doc || doc.marks.length === 0) return;
+  doc.marks = [];
+  effects.push({ type: "unmark", key });
+}
+
+function clearAnswer(doc: DocReadiness): void {
+  doc.phase = "none";
+  doc.issues = [];
+}
+
+/** Every request ends and every phase goes back to none; the markers are not the sheet's. */
+function closeSheet(state: ReadinessState, effects: ReadinessEffect[]): void {
+  for (const key of Object.keys(state.docs)) {
+    release(state, key, effects);
+    const doc = state.docs[key];
+    if (doc) clearAnswer(doc);
+    tidy(state, key);
+  }
+  state.queue = [];
+  state.sheet = false;
+}
+
+/** A request's answer, for the newest ticket of a running request only; `null` is a failed check. */
+function land(
+  state: ReadinessState,
+  key: string,
+  ticket: number,
+  outcome: { ready: true } | { ready: false; issues: Issue[] } | "failed",
+  effects: ReadinessEffect[],
+): void {
+  const doc = state.docs[key];
+  if (!doc || doc.request !== "running" || doc.ticket !== ticket) return;
+  doc.request = "idle";
+  if (outcome === "failed") {
+    clearAnswer(doc);
+    doc.phase = "failed";
+    effects.push({ type: "announce", key, kind: "failed" });
+  } else if (outcome.ready || outcome.issues.length === 0) {
+    clearAnswer(doc);
+    doc.phase = "ready";
+  } else {
+    doc.phase = "notReady";
+    doc.issues = outcome.issues;
+    effects.push({ type: "announce", key, kind: "notReady", count: outcome.issues.length });
+  }
+}
+
+export function stepReadiness(previous: ReadinessState, event: ReadinessEvent): ReadinessStep {
+  const state = structuredClone(previous);
+  const effects: ReadinessEffect[] = [];
+  const doc = "key" in event ? state.docs[event.key] : undefined;
+  switch (event.type) {
+    case "sheetOpened": {
+      closeSheet(state, effects);
+      state.sheet = true;
+      for (const key of new Set(event.keys)) {
+        state.docs[key] ??= { phase: "none", request: "idle", ticket: state.floor, issues: [], marks: [] };
+        reask(state, key, "checking", effects);
+      }
+      break;
+    }
+    case "sheetClosed":
+      closeSheet(state, effects);
+      break;
+    case "answered":
+      land(state, event.key, event.ticket, event.result === null ? "failed" : event.result, effects);
+      break;
+    case "timedOut":
+      if (doc?.request === "running" && doc.ticket === event.ticket) {
+        effects.push({ type: "abort", key: event.key, ticket: doc.ticket });
+        // The abort above is the request's end: `land` takes it from here as a failed answer.
+        land(state, event.key, event.ticket, "failed", effects);
+      }
+      break;
+    case "retry":
+      if (state.sheet && doc?.phase === "failed") reask(state, event.key, "checking", effects);
+      break;
+    case "refused":
+      if (state.sheet && doc && event.issues.length > 0) {
+        release(state, event.key, effects);
+        doc.ticket += 1;
+        doc.phase = "notReady";
+        doc.issues = event.issues;
+        effects.push({ type: "announce", key: event.key, kind: "notReady", count: event.issues.length });
+      }
+      break;
+    case "save": {
+      if (doc) {
+        const gone = doc.marks.filter((mark) => mark.path === event.path);
+        if (gone.length > 0) {
+          doc.marks = doc.marks.filter((mark) => mark.path !== event.path);
+          effects.push({ type: "unmark", key: event.key, paths: [event.path] });
+        }
+      }
+      draftMoved(state, event.key, effects);
+      break;
+    }
+    case "listChange":
+      draftMoved(state, event.key, effects);
+      break;
+    case "catchUp":
+      unmarkAll(state, event.key, effects);
+      draftMoved(state, event.key, effects);
+      break;
+    case "refresh":
+      if (event.moved) {
+        unmarkAll(state, event.key, effects);
+        draftMoved(state, event.key, effects);
+      }
+      break;
+    case "goTo": {
+      const target = (state.docs[event.key] ??= {
+        phase: "none",
+        request: "idle",
+        ticket: state.floor,
+        issues: [],
+        marks: [],
+      });
+      const had = target.marks.length > 0;
+      target.marks = event.marks.map((mark) => ({ path: mark.path, messages: [...mark.messages] }));
+      if (target.marks.length > 0) effects.push({ type: "mark", key: event.key, marks: event.marks });
+      else if (had) effects.push({ type: "unmark", key: event.key });
+      effects.push({ type: "focus", key: event.key, path: event.path });
+      break;
+    }
+    case "discard":
+    case "restore":
+      release(state, event.key, effects);
+      unmarkAll(state, event.key, effects);
+      if (doc) clearAnswer(doc);
+      break;
+    case "accessLost":
+      if (event.publish) {
+        release(state, event.key, effects);
+        if (doc) clearAnswer(doc);
+      }
+      if (event.edit) unmarkAll(state, event.key, effects);
+      break;
+    case "done":
+    case "destroy":
+      for (const key of Object.keys(state.docs)) {
+        release(state, key, effects);
+        const held = state.docs[key];
+        if (held) clearAnswer(held);
+        unmarkAll(state, key, effects);
+        tidy(state, key);
+      }
+      state.queue = [];
+      state.sheet = false;
+      break;
+  }
+  if ("key" in event) tidy(state, event.key);
+  pump(state, effects);
+  return { state, effects };
 }
 
 /** Documents with a running request: never more than MAX_IN_FLIGHT. */
-export function inFlight(_state: ReadinessState): number {
-  throw new Error("not implemented");
+export function inFlight(state: ReadinessState): number {
+  return Object.values(state.docs).filter((doc) => doc.request === "running").length;
 }
 
 /** What Confirm does with the sheet's rows: wait for the unanswered ones, hold back the not ready, send the rest. */
 export function confirmPlan(
-  _state: ReadinessState,
-  _keys: readonly string[],
+  state: ReadinessState,
+  keys: readonly string[],
 ): { wait: string[]; held: string[]; go: string[] } {
-  throw new Error("not implemented");
+  const plan = { wait: [] as string[], held: [] as string[], go: [] as string[] };
+  for (const key of keys) {
+    const phase = state.docs[key]?.phase ?? "none";
+    if (asking(phase)) plan.wait.push(key);
+    else if (phase === "notReady") plan.held.push(key);
+    else plan.go.push(key);
+  }
+  return plan;
 }
