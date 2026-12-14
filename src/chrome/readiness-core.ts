@@ -71,7 +71,11 @@ export type ReadinessEvent =
   /** A publish answered 422 `rule: "publish"`: its issues replace whatever the row showed. */
   | { type: "refused"; key: string; issues: Issue[] }
   | { type: "save"; key: string; path: string }
-  | { type: "listChange"; key: string }
+  /**
+   * A list of the document changed at `path` (move, add, remove, or its markup swapped or arranged). `written` is a
+   * write that landed (the draft moved); without it only the page's markup changed.
+   */
+  | { type: "listChange"; key: string; path: string; written: boolean }
   | { type: "catchUp"; key: string }
   | { type: "refresh"; key: string; moved: boolean }
   /** The editor pressed Go to field on `path`; `marks` are every missing field of the document that the page has. */

@@ -906,7 +906,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    */
   function listLanded(key: string, path: string): void {
     lifecycleStep({ type: "listLanded", key, path });
-    readiness.dispatch({ type: "listChange", key });
+    readiness.dispatch({ type: "listChange", key, path, written: true });
   }
 
   /** Whether a write to one of the lists `entry`'s positional address counts its index in is queued or on the wire. */

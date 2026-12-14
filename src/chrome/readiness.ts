@@ -29,11 +29,15 @@ export const CHECK_TIMEOUT_MS = 10_000;
 
 export type IssueStatus = "field" | "off" | "locked";
 
-/** An issue as the sheet row shows it. `path` is the matched field's own path, for "field". */
+/**
+ * An issue as the sheet row shows it. For "field": `paths` are every field it reaches, in page order, and `path` is the
+ * first of them, the one Go to field focuses.
+ */
 export interface ResolvedIssue {
   message: string;
   status: IssueStatus;
   path?: string;
+  paths?: string[];
 }
 
 const KEYED = (key: string) => `[_key=${key}]`;
@@ -83,7 +87,7 @@ export function resolveIssues(
     if (!canEdit) return { message: issue.message, status: "locked" };
     for (const forms of candidatePaths(issue.path, payload)) {
       const hit = mine.find((record) => forms.includes(record.info.path));
-      if (hit) return { message: issue.message, status: "field", path: hit.info.path };
+      if (hit) return { message: issue.message, status: "field", path: hit.info.path, paths: [hit.info.path] };
     }
     return { message: issue.message, status: "off" };
   });

@@ -94,6 +94,21 @@ function check({ state: given, event, expected }: Row): void {
 }
 
 const SAVED: ReadinessEvent = { type: "save", key: A, path: "cover.desktop" };
+/** A write to the list `team` landed: a move, an add or a remove. */
+const LISTED: ReadinessEvent = { type: "listChange", key: A, path: "team", written: true };
+/** The list `team`'s markup was swapped or arranged, with nothing written. */
+const SWAPPED: ReadinessEvent = { type: "listChange", key: A, path: "team", written: false };
+/** Markers on items of the list `team`, keyed and indexed. */
+const TEAM_MARKS: Mark[] = [
+  { path: "team[_key=ana].photo", messages: ["Add a photo"] },
+  { path: "team.1.photo", messages: ["Add a photo"] },
+];
+const markedWith = (marks: Mark[]): ReadinessState => ({
+  sheet: false,
+  docs: { [A]: doc("none", { marks }) },
+  queue: [],
+  floor: 0,
+});
 const answeredNotReady = (ticket = 1): ReadinessEvent => ({
   type: "answered",
   key: A,
@@ -321,6 +336,16 @@ const TABLE: Row[] = [
     expected: { phase: "gone", effects: [{ type: "unmark", key: A, paths: ["cover.desktop"] }] },
   },
   {
+    name: "Field save × not ready (sheet closed, marked): a save of a whole list's path takes its items' markers too",
+    state: markedWith([...MARKS, ...TEAM_MARKS]),
+    event: { type: "save", key: A, path: "team" },
+    expected: {
+      phase: "none",
+      marks: ["cover.desktop", "cover.phone"],
+      effects: [{ type: "unmark", key: A, paths: ["team[_key=ana].photo", "team.1.photo"] }],
+    },
+  },
+  {
     name: "Field save × check failed: asked again (acts as Retry), checking",
     state: open("failed"),
     event: SAVED,
@@ -337,43 +362,84 @@ const TABLE: Row[] = [
   {
     name: "List change × none: stays none",
     state: none(),
-    event: { type: "listChange", key: A },
+    event: LISTED,
     expected: { phase: "gone" },
   },
   {
     name: "List change × checking: as a field save, checking",
     state: open("checking"),
-    event: { type: "listChange", key: A },
+    event: LISTED,
     expected: { phase: "checking", ticket: 2, effects: [abort(1), ask(2)] },
   },
   {
     name: "List change × ready: stale, asked again",
     state: open("ready"),
-    event: { type: "listChange", key: A },
+    event: LISTED,
     expected: { phase: "stale", ticket: 2, effects: [ask(2)] },
   },
   {
     name: "List change × not ready (sheet open): stale, asked again",
     state: open("notReady"),
-    event: { type: "listChange", key: A },
+    event: LISTED,
     expected: { phase: "stale", ticket: 2, effects: [ask(2)] },
   },
   {
-    name: "List change × not ready (marked): the markers stay, the shell re-matches them by path, no request",
-    state: marked(),
-    event: { type: "listChange", key: A },
-    expected: { phase: "none", marks: ["cover.desktop", "cover.phone"] },
+    name: "List change × not ready (marked): the markers on that list's paths go, the others stay, no request",
+    state: markedWith([...MARKS, ...TEAM_MARKS]),
+    event: LISTED,
+    expected: {
+      phase: "none",
+      request: "idle",
+      marks: ["cover.desktop", "cover.phone"],
+      effects: [{ type: "unmark", key: A, paths: ["team[_key=ana].photo", "team.1.photo"] }],
+    },
+  },
+  {
+    name: "List change × not ready (marked, every marker on the list): all markers gone, none",
+    state: markedWith(TEAM_MARKS),
+    event: LISTED,
+    expected: { phase: "gone", effects: [{ type: "unmark", key: A, paths: ["team[_key=ana].photo", "team.1.photo"] }] },
+  },
+  {
+    name: "List change × not ready (marked): a list with no marker under it leaves the markers alone",
+    state: markedWith([...MARKS, { path: "teams.0.photo", messages: ["x"] }]),
+    event: LISTED,
+    expected: { phase: "none", marks: ["cover.desktop", "cover.phone", "teams.0.photo"] },
+  },
+  {
+    name: "List change (markup only, nothing written) × not ready (sheet open, marked): the list's markers go, no re-ask",
+    state: open("notReady", { marks: TEAM_MARKS }),
+    event: SWAPPED,
+    expected: {
+      phase: "notReady",
+      request: "idle",
+      ticket: 1,
+      marks: [],
+      effects: [{ type: "unmark", key: A, paths: ["team[_key=ana].photo", "team.1.photo"] }],
+    },
+  },
+  {
+    name: "List change (markup only, nothing written) × ready (sheet open): nothing asked",
+    state: open("ready"),
+    event: SWAPPED,
+    expected: { phase: "ready", ticket: 1 },
+  },
+  {
+    name: "List change (markup only, nothing written) × checking: the request goes on",
+    state: open("checking"),
+    event: SWAPPED,
+    expected: { phase: "checking", request: "running", ticket: 1 },
   },
   {
     name: "List change × check failed: asked again, checking",
     state: open("failed"),
-    event: { type: "listChange", key: A },
+    event: LISTED,
     expected: { phase: "checking", ticket: 2, effects: [ask(2)] },
   },
   {
     name: "List change × stale: asked again, stale",
     state: open("stale"),
-    event: { type: "listChange", key: A },
+    event: LISTED,
     expected: { phase: "stale", ticket: 2, effects: [abort(1), ask(2)] },
   },
 
@@ -788,7 +854,9 @@ function random(seed: number): () => number {
 }
 
 const POOL = ["pages/a", "pages/b", "pages/c", "pages/d", "pages/e", "pages/f"];
-const PATHS = ["cover.desktop", "cover.phone", "title"];
+const PATHS = ["cover.desktop", "cover.phone", "title", "team[_key=ana].photo", "team.1.photo"];
+/** Where a save or a list change lands: a field, or a list holding some of PATHS. */
+const ROOTS = ["cover.desktop", "title", "team", "teams"];
 
 function randomEvent(next: () => number, tickets: Map<string, number>): ReadinessEvent {
   const pick = <T>(list: readonly T[]): T => list[Math.floor(next() * list.length)] as T;
@@ -837,9 +905,9 @@ function randomEvent(next: () => number, tickets: Map<string, number>): Readines
     case "refused":
       return { type: "refused", key, issues: next() < 0.8 ? ISSUES : [] };
     case "save":
-      return { type: "save", key, path: pick(PATHS) };
+      return { type: "save", key, path: pick(ROOTS) };
     case "list":
-      return { type: "listChange", key };
+      return { type: "listChange", key, path: pick(ROOTS), written: next() < 0.5 };
     case "catch":
       return { type: "catchUp", key };
     case "refresh":
@@ -943,6 +1011,20 @@ describe("invariants over random event sequences", () => {
       if (event.type === "done" || event.type === "destroy") expect(state.docs, why).toEqual({});
       if (event.type === "catchUp" || event.type === "discard" || event.type === "restore")
         expect(state.docs[event.key]?.marks ?? [], why).toEqual([]);
+      // A save or a list change at a path leaves no marker on it or under it, so none lands on the wrong item.
+      if (event.type === "save" || event.type === "listChange") {
+        const root = event.path;
+        const left = (state.docs[event.key]?.marks ?? []).filter(
+          (mark) => mark.path === root || mark.path.startsWith(`${root}.`) || mark.path.startsWith(`${root}[`),
+        );
+        expect(left, `${why}: a marker under ${root} survived`).toEqual([]);
+      }
+      // Only a written list change asks again: a markup swap never does.
+      if (event.type === "listChange" && !event.written)
+        expect(
+          step.effects.filter((effect) => effect.type === "ask" || effect.type === "abort"),
+          why,
+        ).toEqual([]);
       if (event.type !== "goTo")
         for (const [key, d] of Object.entries(state.docs))
           expect(d.marks.length, `${why}: markers appeared on ${key}`).toBeLessThanOrEqual(
