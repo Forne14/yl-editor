@@ -190,7 +190,8 @@ sees the error.
   version. The response replaces the session's cached copy of the document but not its `version`: a later write from this
   session still conflicts with a change the page has not repainted. If the fetch fails, the
   sheet says the changes could not be loaded for that document, and Publish stays available. A draft failing its schema
-  is one such failure (`GET document` answers `422`); publishing it answers with the validation error. Reads that keep
+  is one such failure (`GET document` answers `422`); its `publish-check` answers not ready with the schema's
+  messages, so the row shows them and Publish all holds it back (see Publish readiness). Reads that keep
   being overtaken are another, and so is an unreadable published version: `published` in state `unreadable` (the
   stored text of an unparseable column, or the stored payload when its `migrate` throws), or `none` with `publishedAt` set. That shows no diff and is never a first
   publish. A published JSON `null` is state `ok` and compares like any payload.
@@ -619,7 +620,8 @@ each document still lacks before anyone presses Publish.
   one lands). Closing the sheet by any route, Discard, Restore or losing publish access aborts it. Nothing asks in the
   background, on Edit or on a timer. At most four checks are in flight, one per document; only the newest answer of a
   row renders.
-- **Not ready.** The row lists the host's own messages (the `publishSchema`'s zod messages: owner copy stays in the
+- **Not ready.** A draft that fails its own schema is not ready either, on any host, with or without `publishSchema`
+  (ruled 2026-12-15). The row lists the host's own messages (the `publishSchema`'s zod messages: owner copy stays in the
   host's schema), each with Go to field. An issue whose path matches no field on the page reads `readinessOffPage`
   and warns once per document per mount. A publisher without edit access sees the messages and `readinessLocked`
   instead of the button.

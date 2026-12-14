@@ -28,6 +28,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `readinessFailed`, `readinessStale`, `readinessSkipNote`, `readinessAllHeld`, `readinessSkipped`, `readinessShow`,
   `publishSome`, `scheduleSome`. See `docs/chrome.md` → Publish readiness.
 
+### Changed
+
+- A draft that fails its own schema is now held back by the Publish sheet as not ready, with the schema's messages and
+  Go to field, instead of being sent and refused with a `422` (#84). This applies on every host, with or without
+  `publishSchema`; the server still refuses it as before.
+
 ## [2.0.0] - 2026-12-14
 
 ### Breaking

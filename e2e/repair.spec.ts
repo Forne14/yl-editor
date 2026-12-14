@@ -187,7 +187,7 @@ test("Discard on a stale published document repaints a field its published paylo
   await expect(page.locator("#about-title")).toHaveText("");
 });
 
-test("publishing an invalid draft fails with the validation error, and only its changes can't be loaded", async ({
+test("an invalid draft is held back as not ready, with its schema's message, and the others still publish", async ({
   page,
   demo,
   guard,
@@ -200,29 +200,35 @@ test("publishing an invalid draft fails with the validation error, and only its 
   const read = await demo.content<never>("GET", "document?key=pages/home");
   expect(read.status).toBe(422);
   const readMessage = (read.body as { error: { message: string } }).error.message;
+  const check = await demo.content<{ ready: boolean; issues: { message: string }[] }>("POST", "publish-check", {
+    key: "pages/home",
+  });
+  const answer = check.body as { ready: boolean; issues: { message: string }[] };
+  expect(answer.ready).toBe(false);
+  const issue = answer.issues[0]?.message ?? "missing";
 
   await bar(page).getByRole("button", { name: "Publish", exact: true }).click();
   const homeRow = sheet(page).locator('li[data-key="pages/home"]');
   const aboutRow = sheet(page).locator('li[data-key="pages/about"]');
   await expect(homeRow).toContainText(`Couldn’t load the changes: ${readMessage}`);
+  // The draft fails its own schema, so publish-check holds it back with that message (ruled 2026-12-15 on #84).
+  await expect(homeRow.locator(".cms-readiness__title")).toHaveText("1 thing to fix before this can go live");
+  await expect(homeRow.getByRole("button", { name: `Go to field: ${issue}` })).toBeVisible();
   await expect(aboutRow.locator('li[data-path="title"]')).toHaveText('title "About us" → "Valid about"');
   await expect(aboutRow).not.toContainText("Couldn’t load the changes");
-  await expect(sheetButton(page, "Publish")).toBeEnabled();
+  await expect(sheetButton(page, "Publish 1 of 2")).toBeEnabled();
 
   const publishes: number[] = [];
   page.on("response", (response) => {
     if (new URL(response.url()).pathname === "/api/content/publish") publishes.push(response.status());
   });
-  await sheetButton(page, "Publish").click();
-  await expect(toast(page)).toContainText("Publish: 1 of 2 done. Not done: pages/home.");
-  await expect(aboutRow).toHaveCount(0);
-  await expect.poll(() => publishes.sort()).toEqual([200, 422]);
+  await sheetButton(page, "Publish 1 of 2").click();
+  await expect(toast(page)).toContainText("Published 1 of 2. pages/home stayed a draft: not ready.");
+  await expect.poll(() => publishes).toEqual([200]);
 
+  // The server is still the gate: a direct publish of the invalid draft is refused.
   const attempt = await demo.content<never>("POST", "publish", { key: "pages/home" });
   expect(attempt.status).toBe(422);
-  const publishMessage = (attempt.body as { error: { message: string } }).error.message;
-  await expect(homeRow).toContainText(`Publish failed for pages/home: ${publishMessage}`);
-  await expect(sheet(page)).toBeVisible();
 
   const home = await demo.readDoc("pages/home");
   expect(home?.published).toEqual(LIVE_HOME);
