@@ -32,10 +32,11 @@ Anything it leaves open is a question for Yassine, never a default picked during
 - Since 1.0, a breaking change needs a new major version and Yassine's ruling. Prefer additive changes: mark the old
   export or attribute **Deprecated** in the changelog and keep it until the next major. Semver: a new export, attribute
   or `defaultStrings` key is a minor release; a fix is a patch.
-- The three sites adopt from `v1.0.0` through #9 (Adopt in portfolio), #10 (Adopt in the Postgres site) and #11 (Adopt
-  in the Supabase/PostgREST site), worked in their own repos: `~/Repos/portfolio`, `~/Repos/southoftheriver` and
-  `~/Repos/Tego/skinmenu`. Don't change them from here; read them only as reference. Real-browser testing happens in
-  this repo.
+- The four sites adopt from `v1.0.0` through #9 (Adopt in portfolio), #10 (Adopt in the Postgres site), #11 (Adopt
+  in the Supabase/PostgREST site) and #91 (Adopt in Coxoe Ink), worked in their own repos: `~/Repos/portfolio`,
+  `~/Repos/southoftheriver`, `~/Repos/Tego/skinmenu` and `~/Repos/coxoe`. Don't change them from here; read them only
+  as reference. Real-browser testing happens in this repo. Who runs which version is on the ticket board
+  (`/next-ticket` §4).
 - Every user-visible change goes in `CHANGELOG.md` under `[Unreleased]`. Mark real breaks as **Breaking**. Update the matching doc in `docs/` in the same PR.
 - Consumers never edit `node_modules/@yl/editor`. Fixes land here and go back as a new tag.
 
