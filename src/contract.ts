@@ -921,6 +921,10 @@ export function runContentStoreContract(
       test("an empty entries list throws PathError", async () => {
         await refused(PathError, () => store.publishPaths("notes/first", []));
       });
+      test("a value key holding undefined throws PathError, never taking the draft's value", async () => {
+        await store.writeField("notes/first", "title", "Unapproved");
+        await refused(PathError, () => store.publishPaths("notes/first", [{ path: "title", value: undefined }]));
+      });
       test("an entry without a value and no draft throws DocumentStateError", async () => {
         await refused(DocumentStateError, () => store.publishPaths("notes/first", [{ path: "title" }]));
         await refused(DocumentStateError, () =>
