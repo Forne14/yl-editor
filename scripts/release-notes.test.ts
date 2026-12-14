@@ -30,9 +30,30 @@ describe("tagMessage", () => {
     );
   });
 
-  it("finds the marker on a continuation line of a bullet", () => {
-    const body = "### Fixed\n\n- first line\n  **Breaking** second line\n";
-    expect(message(body)).toBe("v1.2.3: breaking changes\n\n- first line **Breaking** second line");
+  it("finds the marker opening a sentence on a continuation line of a bullet", () => {
+    const body = "### Fixed\n\n- first line.\n  **Breaking** second line\n";
+    expect(message(body)).toBe("v1.2.3: breaking changes\n\n- first line. **Breaking** second line");
+  });
+
+  it.each([
+    ["mid-sentence", "- undoes the **Breaking** toast width from 1.1.0"],
+    ["inside a code span", "- documents the `**Breaking:**` marker"],
+    ["glued to a word", "- see **Breakingly** odd"],
+  ])("does not count a marker %s", (_name, bullet) => {
+    expect(message(`### Fixed\n\n${bullet}\n`)).toBe(`v1.2.3\n\n${bullet}`);
+  });
+
+  it("keeps sub-items on their own indented lines and joins their continuation lines", () => {
+    const body =
+      "### Changed\n\n- **Breaking** (#31): one batch.\n  - first sub that\n    wraps.\n  - second sub\n- plain\n";
+    expect(message(body)).toBe(
+      "v1.2.3: breaking changes\n\n- **Breaking** (#31): one batch.\n  - first sub that wraps.\n  - second sub",
+    );
+  });
+
+  it("does not count a plain bullet as breaking because a sub-item mentions the marker", () => {
+    const body = "### Changed\n\n- plain parent\n  - **Breaking:** quoted in a sub-item\n";
+    expect(message(body)).toBe("v1.2.3\n\n- plain parent\n  - **Breaking:** quoted in a sub-item");
   });
 
   it("mixes heading and inline bullets in changelog order without duplicates", () => {
@@ -66,9 +87,11 @@ describe("tagMessage on the real CHANGELOG.md", () => {
     const changelog = readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8");
     const lines = (tagMessage(changelog, "1.0.0", "v1.0.0") as string).split("\n");
     expect(lines[0]).toBe("v1.0.0: breaking changes");
-    const bullets = lines.slice(2);
+    const bullets = lines.slice(2).filter((line) => line.startsWith("- "));
     expect(bullets).toHaveLength(13);
-    expect(bullets.every((line) => line.startsWith("- ") && line.includes("**Breaking"))).toBe(true);
+    expect(bullets.every((line) => line.includes("**Breaking"))).toBe(true);
     expect(new Set(bullets).size).toBe(13);
+    // The #31 batch keeps its eight sub-items as their own lines.
+    expect(lines.filter((line) => line.startsWith("  - "))).toHaveLength(8);
   });
 });
