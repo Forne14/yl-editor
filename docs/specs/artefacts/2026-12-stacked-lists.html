@@ -1,0 +1,2091 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Keyed lists on stacked, clipped and full-bleed hosts (#83)</title>
+    <style>
+      /* ---------- Document (the page you read) ---------- */
+      :root {
+        --fg: #16181d;
+        --muted: #5b6170;
+        --line: #d5d8e0;
+        --accent: #2557d6;
+        --good: #1f7a45;
+        --bad: #b42318;
+        --paper: #fbfaf7;
+        font:
+          16px/1.55 ui-sans-serif,
+          system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+        color: var(--fg);
+        background: var(--paper);
+      }
+      body {
+        margin: 0;
+      }
+      body.doc main {
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 40px 24px 96px;
+      }
+      body.doc h1 {
+        font-size: 1.9rem;
+        line-height: 1.2;
+        margin: 0 0 8px;
+      }
+      body.doc h2 {
+        font-size: 1.35rem;
+        margin: 56px 0 12px;
+        padding-top: 16px;
+        border-top: 1px solid var(--line);
+      }
+      body.doc h3 {
+        font-size: 1.1rem;
+        margin: 28px 0 8px;
+      }
+      body.doc p,
+      body.doc li {
+        max-width: 74ch;
+      }
+      .lede {
+        color: var(--muted);
+        font-size: 1.05rem;
+      }
+      code {
+        font:
+          0.88em ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+        background: #eef0f4;
+        padding: 1px 4px;
+        border-radius: 4px;
+      }
+      .sentence {
+        margin: 20px 0;
+        padding: 14px 20px;
+        border-left: 4px solid var(--accent);
+        background: #fff;
+        font-size: 1.15rem;
+      }
+      .shots {
+        display: grid;
+        gap: 16px;
+        margin: 16px 0;
+      }
+      .shots--2 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .shots--3 {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      .shots--phones {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        align-items: start;
+      }
+      figure {
+        margin: 0;
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 10px;
+      }
+      figure img {
+        display: block;
+        width: 100%;
+        height: auto;
+        border-radius: 4px;
+      }
+      figcaption {
+        margin-top: 6px;
+        font-size: 0.85rem;
+        color: var(--muted);
+      }
+      .opt {
+        margin: 32px 0;
+        padding: 20px 24px;
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+      }
+      .opt--rec {
+        border: 2px solid var(--accent);
+      }
+      .opt > h3 {
+        margin-top: 0;
+      }
+      .pill {
+        display: inline-block;
+        font-size: 0.78rem;
+        font-weight: 600;
+        padding: 2px 8px;
+        border-radius: 999px;
+        vertical-align: middle;
+        margin-left: 8px;
+        background: var(--accent);
+        color: #fff;
+      }
+      .pill--no {
+        background: #eef0f4;
+        color: var(--muted);
+      }
+      .pros,
+      .cons {
+        margin: 6px 0;
+        padding-left: 20px;
+      }
+      .pros li::marker {
+        content: "+  ";
+        color: var(--good);
+        font-weight: 700;
+      }
+      .cons li::marker {
+        content: "\2013  ";
+        color: var(--bad);
+        font-weight: 700;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        background: #fff;
+        font-size: 0.93rem;
+      }
+      th,
+      td {
+        text-align: left;
+        vertical-align: top;
+        padding: 8px 10px;
+        border: 1px solid var(--line);
+      }
+      th {
+        background: #f1f3f7;
+      }
+      td:first-child {
+        width: 17%;
+        font-weight: 600;
+      }
+      .q {
+        margin: 12px 0;
+        padding: 12px 16px;
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+      }
+      .q b {
+        display: block;
+      }
+      pre {
+        background: #f1f3f7;
+        padding: 10px 12px;
+        border-radius: 6px;
+        overflow-x: auto;
+        font-size: 0.85rem;
+      }
+      a {
+        color: var(--accent);
+      }
+      @media (max-width: 860px) {
+        .shots--2,
+        .shots--3,
+        .shots--phones {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      /* ---------- The mock (a host page with the chrome drawn over it, in the Ink bar theme) ----------
+         Loaded alone with ?frame=<opt>-<size>-<theme> at the window's size, it is what the screenshots show. The
+         chrome parts use classes and custom properties only (no style= on them), as the real chrome must. */
+      body.mock {
+        --ink: #1a1310;
+        --ink-2: #2a201b;
+        --cream: #efe7dc;
+        --muted-ink: #b5a799;
+        --rule: #54443a;
+        --gold: #c9a14a;
+        --cinnabar: #9e2f1d;
+        --danger: #f29ab0;
+        --page: #f3eee6;
+        --page-fg: #1a1310;
+        --mark: var(--cinnabar);
+        --halo: rgb(255 255 255 / 70%);
+        --chrome: var(--ink);
+        --chrome-line: #4a3b33;
+        --hero-fg: #1a1310;
+        font:
+          400 15px/1.4 "Manrope",
+          ui-sans-serif,
+          system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+        width: 100vw;
+        height: 100vh;
+        overflow: hidden;
+        position: relative;
+        background: var(--page);
+        color: var(--page-fg);
+      }
+      body.mock[data-theme="dark"] {
+        --page: #140f0d;
+        --page-fg: #efe7dc;
+        --mark: var(--gold);
+        --halo: rgb(0 0 0 / 55%);
+        --chrome: var(--ink-2);
+        --chrome-line: #54443a;
+        --hero-fg: #efe7dc;
+      }
+      .mock *,
+      .mock *::before,
+      .mock *::after {
+        box-sizing: border-box;
+      }
+      .mock button {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+      }
+      .site {
+        position: absolute;
+        inset: 0 0 auto 0;
+        height: 64px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 32px;
+        border-bottom: 1px solid color-mix(in srgb, var(--page-fg) 14%, transparent);
+      }
+      .site b {
+        font:
+          600 20px/1 "Iowan Old Style",
+          Palatino,
+          Georgia,
+          serif;
+        letter-spacing: 0.01em;
+      }
+      .site nav {
+        display: flex;
+        gap: 28px;
+        font-size: 14px;
+      }
+      .mock[data-size="phone"] .site {
+        height: 56px;
+        padding: 0 20px;
+      }
+      .mock[data-size="phone"] .site nav {
+        display: none;
+      }
+      .mock[data-size="phone"] .site::after {
+        content: "";
+        width: 22px;
+        height: 12px;
+        border-block: 2px solid currentcolor;
+        background: linear-gradient(currentcolor, currentcolor) center / 100% 2px no-repeat;
+      }
+      /* The hero: full-bleed, clipped, slides stacked on each other. The host's own CSS. */
+      .hero {
+        position: absolute;
+        inset: 64px 0 0 0;
+        overflow: hidden;
+        color: var(--hero-fg);
+      }
+      .mock[data-size="phone"] .hero {
+        top: 56px;
+      }
+      .slide {
+        position: absolute;
+        inset: 0;
+        opacity: 0;
+      }
+      .slide.on {
+        opacity: 1;
+      }
+      .slide .scrim {
+        position: absolute;
+        inset: 0;
+      }
+      .copy {
+        position: absolute;
+        left: 72px;
+        bottom: 196px;
+        max-width: 640px;
+        display: grid;
+        gap: 14px;
+        justify-items: start;
+        z-index: 2;
+      }
+      .copy h2 {
+        margin: 0 0 8px;
+        font:
+          500 64px/1.04 "Iowan Old Style",
+          Palatino,
+          Georgia,
+          serif;
+        letter-spacing: -0.01em;
+      }
+      .copy p {
+        margin: 0;
+        font-size: 17px;
+      }
+      .mock[data-size="phone"] .copy {
+        left: 28px;
+        right: 28px;
+        bottom: 276px;
+        gap: 12px;
+      }
+      .mock[data-size="phone"] .copy h2 {
+        font-size: 36px;
+      }
+      .mock[data-size="phone"] .copy p {
+        font-size: 15px;
+      }
+      .fld {
+        outline: 2px dashed var(--mark);
+        outline-offset: 4px;
+        border-radius: 8px;
+        display: block;
+        width: fit-content;
+      }
+      /* Slide photographs, as gradients. Dark theme: dusk. Light theme: sun-bleached. */
+      .s1 {
+        background:
+          radial-gradient(60% 40% at 72% 52%, #f6d8a8, transparent 70%),
+          linear-gradient(180deg, #2b3a5a 0%, #c98a6a 52%, #e8c9a0 55%, #39424f 55.3%, #1b2028 100%);
+      }
+      .s2 {
+        background:
+          radial-gradient(40% 30% at 30% 45%, #f2b66a55, transparent 70%),
+          linear-gradient(180deg, #0f2433 0%, #1f4a5e 52%, #0c1b25 52.3%, #16323f 100%);
+      }
+      .s3 {
+        background: radial-gradient(50% 55% at 68% 64%, #ffb04a, #b43a14 38%, #2a0f08 78%);
+      }
+      .s4 {
+        background:
+          radial-gradient(70% 60% at 25% 30%, #a08a6c55, transparent 70%), linear-gradient(135deg, #6b5a46, #241b14);
+      }
+      .s5 {
+        background:
+          radial-gradient(45% 40% at 60% 40%, #ffc47a88, transparent 70%),
+          linear-gradient(180deg, #f2a65a 0%, #c4523a 48%, #3a1f2e 48.3%, #1b1016 100%);
+      }
+      .s6 {
+        background: linear-gradient(180deg, #3d4f63, #8aa0ad 55%, #24313a 55.3%, #131b21);
+      }
+      .s7 {
+        background: linear-gradient(135deg, #7a3a2a, #d28a4a 60%, #3a1f14);
+      }
+      .s8 {
+        background: linear-gradient(180deg, #17202b, #35506b 60%, #0c1219 60.3%, #0c1219);
+      }
+      body[data-theme="light"] .s1 {
+        background:
+          radial-gradient(60% 40% at 72% 52%, #fff4dc, transparent 70%),
+          linear-gradient(180deg, #cfe0f0 0%, #f2d6c0 52%, #f6e3cf 55%, #c9d0d8 55.3%, #aeb7c2 100%);
+      }
+      body[data-theme="light"] .s2 {
+        background: linear-gradient(180deg, #d7e8ea 0%, #a9cdd5 52%, #7fa8b3 52.3%, #8fb7c0 100%);
+      }
+      body[data-theme="light"] .s3 {
+        background: radial-gradient(50% 55% at 68% 64%, #fff0c8, #f0b07a 40%, #d98a62 80%);
+      }
+      body[data-theme="light"] .s4 {
+        background: linear-gradient(135deg, #f0e8da, #cbbca5);
+      }
+      body[data-theme="light"] .s5 {
+        background: linear-gradient(180deg, #fbdcb6 0%, #eea98f 48%, #c98f8a 48.3%, #a8737a 100%);
+      }
+      body[data-theme="light"] .s6 {
+        background: linear-gradient(180deg, #dfe6ea, #c4d0d6 55%, #a6b4bc 55.3%, #93a1ab);
+      }
+      body[data-theme="light"] .s7 {
+        background: linear-gradient(135deg, #f4cfb8, #eab27e 60%, #cc9970);
+      }
+      body[data-theme="light"] .s8 {
+        background: linear-gradient(180deg, #dbe3ee, #b9c9de 60%, #9fb0c6 60.3%, #9fb0c6);
+      }
+      /* The host's own page dots: what a slideshow already draws (option B only). */
+      .hostdots {
+        position: absolute;
+        left: 50%;
+        bottom: 100px;
+        transform: translateX(-50%);
+        display: flex;
+        gap: 10px;
+        z-index: 2;
+      }
+      .hostdots i {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: color-mix(in srgb, var(--hero-fg) 45%, transparent);
+      }
+      .hostdots i.on {
+        background: var(--hero-fg);
+      }
+
+      /* ---- The chrome, Ink bar theme (tokens from the portfolio theme.css) ---- */
+      .bar {
+        position: absolute;
+        z-index: 20;
+        left: 16px;
+        right: 16px;
+        bottom: 16px;
+        height: 60px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 0 12px 0 16px;
+        border-radius: 12px;
+        background: var(--chrome);
+        color: var(--cream);
+        box-shadow: 0 12px 32px rgb(20 15 13 / 38%);
+      }
+      .bar p {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .bar small {
+        display: block;
+        margin-top: 2px;
+        font-size: 13px;
+        font-weight: 400;
+        color: var(--muted-ink);
+      }
+      .bar .btns {
+        display: flex;
+        gap: 8px;
+      }
+      .bar button {
+        height: 44px;
+        padding: 0 16px;
+        border: 1px solid var(--chrome-line);
+        border-radius: 8px;
+        background: transparent;
+        font-weight: 600;
+      }
+      .bar button.pub {
+        background: var(--gold);
+        border-color: var(--gold);
+        color: #140f0d;
+      }
+      .bar button.dis {
+        color: var(--danger);
+      }
+      .mock[data-size="phone"] .bar {
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 130px;
+        flex-direction: column;
+        align-items: stretch;
+        justify-content: flex-start;
+        gap: 10px;
+        padding: 14px 16px 34px;
+        border-radius: 14px 14px 0 0;
+      }
+      .mock[data-size="phone"] .bar .btns button {
+        flex: 1;
+        padding: 0;
+      }
+      .mock[data-size="phone"] .bar small {
+        display: none;
+      }
+      .mock[data-size="phone"] .bar::after {
+        content: "";
+        position: absolute;
+        left: 50%;
+        bottom: 8px;
+        width: 134px;
+        height: 5px;
+        margin-left: -67px;
+        border-radius: 3px;
+        background: color-mix(in srgb, var(--cream) 70%, transparent);
+      }
+
+      /* One frame on the list box, held inside the clipping ancestor, the safe area and the bar. */
+      .frame {
+        position: absolute;
+        z-index: 5;
+        inset: 76px 12px 88px 12px;
+        border: 2px dashed var(--mark);
+        border-radius: 12px;
+        box-shadow:
+          0 0 0 1px var(--halo),
+          inset 0 0 0 1px var(--halo);
+        pointer-events: none;
+      }
+      .mock[data-size="phone"] .frame {
+        inset: 66px 10px 140px 10px;
+      }
+      .tag {
+        position: absolute;
+        z-index: 7;
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        padding: 5px 10px;
+        border-radius: 8px;
+        background: var(--gold);
+        color: #140f0d;
+        font-size: 13px;
+        font-weight: 600;
+        white-space: pre;
+      }
+      body[data-theme="light"] .tag {
+        background: var(--cinnabar);
+        color: #fff;
+      }
+
+      .chrome-surface {
+        background: var(--chrome);
+        color: var(--cream);
+        border: 1px solid var(--chrome-line);
+        box-shadow: 0 12px 32px rgb(20 15 13 / 38%);
+      }
+      .ibtn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 44px;
+        height: 44px;
+        padding: 0;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--cream);
+      }
+      .ibtn svg {
+        width: 20px;
+        height: 20px;
+        fill: none;
+        stroke: currentcolor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .ibtn.danger {
+        color: var(--danger);
+      }
+      .ibtn[aria-disabled="true"] {
+        opacity: 0.45;
+      }
+      .ibtn:hover {
+        background: color-mix(in srgb, var(--cream) 12%, transparent);
+      }
+      .ibtn.txt {
+        gap: 6px;
+        padding: 0 12px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .sep {
+        width: 1px;
+        height: 24px;
+        flex: none;
+        background: var(--chrome-line);
+      }
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        flex: none;
+        height: 44px;
+        padding: 0 14px 0 8px;
+        border: 1px solid var(--chrome-line);
+        border-radius: 8px;
+        background: transparent;
+        color: var(--cream);
+        font-size: 13px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .chip i {
+        display: inline-grid;
+        place-items: center;
+        width: 26px;
+        height: 26px;
+        border-radius: 6px;
+        background: color-mix(in srgb, var(--cream) 14%, transparent);
+        font-style: normal;
+        font-size: 12px;
+      }
+      .chip[aria-current="true"] {
+        background: var(--gold);
+        border-color: var(--gold);
+        color: #140f0d;
+      }
+      .chip[aria-current="true"] i {
+        background: #140f0d;
+        color: var(--gold);
+      }
+      .chip svg,
+      .card svg {
+        fill: none;
+        stroke: currentcolor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .ibtn.gold {
+        color: var(--gold);
+      }
+      .chip.add {
+        padding: 0 14px;
+        border-style: dashed;
+        color: var(--gold);
+      }
+      .chip.add[aria-disabled="true"] {
+        opacity: 0.5;
+        color: var(--cream);
+      }
+      /* A1: the strip */
+      .strip {
+        position: absolute;
+        z-index: 8;
+        left: 50%;
+        transform: translateX(-50%);
+        max-width: calc(100% - 56px);
+        bottom: 104px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 8px 6px 14px;
+        border-radius: 12px;
+      }
+      .strip .lbl {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--gold);
+        margin-right: 4px;
+      }
+      .chips {
+        display: flex;
+        gap: 6px;
+        min-width: 0;
+        overflow-x: auto;
+        scrollbar-width: none;
+      }
+      .tools {
+        display: flex;
+        margin-left: 0;
+        flex: none;
+      }
+      .mock[data-size="phone"] .strip {
+        left: 18px;
+        right: 18px;
+        transform: none;
+        max-width: none;
+        bottom: 154px;
+        padding: 6px;
+      }
+      .mock[data-size="phone"] .strip .lbl,
+      .mock[data-size="phone"] .strip .tools,
+      .mock[data-size="phone"] .strip .sep {
+        display: none;
+      }
+      .mock[data-size="phone"] .chips {
+        mask-image: linear-gradient(90deg, #000 88%, transparent);
+      }
+      .pop {
+        position: absolute;
+        z-index: 9;
+        display: flex;
+        padding: 4px;
+        border-radius: 12px;
+      }
+      .pop .ibtn.txt {
+        flex: 1;
+        flex-direction: column;
+        height: 56px;
+        gap: 2px;
+        font-size: 11px;
+        font-weight: 600;
+        padding: 0 8px;
+      }
+      .pop .who {
+        position: absolute;
+        top: -10px;
+        left: 14px;
+        padding: 2px 8px;
+        border-radius: 6px;
+        background: var(--gold);
+        color: #140f0d;
+        font-size: 11px;
+        font-weight: 700;
+      }
+      body[data-theme="light"] .pop .who {
+        background: var(--cinnabar);
+        color: #fff;
+      }
+      /* A2: the sheet */
+      .sheet {
+        position: absolute;
+        z-index: 8;
+        right: 28px;
+        top: 92px;
+        bottom: 104px;
+        width: 312px;
+        display: flex;
+        flex-direction: column;
+        border-radius: 14px;
+        overflow: hidden;
+      }
+      .sheet header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 12px 8px 10px 16px;
+        font-weight: 700;
+        font-size: 15px;
+      }
+      .sheet header span {
+        color: var(--muted-ink);
+        font-weight: 500;
+        font-size: 13px;
+      }
+      .rows {
+        list-style: none;
+        margin: 0;
+        padding: 0 8px 8px;
+        overflow-y: auto;
+        display: grid;
+        gap: 4px;
+        align-content: start;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: 28px 26px 1fr auto;
+        align-items: center;
+        gap: 6px;
+        min-height: 52px;
+        padding: 4px 4px 4px 2px;
+        border: 1px solid transparent;
+        border-radius: 10px;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .row i {
+        display: grid;
+        place-items: center;
+        width: 26px;
+        height: 26px;
+        border-radius: 6px;
+        background: color-mix(in srgb, var(--cream) 14%, transparent);
+        font-style: normal;
+        font-size: 12px;
+      }
+      .row .grip svg {
+        width: 18px;
+        height: 18px;
+        fill: none;
+        stroke: var(--muted-ink);
+        stroke-width: 2;
+        stroke-linecap: round;
+      }
+      .row[aria-current="true"] {
+        border-color: var(--gold);
+        background: color-mix(in srgb, var(--gold) 14%, transparent);
+      }
+      .row[aria-current="true"] i {
+        background: var(--gold);
+        color: #140f0d;
+      }
+      .row .acts {
+        display: flex;
+      }
+      .row .acts .ibtn {
+        min-width: 36px;
+        height: 36px;
+      }
+      .sheet .grab {
+        display: none;
+      }
+      .mock[data-size="phone"] .sheet {
+        left: 10px;
+        right: 10px;
+        top: auto;
+        width: auto;
+        bottom: 148px;
+        max-height: 340px;
+        border-radius: 16px;
+      }
+      .mock[data-size="phone"] .sheet .grab {
+        display: block;
+        width: 36px;
+        height: 5px;
+        margin: 8px auto 0;
+        border-radius: 3px;
+        background: var(--rule);
+      }
+      .mock[data-size="phone"] .row {
+        min-height: 46px;
+      }
+      .mock[data-size="phone"] .row .acts .ibtn.hide-p {
+        display: none;
+      }
+      /* A3: the stepper */
+      .stepper {
+        position: absolute;
+        z-index: 8;
+        left: 50%;
+        bottom: 104px;
+        transform: translateX(-50%);
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 6px 8px;
+        border-radius: 999px;
+        white-space: nowrap;
+      }
+      .stepper .dots {
+        display: flex;
+        gap: 4px;
+      }
+      .stepper .dot {
+        display: grid;
+        place-items: center;
+        width: 24px;
+        height: 44px;
+        padding: 0;
+        border: 0;
+        background: transparent;
+      }
+      .stepper .dot::before {
+        content: "";
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: color-mix(in srgb, var(--cream) 45%, transparent);
+      }
+      .stepper .dot[aria-current="true"]::before {
+        width: 10px;
+        height: 10px;
+        background: var(--gold);
+      }
+      .stepper .now {
+        padding: 0 8px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .stepper .now span {
+        color: var(--muted-ink);
+        font-weight: 500;
+      }
+      .mock[data-size="phone"] .stepper {
+        left: 18px;
+        right: 18px;
+        bottom: 154px;
+        transform: none;
+        justify-content: space-between;
+        border-radius: 14px;
+        padding: 6px;
+      }
+      .mock[data-size="phone"] .stepper .dots,
+      .mock[data-size="phone"] .stepper .sep {
+        display: none;
+      }
+      /* B: placement only */
+      .btools {
+        position: absolute;
+        z-index: 8;
+        top: 92px;
+        right: 28px;
+        display: flex;
+        padding: 4px;
+        border-radius: 12px;
+      }
+      .mock[data-size="phone"] .btools {
+        top: 82px;
+        right: 22px;
+      }
+      .btag {
+        left: 28px;
+        bottom: 104px;
+      }
+      .mock[data-size="phone"] .btag {
+        left: 22px;
+        bottom: 154px;
+      }
+      /* C: the host's own edit-mode layout */
+      .c-hero {
+        position: absolute;
+        inset: 64px 0 auto 0;
+        height: 360px;
+        overflow: hidden;
+        color: var(--hero-fg);
+      }
+      .mock[data-size="phone"] .c-hero {
+        top: 56px;
+        height: 236px;
+      }
+      .c-hero .copy {
+        bottom: 36px;
+        left: 56px;
+      }
+      .c-hero .copy h2 {
+        font-size: 44px;
+      }
+      .mock[data-size="phone"] .c-hero .copy {
+        left: 24px;
+        right: 24px;
+        bottom: 20px;
+      }
+      .mock[data-size="phone"] .c-hero .copy h2 {
+        font-size: 26px;
+      }
+      .mock[data-size="phone"] .c-hero .copy p {
+        font-size: 13px;
+      }
+      .cframe {
+        position: absolute;
+        left: 28px;
+        right: 28px;
+        top: 452px;
+        bottom: 104px;
+        border: 2px dashed var(--mark);
+        border-radius: 8px;
+        padding: 20px 16px 16px;
+      }
+      .mock[data-size="phone"] .cframe {
+        left: 12px;
+        right: 12px;
+        top: 316px;
+        bottom: auto;
+        padding: 16px 10px 10px;
+      }
+      .cards {
+        display: flex;
+        gap: 12px;
+        overflow-x: auto;
+        scrollbar-width: none;
+        height: 100%;
+      }
+      .card {
+        position: relative;
+        flex: 1 0 0;
+        min-width: 150px;
+        display: flex;
+        flex-direction: column;
+        border: 1px solid color-mix(in srgb, var(--page-fg) 22%, transparent);
+        border-radius: 8px;
+        overflow: hidden;
+        background: color-mix(in srgb, var(--page-fg) 5%, transparent);
+      }
+      .mock[data-size="phone"] .card {
+        flex: none;
+        width: 140px;
+        height: 118px;
+      }
+      .card .ph {
+        flex: 1;
+        min-height: 0;
+      }
+      .card .cap {
+        padding: 8px 10px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .card[aria-current="true"] {
+        outline: 3px solid var(--mark);
+        outline-offset: -2px;
+      }
+      .card .num {
+        position: absolute;
+        left: 8px;
+        top: 8px;
+        padding: 1px 7px;
+        border-radius: 6px;
+        background: rgb(20 15 13 / 72%);
+        color: var(--cream);
+        font-size: 12px;
+        font-weight: 700;
+      }
+      .card .ct {
+        position: absolute;
+        right: 6px;
+        top: 6px;
+        display: flex;
+        padding: 2px;
+        border-radius: 10px;
+        background: var(--chrome);
+        color: var(--cream);
+      }
+      .card .ct .ibtn {
+        min-width: 34px;
+        height: 34px;
+      }
+      .card.addc {
+        align-items: center;
+        justify-content: center;
+        border-style: dashed;
+        color: var(--page-fg);
+        font-size: 13px;
+        font-weight: 600;
+        gap: 4px;
+      }
+      .ctag {
+        right: 28px;
+        bottom: 104px;
+        transform: translateY(50%);
+      }
+      .mock[data-size="phone"] .ctag {
+        position: absolute;
+        right: 22px;
+        top: 316px;
+        bottom: auto;
+        transform: translateY(-50%);
+      }
+      .toast {
+        position: absolute;
+        z-index: 30;
+        left: 50%;
+        bottom: 176px;
+        transform: translateX(-50%);
+        max-width: calc(100% - 32px);
+        padding: 10px 16px;
+        border-radius: 10px;
+        background: var(--chrome);
+        color: var(--cream);
+        border: 1px solid var(--danger);
+        font-size: 14px;
+        box-shadow: 0 12px 32px rgb(20 15 13 / 38%);
+      }
+      .mock[data-size="phone"] .toast {
+        bottom: 226px;
+        width: calc(100% - 32px);
+      }
+      .nope {
+        position: absolute;
+        z-index: 3;
+        left: 28px;
+        top: 92px;
+        padding: 6px 10px;
+        border-radius: 8px;
+        background: rgb(20 15 13 / 78%);
+        color: var(--cream);
+        font-size: 12px;
+      }
+      :focus-visible {
+        outline: 2px solid var(--gold);
+        outline-offset: 2px;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .chip,
+        .ibtn {
+          transition: background-color 120ms ease;
+        }
+      }
+    </style>
+  </head>
+  <body class="doc">
+    <main>
+      <h1>Keyed lists on stacked, clipped and full-bleed hosts (#83)</h1>
+      <p class="lede">
+        Design round for the portfolio hero: five slides stacked in one full-bleed box with
+        <code>overflow: hidden</code>. Drawn in the Ink bar theme (the portfolio's <code>theme.css</code>), at
+        1280&times;800 and 390&times;844, light and dark. The hero photographs are gradients standing in for photos;
+        copy is invented for a photographer's portfolio. Every image links to the page itself loaded as
+        <code>?frame=&lt;option&gt;-&lt;desk|phone&gt;-&lt;light|dark&gt;</code> at the window's size, live and
+        clickable on the chrome parts only as drawn.
+      </p>
+      <div class="sentence">
+        The editor says: <b>&ldquo;I want to change the third slide and put it first.&rdquo;</b> Every option is judged
+        by how many steps that sentence takes and whether the editor ever has to leave the page to say it.
+      </div>
+
+      <h2>1. What is wrong today</h2>
+      <p>
+        A five-slide, full-bleed, <code>overflow: hidden</code>, absolutely stacked keyed list in the demo (the Crew
+        list restyled in a throwaway session, not committed), with today's chrome on Chromium. Fifth slide added with
+        Duplicate.
+      </p>
+      <div class="shots shots--2">
+        <figure>
+          <img
+            src="2026-12-stacked-lists-today-1280.png"
+            alt="Today at 1280: only a dashed line and a sliver of hero"
+          />
+          <figcaption>
+            <b>Today, 1280&times;800.</b> One dashed line and two hairlines across the hero. The frame, the list tag and
+            every tool are cut off.
+          </figcaption>
+        </figure>
+        <figure>
+          <img src="2026-12-stacked-lists-today-390.png" alt="Today at 390: same problems on a phone" />
+          <figcaption>
+            <b>Today, 390&times;844.</b> Same on a phone, and the first line sits at the screen edge.
+          </figcaption>
+        </figure>
+      </div>
+      <ul>
+        <li>
+          <b>The frame lies outside the clip.</b> It is drawn 12px beyond the list box (<code>--cms-list-pad</code>), so
+          the hero cuts off three sides. Measured here: list box 1248 wide at x=16, frame 1272 wide at x=4, hero clip at
+          x=16.
+        </li>
+        <li>
+          <b>Tag and tools are not visible at all.</b> They hang off the frame and the items; the tools' place is
+          inline, so no token can move them.
+        </li>
+        <li>
+          <b>Five stacked items are painted as one crowded row.</b> The hairline across the middle of the hero is the
+          separator between slides one and two; slides two to five put their bands and lines in the same box.
+        </li>
+        <li>
+          <b>Only the visible slide can be reached.</b> The other four can't be selected, moved, duplicated or removed.
+          The editor can't say the sentence.
+        </li>
+        <li>
+          <b>The Ink bar floats over the hero's bottom edge.</b> A frame that fits the clip still sits under the bar.
+          The place to draw is clip &cap; viewport &cap; above the bar, not the clip alone.
+        </li>
+        <li>
+          On the demo, the Add row of the same list is a sibling <code>li</code> of the slides; the host has to exclude
+          it from its stacking rule (I used <code>[data-edit-item]</code>).
+        </li>
+      </ul>
+
+      <h2>2. The sentence, in the recommended option</h2>
+      <div class="shots shots--3">
+        <figure>
+          <a href="?frame=a1-desk-dark&order=abcde&cur=2"
+            ><img src="2026-12-stacked-lists-a1-story1.png" alt="Step 1: Kiln room selected"
+          /></a>
+          <figcaption>
+            <b>1. Tap &ldquo;3 Kiln room&rdquo;.</b> The hero shows it; its fields are right there to edit.
+          </figcaption>
+        </figure>
+        <figure>
+          <a href="?frame=a1-desk-dark&order=acbde&cur=1"
+            ><img src="2026-12-stacked-lists-a1-story2.png" alt="Step 2: Earlier once"
+          /></a>
+          <figcaption><b>2. Earlier.</b> The chip moves to second place and stays selected.</figcaption>
+        </figure>
+        <figure>
+          <a href="?frame=a1-desk-dark&order=cabde&cur=0"
+            ><img src="2026-12-stacked-lists-a1-story3.png" alt="Step 3: first"
+          /></a>
+          <figcaption><b>3. Earlier again.</b> It is first. Three taps, or one drag of the chip.</figcaption>
+        </figure>
+      </div>
+
+      <h2>3. The options</h2>
+      <p>
+        Common to all: the frame is one dashed line on the list's box, pulled inside the clipping ancestor, the safe
+        area and the bar (here 12px / 10px from the edges, 76px / 130px+ above the viewport bottom). Marks over a
+        photograph get a hairline halo, since a dashed line has no guaranteed contrast on a picture. Fields keep today's
+        outline.
+      </p>
+
+      <div class="opt opt--rec">
+        <h3>A1 &middot; Declared stack, one frame, a strip of slides <span class="pill">Recommended</span></h3>
+        <p>
+          <code>edit.list("hero", { layout: "stack" })</code> writes <code>data-edit-list-layout="stack"</code>. The
+          chrome draws one frame on the list box inside the clip and a strip docked at its bottom centre, above the bar:
+          a numbered chip per slide (named by <code>itemLabel</code>), Add slide, and the current slide's tools
+          (earlier, later, duplicate, remove). On a phone the strip is one row of chips that scrolls, Add stays at the
+          end, and the tools open from the current chip's &ldquo;&middot;&middot;&middot;&rdquo; (the library's existing
+          chip pattern).
+        </p>
+        <div class="shots shots--2">
+          <figure>
+            <a href="?frame=a1-desk-light"
+              ><img src="2026-12-stacked-lists-a1-desk-light.png" alt="A1 desktop light"
+            /></a>
+            <figcaption>A1, 1280, light</figcaption>
+          </figure>
+          <figure>
+            <a href="?frame=a1-desk-dark"><img src="2026-12-stacked-lists-a1-desk-dark.png" alt="A1 desktop dark" /></a>
+            <figcaption>A1, 1280, dark</figcaption>
+          </figure>
+        </div>
+        <div class="shots shots--phones">
+          <figure>
+            <a href="?frame=a1-phone-light"
+              ><img src="2026-12-stacked-lists-a1-phone-light.png" alt="A1 phone light"
+            /></a>
+            <figcaption>A1, 390, light</figcaption>
+          </figure>
+          <figure>
+            <a href="?frame=a1-phone-dark"><img src="2026-12-stacked-lists-a1-phone-dark.png" alt="A1 phone dark" /></a>
+            <figcaption>A1, 390, dark</figcaption>
+          </figure>
+          <figure>
+            <a href="?frame=a1-phone-dark&open=1"
+              ><img src="2026-12-stacked-lists-a1-phone-dark-open.png" alt="A1 phone tools open"
+            /></a>
+            <figcaption>A1, 390: the chip's tools open</figcaption>
+          </figure>
+          <figure>
+            <a href="?frame=a1-phone-dark&order=abcdefgh&cur=7&toast=1"
+              ><img src="2026-12-stacked-lists-a1-full-phone.png" alt="A1 phone, eight slides, Add refused"
+            /></a>
+            <figcaption>A1, 390: the limit, shown only when Add is refused</figcaption>
+          </figure>
+        </div>
+        <figure>
+          <a href="?frame=a1-desk-dark&order=abcdefgh&cur=7&toast=1"
+            ><img src="2026-12-stacked-lists-a1-full-desk.png" alt="A1 desktop, eight slides, Add refused"
+          /></a>
+          <figcaption>
+            A1, 1280: eight of eight. Add is dimmed and inert; pressing it says why. No limit text at rest.
+          </figcaption>
+        </figure>
+        <ul class="pros">
+          <li>Every slide is one tap away, named, in order. The sentence is three taps.</li>
+          <li>One frame, one strip: nothing is painted per slide, so the stacked-row mess (finding 3) disappears.</li>
+          <li>
+            Keyboard: Tab enters the strip once; &larr; &rarr; choose, Enter shows the slide; the tools are in the same
+            toolbar. Touch: chips are 44px, drag the chip to reorder.
+          </li>
+          <li>Additive: one new attribute and option, one new chrome part.</li>
+        </ul>
+        <ul class="cons">
+          <li>
+            The strip covers about 60px of the hero's bottom. A hero shorter than ~240px can't hold it (known limit).
+          </li>
+          <li>Labels, not pictures: the editor recognises slides by name. See question 2.</li>
+          <li>The host must show the current slide (question 1) and stop its autoplay while editing.</li>
+        </ul>
+        <p><b>Variants, drawn below:</b> A2 sheet and A3 stepper change only what the index looks like.</p>
+      </div>
+
+      <div class="opt">
+        <h3>A2 &middot; Same declaration, the index is a sheet</h3>
+        <p>
+          A &ldquo;Slides &middot; 5 of 8&rdquo; sheet with a row per slide: grip, number, name, Add; the current row
+          carries the tools. Non-modal (Apple's Notes format sheet), docked inside the frame at the right on a desktop,
+          a bottom sheet with a grabber on a phone.
+        </p>
+        <div class="shots shots--2">
+          <figure>
+            <a href="?frame=a2-desk-light"
+              ><img src="2026-12-stacked-lists-a2-desk-light.png" alt="A2 desktop light"
+            /></a>
+            <figcaption>A2, 1280, light</figcaption>
+          </figure>
+          <figure>
+            <a href="?frame=a2-desk-dark"><img src="2026-12-stacked-lists-a2-desk-dark.png" alt="A2 desktop dark" /></a>
+            <figcaption>A2, 1280, dark</figcaption>
+          </figure>
+        </div>
+        <div class="shots shots--phones">
+          <figure>
+            <a href="?frame=a2-phone-light"
+              ><img src="2026-12-stacked-lists-a2-phone-light.png" alt="A2 phone light"
+            /></a>
+            <figcaption>A2, 390, light</figcaption>
+          </figure>
+          <figure>
+            <a href="?frame=a2-phone-dark"><img src="2026-12-stacked-lists-a2-phone-dark.png" alt="A2 phone dark" /></a>
+            <figcaption>A2, 390, dark</figcaption>
+          </figure>
+        </div>
+        <ul class="pros">
+          <li>
+            Best for many slides and for dragging rows; the same pattern as Shopify's block list and Keynote's
+            navigator.
+          </li>
+          <li>The most room for a name.</li>
+        </ul>
+        <ul class="cons">
+          <li>
+            It hides what you are editing: on a phone the sheet covers the slide's text, so Done with the sheet comes
+            before you can read the result. On a desktop it takes 312px of the hero.
+          </li>
+          <li>A second open/close state to learn, and one more surface to keep in sync with Esc, focus and the bar.</li>
+        </ul>
+      </div>
+
+      <div class="opt">
+        <h3>A3 &middot; Same declaration, the index is a stepper</h3>
+        <p>
+          A pill with previous, next, page dots (Apple's page control), the current name and &ldquo;3 of 5&rdquo;, then
+          the tools. On a phone the dots and tools collapse: &lsaquo; name &rsaquo; &middot;&middot;&middot;.
+        </p>
+        <div class="shots shots--2">
+          <figure>
+            <a href="?frame=a3-desk-light"
+              ><img src="2026-12-stacked-lists-a3-desk-light.png" alt="A3 desktop light"
+            /></a>
+            <figcaption>A3, 1280, light</figcaption>
+          </figure>
+          <figure>
+            <a href="?frame=a3-desk-dark"><img src="2026-12-stacked-lists-a3-desk-dark.png" alt="A3 desktop dark" /></a>
+            <figcaption>A3, 1280, dark</figcaption>
+          </figure>
+        </div>
+        <div class="shots shots--phones">
+          <figure>
+            <a href="?frame=a3-phone-light"
+              ><img src="2026-12-stacked-lists-a3-phone-light.png" alt="A3 phone light"
+            /></a>
+            <figcaption>A3, 390, light</figcaption>
+          </figure>
+          <figure>
+            <a href="?frame=a3-phone-dark"><img src="2026-12-stacked-lists-a3-phone-dark.png" alt="A3 phone dark" /></a>
+            <figcaption>A3, 390, dark</figcaption>
+          </figure>
+          <figure>
+            <a href="?frame=a3-phone-dark&open=1"
+              ><img src="2026-12-stacked-lists-a3-phone-dark-open.png" alt="A3 phone tools open"
+            /></a>
+            <figcaption>A3, 390: tools open</figcaption>
+          </figure>
+        </div>
+        <ul class="pros">
+          <li>Quietest of the three; reads like the slideshow's own control, so editors already know it.</li>
+        </ul>
+        <ul class="cons">
+          <li>
+            You step to a slide instead of choosing it: reaching slide 5 is four taps. Names show one at a time, so
+            &ldquo;the third slide&rdquo; is a count, not a name.
+          </li>
+          <li>
+            Moving a slide while the pill shows only the one in hand hides the order you are changing. Fails the
+            sentence's second half.
+          </li>
+          <li>More than about eight dots is unreadable (Apple's own limit is about ten).</li>
+        </ul>
+      </div>
+
+      <div class="opt">
+        <h3>B &middot; No declaration: keep today's chrome, place it inside the clip by tokens</h3>
+        <p>
+          The frame, tag and the current slide's tools are placed inside the nearest clipping ancestor, the safe area
+          and the bar, through tokens. There is no index: the host's own dots (drawn bottom centre) are the only way to
+          change slide.
+        </p>
+        <div class="shots shots--2">
+          <figure>
+            <a href="?frame=b-desk-light"><img src="2026-12-stacked-lists-b-desk-light.png" alt="B desktop light" /></a>
+            <figcaption>B, 1280, light. Slides 1, 2, 4 and 5 can't be reached by the chrome.</figcaption>
+          </figure>
+          <figure>
+            <a href="?frame=b-desk-dark"><img src="2026-12-stacked-lists-b-desk-dark.png" alt="B desktop dark" /></a>
+            <figcaption>B, 1280, dark</figcaption>
+          </figure>
+        </div>
+        <div class="shots shots--phones">
+          <figure>
+            <a href="?frame=b-phone-light"><img src="2026-12-stacked-lists-b-phone-light.png" alt="B phone light" /></a>
+            <figcaption>B, 390, light</figcaption>
+          </figure>
+          <figure>
+            <a href="?frame=b-phone-dark"><img src="2026-12-stacked-lists-b-phone-dark.png" alt="B phone dark" /></a>
+            <figcaption>B, 390, dark</figcaption>
+          </figure>
+        </div>
+        <ul class="pros">
+          <li>Smallest change: fixes findings 1, 2, 3 (frame, tag, tools whole; one frame instead of five).</li>
+          <li>No new markup for hosts.</li>
+        </ul>
+        <ul class="cons">
+          <li>
+            Fails finding 4 and the issue's &ldquo;done when&rdquo;: slides that aren't showing can't be reached,
+            reordered or removed unless the host writes its own control. The editor can't say the sentence.
+          </li>
+          <li>
+            It has to guess stacking from layout, which the rules forbid (markup decides what the chrome dresses).
+            Without a declaration, the five-item mess returns for every other host.
+          </li>
+        </ul>
+        <p>Its placement half is not wasted: it is the frame placement A1 uses.</p>
+      </div>
+
+      <div class="opt">
+        <h3>C &middot; The host's own edit-mode layout, made official</h3>
+        <p>
+          In edit mode the host renders the slides as a strip of cards under a shorter hero; that strip is the keyed
+          list, so the chrome's ordinary list chrome (frame, tag, tools) applies unchanged. Today's portfolio option D.
+        </p>
+        <div class="shots shots--2">
+          <figure>
+            <a href="?frame=c-desk-light"><img src="2026-12-stacked-lists-c-desk-light.png" alt="C desktop light" /></a>
+            <figcaption>C, 1280, light</figcaption>
+          </figure>
+          <figure>
+            <a href="?frame=c-desk-dark"><img src="2026-12-stacked-lists-c-desk-dark.png" alt="C desktop dark" /></a>
+            <figcaption>C, 1280, dark</figcaption>
+          </figure>
+        </div>
+        <div class="shots shots--phones">
+          <figure>
+            <a href="?frame=c-phone-light"><img src="2026-12-stacked-lists-c-phone-light.png" alt="C phone light" /></a>
+            <figcaption>C, 390, light</figcaption>
+          </figure>
+          <figure>
+            <a href="?frame=c-phone-dark"><img src="2026-12-stacked-lists-c-phone-dark.png" alt="C phone dark" /></a>
+            <figcaption>C, 390, dark</figcaption>
+          </figure>
+          <figure>
+            <a href="?frame=c-phone-dark&open=1"
+              ><img src="2026-12-stacked-lists-c-phone-dark-open.png" alt="C phone tools open"
+            /></a>
+            <figcaption>C, 390: tools open</figcaption>
+          </figure>
+        </div>
+        <ul class="pros">
+          <li>The best index of all: real thumbnails, because only the host knows what a slide looks like.</li>
+          <li>No library code: nothing in the chrome changes.</li>
+        </ul>
+        <ul class="cons">
+          <li>
+            This is host code standing in for a library gap, and every host with a slideshow writes it again. The
+            library would only document it.
+          </li>
+          <li>
+            The editor no longer sees the real hero: its height changes, the page reflows, and Done snaps it back.
+          </li>
+          <li>
+            Two layouts to keep true per host (visitor and edit); the host must know about edit mode in its markup, not
+            only its data.
+          </li>
+        </ul>
+      </div>
+
+      <h3>Judging the pictures</h3>
+      <p>
+        Would A1 win praise or look like a form? It looks like Keynote's navigator folded into one dock: one warm accent
+        for what is selected, nothing else lit, the page's own type untouched, no explanatory text anywhere. Against it,
+        A2 reads like a settings panel and B reads like a bug fix. The weak point of A1 is that chips carry names, not
+        pictures: C looks richer. That is question 2, and it is cheap to settle either way.
+      </p>
+
+      <h2>4. Recommendation</h2>
+      <p>
+        <b>A1, with B's placement.</b> Declare the layout in markup, draw one frame on the list box clamped inside the
+        clip, the safe area and the bar, and give every slide a chip in a docked strip. C stays available to any host
+        that wants real thumbnails today and needs no library change. Not B alone: it can't reach slides. Not A3: it
+        hides the order. A2 is kept as a possible phone mode for lists over about five slides (question 4).
+      </p>
+
+      <h2>5. Host contract for A1</h2>
+      <table>
+        <tr>
+          <th>Line</th>
+          <th>Answer</th>
+        </tr>
+        <tr>
+          <td>1. What decides what the chrome dresses</td>
+          <td>
+            Markup. <code>data-edit-list-layout="stack"</code> (from <code>edit.list(path, { layout: "stack" })</code>)
+            on the list element and <code>data-edit-item</code> on the slides, as today. The chrome never infers
+            "stacked" from layout. Layout decides only <em>where</em> things are drawn: the frame is clamped to the
+            padding box of the nearest ancestor that clips (computed overflow other than <code>visible</code>,
+            <code>contain: paint</code>, <code>clip-path</code>), measured from rendered boxes (<code>clientLeft</code>,
+            <code>clientWidth</code>, divided by the ancestor's scale), the viewport, the safe area and the bar's box.
+            Which slide is current is the chrome's state, not the host's.
+          </td>
+        </tr>
+        <tr>
+          <td>2. What the chrome adds to host markup, and how it is given back</td>
+          <td>
+            On the list: classes <code>cms-list cms-list--stack</code>; children: the frame <code>li</code> (as today)
+            and one strip <code>li.cms-root.cms-list__index</code> appended last (so a host's
+            <code>:last-child</code> rule on the final slide stops matching while editing, as it already does with the
+            frame and Add row). On items: class <code>cms-item</code>, plus <code>cms-item--current</code> and
+            <code>aria-current="true"</code> on the current one. In stack mode no per-item tools, bands or separators
+            are added. Done and <code>destroy()</code> remove every node, class and attribute (a
+            <code>class</code> attribute the host never had is removed), whichever lets go first, through the existing
+            <code>addHostClass</code>/<code>removeHostClass</code>. While not editing the chrome writes nothing.
+          </td>
+        </tr>
+        <tr>
+          <td>3. Host CSS it can't support</td>
+          <td>
+            (a) A host that hides inactive slides with <code>display: none</code> or <code>inert</code> from its own
+            script: the chrome's zero-specificity rule that shows <code>cms-item--current</code> loses to it (question
+            1). (b) Autoplay or timers that change the active slide while editing: the host stops them in edit mode. (c)
+            Slides that are not stacked in one box (a track slid by <code>transform</code>): the frame still clamps and
+            the strip still lists them, but showing the current one is the host's. (d)
+            <code>overflow-clip-margin</code>: honoured by Chromium and Firefox, not by WebKit (measured); the chrome
+            treats every clip as clipping and insets anyway. (e) <code>pointer-events: none</code> on slides: fields
+            can't be edited, as today.
+          </td>
+        </tr>
+        <tr>
+          <td>4. Interactions</td>
+          <td>
+            <b>Other lists</b>: each list has its own frame and strip; a keyed list inside a slide is dressed as today
+            and is only visible and focusable on the current slide. A stack inside a stack is not supported: the outer
+            one wins, the inner one is dressed as a plain list, one warning. Two stack lists in the same box would
+            collide: known limit. <b>Groups</b>: a group inside a slide works; a group wrapping the whole list draws its
+            own outline outside the frame (question 8). <b>Fields</b>: only the current slide's fields are reachable, by
+            pointer and Tab (inactive slides are hidden by the chrome's rule); fields outside the list are untouched.
+            Esc inside a field returns focus to the field, as today.
+          </td>
+        </tr>
+        <tr>
+          <td>5. Lifecycle</td>
+          <td>
+            <b>Edit</b>: the layout is read from markup, current = the first slide (or the slide holding a focused
+            field), measure, draw. <b>Done</b>: strip, frame, classes and <code>aria-current</code> removed; the host's
+            own slideshow state resumes (the chrome never changed it). <b>destroy()</b>: as Done, plus the
+            <code>ResizeObserver</code> on the list and its clipping ancestor, and the viewport listeners; a write still
+            in flight then writes content only (existing rule). <b>Discard</b>: content is replaced; current stays on
+            the same key if it still exists, else the nearest index; a never-published list that Discard empties shows
+            the frame and Add slide only (no current, no tools). <b>Restore</b>, <b>catch-up</b>, <b>Take theirs</b>: as
+            Discard. <b>List swap</b> (host re-renders the list element): state is keyed by <code>docKey:path</code>, so
+            current survives by item key. <b>refresh</b>: re-measure, current by key. <b>Late save</b>: Move, Duplicate,
+            Remove and Add keep today's behaviour; current follows the key it was on, and a refused or failed write
+            returns the order with today's toast. A save that lands after <code>destroy()</code> shows no toast. Resize,
+            rotation and the bar's height changing re-measure, coalesced into one paint per frame, like
+            <code>schedule</code> today. Bound: one observer per list; nothing polls.
+          </td>
+        </tr>
+        <tr>
+          <td>6. Console warnings</td>
+          <td>
+            At most one <code>console.warn</code> per list per mount, never repeated on repaint: a stack inside a stack;
+            a list declared <code>stack</code> whose items' boxes don't overlap (drawn as a plain list); items addressed
+            by position (existing warning).
+          </td>
+        </tr>
+        <tr>
+          <td>7. Known limits</td>
+          <td>
+            iOS safe areas are unproven on a device (see section 6): the chrome keeps
+            <code>max(gap, env(safe-area-inset-*))</code> only where the clip box touches a viewport edge. Rounded clips
+            (<code>border-radius</code> plus overflow) cut the frame's corners unless the inset is at least about
+            0.3&times; the radius (token). A hero under ~240px can't hold the strip. Marks over photos have no
+            guaranteed contrast; a halo token covers most. The strip lists slides by name: names come from
+            <code>itemLabel</code>, else &ldquo;slide N&rdquo;. More than about eight slides scroll the strip. RTL
+            mirrors the strip.
+          </td>
+        </tr>
+      </table>
+
+      <h2>6. Browser unknowns, and what a throwaway check proved</h2>
+      <p>
+        A throwaway Playwright script, not committed, on Chromium 158, Firefox 159 and WebKit 27.2. Hit-testing stood in
+        for pixels (clipped content is not hit).
+      </p>
+      <table>
+        <tr>
+          <th>Unknown</th>
+          <th>Result</th>
+        </tr>
+        <tr>
+          <td>Find the clipping ancestor from computed style</td>
+          <td>
+            <b>Proven on all three engines.</b> A test child sticking out 10px was clipped, and the predicate (<code
+              >overflow-x</code
+            >
+            or <code>-y</code> other than <code>visible</code>, <code>contain</code> with paint/strict/content,
+            <code>clip-path</code> other than <code>none</code>, <code>content-visibility: auto</code>) matched in 11 of
+            12 cases in Chromium and Firefox and 12 of 12 in WebKit (the miss is <code>overflow-clip-margin</code>, next
+            row), including <code>overflow-x: hidden</code> alone (the other axis computes to <code>auto</code>).
+          </td>
+        </tr>
+        <tr>
+          <td><code>overflow: clip</code> vs <code>hidden</code></td>
+          <td>
+            Both clip and both match the predicate. <code>overflow-clip-margin: 12px</code>: Chromium and Firefox did
+            <b>not</b> clip a 10px overhang; WebKit did. The predicate over-reports in two engines: harmless (we inset
+            anyway), but a host that relies on the margin gets a frame that is smaller than it could be.
+          </td>
+        </tr>
+        <tr>
+          <td>The nearest <em>clipping ancestor</em> is not always an ancestor in the chain that clips</td>
+          <td>
+            An absolutely positioned child whose containing block is above an unpositioned
+            <code>overflow: hidden</code> parent <b>escapes</b> it, on all three. The frame is a child of the list,
+            which is positioned, so the walk starts at the list and counts a clipping ancestor only if the list's
+            containing block is inside it.
+          </td>
+        </tr>
+        <tr>
+          <td>Transformed ancestor</td>
+          <td>
+            <code>position: fixed</code> inside a transformed ancestor is placed against it, not the window (all three):
+            so the strip is a child of the list, never a fixed node. With <code>scale(.5)</code>,
+            <code>clientWidth</code>/<code>clientLeft</code> stay unscaled while <code>getBoundingClientRect</code> is
+            scaled: the chrome divides by <code>rect.width / offsetWidth</code> (measured 0.5). A frame clamped that way
+            was hit on all four edges on all three engines, with and without the scale.
+          </td>
+        </tr>
+        <tr>
+          <td>Rounded clip</td>
+          <td>
+            With <code>overflow: clip; border-radius: 20px</code> the frame's top-left corner pixel was clipped in
+            Chromium and Firefox, not in WebKit's hit-test. Corners need the radius-based inset above.
+          </td>
+        </tr>
+        <tr>
+          <td>iOS safe area</td>
+          <td>
+            <b>Not proven.</b> Only that <code>max(12px, env(safe-area-inset-top, 0px))</code> resolves to
+            <code>12px</code> where the inset is zero, on all three. Real notch and home-indicator values need a device
+            (the demo would need <code>viewport-fit=cover</code>). The mock draws the bar's 34px home-indicator padding
+            only.
+          </td>
+        </tr>
+      </table>
+
+      <h2>7. Questions for Yassine</h2>
+      <div class="q">
+        <b>1. How does the current slide become visible?</b> (a) The chrome ships a zero-specificity rule: inactive
+        slides of a <code>stack</code> list are <code>visibility: hidden</code>, the current one visible and on top.
+        Works for opacity and stacked slideshows; loses to a host's own <code>display: none</code>. (b) An event,
+        <code>yl-editor:current</code>, that the host handles in its own script: works for any carousel, host code each
+        time. (c) Both. I recommend (a) now and (b) only when a host needs it.
+      </div>
+      <div class="q">
+        <b>2. Names or pictures in the strip?</b> (a) Names, as drawn. (b) A small picture from the slide's first media
+        field, when the slide has one (read from the rendered <code>img</code> or the media value): richer, and a second
+        thing for hosts to get right. Recommend (a) for 2.1.0, (b) as a later minor.
+      </div>
+      <div class="q">
+        <b>3. Spelling.</b> <code>edit.list(path, { layout: "stack" })</code> and <code>data-edit-list-layout</code>. A
+        future <code>"track"</code> would be the transform-based slider. Accept?
+      </div>
+      <div class="q">
+        <b>4. On a phone with more than about five slides:</b> (a) the strip keeps scrolling (recommended: one control
+        everywhere), (b) it becomes the A2 sheet.
+      </div>
+      <div class="q">
+        <b>5. Who pauses the slideshow while editing?</b> (a) The host, which already branches on edit mode on the
+        server (recommended). (b) The chrome adds <code>data-cms-editing</code> to <code>&lt;html&gt;</code> while
+        editing and the host's CSS or script reads it.
+      </div>
+      <div class="q">
+        <b>6. Where does the strip sit?</b> Bottom centre, above the bar (drawn, recommended: nearest the thumb, and the
+        bar is already there), or top, away from slide captions that sit low.
+      </div>
+      <div class="q">
+        <b>7. Halo.</b> OK to draw a hairline halo (white on light, black on dark) beside the dashed line on stacked
+        lists only, behind a <code>--cms-list-halo</code> token?
+      </div>
+      <div class="q">
+        <b>8. A group around the whole list.</b> Accept a second outline, or refuse a group that wraps a stack list with
+        a warning?
+      </div>
+
+      <h2>8. References</h2>
+      <p>Pages that would not load are said so. GOV.UK was not used.</p>
+      <ul>
+        <li>
+          <a href="https://developer.apple.com/design/human-interface-guidelines/page-controls"
+            >Apple HIG &middot; Page controls</a
+          >. The page is rendered by script and loaded empty; read from Apple's JSON for the same page. Took: more than
+          about ten dots is hard to count, so a different arrangement is needed (why A3 isn't the answer, and why chips
+          carry names); centre a page control near the bottom (strip place); tapping the leading or trailing side steps
+          (A3's chevrons).
+        </li>
+        <li>
+          <a href="https://developer.apple.com/design/human-interface-guidelines/sheets">Apple HIG &middot; Sheets</a>
+          (same way). Took: a non-modal sheet lets people act on the parent view without dismissing it, as Notes does
+          (A2); medium detent and a grabber that works with VoiceOver (A2 on a phone); don't show more than one sheet at
+          a time.
+        </li>
+        <li>
+          <a href="https://developer.apple.com/design/human-interface-guidelines/collections"
+            >Apple HIG &middot; Collections</a
+          >
+          (same way). Took: make it easy to choose an item; animate insert, delete and reorder; don't change the layout
+          while people are using it unless they asked (why A keeps the hero's size and C doesn't).
+        </li>
+        <li>
+          <a href="https://developer.apple.com/design/human-interface-guidelines/toolbars"
+            >Apple HIG &middot; Toolbars</a
+          >
+          (same way). Took: choose items deliberately, avoid overflow by default, put the rest behind a More menu (the
+          four tools, the chip's &ldquo;&middot;&middot;&middot;&rdquo; on a phone).
+        </li>
+        <li>
+          <a href="https://support.apple.com/guide/keynote/tanae4979928/mac">Keynote &middot; slide navigator</a> and
+          <a href="https://support.apple.com/guide/keynote/tan37aa60871/mac">reorder slides</a> (from search results;
+          pages not opened in full). Took: the list of slides stays beside the one you edit, and dragging an entry is
+          how you reorder (A1's chips, A2's rows).
+        </li>
+        <li>
+          <a href="https://help.webflow.com/hc/en-us/articles/33961317173139">Webflow &middot; Slider</a> (from a search
+          summary; page not opened). Took: three routes to the same slide, arrows, dots and a Navigator entry; the
+          Navigator is the index, the dots are the host's.
+        </li>
+        <li>
+          <a
+            href="https://help.shopify.com/en/manual/online-store/themes/customizing-themes/theme-editor/customizing-sections"
+            >Shopify &middot; Customizing sections</a
+          >
+          (from a search summary; page not opened). Took: slides are blocks listed in a sidebar and reordered by a
+          handle while the preview shows the selected one (A2). Shopify's own help says some themes lock block order and
+          some browsers break the drag: the keyboard path must not depend on dragging.
+        </li>
+        <li>
+          <a href="https://www.framer.com/updates/carousel-effect">Framer &middot; Carousel effect</a> (from a search
+          summary). Took: control chrome carries an active state and page information as variables: the selected chip is
+          the one lit element.
+        </li>
+        <li>
+          <a href="https://squareup.com/help/article/6995-galleries-and-slideshows"
+            >Square Online &middot; Galleries and slideshows</a
+          >
+          (search summary). Took: select a slide in a panel, drag it to a new place in the list. Squarespace: no
+          official page on reordering slides was found, so nothing taken.
+        </li>
+        <li>
+          Not covered: Figma prototype and Slides (no page opened), Awwwards (the search returned nothing relevant),
+          Apple Design Awards (2025 Interaction winners DREDGE and Taobao have no carousel editing to learn from). I
+          take no claim from them.
+        </li>
+        <li>
+          Portfolio <code>hero-frame.html</code> and <code>theme.css</code> (read only): options A to E (C here is its
+          D), the five-slide hero and the Ink bar tokens used for every drawing.
+        </li>
+      </ul>
+    </main>
+
+    <script>
+      /* ---------- The mock builder ---------- */
+      var LABEL = {
+        a: "Salt flats",
+        b: "Harbour",
+        c: "Kiln room",
+        d: "Studio table",
+        e: "Lisbon",
+        f: "Ferry",
+        g: "Market",
+        h: "Rooftops",
+      };
+      var HEAD = {
+        a: "Salt flats, before the trucks",
+        b: "Nets out, lights still on",
+        c: "Where the glaze decides",
+        d: "Twelve prints, one afternoon",
+        e: "The tram that never stopped",
+        f: "Crossing at slack tide",
+        g: "Tuesday, before the crowd",
+        h: "Roofs and weather",
+      };
+      var CAP = {
+        a: "Oyster Bay, 05:40",
+        b: "Peniche, 06:05",
+        c: "Estremoz, a Tuesday",
+        d: "My table, north light",
+        e: "Alfama, 19:10",
+        f: "Cacilhas",
+        g: "Mercado, 07:15",
+        h: "Graca, 18:00",
+      };
+      var ICON = {
+        left: '<path d="m15 6-6 6 6 6"/>',
+        right: '<path d="m9 6 6 6-6 6"/>',
+        up: '<path d="m6 15 6-6 6 6"/>',
+        down: '<path d="m6 9 6 6 6-6"/>',
+        dup: '<path d="M9 9h11v11H9z"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
+        del: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+        plus: '<path d="M12 5v14M5 12h14"/>',
+        more: '<path d="M5 12h.01M12 12h.01M19 12h.01"/>',
+        list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
+        grip: '<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/>',
+        close: '<path d="M6 6l12 12M18 6 6 18"/>',
+      };
+      function ic(n) {
+        return '<svg viewBox="0 0 24 24" aria-hidden="true">' + ICON[n] + "</svg>";
+      }
+      function ib(name, label, cls, text, dis) {
+        return (
+          '<button type="button" class="ibtn' +
+          (cls ? " " + cls : "") +
+          (text ? " txt" : "") +
+          '" aria-label="' +
+          label +
+          '" title="' +
+          label +
+          '"' +
+          (dis ? ' aria-disabled="true"' : "") +
+          ">" +
+          ic(name) +
+          (text ? "<span>" + text + "</span>" : "") +
+          "</button>"
+        );
+      }
+      var S = { opt: "a1", size: "desk", theme: "dark", order: "abcde", cur: 2, open: 0, toast: 0, max: 8 };
+      function slidesHtml(ids, cur, heroCls) {
+        return ids
+          .split("")
+          .map(function (id, i) {
+            var on = i === cur;
+            return (
+              '<div class="slide s' +
+              (ids === S.order ? "abcdefgh".indexOf(id) + 1 : "abcdefgh".indexOf(id) + 1) +
+              (on ? " on" : "") +
+              '"><div class="scrim"></div></div>'
+            );
+          })
+          .join("");
+      }
+      function copyHtml(id, fields) {
+        return (
+          '<div class="copy"><h2' +
+          (fields ? ' class="fld" tabindex="0"' : "") +
+          ">" +
+          HEAD[id] +
+          "</h2><p" +
+          (fields ? ' class="fld" tabindex="0"' : "") +
+          ">" +
+          CAP[id] +
+          "</p></div>"
+        );
+      }
+      function bar() {
+        return '<div class="bar"><p>Editing as Editor &middot; drafts save as you go<small>No changes yet &middot; published version unchanged until you press Publish</small></p><div class="btns"><button type="button">Revisions</button><button type="button">Done</button><button type="button" class="dis">Discard</button><button type="button" class="pub">Publish</button></div></div>';
+      }
+      function chips(ids, cur) {
+        return ids
+          .split("")
+          .map(function (id, i) {
+            return (
+              '<button type="button" class="chip" role="tab"' +
+              (i === cur ? ' aria-current="true"' : "") +
+              "><i>" +
+              (i + 1) +
+              "</i>" +
+              LABEL[id] +
+              "</button>"
+            );
+          })
+          .join("");
+      }
+      function addChip(ids, label) {
+        var full = ids.length >= S.max;
+        return (
+          '<button type="button" class="chip add"' +
+          (full ? ' aria-disabled="true"' : "") +
+          ">" +
+          ic("plus").replace("<svg", '<svg width="16" height="16"') +
+          (label || "Add slide") +
+          "</button>"
+        );
+      }
+      function tools(ids, cur, text) {
+        return (
+          ib("left", "Move earlier", "", text && "Earlier", cur === 0) +
+          ib("right", "Move later", "", text && "Later", cur === ids.length - 1) +
+          ib("dup", "Duplicate", "", text && "Duplicate", ids.length >= S.max) +
+          ib("del", "Remove", "danger", text && "Remove", false)
+        );
+      }
+      function build() {
+        var ids = S.order,
+          cur = S.cur,
+          id = ids[cur],
+          phone = S.size === "phone",
+          n = ids.length,
+          o = S.opt;
+        var h = "";
+        var site =
+          '<div class="site"><b>Mara Quill</b><nav><span>Work</span><span>Journal</span><span>Prints</span><span>Contact</span></nav></div>';
+        if (o === "c") {
+          h += site + '<div class="c-hero">' + slidesHtml(ids, cur) + copyHtml(id, true) + "</div>";
+          h += '<div class="cframe"><div class="cards">';
+          h += ids
+            .split("")
+            .map(function (x, i) {
+              var cc = i === cur;
+              return (
+                '<div class="card"' +
+                (cc ? ' aria-current="true"' : "") +
+                '><div class="ph s' +
+                ("abcdefgh".indexOf(x) + 1) +
+                '"></div><span class="num">' +
+                (i + 1) +
+                '</span><div class="cap">' +
+                LABEL[x] +
+                "</div>" +
+                (cc && !phone
+                  ? '<div class="ct">' +
+                    ib("left", "Move earlier", "", "", cur === 0) +
+                    ib("right", "Move later", "", "", cur === n - 1) +
+                    ib("dup", "Duplicate") +
+                    ib("del", "Remove", "danger") +
+                    "</div>"
+                  : "") +
+                (cc && phone ? '<div class="ct">' + ib("more", "Actions for " + LABEL[x]) + "</div>" : "") +
+                "</div>"
+              );
+            })
+            .join("");
+          h +=
+            '<div class="card addc">' + ic("plus").replace("<svg", '<svg width="20" height="20"') + "Add slide</div>";
+          h += '</div></div><span class="tag ctag">Slides &middot; ' + n + " of " + S.max + "</span>";
+          if (phone && S.open) h += '<div class="pop chrome-surface c-pop">' + tools(ids, cur, true) + "</div>";
+          return h + bar();
+        }
+        h += site + '<div class="hero">' + slidesHtml(ids, cur) + copyHtml(id, true);
+        if (o === "b")
+          h +=
+            '<div class="hostdots">' +
+            ids
+              .split("")
+              .map(function (x, i) {
+                return "<i" + (i === cur ? ' class="on"' : "") + "></i>";
+              })
+              .join("") +
+            "</div>";
+        h += "</div>";
+        h += '<div class="frame"></div>';
+        if (o === "a1") {
+          h +=
+            '<div class="strip chrome-surface"><span class="lbl">Slides</span><div class="chips" role="tablist" aria-label="Slides">' +
+            chips(ids, cur) +
+            "</div>" +
+            addChip(ids, phone ? "Add" : "Add slide") +
+            '<span class="sep"></span><div class="tools" role="toolbar" aria-label="' +
+            LABEL[id] +
+            ", " +
+            (cur + 1) +
+            " of " +
+            n +
+            ': actions">' +
+            tools(ids, cur) +
+            "</div></div>";
+          if (phone && S.open)
+            h +=
+              '<div class="pop chrome-surface a1-pop"><span class="who">' +
+              LABEL[id] +
+              " &middot; " +
+              (cur + 1) +
+              " of " +
+              n +
+              "</span>" +
+              tools(ids, cur, true) +
+              "</div>";
+        }
+        if (o === "a2") {
+          var rows = ids
+            .split("")
+            .map(function (x, i) {
+              var cc = i === cur;
+              return (
+                '<li class="row"' +
+                (cc ? ' aria-current="true"' : "") +
+                '><span class="grip">' +
+                ic("grip") +
+                "</span><i>" +
+                (i + 1) +
+                "</i><span>" +
+                LABEL[x] +
+                '</span><span class="acts">' +
+                (cc
+                  ? ib("up", "Move earlier", "", "", cur === 0) +
+                    ib("down", "Move later", "", "", cur === n - 1) +
+                    ib("dup", "Duplicate", "hide-p") +
+                    ib("del", "Remove", "danger")
+                  : "") +
+                "</span></li>"
+              );
+            })
+            .join("");
+          h +=
+            '<div class="sheet chrome-surface"><span class="grab"></span><header>Slides <span>' +
+            n +
+            " of " +
+            S.max +
+            "</span>" +
+            ib("plus", "Add slide", "", "Add", n >= S.max).replace("ibtn", "ibtn gold") +
+            '</header><ul class="rows">' +
+            rows +
+            "</ul></div>";
+        }
+        if (o === "a3") {
+          h +=
+            '<div class="stepper chrome-surface">' +
+            ib("left", "Previous slide") +
+            '<div class="dots">' +
+            ids
+              .split("")
+              .map(function (x, i) {
+                return (
+                  '<button type="button" class="dot" aria-label="' +
+                  LABEL[x] +
+                  '"' +
+                  (i === cur ? ' aria-current="true"' : "") +
+                  "></button>"
+                );
+              })
+              .join("") +
+            '</div><span class="now">' +
+            LABEL[id] +
+            " <span>" +
+            (cur + 1) +
+            " of " +
+            n +
+            "</span></span>" +
+            ib("right", "Next slide") +
+            '<span class="sep"></span>' +
+            (phone ? ib("more", "Actions") : tools(ids, cur) + ib("plus", "Add slide", "", "", n >= S.max)) +
+            "</div>";
+          if (phone && S.open) h += '<div class="pop chrome-surface a3-pop">' + tools(ids, cur, true) + "</div>";
+        }
+        if (o === "b") {
+          h +=
+            '<span class="tag btag">Slides &middot; ' +
+            (cur + 1) +
+            " of " +
+            n +
+            '</span><div class="btools chrome-surface" role="toolbar">' +
+            ib("left", "Move earlier", "", "", cur === 0) +
+            ib("right", "Move later", "", "", cur === n - 1) +
+            ib("dup", "Duplicate") +
+            ib("del", "Remove", "danger") +
+            "</div>";
+        }
+        if (S.toast)
+          h += '<div class="toast" role="status">Maximum of ' + S.max + " slides. Remove one to add another.</div>";
+        return h + bar();
+      }
+      function paintMock() {
+        var m = document.getElementById("mock");
+        m.innerHTML = build();
+        place();
+      }
+      /* Popover places are measured from rendered boxes, as the chrome would (no parsed CSS). */
+      function place() {
+        var cs = document.querySelector(".chips, .cards");
+        if (cs) {
+          var cc = cs.querySelector('[aria-current="true"]');
+          cs.scrollLeft = cc ? Math.max(0, cc.offsetLeft - 12) : 0;
+        }
+        var pop = document.querySelector(".pop");
+        var strip = document.querySelector(".strip, .stepper, .cframe .card[aria-current]");
+        if (!pop || !strip) return;
+        var b = strip.getBoundingClientRect();
+        pop.style.setProperty("--pl", b.left + "px");
+        pop.style.setProperty("--pb", window.innerHeight - b.top + 10 + "px");
+        var wide = pop.classList.contains("c-pop");
+        pop.style.left = (wide ? 12 : b.left) + "px";
+        pop.style.width = (wide ? 366 : b.width) + "px";
+        pop.style.bottom = window.innerHeight - b.top + 10 + "px";
+      }
+      function frameMode() {
+        var q = new URLSearchParams(location.search).get("frame");
+        if (!q) return false;
+        var p = q.split("-");
+        S.opt = p[0];
+        S.size = p[1];
+        S.theme = p[2];
+        var sp = new URLSearchParams(location.search);
+        if (sp.get("order")) S.order = sp.get("order");
+        if (sp.get("cur")) S.cur = +sp.get("cur");
+        S.open = +(sp.get("open") || 0);
+        S.toast = +(sp.get("toast") || 0);
+        document.body.className = "mock";
+        document.body.setAttribute("data-size", S.size);
+        document.body.setAttribute("data-theme", S.theme);
+        document.body.innerHTML = '<div id="mock"></div>';
+        document.body.style.margin = "0";
+        paintMock();
+        return true;
+      }
+      frameMode();
+    </script>
+  </body>
+</html>
