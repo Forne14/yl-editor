@@ -196,6 +196,16 @@ describe("content client publishPaths", () => {
     expect((await client.publishPaths("notes/first", [{ path: "title" }], { expectedVersion: 3 })).isDraft).toBe(false);
   });
 
+  test("a value key holding undefined is refused before the request, never publishing the draft's value", async () => {
+    await client.create("note", "first", note);
+    await client.publish("notes/first");
+    await client.field("notes/first", "title", "Unapproved");
+    const sent = seenRequests.length;
+    await expect(client.publishPaths("notes/first", [{ path: "title", value: undefined }])).rejects.toThrow(TypeError);
+    expect(seenRequests.length).toBe(sent);
+    expect((await store.get("notes/first"))?.payload).toEqual(note);
+  });
+
   test("a bare number as the options is refused, as on every write", async () => {
     await expect(client.publishPaths("notes/first", [{ path: "title" }], 3 as never)).rejects.toThrow(TypeError);
     expect(seenRequests).toEqual([]);
