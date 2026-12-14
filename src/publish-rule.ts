@@ -21,7 +21,6 @@ import type { RegistryEntry } from "./types.ts";
  * go live, and throw `PublishRuleError` when it returns any. Pure: it reads nothing and writes nothing.
  */
 export function publishIssues(entry: RegistryEntry, payload: unknown): z.core.$ZodIssue[] {
-  void entry;
-  void payload;
-  throw new Error("not implemented");
+  const result = entry.publishSchema?.safeParse(payload);
+  return result === undefined || result.success ? [] : result.error.issues;
 }

@@ -513,9 +513,7 @@ export function createContentClient(options: ContentClientOptions = {}): Content
       return post("restore-revision", { key, revisionId, expectedVersion });
     },
     publishDue: () => send<PublishDueResponse>("POST", "publish-due", {}),
-    publishCheck: () => {
-      throw new Error("not implemented");
-    },
+    publishCheck: (key) => send<PublishCheckResponse>("POST", "publish-check", { key }),
     discard: async (key, options) => {
       const { expectedVersion } = optionsOf("discard", options);
       return (await send<{ document: WireDocument | null }>("POST", "discard", { key, expectedVersion })).document;
