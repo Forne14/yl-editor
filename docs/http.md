@@ -93,7 +93,7 @@ All bodies are JSON. `{base}` is the configured base.
   needs to see what it is editing.
 - A payload that fails the current schema does not fail `documents`: summaries read no payload, so a stale published
   payload or an invalid draft is summarised like any other document and its verdicts are asked as usual.
-- A revision is `{ id, action, slug, payload, actor, createdAt }`.
+- A revision is `{ id, action, slug, payload, actor, createdAt, payloadVersion }`. `payloadVersion` is the schema version its payload was written under, or `null` when unknown (a row from before migration 0005); `payload` is returned as stored, never migrated.
 - `discard` returns `null` when nothing was published (never published, or unpublished), so discarding its draft
   removed the document and its revisions. Deleting a document that has revisions also needs `canPublish`
   (see [Gating](#gating)).
