@@ -715,19 +715,23 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   /** The floating badge; a ready entry's field says it is ready to save (rule 2). */
   function showBadge(record: FieldRecord): void {
     badgeShown = record;
-    // A marked field's marker badge takes the place of its label badge, as the board draws it (review round 3 of
-    // #101): nothing else is drawn over it. Once the marker goes, the next hover or focus shows the label again.
-    if (readiness.isMarked(record)) {
+    const entry = tasks.get(record.id);
+    // A file dragged over a field that takes it: the badge says where it will go (§2.1).
+    const dropping = dragOver === record && takesDrop(record);
+    const stated = entry?.ready !== undefined || dropping;
+    // A marked field's marker badge takes the place of its plain label badge, as the board draws it; a state its own
+    // badge shows (ready to save, drop here) wins over the marker while it shows (review round 3 of #101). Once the
+    // marker goes, the next hover or focus shows the label again.
+    if (readiness.isMarked(record) && !stated) {
       describeMedia(record);
       hideBadge();
       return;
     }
+    readiness.yieldTo(readiness.isMarked(record) ? record.element : undefined);
     badge.show(record);
-    const entry = tasks.get(record.id);
     badge.node.classList.toggle("cms-badge--ready", entry?.ready !== undefined);
     if (entry?.ready) badge.node.textContent = format(strings.mediaReadyBadge, { label: entry.label });
-    // A file dragged over a field that takes it: the badge says where it will go (§2.1).
-    if (dragOver === record && takesDrop(record))
+    if (dropping)
       badge.node.textContent = format(strings.mediaDropHere, { label: record.info.label ?? record.info.path });
     describeMedia(record);
     const missing = !entry && mediaNote(record).altMissing;
@@ -759,6 +763,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   function hideBadge(): void {
     badge.hide();
     altChip.hidden = true;
+    // No state badge shows: every marker badge shows again.
+    readiness.yieldTo(undefined);
   }
 
   // ---------- Drop, paste and the veil (§8.7): the default media widget's only (ruling 5) ----------

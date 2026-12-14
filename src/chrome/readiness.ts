@@ -30,7 +30,9 @@
 //   was drawn from change.
 // - WHAT THE HOST OWES (review round 3, in `mount.ts`). The sheet row draws `rowView` from the core, never a count from
 //   a bare phase. While `isMarked(record)`, the field's label badge stays hidden: the marker badge takes its place, and
-//   the next hover or focus after the marker goes shows the label again. `forbidden` (a 403) drops edit and publish
+//   the next hover or focus after the marker goes shows the label again. A state the field's own badge shows (ready to
+//   save, drop here) wins instead: the marker badge is hidden (`yieldTo`) while that badge shows, and shows again when
+//   it goes, if the marker still stands. At most one field yields at a time, the one the floating badge is on. `forbidden` (a 403) drops edit and publish
 //   access and sends `accessLost` with both. A refresh sends `moved` only for a version this session didn't write: it
 //   compares the version taken from the summaries against the versions its own writes produced while it ran, read once
 //   the document's writes have settled. A catch-up (`took`) is always another editor's document.
@@ -203,6 +205,11 @@ export interface Readiness {
   /** Writes `unready` on a marked field whose save state is idle (the caller just wrote its state). */
   restateMarked(record: FieldRecord): void;
   isMarked(record: FieldRecord): boolean;
+  /**
+   * The field whose own badge shows a state (ready to save, drop here): its marker badge is hidden while it does.
+   * `undefined` when no state badge shows, so every marker badge shows (review round 3).
+   */
+  yieldTo(node: HTMLElement | undefined): void;
   destroy(): void;
 }
 
@@ -233,6 +240,8 @@ export function createReadiness(host: ReadinessHost): Readiness {
   const applied = new Map<HTMLElement, Applied>();
   const warned = new Set<string>();
   let watching = false;
+  /** The one field whose state badge shows now, if any: its marker badge is hidden. */
+  let yielding: HTMLElement | undefined;
 
   const place = ({ record, badge }: Applied) => {
     const box = record.element.getBoundingClientRect();
@@ -301,6 +310,7 @@ export function createReadiness(host: ReadinessHost): Readiness {
         watch(true);
       }
       entry.badge.textContent = mark.messages.join(" · ");
+      entry.badge.hidden = node === yielding;
       place(entry);
       markState(record);
     }
@@ -430,6 +440,10 @@ export function createReadiness(host: ReadinessHost): Readiness {
       if (applied.has(record.element)) markState(record);
     },
     isMarked: (record) => applied.has(record.element),
+    yieldTo(node) {
+      yielding = node;
+      for (const [marked, entry] of applied) entry.badge.hidden = marked === yielding;
+    },
     destroy() {
       dispatch({ type: "destroy" });
       destroyed = true;
