@@ -62,7 +62,9 @@ All bodies are JSON. `{base}` is the configured base.
   does. Paths are not parsed by the route: like `field`, the store checks them (`400 path`). It answers the published
   document, as `publish` does, never draft content, and notifies `onChange` with `action: "publish"` and that same
   document, so a host's cache rebuild still runs and serves only what went live. A
-  never-published document, or an entry without `value` and no draft, is `409 state`.
+  never-published document, or an entry without `value` and no draft, is `409 state`. JSON cannot carry `undefined`,
+  so `ContentClient.publishPaths` rejects an entry whose `value` key holds `undefined` with a `TypeError` before
+  sending: on the wire it would read as "take the draft's value".
 - `op` is `{ kind: "insert", index, value }`, `{ kind: "move", from, to }` or `{ kind: "remove", index }`.
 - `document` is the `StoredDocument` as JSON:
   `{ id, key, type, slug, payload, isDraft, publishedAt, draftUpdatedAt, previousSlugs, retiredAt, version, scheduledAt }`.

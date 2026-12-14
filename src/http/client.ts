@@ -117,7 +117,8 @@ export interface ContentClient {
   publish(key: string, options?: PublishOptions): Promise<WireDocument>;
   /**
    * Puts the entries' values live without publishing the rest of the draft, and answers the published document, as
-   * `publish` does: never draft content. One to 100 entries; an entry without `value` takes the draft's.
+   * `publish` does: never draft content. One to 100 entries; an entry without `value` takes the draft's. A `value`
+   * key holding `undefined` rejects with a `TypeError` before any request.
    */
   publishPaths(key: string, entries: WirePublishPathEntry[], options?: WriteOptions): Promise<WireDocument>;
   unpublish(key: string, options?: WriteOptions): Promise<WireDocument>;
@@ -488,6 +489,9 @@ export function createContentClient(options: ContentClientOptions = {}): Content
     },
     publishPaths: async (key, entries, options) => {
       const { expectedVersion } = optionsOf("publishPaths", options);
+      // JSON drops an undefined value, which the server would read as "take the draft's": refuse it here, as the store does.
+      if (entries.some((entry) => Object.hasOwn(entry, "value") && entry.value === undefined))
+        throw new TypeError("publishPaths: an entry's value is undefined; leave the key out to take the draft's value");
       return post("publish-paths", { key, entries, expectedVersion });
     },
     unpublish: async (key, options) => {
