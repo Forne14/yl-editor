@@ -1275,6 +1275,125 @@ export function runContentStoreContract(
           expect(await next.get("notes/first", { draft: true, unvalidated: true })).toEqual(before);
           expect(await next.revisions("notes/first")).toEqual([first]);
         });
+
+        /** Each revision's `[action, payloadVersion]`, oldest first. */
+        const stamps = async (reader: ContentStore, key = "notes/first") =>
+          (await reader.revisions(key)).map((revision) => [revision.action, revision.payloadVersion]);
+
+        /** `noteV2`'s shape at version 3, with a `migrate` that records each `[from, payload]` it is given. */
+        const recordingV3 = (calls: Array<[number, unknown]>): RegistryEntry => ({
+          ...noteV2,
+          version: 3,
+          migrate: (from, payload) => {
+            calls.push([from, payload]);
+            return noteV2.migrate?.(from, payload);
+          },
+        });
+
+        test("publish, publishDue, publishPaths and restore_revision stamp the entry's current version", async () => {
+          // Every document is at version 1 when the version 2 store writes it, so a stamp copied from the document shows.
+          await createPublished("first", { title: "One", tags: [] });
+          await createPublished("second", { title: "One", tags: [] });
+          await createPublished("third", { title: "One", tags: [] });
+          await store.create("note", "due", { title: "One", tags: [] });
+          await store.publish("notes/due", { at: "2000-01-01T00:00:00.000Z" });
+          const next = await reopen(registryOf(noteV2), { onReadIssue: noop });
+          await next.writeField("notes/first", "title", "Two");
+          await next.publish("notes/first");
+          await next.publishPaths("notes/second", [{ path: "title", value: "Two" }]);
+          const [third] = await next.revisions("notes/third");
+          await next.restoreRevision("notes/third", third!.id);
+          await next.publishDue();
+          expect(await stamps(next, "notes/first")).toEqual([
+            ["publish", 1],
+            ["publish", 2],
+          ]);
+          expect(await stamps(next, "notes/second")).toEqual([
+            ["publish", 1],
+            ["publish", 2],
+          ]);
+          expect(await stamps(next, "notes/third")).toEqual([
+            ["publish", 1],
+            ["restore_revision", 2],
+          ]);
+          expect(await stamps(next, "notes/due")).toEqual([["publish", 2]]);
+        });
+
+        test("retire, restore, rename and unpublish stamp the document's payload version, and restoring one migrates it", async () => {
+          await createPublished("first", { title: "One", tags: [] });
+          const next = await reopen(registryOf(noteV2), { onReadIssue: noop });
+          await next.retire("notes/first");
+          await next.restore("notes/first");
+          await next.rename("notes/first", "second");
+          await next.unpublish("notes/second");
+          const history = await next.revisions("notes/second");
+          expect(history.map((revision) => [revision.action, revision.payloadVersion])).toEqual([
+            ["publish", 1],
+            ["retire", 1],
+            ["restore", 1],
+            ["rename", 1],
+            ["unpublish", 1],
+          ]);
+          const retired = history.find((revision) => revision.action === "retire");
+          const restored = await next.restoreRevision("notes/second", retired!.id);
+          expect(restored.payload).toEqual({ title: "One", tags: [], subtitle: "" });
+        });
+
+        test("a revision is migrated from its own version, not the document's", async () => {
+          await createPublished("first", { title: "One", tags: [] });
+          const atV2 = await reopen(registryOf(noteV2), { onReadIssue: noop });
+          await atV2.writeField("notes/first", "title", "Two");
+          await atV2.publish("notes/first");
+          const [first, second] = await atV2.revisions("notes/first");
+          expect([first?.payloadVersion, second?.payloadVersion]).toEqual([1, 2]);
+          const calls: Array<[number, unknown]> = [];
+          const atV3 = await reopen(registryOf(recordingV3(calls)), { onReadIssue: noop });
+          const restored = await atV3.restoreRevision("notes/first", first!.id);
+          expect(restored.payload).toEqual({ title: "One", tags: [], subtitle: "" });
+          expect(calls).toContainEqual([1, { title: "One", tags: [] }]);
+          expect(calls).not.toContainEqual([2, { title: "One", tags: [] }]);
+          calls.length = 0;
+          await atV3.restoreRevision("notes/first", second!.id);
+          expect(calls).toContainEqual([2, { title: "Two", tags: [], subtitle: "" }]);
+        });
+
+        test("a revision at the entry's current version is restored without calling migrate", async () => {
+          const calls: Array<[number, unknown]> = [];
+          const atV3 = await reopen(registryOf(recordingV3(calls)), { onReadIssue: noop });
+          await atV3.create("note", "first", { title: "One", tags: [], subtitle: "" });
+          await atV3.publish("notes/first");
+          await atV3.writeField("notes/first", "title", "Two");
+          const [first] = await atV3.revisions("notes/first");
+          expect(first?.payloadVersion).toBe(3);
+          const restored = await atV3.restoreRevision("notes/first", first!.id);
+          expect(restored.payload).toEqual({ title: "One", tags: [], subtitle: "" });
+          expect(calls).toEqual([]);
+        });
+
+        test("a revision of unknown version that passes the current schema is restored as stored, never migrated", async () => {
+          if (!options.forgetRevisionVersions)
+            throw new Error("runContentStoreContract: pass forgetRevisionVersions alongside reopen");
+          await createPublished("first", { title: "One", tags: [] });
+          await options.forgetRevisionVersions();
+          /** Version 2 accepts the version 1 shape, so only a wrongly run `migrate` would add the `subtitle`. */
+          const lenientV2: RegistryEntry = {
+            ...noteV2,
+            schema: z.strictObject({
+              title: z.string().min(1),
+              tags: z.array(z.string()),
+              subtitle: z.string().optional(),
+            }),
+          };
+          const next = await reopen(registryOf(lenientV2), { onReadIssue: noop });
+          const [first] = await next.revisions("notes/first");
+          expect(first?.payloadVersion).toBeNull();
+          const restored = await next.restoreRevision("notes/first", first!.id);
+          expect(restored.payload).toEqual({ title: "One", tags: [] });
+          expect(await stamps(next)).toEqual([
+            ["publish", null],
+            ["restore_revision", 2],
+          ]);
+        });
       });
 
       describe("a payload failing the current schema", () => {
