@@ -454,3 +454,88 @@ test("list change: moving an item of a marked list takes the markers off that li
   expect(document.querySelectorAll(".cms-badge--unready")).toHaveLength(0);
   expect(document.querySelector('[data-cms-state="unready"]')).toBeNull();
 });
+
+// ---------- Review round 2 of #101 (feat(chrome): publish readiness on the Publish sheet) ----------
+
+test("not editing: a review after Done (api.publish conflict) lists the messages only, with no Go to field or note", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  handle = mountEditor({});
+  await handle.ready;
+  await edit("pages/atlas:title", "Atlas, a wayfinding app");
+  buttonNamed("Done")?.click();
+  await settle();
+  handlers["POST /api/content/publish"] = () => ({
+    status: 409,
+    json: { error: { code: "conflict", message: "Stale" } },
+  });
+  await expect(handle.api.publish("pages/atlas")).rejects.toThrow();
+  (buttonNamed("Review changes") as HTMLButtonElement).click();
+  await settle();
+  const row = document.querySelector<HTMLElement>('.cms-sheet li[data-key="pages/atlas"]') as HTMLElement;
+  expect(row.querySelector(".cms-readiness")?.textContent).toContain("Add a desktop image");
+  expect(row.querySelector(".cms-readiness")?.textContent).toContain("Pick a category");
+  expect(goTo("Add a desktop image")).toBeNull();
+  expect(row.textContent).not.toContain("Not on this page");
+});
+
+test("not editing: Done takes away the toast's Show what's missing", async () => {
+  await openSheet();
+  (sheetButton("Publish 1 of 2") as HTMLButtonElement).click();
+  await settle();
+  expect(buttonNamed("Show what’s missing")).toBeDefined();
+  buttonNamed("Done")?.click();
+  await settle();
+  expect(buttonNamed("Show what’s missing")).toBeUndefined();
+});
+
+test("bulk run: a row that loses publish access mid-run is not sent, counted not done, and leaves after the run", async () => {
+  let harborChecks = 0;
+  handlers["POST /api/content/publish-check"] = (body) => {
+    if (body?.key !== "pages/harbor") return { json: { ready: true } };
+    harborChecks += 1;
+    // Asked again mid-run (a save moved its draft): the publisher has lost access by then.
+    return harborChecks === 1
+      ? { json: { ready: true } }
+      : { status: 403, json: { error: { code: "forbidden", message: "no" } } };
+  };
+  let release: () => void = () => {};
+  const published = handlers["POST /api/content/publish"] as Handler;
+  handlers["POST /api/content/publish"] = (body) =>
+    new Promise<Answer>((resolve) => (release = () => resolve(published(body) as Answer)));
+  await openSheet();
+  (sheetButton("Publish") as HTMLButtonElement).click();
+  await settle();
+  // pages/atlas is on the wire; a save of pages/harbor re-asks its check, which answers 403.
+  await edit("pages/harbor:summary", "Ferries, later");
+  expect(harborChecks).toBe(2);
+  // The row stays until the run ends.
+  expect(document.querySelector('.cms-sheet li[data-key="pages/harbor"]')).not.toBeNull();
+  release();
+  await settle();
+  expect(calls.filter((call) => call.route === "POST /api/content/publish").map((call) => call.body?.key)).toEqual([
+    "pages/atlas",
+  ]);
+  expect(document.querySelector(".cms-toast")?.textContent).toContain("Not done: pages/harbor");
+  expect(document.querySelector('.cms-sheet li[data-key="pages/harbor"]')).toBeNull();
+  // The last row gone: no Confirm is left enabled on an empty sheet.
+  const enabled = [...document.querySelectorAll<HTMLButtonElement>(".cms-sheet button")].filter(
+    (b) => b.textContent?.startsWith("Publish") === true && !b.disabled,
+  );
+  expect(enabled).toEqual([]);
+});
+
+test("document issue: an empty path shows the host's message only, with no Go to field, note or warning", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  handlers["POST /api/content/publish-check"] = (body) =>
+    body?.key === "pages/atlas"
+      ? { json: { ready: false, issues: [{ path: [], message: "Fill in the page" }] } }
+      : { json: { ready: true } };
+  await openSheet();
+  const row = document.querySelector<HTMLElement>('.cms-sheet li[data-key="pages/atlas"]') as HTMLElement;
+  expect(row.querySelector(".cms-readiness__text")?.textContent).toBe("Fill in the page");
+  expect(goTo("Fill in the page")).toBeNull();
+  expect(row.querySelector(".cms-readiness")?.textContent).toBe(
+    "1 thing to fix before this can go liveFill in the page",
+  );
+  expect(warn).not.toHaveBeenCalled();
+});

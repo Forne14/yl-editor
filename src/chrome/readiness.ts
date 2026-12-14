@@ -46,7 +46,7 @@ import { format, type Strings } from "./strings.ts";
 /** How long a check may take before the row says it failed. */
 export const CHECK_TIMEOUT_MS = 10_000;
 
-export type IssueStatus = "field" | "off" | "locked";
+export type IssueStatus = "field" | "off" | "locked" | "document" | "notEditing";
 
 /**
  * An issue as the sheet row shows it. For "field": `paths` are every field it reaches, in page order, and `path` is the
@@ -111,6 +111,7 @@ export function resolveIssues(
   fields: readonly FieldRecord[],
   payload: unknown,
   canEdit: boolean,
+  _editing: boolean,
 ): ResolvedIssue[] {
   // The records' own order is not the page's (a swap appends what it brings in): sort by the markup.
   const mine = fields.filter((record) => record.info.key === key && !inHiddenSubtree(record.element)).sort(byPageOrder);
@@ -390,7 +391,7 @@ export function createReadiness(host: ReadinessHost): Readiness {
       return () => listeners.delete(listener);
     },
     resolve(key, issues) {
-      const resolved = resolveIssues(key, issues, host.fields(), host.payload(key), host.canEdit(key));
+      const resolved = resolveIssues(key, issues, host.fields(), host.payload(key), host.canEdit(key), state.editing);
       const off = resolved.find((issue) => issue.status === "off");
       const declared = host.fields().some((record) => record.info.key === key);
       if (off && declared && !warned.has(key)) {

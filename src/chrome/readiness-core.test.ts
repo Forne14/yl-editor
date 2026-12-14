@@ -38,6 +38,7 @@ const doc = (phase: Phase, extra: Partial<DocReadiness> = {}): DocReadiness => (
 /** The sheet is open and the document is in `phase`. */
 const open = (phase: Phase, extra: Partial<DocReadiness> = {}): ReadinessState => ({
   sheet: true,
+  editing: true,
   docs: { [A]: doc(phase, extra) },
   queue: [],
   floor: 0,
@@ -45,6 +46,7 @@ const open = (phase: Phase, extra: Partial<DocReadiness> = {}): ReadinessState =
 /** The table's "not ready" column with the sheet closed: only the markers of Go to field are left. */
 const marked = (): ReadinessState => ({
   sheet: false,
+  editing: true,
   docs: { [A]: doc("none", { marks: MARKS }) },
   queue: [],
   floor: 0,
@@ -66,6 +68,7 @@ interface Expected {
   marks?: string[];
   effects?: ReadinessEffect[];
   sheet?: boolean;
+  editing?: boolean;
 }
 
 interface Row {
@@ -80,6 +83,9 @@ function check({ state: given, event, expected }: Row): void {
   const step = stepReadiness(state, event);
   expect(step.effects).toEqual(expected.effects ?? []);
   expect(step.state.sheet).toBe(expected.sheet ?? state.sheet);
+  // Done and destroy end editing in every row; Edit starts it.
+  const ended = event.type === "done" || event.type === "destroy";
+  expect(step.state.editing).toBe(expected.editing ?? (ended ? false : event.type === "edit" ? true : state.editing));
   const after = step.state.docs[A];
   if (expected.phase === "gone") {
     expect(after).toBeUndefined();
@@ -105,6 +111,7 @@ const TEAM_MARKS: Mark[] = [
 ];
 const markedWith = (marks: Mark[]): ReadinessState => ({
   sheet: false,
+  editing: true,
   docs: { [A]: doc("none", { marks }) },
   queue: [],
   floor: 0,
@@ -120,12 +127,32 @@ const answeredFailed = (ticket = 1): ReadinessEvent => ({ type: "answered", key:
 
 /** One row per cell of the board's table. A cell the board marks "Can't exist" has no row. */
 const TABLE: Row[] = [
-  // ---- Edit (enter edit mode): nothing is asked on entering; there is no event at all. ----
+  // ---- Edit (enter edit mode): nothing is asked on entering. ----
   {
     name: "Edit × none: a fresh core has no document and asks nothing",
     state: none(),
     event: { type: "sheetClosed" },
     expected: { phase: "gone" },
+  },
+  {
+    name: "Edit × after Done: editing again, nothing asked or marked",
+    state: { ...none(), editing: false },
+    event: { type: "edit" },
+    expected: { phase: "gone", editing: true },
+  },
+
+  // ---- Go to field while not editing (review round 2: markers exist only while editing) ----
+  {
+    name: "Go to field × not editing, sheet closed: ignored, no marks stored, no focus",
+    state: { ...none(), editing: false },
+    event: { type: "goTo", key: A, path: "cover.phone", marks: MARKS },
+    expected: { phase: "gone" },
+  },
+  {
+    name: "Go to field × not editing, sheet open on a not ready row (a review after Done): ignored, the row stays",
+    state: { ...open("notReady"), editing: false },
+    event: { type: "goTo", key: A, path: "cover.phone", marks: MARKS },
+    expected: { phase: "notReady", marks: [] },
   },
 
   // ---- Done ----
@@ -331,7 +358,13 @@ const TABLE: Row[] = [
   },
   {
     name: "Field save × not ready (marked, last marker): all markers gone, none",
-    state: { sheet: false, docs: { [A]: doc("none", { marks: [MARKS[0] as Mark] }) }, queue: [], floor: 0 },
+    state: {
+      sheet: false,
+      editing: true,
+      docs: { [A]: doc("none", { marks: [MARKS[0] as Mark] }) },
+      queue: [],
+      floor: 0,
+    },
     event: SAVED,
     expected: { phase: "gone", effects: [{ type: "unmark", key: A, paths: ["cover.desktop"] }] },
   },
@@ -715,6 +748,7 @@ describe("Confirm's plan (Publish and Publish at)", () => {
   test("Publish all with one not ready of three: the others go, the held row is named", () => {
     const state: ReadinessState = {
       sheet: true,
+      editing: true,
       docs: { [A]: doc("notReady"), "pages/harbor": doc("ready"), "settings/site": doc("failed") },
       queue: [],
       floor: 0,
@@ -886,6 +920,7 @@ function randomEvent(next: () => number, tickets: Map<string, number>): Readines
       "access",
       "done",
       "destroy",
+      "edit",
     ] as const)
   ) {
     case "open":
@@ -924,6 +959,8 @@ function randomEvent(next: () => number, tickets: Map<string, number>): Readines
       return { type: "done" };
     case "destroy":
       return { type: "destroy" };
+    case "edit":
+      return { type: "edit" };
   }
 }
 
@@ -935,12 +972,16 @@ describe("invariants over random event sequences", () => {
     const outstanding = new Map<string, number>();
     const newest = new Map<string, number>();
     const highest = new Map<string, number>();
+    /** The shell's view of edit mode: the chrome mounts editing, Done and destroy end it, Edit starts it again. */
+    let editing = true;
     for (let n = 0; n < 400; n++) {
       const event = randomEvent(next, newest);
       const before = state;
       const step = stepReadiness(state, event);
       state = step.state;
       const why = `seed ${seed}, event ${n}: ${JSON.stringify(event)}`;
+      if (event.type === "done" || event.type === "destroy") editing = false;
+      else if (event.type === "edit") editing = true;
 
       for (const effect of step.effects) {
         if (effect.type === "ask") {
@@ -1007,6 +1048,16 @@ describe("invariants over random event sequences", () => {
         expect(state.queue, why).toEqual([]);
       }
 
+      // EDITING: the core follows edit mode, and no marker exists while not editing (review round 2).
+      expect(state.editing, why).toBe(editing);
+      if (!editing) {
+        for (const [key, d] of Object.entries(state.docs))
+          expect(d.marks, `${why}: ${key} marked while not editing`).toEqual([]);
+        expect(
+          step.effects.filter((effect) => effect.type === "mark" || effect.type === "focus"),
+          why,
+        ).toEqual([]);
+      }
       // MARKERS: set only by goTo; done and destroy clear them all; a catch-up or a discard clears the document's.
       if (event.type === "done" || event.type === "destroy") expect(state.docs, why).toEqual({});
       if (event.type === "catchUp" || event.type === "discard" || event.type === "restore")
