@@ -85,6 +85,7 @@ describe("routes", () => {
       { method: "POST", name: "field" },
       { method: "POST", name: "array" },
       { method: "POST", name: "publish" },
+      { method: "POST", name: "publish-paths" },
       { method: "POST", name: "unpublish" },
       { method: "POST", name: "restore-revision" },
       { method: "POST", name: "publish-due" },
@@ -323,6 +324,96 @@ describe("guards", () => {
     const { status, body } = await call(post("create", { type: "note", slug: "Not A Slug", payload: note }));
     expect([status, body.error.code]).toEqual([400, "slug"]);
     expect(fake.calls).toEqual([]);
+  });
+});
+
+describe("publish-paths", () => {
+  beforeEach(async () => {
+    await store.create("note", "first", note);
+    await store.publish("notes/first");
+    await store.writeField("notes/first", "tags", ["y"]);
+    await store.writeField("notes/first", "title", "B");
+    fake.calls.length = 0;
+  });
+
+  test("an entry without a value asks canPublish only, answers the published view and notifies a publish", async () => {
+    const { status, body } = await call(post("publish-paths", { key: "notes/first", entries: [{ path: "title" }] }));
+    expect(status).toBe(200);
+    // What went live, never the draft's unpublished tags: a cache rebuild from the change must not serve them.
+    const published = { isDraft: false, payload: { title: "B", tags: [] } };
+    expect(body.document).toMatchObject(published);
+    expect((await store.get("notes/first"))?.payload).toEqual({ title: "B", tags: [] });
+    expect(fake.calls.map((entry) => entry.check)).toEqual(["canPublish"]);
+    expect(events).toMatchObject([{ action: "publish", key: "notes/first", actor: "ada", document: published }]);
+  });
+
+  test("an entry with a value asks canPublish and canEdit; a null value is a value", async () => {
+    const { status } = await call(
+      post("publish-paths", { key: "notes/first", entries: [{ path: "title", value: "C" }] }),
+    );
+    expect(status).toBe(200);
+    expect(fake.calls.map((entry) => entry.check).sort()).toEqual(["canEdit", "canPublish"]);
+    expect((await store.get("notes/first"))?.payload).toEqual({ title: "C", tags: [] });
+    const nulled = await call(post("publish-paths", { key: "notes/first", entries: [{ path: "title", value: null }] }));
+    expect([nulled.status, nulled.body.error.code]).toEqual([422, "validation"]);
+  });
+
+  test("a value without canEdit is forbidden and writes nothing", async () => {
+    fake.verdicts.edit = () => ({ allowed: false, reason: "Read only" });
+    const { status, body } = await call(
+      post("publish-paths", { key: "notes/first", entries: [{ path: "title", value: "C" }] }),
+    );
+    expect([status, body.error.message]).toEqual([403, "Read only"]);
+    expect((await store.get("notes/first"))?.payload).toEqual(note);
+    // Without a value it needs no canEdit.
+    const without = await call(post("publish-paths", { key: "notes/first", entries: [{ path: "title" }] }));
+    expect(without.status).toBe(200);
+  });
+
+  test("it is forbidden when canPublish denies, and writes nothing", async () => {
+    fake.verdicts.publish = () => ({ allowed: false, reason: "Publishers only" });
+    const { status, body } = await call(post("publish-paths", { key: "notes/first", entries: [{ path: "title" }] }));
+    expect([status, body.error.code]).toEqual([403, "forbidden"]);
+    expect((await store.get("notes/first"))?.payload).toEqual(note);
+    expect(events).toEqual([]);
+  });
+
+  test("it takes 1 to 100 entries: none or 101 are bad_request, 100 pass the body check", async () => {
+    const entry = (index: number) => ({ path: `tags.${index}` });
+    const none = await call(post("publish-paths", { key: "notes/first", entries: [] }));
+    const many = await call(
+      post("publish-paths", { key: "notes/first", entries: Array.from({ length: 101 }, (_, index) => entry(index)) }),
+    );
+    const limit = await call(
+      post("publish-paths", { key: "notes/first", entries: Array.from({ length: 100 }, (_, index) => entry(index)) }),
+    );
+    expect([none.body.error.code, many.body.error.code]).toEqual(["bad_request", "bad_request"]);
+    // The body passed: the store refused the paths themselves (100 entries, tags.1 is not in the draft).
+    expect(limit.body.error.code).toBe("path");
+  });
+
+  test("a malformed body is bad_request", async () => {
+    expect((await call(post("publish-paths", { key: "notes/first" }))).body.error.code).toBe("bad_request");
+    expect((await call(post("publish-paths", { key: "notes/first", entries: [{ value: 1 }] }))).body.error.code).toBe(
+      "bad_request",
+    );
+  });
+
+  test("path, state, conflict and unknown-key refusals map to their codes", async () => {
+    const dup = await call(
+      post("publish-paths", { key: "notes/first", entries: [{ path: "title" }, { path: "title" }] }),
+    );
+    expect([dup.status, dup.body.error.code]).toEqual([400, "path"]);
+    const stale = await call(
+      post("publish-paths", { key: "notes/first", entries: [{ path: "title" }], expectedVersion: 1 }),
+    );
+    expect([stale.status, stale.body.error.code]).toEqual([409, "conflict"]);
+    await store.create("note", "fresh", note);
+    const never = await call(post("publish-paths", { key: "notes/fresh", entries: [{ path: "title" }] }));
+    expect([never.status, never.body.error.code]).toEqual([409, "state"]);
+    const missing = await call(post("publish-paths", { key: "notes/none", entries: [{ path: "title" }] }));
+    expect(missing.status).toBe(404);
+    expect(events).toEqual([]);
   });
 });
 

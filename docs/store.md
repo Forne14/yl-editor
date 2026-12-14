@@ -15,6 +15,7 @@ interface ContentStore {
   writeField(key, path, value, context?): Promise<StoredDocument>;
   arrayOp(key, path, op, context?): Promise<StoredDocument>;
   publish(key, context?: WriteContext & { at?: string }): Promise<StoredDocument>;
+  publishPaths(key, entries: PublishPathEntry[], context?): Promise<StoredDocument>;
   publishDue(now?, context?: WriteContext & { onFailure? }): Promise<StoredDocument[]>;
   unpublish(key, context?): Promise<StoredDocument>;
   restoreRevision(key, revisionId, context?): Promise<StoredDocument>;
@@ -69,6 +70,60 @@ A document has at most two payloads: the published one, which visitors see, and 
 - `rename` moves the key, records the old slug in `previousSlugs` (unique, never the current slug) and writes a
   revision. `findByPreviousSlug` lets a host redirect an old URL; retired documents are not found.
 
+### `publishPaths`
+
+`publishPaths(key, entries, context?)` puts some values live and leaves the rest of the draft unpublished: the kill
+switch for one field, with a pending draft and a schedule left alone. Each entry is `{ path: string; value?: unknown }`
+(`PublishPathEntry`). It is a required method of `ContentStore`, so a custom store must implement it and passes the
+contract's `publishPaths` cases.
+
+- **What goes live.** The published payload with each entry's path set, validated against the schema as a whole
+  (`ContentValidationError`, nothing written). With `value`, that value; without it, the draft's value at `path`. Paths
+  use the [paths](paths.md) grammar, keyed item paths included, and are resolved separately against the published
+  payload and the draft. A path missing from the published payload behaves as `writeField` does on it.
+- **Index paths need keyed items when there is a draft.** With a draft, every index step of every entry, with or
+  without `value`, must land on items that carry the same `_key` in the published payload and the draft. An index
+  alone can't tell that an item moved, was removed or was inserted, so it could name one item live and another in the
+  draft (published `tags` `["x", "y"]`, draft `["y"]`: `tags.0` is a different tag on each side). An unkeyed item, a
+  `_key` on one side only, or two different keys give `PathError`. For a plain array such as `tags`, publish the whole
+  array (`tags`) or use a keyed path (`items[_key=a].title`). With no draft, index paths resolve against the published
+  payload alone. `_key` segments match by key on each side, as before.
+- **One write.** One version bump, `publishedAt` set, and one `publish` revision holding the new live payload, with
+  `actor`. The revision does not record the paths (that needs a new column). `expectedVersion` gives `ConflictError`
+  as usual. The returned document is the published view (`isDraft: false`), as `publish` returns: what went live,
+  never draft content, so a host that rebuilds a cache from it serves nothing unapproved. Read the draft with
+  `get(key, { draft: true })`.
+- **The draft after.** An entry with `value` also sets it in the draft when there is one (`draftUpdatedAt` moves only
+  if the draft changed). With no draft, none is created. The draft must take the path: a value whose path does not
+  resolve in an existing draft is a `PathError`, because the draft must hold every value that went live, or the kept
+  schedule would later undo it. The draft written is validated only when it passed its schema before the call: a value
+  that makes a valid draft invalid is `ContentValidationError`, while a draft that already failed (after a schema
+  change, say) is stored with the values set and stays unvalidated, so the kill switch still works around it. When the draft now deep-equals the published
+  payload (compared structurally, not as JSON text) it is dropped, and its `scheduledAt` with it. Otherwise it is kept
+  and so is `scheduledAt`: the rest of the draft is still as approved, and the published paths already match it, so the
+  scheduled publish later carries the same values. This is the one write on a draft that does not clear the schedule.
+- **Refusals, all writing nothing.**
+  - `PathError`: an empty `entries` list; an entry whose `value` key holds `undefined` (leave the key out to take the draft's value); a malformed path; the same path twice, or one path inside another. Overlap is
+    judged on the parsed segments, and an index segment and a `_key` segment at the same depth count as the same step
+    (`tags.0` and `tags[_key=a]` overlap). An item that is only in the draft cannot go live this way (use `publish`):
+    its path does not resolve in the published payload. A value whose path does not resolve in an existing draft. With
+    a draft, an index step that does not land on same-`_key` items on both sides (see above). An entry without
+    `value` whose path is not a defined value in the draft.
+  - `ContentValidationError`: the new published payload fails the schema, or a value makes a valid draft invalid.
+  - `DocumentStateError`: a never-published document (nothing live to merge into: use `publish`), an unpublished one
+    likewise, and an entry without `value` when there is no draft.
+  - A retired document is handled as `publish` handles one: it works, and the document stays retired.
+- **Known limits: broken stored content.** A draft that only fails the schema is tolerated: the values are set in it
+  and it is stored as is (above). Two cases refuse instead, writing nothing, and the host fixes them with a migration
+  (a `migrate` on the registry entry, or a data fix):
+  - a draft that can't be read or migrated: invalid JSON gives `ContentValidationError`, and a `migrate` that throws
+    on it passes its error on;
+  - a live result that fails the schema, for instance because the stored published payload no longer matches it:
+    `ContentValidationError`.
+  - `DocumentNotFoundError`, `ConflictError` as on every write.
+- A stored payload behind the entry's `version` is migrated before the paths are set, and the kept draft is migrated
+  with it, as `writeDraft` does, since one `payload_version` covers both columns.
+
 ### Unpublish, restore a revision, schedule
 
 - `unpublish` takes a published document back to draft-only without retiring it. With no draft, the published payload
@@ -87,7 +142,7 @@ A document has at most two payloads: the published one, which visitors see, and 
   and returns the published documents. It ignores `expectedVersion`. The host calls it from a timer or cron. Each
   document is promoted in its own transaction, after re-checking that it is still due. See below for failures.
 - A plain `publish`, `discardDraft`, `unpublish` and every draft write (`writeField`, `arrayOp`, `restoreRevision`)
-  clear `scheduledAt`. A schedule approves the draft as it was then, so a draft edited after it never goes live at the
+  clear `scheduledAt`. `publishPaths` keeps it unless it drops the draft. A schedule approves the draft as it was then, so a draft edited after it never goes live at the
   scheduled time: whoever may publish schedules it again.
 
 #### When a due document fails

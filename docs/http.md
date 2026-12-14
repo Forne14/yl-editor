@@ -46,6 +46,7 @@ All bodies are JSON. `{base}` is the configured base.
 | POST   | `{base}/field`              | `{ key, path, value, expectedVersion? }` | `200 { document }`                                 |
 | POST   | `{base}/array`              | `{ key, path, op, expectedVersion? }`    | `200 { document }`                                 |
 | POST   | `{base}/publish`            | `{ key, at?, expectedVersion? }`         | `200 { document }`                                 |
+| POST   | `{base}/publish-paths`      | `{ key, entries, expectedVersion? }`     | `200 { document }`                                 |
 | POST   | `{base}/unpublish`          | `{ key, expectedVersion? }`              | `200 { document }`                                 |
 | POST   | `{base}/restore-revision`   | `{ key, revisionId, expectedVersion? }`  | `200 { document }`                                 |
 | POST   | `{base}/publish-due`        | `{}`                                     | `200 { documents: [document], failed: [failure] }` |
@@ -55,6 +56,15 @@ All bodies are JSON. `{base}` is the configured base.
 | POST   | `{base}/rename`             | `{ key, slug, expectedVersion? }`        | `200 { document }`                                 |
 | POST   | `{base}/create`             | `{ type, slug, payload }`                | `201 { document }`                                 |
 
+- `publish-paths` puts some values live without publishing the rest of the draft (`store.publishPaths`, see
+  [store.md](store.md#publishpaths)). `entries` is 1 to 100 items (`MAX_PUBLISH_PATHS`; none or more is `400 bad_request`),
+  each `{ path, value? }`: with `value` that value goes live (and into the draft), without it the draft's value at `path`
+  does. Paths are not parsed by the route: like `field`, the store checks them (`400 path`). It answers the published
+  document, as `publish` does, never draft content, and notifies `onChange` with `action: "publish"` and that same
+  document, so a host's cache rebuild still runs and serves only what went live. A
+  never-published document, or an entry without `value` and no draft, is `409 state`. JSON cannot carry `undefined`,
+  so `ContentClient.publishPaths` rejects an entry whose `value` key holds `undefined` with a `TypeError` before
+  sending: on the wire it would read as "take the draft's value".
 - `op` is `{ kind: "insert", index, value }`, `{ kind: "move", from, to }` or `{ kind: "remove", index }`.
 - `document` is the `StoredDocument` as JSON:
   `{ id, key, type, slug, payload, isDraft, publishedAt, draftUpdatedAt, previousSlugs, retiredAt, version, scheduledAt }`.
@@ -139,6 +149,7 @@ build if they drift apart.
 | `field`, `array`, `restore-revision`        | `canEdit`                                                                             | The stored row                                                  |
 | `discard`                                   | `canEdit`; also `canPublish` when it would delete a document with history (see below) | The stored row                                                  |
 | `publish`, `unpublish`, `retire`, `restore` | `canPublish`                                                                          | The stored row                                                  |
+| `publish-paths`                             | `canPublish`; also `canEdit` when any entry carries a `value`                         | The stored row                                                  |
 | `rename`                                    | `canPublish`                                                                          | The stored row of the source key only                           |
 | `create`                                    | `canEdit`                                                                             | `{ type, key: "<collection>/<slug>" }` from the body            |
 | `publish-due`                               | `publishDue.authorize`                                                                | None: it acts on whatever is due                                |
@@ -376,7 +387,8 @@ After every successful write the handlers call `onChange` with:
 ```
 
 `key` is the key the request named (for `rename`, the old key; `document.key` is the new one). `publish` with `at`
-fires `publish` with the scheduled draft, and `publish-due` fires one `publish` per document it published. Reads never fire it,
+fires `publish` with the scheduled draft, `publish-paths` fires `publish` with the published document, and `publish-due` fires one `publish` per document it
+published. Reads never fire it,
 and neither do refused or failed writes. It runs after the response is built and is not awaited on the response path; its errors are logged with
 `console.error`, not returned. The write's response is unchanged: the change has already happened, and a broken activity log must not tell the editor it
 failed.
@@ -480,6 +492,7 @@ try {
 | `field(key, path, value, { expectedVersion? }?)`               | `WireDocument`                 |
 | `array(key, path, op, { expectedVersion? }?)`                  | `WireDocument`                 |
 | `publish(key, { at?, expectedVersion? }?)`                     | `WireDocument`                 |
+| `publishPaths(key, entries, { expectedVersion? }?)`            | `WireDocument`                 |
 | `unpublish(key, { expectedVersion? }?)`                        | `WireDocument`                 |
 | `restoreRevision(key, revisionId, { expectedVersion? }?)`      | `WireDocument`                 |
 | `publishDue()`                                                 | `{ documents, failed }`        |

@@ -58,6 +58,17 @@ export interface WriteContext {
   expectedVersion?: number;
 }
 
+/** One entry of `ContentStore.publishPaths`: a path, and optionally the value that goes live at it. */
+export interface PublishPathEntry {
+  /** A path in the `docs/paths.md` grammar, keyed item paths included. */
+  path: string;
+  /**
+   * The value to put live at `path`, and into the draft when there is one. With the key left out, the draft's value
+   * at `path` goes live, which needs a draft. A `value` key holding `undefined` throws `PathError`.
+   */
+  value?: unknown;
+}
+
 /** A document as a store keeps it: its identity, payload, publish state and version. `WireDocument` mirrors it. */
 export interface StoredDocument {
   id: number;
@@ -140,6 +151,27 @@ export interface ContentStore {
    * still publish, unless the database itself is failing, which stops the run and reports the rest as failed too.
    */
   publishDue(now?: string, context?: PublishDueContext): Promise<StoredDocument[]>;
+  /**
+   * Puts the entries' values live without publishing the rest of the draft. The new published payload is the
+   * published one with each path set, validated as a whole. One version bump, one `publish` revision, `publishedAt` set.
+   * The values also go into the draft when there is one (validated only if the draft passed its schema before); the
+   * draft is dropped, with its schedule, when it then equals the published payload, and otherwise kept with its
+   * schedule. Returns the published view, as `publish` does: never draft content. Throws `PathError` for an empty list,
+   * a duplicate or nested path, a path the published payload or an existing draft cannot take (a draft-only item), and
+   * a no-value path undefined in the draft; `DocumentStateError` for a never-published document and for a no-value
+   * entry with no draft; `ContentValidationError` when the published result fails the schema or a valid draft would
+   * become invalid. A refusal writes nothing.
+   *
+   * Index paths: with a draft, every index step must land on items carrying the same `_key` in the published payload
+   * and the draft, or the call throws `PathError` (an unkeyed item, a key on one side only, different keys). Publish a
+   * plain array whole, or use a `[_key=…]` path. With no draft, index paths resolve against the published payload.
+   *
+   * Known limits: a draft that only fails the schema is tolerated (values set, stored as is). A draft that can't be read
+   * or migrated, and a live result that fails the schema, refuse; the host fixes them with a migration.
+   *
+   * @see docs/store.md → publishPaths
+   */
+  publishPaths(key: string, entries: PublishPathEntry[], context?: WriteContext): Promise<StoredDocument>;
   /**
    * Published to draft-only, without retiring. Throws DocumentStateError when never published. Keeps an existing
    * draft, otherwise the published payload becomes the draft.

@@ -159,6 +159,13 @@ export type MediaJobResponse =
   | { status: "ready"; media: WireMedia }
   | { status: "failed"; reason: string; message?: string };
 
+/** One entry of `publish-paths`, as it travels: a path, and optionally the value that goes live at it. */
+export interface WirePublishPathEntry {
+  path: string;
+  /** Left out, the draft's value at `path` goes live. */
+  value?: unknown;
+}
+
 /** Body of `GET media`: the render of every id the store knows. Unknown ids are left out. */
 export interface MediaResolveResponse {
   media: Record<string, WireMediaRender>;

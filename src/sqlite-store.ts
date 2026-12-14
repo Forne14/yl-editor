@@ -1,7 +1,8 @@
 import type Database from "better-sqlite3";
 import { z } from "zod";
 import { SLUG } from "./keys.ts";
-import { applyArrayOp, parsePath, setAt } from "./path.ts";
+import { isDeepStrictEqual } from "node:util";
+import { applyArrayOp, getAt, parsePath, setAt, type Segment } from "./path.ts";
 import {
   ArrayOpSchema,
   ConflictError,
@@ -13,6 +14,7 @@ import {
   SlugError,
   type ArrayOp,
   type ContentStore,
+  type PublishPathEntry,
   type ReadOptions,
   type Revision,
   type SchemaRegistry,
@@ -331,6 +333,74 @@ export function createSqliteContentStore(
    *   row and its revisions.
    */
 
+  /*
+   * `publishPaths` invariants (#82, review rounds 1 and 2 of PR #88):
+   * - Claim: one `mutate` transaction. The row read, every check and every write are atomic. A refusal (empty list, a
+   *   bad, duplicate or nested path, a path the published payload or an existing draft cannot take, an index step that
+   *   does not land on same-`_key` items in the two payloads, a never-published document, a no-value entry with no
+   *   draft or whose draft value is undefined, a stored payload that can't be read or migrated, a published result
+   *   failing the schema, a valid draft made invalid, a stale version) throws before the first write, so it writes
+   *   nothing.
+   * - What goes live: the published payload, migrated, with each entry's value set at its path, validated as a whole.
+   *   A value is the entry's own, or else the draft's value at the path. Nothing else of the draft goes live.
+   * - Same item (ruling 1 of round 2): with a draft, every entry's path, with or without a value, is walked in the
+   *   published payload and the draft. Every index step lands, on both sides, on an object carrying `_key`, and the two
+   *   keys are equal; an unkeyed element, a key on one side only, a missing element or differing keys throw `PathError`.
+   *   With no draft, index steps resolve against the published payload alone. `_key` steps match by key on each side.
+   * - The draft holds what went live: with a draft, a value entry is also set in it, and a path the draft cannot take
+   *   is a `PathError`. Rulings 3 and 5 keep the schedule because the draft already matches the published paths; a
+   *   draft that did not would undo them when the schedule fires.
+   * - Draft validation: the draft written is validated only when it passed its schema before the call (a valid draft
+   *   made invalid is `ContentValidationError`). A draft that already failed is stored with the values set, unvalidated:
+   *   the kill switch must work around it.
+   * - Counters: one version bump, `publishedAt` set, `payload_version` current, one `publish` revision holding what went
+   *   live, with `context.actor`. `draft_updated_at` moves only if the draft changed.
+   * - Reset: the draft is dropped, with `scheduled_at`, when it deep-equals the new published payload (structurally,
+   *   not as text). Otherwise it stays and `scheduled_at` is KEPT. This is the one draft-touching write that does not
+   *   clear the schedule.
+   * - Return: the published view (`isDraft: false`), as `publish` returns. It never carries draft content, so the
+   *   handler's `{ document }` and its `publish` change carry only what went live.
+   * - Bounds: no retry, cache or background step. Work is linear in entries times path length; the route caps entries
+   *   at `MAX_PUBLISH_PATHS`.
+   */
+
+  /** Whether two parsed paths address the same value or one lies inside the other. An index and a key at one depth count as the same step. */
+  const pathsOverlap = (left: readonly Segment[], right: readonly Segment[]): boolean => {
+    const sameStep = (a: Segment, b: Segment): boolean => {
+      const keyA = typeof a === "object" ? a.key : undefined;
+      const keyB = typeof b === "object" ? b.key : undefined;
+      if (keyA !== undefined && keyB !== undefined) return keyA === keyB;
+      if (keyA !== undefined || keyB !== undefined) return typeof a === "number" || typeof b === "number";
+      return a === b;
+    };
+    const shared = Math.min(left.length, right.length);
+    for (let i = 0; i < shared; i++) if (!sameStep(left[i] as Segment, right[i] as Segment)) return false;
+    return true;
+  };
+
+  const hasOwnKey = (node: unknown): node is { _key: unknown } =>
+    typeof node === "object" && node !== null && !Array.isArray(node) && Object.hasOwn(node, "_key");
+
+  /**
+   * Throws `PathError` unless every index step of `segments` lands on items carrying the same `_key` in the published
+   * payload and the draft. An index alone can't tell an item moved, removed or inserted, so without keys on both sides
+   * it could name one item live and another in the draft. A missing non-index step is left to `setAt`/`getAt`.
+   */
+  const requireSameItems = (published: unknown, draft: unknown, segments: readonly Segment[]): void => {
+    let live = published;
+    let pending = draft;
+    for (const segment of segments) {
+      live = getAt(live, [segment]);
+      pending = getAt(pending, [segment]);
+      if (typeof segment === "number") {
+        if (!hasOwnKey(live) || !hasOwnKey(pending) || live._key !== pending._key)
+          throw new PathError(
+            `publishPaths: index ${segment} must land on items with the same _key in the published payload and the draft; publish the whole array or use a [_key=…] path`,
+          );
+      } else if (live === undefined || pending === undefined) return;
+    }
+  };
+
   /**
    * Persists a draft under the entry's current version and clears any schedule. One `payload_version` covers both columns, so a stale
    * published payload is migrated in the same statement; otherwise it would be misread as current. A published payload
@@ -409,6 +479,64 @@ export function createSqliteContentStore(
           return mustDoc(key);
         }
         return promote(row, context);
+      });
+    },
+
+    async publishPaths(key, entries: PublishPathEntry[], context = {}) {
+      if (entries.length === 0) throw new PathError("publishPaths needs at least one entry");
+      // A value key holding undefined is a caller bug, not "take the draft's": refuse it rather than publish the draft.
+      if (entries.some((entry) => Object.hasOwn(entry, "value") && entry.value === undefined))
+        throw new PathError("publishPaths: an entry's value is undefined; leave the key out to take the draft's value");
+      const parsed = entries.map((entry) => ({
+        segments: parsePath(entry.path),
+        value: entry.value,
+        hasValue: entry.value !== undefined,
+      }));
+      parsed.forEach((entry, index) =>
+        parsed.slice(index + 1).forEach((other) => {
+          if (pathsOverlap(entry.segments, other.segments))
+            throw new PathError("publishPaths paths must not repeat or contain one another");
+        }),
+      );
+      return mutate(key, context, (row) => {
+        if (row.published_payload === null)
+          throw new DocumentStateError(`Document ${key} is not published: use publish`);
+        const draftColumn = row.draft_payload;
+        if (draftColumn === null && parsed.some((entry) => !entry.hasValue))
+          throw new DocumentStateError(`Document ${key} has no draft to take a value from`);
+        const published = migrated(row, parseColumn(key, "published_payload", row.published_payload, z.unknown()));
+        const draft =
+          draftColumn === null ? undefined : migrated(row, parseColumn(key, "draft_payload", draftColumn, z.unknown()));
+        if (draftColumn !== null) for (const { segments } of parsed) requireSameItems(published, draft, segments);
+        let nextPublished = published;
+        let nextDraft = draft;
+        for (const { segments, value, hasValue } of parsed) {
+          const live = hasValue ? value : getAt(draft, segments);
+          if (live === undefined) throw new PathError("publishPaths: no value in the draft at the path");
+          nextPublished = setAt(nextPublished, segments, live);
+          if (hasValue && draftColumn !== null) nextDraft = setAt(nextDraft, segments, live);
+        }
+        const validPublished = validate(key, row.type, nextPublished);
+        let settledDraft: unknown;
+        if (draftColumn !== null) {
+          const { schema } = entryFor(row.type, key);
+          const checked = schema.safeParse(nextDraft);
+          if (checked.success) settledDraft = checked.data;
+          // A draft that already failed its schema is stored as it is, values set: the kill switch must work around it.
+          else if (schema.safeParse(draft).success) throw new ContentValidationError(key, checked.error.issues);
+          else settledDraft = nextDraft;
+        }
+        const dropped = draftColumn !== null && isDeepStrictEqual(settledDraft, validPublished);
+        const sets = ["published_payload = ?", "payload_version = ?", "published_at = ?", "version = version + 1"];
+        const args: unknown[] = [JSON.stringify(validPublished), currentVersion(row.type, key), now()];
+        if (dropped) sets.push("draft_payload = NULL", "draft_updated_at = NULL", "scheduled_at = NULL");
+        else if (draftColumn !== null) {
+          sets.push("draft_payload = ?", "draft_updated_at = ?");
+          args.push(JSON.stringify(settledDraft), isDeepStrictEqual(nextDraft, draft) ? row.draft_updated_at : now());
+        }
+        db.prepare(`UPDATE documents SET ${sets.join(", ")} WHERE id = ?`).run(...args, row.id);
+        addRevision(row, "publish", JSON.stringify(validPublished), context);
+        return mustDoc(key, false);
       });
     },
 

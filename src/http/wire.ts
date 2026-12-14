@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ArrayOpSchema, type ArrayOp, type MediaFieldRef, type MediaRender, type StoredDocument } from "../types.ts";
+import { MAX_PUBLISH_PATHS } from "./limits.ts";
 import type { WireArrayOp, WireDocument, WireMediaField, WireMediaRender } from "./wire-types.ts";
 
 /** Every wire type and constant, so server code can import the whole contract from one module. */
@@ -30,6 +31,21 @@ export type KeyRequest = z.infer<typeof KeyRequestSchema>;
 export const PublishRequestSchema = z.object({ key, at: isoDateTime.optional(), expectedVersion });
 /** Body of `publish`, as parsed. */
 export type PublishRequest = z.infer<typeof PublishRequestSchema>;
+
+/**
+ * Body of `publish-paths`: one to `MAX_PUBLISH_PATHS` entries, each a path with an optional value. The path is checked
+ * as the `field` route checks it (a string, parsed by the store); an entry without `value` takes the draft's.
+ */
+export const PublishPathsRequestSchema = z.object({
+  key,
+  entries: z
+    .array(z.object({ path: z.string(), value: z.unknown().optional() }))
+    .min(1)
+    .max(MAX_PUBLISH_PATHS),
+  expectedVersion,
+});
+/** Body of `publish-paths`, as parsed. */
+export type PublishPathsRequest = z.infer<typeof PublishPathsRequestSchema>;
 
 /** Body of `unpublish`. */
 export const UnpublishRequestSchema = z.object({ key, expectedVersion });

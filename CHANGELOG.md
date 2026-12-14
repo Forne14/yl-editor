@@ -7,7 +7,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Breaking
+
+- `ContentStore.publishPaths(key, entries, context?)` is a required method (#82, publish one field or a set of paths
+  without publishing the rest of the draft). A custom store must implement it before upgrading, or it no longer
+  type-checks and fails `runContentStoreContract`. The shipped SQLite store has it and needs no migration. Semantics:
+  `docs/store.md` → `publishPaths`. This ships as 2.0.0.
+
 ### Added
+
+- `publishPaths` on the store (#82): puts each entry's value live, `{ path, value? }` (without `value`, the draft's
+  value at `path`), and leaves the rest of the draft unpublished. One version bump and one `publish` revision. It
+  returns the published view, as `publish` does. The draft is dropped when it then equals the published payload, and
+  kept, with its schedule, otherwise. With a draft, an index step must land on items with the same `_key` in the
+  published payload and the draft, or it is refused: publish a plain array whole, or use a keyed path. `PublishPathEntry` is exported from `@yl/editor`.
+- `POST publish-paths` (#82): body `{ key, entries, expectedVersion? }` with 1 to 100 entries, answers the published
+  `{ document }`, notifies `onChange` as `action: "publish"` with it. It asks `canPublish`, and `canEdit` too when an entry carries a `value`.
+  `ContentClient.publishPaths(key, entries, { expectedVersion })`, `PublishPathsRequestSchema` and
+  `WirePublishPathEntry`. See `docs/http.md`.
 
 - Tags widget keys (#81, compact tag chips): the chips are one Tab stop, an APG layout grid. ← → ↑ ↓ Home End move between
   them; Delete or Backspace on a chip removes it and focuses the next chip, else the previous, else the input; Backspace

@@ -19,6 +19,7 @@ import {
   type WireMedia,
   type WireMediaField,
   type WireMediaRender,
+  type WirePublishPathEntry,
   type WireRevision,
 } from "./wire-types.ts";
 import { MAX_DOCUMENT_KEYS } from "./limits.ts";
@@ -114,6 +115,12 @@ export interface ContentClient {
   array(key: string, path: string, op: WireArrayOp, options?: WriteOptions): Promise<WireDocument>;
   /** Publishes now, or with `at` (an ISO datetime) schedules the draft for `publishDue`. */
   publish(key: string, options?: PublishOptions): Promise<WireDocument>;
+  /**
+   * Puts the entries' values live without publishing the rest of the draft, and answers the published document, as
+   * `publish` does: never draft content. One to 100 entries; an entry without `value` takes the draft's. A `value`
+   * key holding `undefined` rejects with a `TypeError` before any request.
+   */
+  publishPaths(key: string, entries: WirePublishPathEntry[], options?: WriteOptions): Promise<WireDocument>;
   unpublish(key: string, options?: WriteOptions): Promise<WireDocument>;
   /** Copies a revision's payload into the draft. */
   restoreRevision(key: string, revisionId: number, options?: WriteOptions): Promise<WireDocument>;
@@ -479,6 +486,13 @@ export function createContentClient(options: ContentClientOptions = {}): Content
     publish: async (key, options) => {
       const { at, expectedVersion } = optionsOf("publish", options);
       return post("publish", { key, at, expectedVersion });
+    },
+    publishPaths: async (key, entries, options) => {
+      const { expectedVersion } = optionsOf("publishPaths", options);
+      // JSON drops an undefined value, which the server would read as "take the draft's": refuse it here, as the store does.
+      if (entries.some((entry) => Object.hasOwn(entry, "value") && entry.value === undefined))
+        throw new TypeError("publishPaths: an entry's value is undefined; leave the key out to take the draft's value");
+      return post("publish-paths", { key, entries, expectedVersion });
     },
     unpublish: async (key, options) => {
       const { expectedVersion } = optionsOf("unpublish", options);

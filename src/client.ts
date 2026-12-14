@@ -40,5 +40,6 @@ export {
   type WireMediaField,
   type WireMediaRender,
   type WirePublished,
+  type WirePublishPathEntry,
   type WireRevision,
 } from "./http/wire-types.ts";

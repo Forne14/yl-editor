@@ -166,6 +166,52 @@ describe("content client round trip", () => {
   });
 });
 
+describe("content client publishPaths", () => {
+  test("posts the entries to publish-paths and returns the published view", async () => {
+    await client.create("note", "first", note);
+    await client.publish("notes/first");
+    await client.field("notes/first", "tags", ["y"]);
+    const doc = await client.publishPaths("notes/first", [{ path: "title", value: "B" }]);
+    expect(seenRequests.at(-1)).toMatchObject({
+      method: "POST",
+      url: "http://host/api/content/publish-paths",
+      body: { key: "notes/first", entries: [{ path: "title", value: "B" }] },
+    });
+    expect(doc).toMatchObject({ isDraft: false, payload: { title: "B", tags: [] } });
+    expect((await store.get("notes/first"))?.payload).toEqual({ title: "B", tags: [] });
+    expect((await store.revisions("notes/first")).at(-1)).toMatchObject({ action: "publish", actor: "grace" });
+  });
+
+  test("expectedVersion makes a stale write a conflict that publishes nothing", async () => {
+    await client.create("note", "first", note);
+    await client.publish("notes/first");
+    await client.field("notes/first", "title", "B");
+    await expect(client.publishPaths("notes/first", [{ path: "title" }], { expectedVersion: 1 })).rejects.toMatchObject(
+      {
+        status: 409,
+        code: "conflict",
+      },
+    );
+    expect((await store.get("notes/first"))?.payload).toEqual(note);
+    expect((await client.publishPaths("notes/first", [{ path: "title" }], { expectedVersion: 3 })).isDraft).toBe(false);
+  });
+
+  test("a value key holding undefined is refused before the request, never publishing the draft's value", async () => {
+    await client.create("note", "first", note);
+    await client.publish("notes/first");
+    await client.field("notes/first", "title", "Unapproved");
+    const sent = seenRequests.length;
+    await expect(client.publishPaths("notes/first", [{ path: "title", value: undefined }])).rejects.toThrow(TypeError);
+    expect(seenRequests.length).toBe(sent);
+    expect((await store.get("notes/first"))?.payload).toEqual(note);
+  });
+
+  test("a bare number as the options is refused, as on every write", async () => {
+    await expect(client.publishPaths("notes/first", [{ path: "title" }], 3 as never)).rejects.toThrow(TypeError);
+    expect(seenRequests).toEqual([]);
+  });
+});
+
 describe("content client lifecycle verbs", () => {
   test("document reads one document, draft view, and 404s on an unknown key", async () => {
     await client.create("note", "first", note);
