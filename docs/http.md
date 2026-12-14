@@ -47,6 +47,7 @@ All bodies are JSON. `{base}` is the configured base.
 | POST   | `{base}/array`              | `{ key, path, op, expectedVersion? }`    | `200 { document }`                                 |
 | POST   | `{base}/publish`            | `{ key, at?, expectedVersion? }`         | `200 { document }`                                 |
 | POST   | `{base}/publish-paths`      | `{ key, entries, expectedVersion? }`     | `200 { document }`                                 |
+| POST   | `{base}/publish-check`      | `{ key }`                                | `200 { ready, issues? }`                           |
 | POST   | `{base}/unpublish`          | `{ key, expectedVersion? }`              | `200 { document }`                                 |
 | POST   | `{base}/restore-revision`   | `{ key, revisionId, expectedVersion? }`  | `200 { document }`                                 |
 | POST   | `{base}/publish-due`        | `{}`                                     | `200 { documents: [document], failed: [failure] }` |
@@ -65,6 +66,13 @@ All bodies are JSON. `{base}` is the configured base.
   never-published document, or an entry without `value` and no draft, is `409 state`. JSON cannot carry `undefined`,
   so `ContentClient.publishPaths` rejects an entry whose `value` key holds `undefined` with a `TypeError` before
   sending: on the wire it would read as "take the draft's value".
+- `publish`, `publish-paths` and `publish-due` refuse a payload that fails the entry's `publishSchema`
+  ([store.md](store.md#publish-only-rules-publishschema)) with `422 validation`, `issues`, and `rule: "publish"` in
+  the error envelope, so a client can tell "not ready to go live" from "not valid to store".
+- `publish-check` asks whether the document's draft view would pass its publish rule, without writing:
+  `{ ready: true }` or `{ ready: false, issues: [{ path, message }] }`, `path` a [path](paths.md) string and
+  `message` the host's zod message. It needs `canEdit` or `canPublish` on the document. An unknown key is
+  `404 not_found`. One key per request.
 - `op` is `{ kind: "insert", index, value }`, `{ kind: "move", from, to }` or `{ kind: "remove", index }`.
 - `document` is the `StoredDocument` as JSON:
   `{ id, key, type, slug, payload, isDraft, publishedAt, draftUpdatedAt, previousSlugs, retiredAt, version, scheduledAt }`.
@@ -351,23 +359,23 @@ Every failure has the same shape:
 { "error": { "code": "conflict", "message": "…", "issues": [], "current": {} } }
 ```
 
-| Code                 | Status | When                                                                                                |
-| -------------------- | ------ | --------------------------------------------------------------------------------------------------- |
-| `forbidden`          | 403    | Missing header, cross-site request, or a denying verdict (reason in message)                        |
-| `not_found`          | 404    | Unknown key                                                                                         |
-| `route_not_found`    | 404    | Unknown route (the media routes when the `media` option is off)                                     |
-| `job_not_found`      | 404    | `media-job` for a job the store doesn't know, or another field's                                    |
-| `too_large`          | 413    | A JSON body past `maxJsonBytes`, an upload past `maxBytes` or the store's limit; `limit` when known |
-| `unsupported`        | 415    | A file type the store doesn't take                                                                  |
-| `busy`               | 503    | The media store is busy; `Retry-After` header                                                       |
-| `conflict`           | 409    | Stale `expectedVersion`; `current` holds the document as it is now, for a caller with `canEdit`     |
-| `validation`         | 422    | The payload fails its schema, or `create` names an unknown type; `issues`                           |
-| `path`               | 400    | A path the store cannot follow                                                                      |
-| `state`              | 409    | A lifecycle step that does not apply, such as retiring a retired document                           |
-| `slug`               | 400    | A slug that is not lower-case words joined by hyphens                                               |
-| `bad_request`        | 400    | Body that is not JSON, or fails the request schema (`issues`)                                       |
-| `method_not_allowed` | 405    | A method the route does not take; `Allow` header lists the ones it does                             |
-| `internal`           | 500    | Anything else. The message is always "Internal error"                                               |
+| Code                 | Status | When                                                                                                                          |
+| -------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| `forbidden`          | 403    | Missing header, cross-site request, or a denying verdict (reason in message)                                                  |
+| `not_found`          | 404    | Unknown key                                                                                                                   |
+| `route_not_found`    | 404    | Unknown route (the media routes when the `media` option is off)                                                               |
+| `job_not_found`      | 404    | `media-job` for a job the store doesn't know, or another field's                                                              |
+| `too_large`          | 413    | A JSON body past `maxJsonBytes`, an upload past `maxBytes` or the store's limit; `limit` when known                           |
+| `unsupported`        | 415    | A file type the store doesn't take                                                                                            |
+| `busy`               | 503    | The media store is busy; `Retry-After` header                                                                                 |
+| `conflict`           | 409    | Stale `expectedVersion`; `current` holds the document as it is now, for a caller with `canEdit`                               |
+| `validation`         | 422    | The payload fails its schema, or `create` names an unknown type; `issues`; `rule: "publish"` when the publish rule refused it |
+| `path`               | 400    | A path the store cannot follow                                                                                                |
+| `state`              | 409    | A lifecycle step that does not apply, such as retiring a retired document                                                     |
+| `slug`               | 400    | A slug that is not lower-case words joined by hyphens                                                                         |
+| `bad_request`        | 400    | Body that is not JSON, or fails the request schema (`issues`)                                                                 |
+| `method_not_allowed` | 405    | A method the route does not take; `Allow` header lists the ones it does                                                       |
+| `internal`           | 500    | Anything else. The message is always "Internal error"                                                                         |
 
 A wrong method answers `405 method_not_allowed` with an `Allow` header. An unexpected error is logged with
 `console.error` and never reaches the response, so a database message cannot leak a path or a query.
@@ -496,6 +504,7 @@ try {
 | `array(key, path, op, { expectedVersion? }?)`                  | `WireDocument`                 |
 | `publish(key, { at?, expectedVersion? }?)`                     | `WireDocument`                 |
 | `publishPaths(key, entries, { expectedVersion? }?)`            | `WireDocument`                 |
+| `publishCheck(key)`                                            | `PublishCheckResponse`         |
 | `unpublish(key, { expectedVersion? }?)`                        | `WireDocument`                 |
 | `restoreRevision(key, revisionId, { expectedVersion? }?)`      | `WireDocument`                 |
 | `publishDue()`                                                 | `{ documents, failed }`        |

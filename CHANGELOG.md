@@ -7,6 +7,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Publish-only rules (#84, store: publish-only rules). A `RegistryEntry` may declare `publishSchema`, a zod schema the
+  whole payload must also pass to go live, so a draft can be incomplete while publishing checks more. `publish`,
+  `publish({ at })`, `publishDue` and `publishPaths` refuse a failing payload with the new `PublishRuleError` (it
+  extends `ContentValidationError`); reads and draft writes never check it, so a live document that fails it keeps
+  serving and can be edited. `publishDue` clears the schedule of a document that fails the rule and reports it once,
+  without retrying. Over HTTP the publish routes answer the existing `422 validation` with `rule: "publish"`, and the
+  new `POST publish-check { key }` (`ContentClient.publishCheck`) says whether the draft is ready and why not. The new
+  `publishIssues(entry, payload)` helper is the check itself. **Custom stores** must call it (or parse
+  `publishSchema`) in `publish`, `publishDue` and `publishPaths`: the contract suite's new publish-rule cases run by
+  default. See `docs/store.md` → Publish-only rules.
+
 ## [2.0.0] - 2026-12-14
 
 ### Breaking
