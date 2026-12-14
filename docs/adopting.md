@@ -44,7 +44,7 @@ Releases are git tags, and nothing is on the npm registry. Pin a tag, never a br
 installing needs no build step and runs no install scripts.
 
 ```json
-"@yl/editor": "github:Forne14/yl-editor#v1.0.0"
+"@yl/editor": "github:Forne14/yl-editor#v2.0.0"
 ```
 
 You need Node 24 or later and `zod` `^4`. The other peers are optional, so install only what you import:

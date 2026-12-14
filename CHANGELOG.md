@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-14
+
 ### Breaking
 
 - `ContentStore.publishPaths(key, entries, context?)` is a required method (#82, publish one field or a set of paths
@@ -711,7 +713,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - First release: `ContentStore` seam, `SchemaRegistry`, path operations, `editable()` addressing, `Access` seam and the
   SQLite store.
 
-[Unreleased]: https://github.com/Forne14/yl-editor/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/Forne14/yl-editor/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/Forne14/yl-editor/compare/v1.0.0...v2.0.0
 [1.0.0]: https://github.com/Forne14/yl-editor/compare/v0.6.0...v1.0.0
 [0.6.0]: https://github.com/Forne14/yl-editor/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Forne14/yl-editor/compare/v0.4.1...v0.5.0
