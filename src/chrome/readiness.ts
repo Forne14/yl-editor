@@ -28,6 +28,12 @@
 // - REDRAW. `sync()` from the outside (a scan, a swap, a dressing, a refresh) notifies the subscribers, so a sheet row
 //   that shows Go to field, Not on this page or Needs edit access redraws when the fields, payload or edit access it
 //   was drawn from change.
+// - WHAT THE HOST OWES (review round 3, in `mount.ts`). The sheet row draws `rowView` from the core, never a count from
+//   a bare phase. While `isMarked(record)`, the field's label badge stays hidden: the marker badge takes its place, and
+//   the next hover or focus after the marker goes shows the label again. `forbidden` (a 403) drops edit and publish
+//   access and sends `accessLost` with both. A refresh sends `moved` only for a version this session didn't write: it
+//   compares the version taken from the summaries against the versions its own writes produced while it ran, read once
+//   the document's writes have settled. A catch-up (`took`) is always another editor's document.
 // Bounds: one controller and at most one timer per running request (at most four, the core's limit), both gone when
 // the request ends; one badge per marked field element; scroll and resize listeners exist only while a badge does.
 import { ContentRequestError, type ContentClient } from "../http/client.ts";

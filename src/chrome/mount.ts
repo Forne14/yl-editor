@@ -243,6 +243,21 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   let uploadNotes: (() => void) | undefined;
   /** The field the floating badge was last shown for: a task change re-draws it while it shows (finding 5). */
   let badgeShown: FieldRecord | undefined;
+  /**
+   * One per running `api.refresh()`: per key, the versions this session's own writes produced while it ran, so the
+   * refresh tells the readiness core `moved` only for a version someone else wrote (review round 3 of #101). Bound: a
+   * collector lives only as long as its refresh and holds one entry per write landing in it.
+   */
+  const ownWrites = new Set<Map<string, Set<number>>>();
+  /** A write this session sent landed with `document` (null: discarded, nothing left): running refreshes note it. */
+  const wrote = (document: WireDocument | null) => {
+    if (!document) return;
+    for (const collector of ownWrites) {
+      const versions = collector.get(document.key) ?? new Set<number>();
+      versions.add(document.version);
+      collector.set(document.key, versions);
+    }
+  };
   /** The one ready toast's token (rule 2), while it may be showing: the core decides which entry it names. */
   let readyToastToken: number | undefined;
   /** The toast after a run that held documents back (Show what's missing): hidden on Done. */
@@ -391,7 +406,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         // A refresh waiting for the document's saves to settle.
         if (dataRefreshes.has(slot.key)) queueRecheck();
       },
-      saved(slot, value) {
+      saved(slot, value, document) {
+        wrote(document);
         if (destroyed) return;
         for (const record of recordsFor(slot)) {
           record.cleared = undefined;
@@ -1540,6 +1556,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           const op = build(Array.isArray(current) ? current : [], current);
           if (!op) return;
           const document = await client.array(key, path, op, { expectedVersion });
+          wrote(document);
           session.applyWrite(expectedVersion, document);
           // Landed: a positional upload counting its index in this list may name another item now (rule 4).
           listLanded(key, path);
@@ -4080,6 +4097,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             if (isConflict(error) && !error.current) await catchUpWithoutCurrent(key);
             throw error;
           });
+        wrote(written);
         // Scheduled, not published: the draft is still this session's change until it goes live.
         if (at !== undefined) session.applyWrite(expectedVersion, written);
         else session.settle(key, written);
@@ -4134,6 +4152,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       key,
       guarded(key, async (expectedVersion) => {
         const written = await client.discard(key, { expectedVersion });
+        wrote(written);
         session.clearFailed(key);
         forgetRemovals(key);
         readiness.dispatch({ type: "discard", key });
@@ -4166,7 +4185,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       strings.unpublish,
       key,
       guarded(key, async (expectedVersion) => {
-        session.applyWrite(expectedVersion, await client.unpublish(key, { expectedVersion }));
+        const written = await client.unpublish(key, { expectedVersion });
+        wrote(written);
+        session.applyWrite(expectedVersion, written);
         // Nothing changed in the draft, but it is no longer live: that is something to publish.
         session.touch(key);
         updateBar();
@@ -4196,6 +4217,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           () => undefined,
         );
         const written = await client.restoreRevision(key, revisionId, { expectedVersion });
+        wrote(written);
         session.applyWrite(expectedVersion, written);
         session.clearFailed(key);
         forgetRemovals(key);
@@ -4277,8 +4299,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       closeActive(false, true);
       scan();
       loadError = undefined;
+      const own = new Map<string, Set<number>>();
+      ownWrites.add(own);
       try {
         await session.load([...new Set([...groupByDocument(fields).keys(), ...lists.map((list) => list.info.key)])]);
+        // The version each document holds once the summaries are taken: a newer summary, or one of our own writes.
+        const loaded = new Map([...session.documents].map(([key, state]) => [key, state.version]));
         // The failure is resolved; its toast goes, unless something newer has replaced it.
         if (loadFailureToast !== undefined) toast.hideIf(loadFailureToast);
         loadFailureToast = undefined;
@@ -4293,22 +4319,30 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             .map((key) => session.document(key).catch(() => undefined)),
         );
         lifecycleStep({ type: "refreshed", editable });
-        for (const key of Object.keys(readiness.state().docs)) {
+        // A summary can carry our own write before its answer lands: once the document's writes settle, every version
+        // this session wrote is known, and only one it didn't write means another editor's change replaced the draft.
+        const marked = Object.keys(readiness.state().docs);
+        await Promise.all(marked.map((key) => session.pending(key)));
+        for (const key of marked) {
           const before = known.get(key);
           const now = session.documents.get(key);
-          if (!before || !now) continue;
+          const at = loaded.get(key);
+          if (!before || !now || at === undefined || readiness.state().docs[key] === undefined) continue;
           const lost = {
             publish: before.access.publish && !now.access.publish,
             edit: before.access.edit && !now.access.edit,
           };
           if (lost.publish || lost.edit) readiness.dispatch({ type: "accessLost", key, ...lost });
-          readiness.dispatch({ type: "refresh", key, moved: before.version !== now.version });
+          const moved = at !== before.version && own.get(key)?.has(at) !== true;
+          readiness.dispatch({ type: "refresh", key, moved });
         }
       } catch (error) {
         loadError = `${strings.loadFailed}: ${errorMessage(error, strings)}`;
         loadFailureToast = toast.show(loadError, "error", [
           { label: strings.retry, onClick: () => void api.refresh() },
         ]);
+      } finally {
+        ownWrites.delete(own);
       }
       if (destroyed) return;
       dress();
