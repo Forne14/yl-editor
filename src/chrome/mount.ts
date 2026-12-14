@@ -906,7 +906,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    */
   function listLanded(key: string, path: string): void {
     lifecycleStep({ type: "listLanded", key, path });
-    readiness.dispatch({ type: "listChange", key, path, written: true });
   }
 
   /** Whether a write to one of the lists `entry`'s positional address counts its index in is queued or on the wire. */
@@ -1529,6 +1528,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           session.applyWrite(expectedVersion, document);
           // Landed: a positional upload counting its index in this list may name another item now (rule 4).
           listLanded(key, path);
+          // The draft moved: an open sheet asks again, and no marker under this list survives to land on another item.
+          readiness.dispatch({ type: "listChange", key, path, written: true });
           session.touch(key, [path]);
           updateBar();
           const stored = valueAtPath(document.payload, path);
@@ -1933,6 +1934,10 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     else outlines.schedule();
     updateBar();
     syncMediaChrome();
+    // A list swapped or arranged (ruled in review round 1): its items' markers go, so none lands on another item.
+    for (const list of addedLists) {
+      readiness.dispatch({ type: "listChange", key: list.info.key, path: list.info.path, written: false });
+    }
     readiness.sync();
   }
 
@@ -2939,8 +2944,13 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     ticket: number;
     /** Publish only: what the readiness check says about the document (#84). */
     readiness: HTMLElement;
-    /** What `readiness` shows now (phase and ticket), so a notification that changes nothing redraws nothing. */
+    /**
+     * What `readiness` shows now: phase, ticket and each issue as resolved (status and the fields it reaches), so a
+     * notification that changes nothing redraws nothing, and a change of fields, payload or edit access redraws.
+     */
     drawn: string;
+    /** The issue items drawn last, by what each shows: an unchanged one is kept, with its focus. */
+    issueItems: Map<string, HTMLElement>;
   }
 
   /** The issues of a publish refusal (422 `rule: "publish"`), or none when the body isn't that shape. */
@@ -2956,16 +2966,22 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
 
   /**
    * Bulk publish and discard act on touched documents the user may publish, listed before anything happens. `only`
-   * lists one document instead, touched or not, after a publish of it conflicted.
+   * lists these documents instead, touched or not: the one whose publish conflicted, or every document a run held back
+   * as not ready (Show what's missing).
    */
-  function openBulk(kind: "publish" | "discard", opener: HTMLElement, only?: string, quiet = false): void {
+  function openBulk(kind: "publish" | "discard", opener: HTMLElement, only?: readonly string[], quiet = false): void {
     const title = kind === "publish" ? strings.publishTitle : strings.discardTitle;
     openSheet(
       title,
       (body) => {
         // Built here, not before `openSheet`: it commits the open edit first, and that save must be listed.
-        const onlyState = only === undefined ? undefined : session.documents.get(only);
-        const touched = only === undefined ? bulkDocuments() : onlyState ? [onlyState] : [];
+        const touched =
+          only === undefined
+            ? bulkDocuments()
+            : [...new Set(only)].flatMap((key) => {
+                const state = session.documents.get(key);
+                return state ? [state] : [];
+              });
         const eligible = touched.filter((state) => (kind === "publish" ? state.access.publish : state.access.edit));
         let isOpen = true;
         const nothing = () =>
@@ -3160,6 +3176,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
                 ticket: 0,
                 readiness: readinessBlock,
                 drawn: "",
+                issueItems: new Map(),
               };
               rows.set(state.key, row);
               if (kind === "publish") void review(state.key, row);
@@ -3180,7 +3197,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           });
         }
         if (only !== undefined && kind === "publish" && !quiet) {
-          for (const row of rows.values()) showNotice(row, format(strings.publishConflict, { key: only }));
+          for (const [key, row] of rows) showNotice(row, format(strings.publishConflict, { key }));
         }
 
         /** Resolves once none of `keys` is waiting for an answer, or the sheet has closed. */
@@ -3196,17 +3213,20 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             check();
           });
         /** One issue of a not ready row: its message, and Go to field, or why there isn't one. */
-        const issueItem = (key: string, issue: ResolvedIssue, resolved: readonly ResolvedIssue[], muted: boolean) => {
+        const issueItem = (key: string, issue: ResolvedIssue, muted: boolean) => {
           let action: HTMLElement | null = null;
           if (!muted && issue.status === "field") {
             action = button(
               strings.readinessGoTo,
               () => {
                 const path = issue.path;
-                if (path === undefined) return;
+                const doc = readiness.state().docs[key];
+                if (path === undefined || !doc) return;
+                // Read now, not when the item was drawn: the marks are every missing field the page has at this moment.
+                const marks = marksOf(readiness.resolve(key, doc.issues));
                 // The sheet closes first (its teardown ends the check), then the markers go on and the field takes focus.
                 sheet.close(false);
-                readiness.dispatch({ type: "goTo", key, path, marks: marksOf(resolved) });
+                readiness.dispatch({ type: "goTo", key, path, marks });
               },
               "ghost",
               { "aria-label": format(strings.readinessGoToFor, { message: issue.message }) },
@@ -3221,16 +3241,24 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             action,
           ]);
         };
-        /** Draws every row's check from the core's state; a row whose state didn't change keeps its nodes (and focus). */
+        /**
+         * Draws every row's check from the core's state and the page as it is: a row whose drawing would be the same keeps
+         * its nodes, and a redrawn row keeps each issue item that shows the same thing, so focus on it stays.
+         */
         const drawReadiness = () => {
           for (const [key, row] of rows) {
             const doc = readiness.state().docs[key];
-            const signature = doc ? `${doc.phase}:${doc.ticket}:${doc.issues.length}` : "none";
+            const listed = doc?.phase === "notReady" || doc?.phase === "stale";
+            const resolved = listed ? readiness.resolve(key, doc.issues) : [];
+            const signature = doc ? `${doc.phase}:${doc.ticket}:${JSON.stringify(resolved)}` : "none";
             if (signature === row.drawn) continue;
             row.drawn = signature;
-            const focusWasInside = row.readiness.contains(document.activeElement);
+            const focused = document.activeElement;
+            const focusWasInside = focused !== null && row.readiness.contains(focused);
             const title = (count: number) =>
               count === 1 ? strings.readinessOne : format(strings.readinessMany, { count });
+            const previous = row.issueItems;
+            row.issueItems = new Map();
             let content: HTMLElement | null = null;
             if (doc?.phase === "checking") {
               content = element("div", { class: "cms-diff" }, [
@@ -3243,7 +3271,14 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
               ]);
             } else if (doc?.phase === "notReady" || doc?.phase === "stale") {
               const stale = doc.phase === "stale";
-              const resolved = readiness.resolve(key, doc.issues);
+              const items = resolved.map((issue) => {
+                let id = `${stale}|${JSON.stringify(issue)}`;
+                // The same issue twice: each keeps its own item.
+                while (row.issueItems.has(id)) id += "+";
+                const item = previous.get(id) ?? issueItem(key, issue, stale);
+                row.issueItems.set(id, item);
+                return item;
+              });
               content = element(
                 "div",
                 {
@@ -3254,17 +3289,16 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
                   element("p", { class: stale ? "cms-readiness__title cms-muted" : "cms-readiness__title" }, [
                     title(resolved.length),
                   ]),
-                  element(
-                    "ul",
-                    { class: "cms-readiness__list" },
-                    resolved.map((issue) => issueItem(key, issue, resolved, stale)),
-                  ),
+                  element("ul", { class: "cms-readiness__list" }, items),
                   stale ? element("p", { class: "cms-muted" }, [strings.readinessStale]) : null,
                 ],
               );
             }
             row.readiness.replaceChildren(...(content ? [content] : []));
-            if (focusWasInside) (row.readiness.querySelector("button") ?? sheet.node.querySelector("button"))?.focus();
+            if (!focusWasInside) continue;
+            // Moving a node drops its focus: the kept one takes it back; else the row's first button, else the sheet's.
+            if (focused instanceof HTMLElement && row.readiness.contains(focused)) focused.focus();
+            else (row.readiness.querySelector("button") ?? sheet.node.querySelector("button"))?.focus();
           }
         };
         const unsubscribeReadiness =
@@ -3431,14 +3465,15 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             const notDone = keys.filter((key) => rows.has(key));
             if (notDone.length === 0) {
               if (held.length > 0) {
-                const [first] = held;
+                const skipped = when !== undefined ? strings.readinessScheduledSkipped : strings.readinessSkipped;
                 toast.show(
-                  format(strings.readinessSkipped, { done: total, total: total + held.length, keys: held.join(", ") }),
+                  format(skipped, { done: total, total: total + held.length, keys: held.join(", ") }),
                   "info",
                   [
                     {
                       label: strings.readinessShow,
-                      onClick: () => openBulk("publish", publishButton, first, true),
+                      // Every held document, not only the first.
+                      onClick: () => openBulk("publish", publishButton, held, true),
                       variant: "primary",
                     },
                     { label: strings.close, onClick: () => toast.hide(), variant: "ghost" },
@@ -3542,7 +3577,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
 
   /** After a publish outside the sheet conflicted: the sheet, on that one document's updated diff. */
   function reviewConflict(key: string): void {
-    openBulk("publish", publishButton, key);
+    openBulk("publish", publishButton, [key]);
   }
 
   function openRevisions(opener: HTMLElement): void {

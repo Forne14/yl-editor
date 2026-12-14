@@ -20,11 +20,15 @@
 //   `inFlight(state)` is exactly the number of documents with `request === "running"`.
 // - ANNOUNCE. One `announce` per landing of the newest ticket (not ready, check failed), never for a dropped answer.
 // - MARKERS. A document is kept in `docs` only while it has a request, a phase other than `none`, or markers. Markers
-//   are set only by `goTo`, and go on: saving that field (`save`, no ask), a catch-up or a version-moving refresh
-//   (the draft was replaced), Discard, Restore, `done`, `destroy`, and losing edit access. Every marker removal is an
-//   `unmark` effect, so the shell's DOM and the state never disagree. `sheetClosed` leaves markers alone.
+//   are set only by `goTo`, and go on: saving that field or a path above it (`save`, no ask), any change of a list
+//   holding it (`listChange`: a move, add, remove, or its markup swapped or arranged; ruled in review round 1, so a
+//   marker never lands on another item), a catch-up or a version-moving refresh (the draft was replaced), Discard,
+//   Restore, `done`, `destroy`, and losing edit access. Every marker removal is an `unmark` effect, so the shell's DOM
+//   and the state never disagree. `sheetClosed` leaves markers alone. After a `save` or `listChange` at path p, no
+//   marker of the document sits at p or under it (`within`).
 // - BOUND. No timer here: the 10 s timeout is an event (`timedOut`) the shell sends once per running request, and no
-//   automatic retry exists (`retry` is the editor's press). One re-ask at most per landed draft change.
+//   automatic retry exists (`retry` is the editor's press). One re-ask at most per landed draft change: a `listChange`
+//   asks again only when `written` (a write landed); a markup-only swap or arrangement never asks.
 import type { PublishCheckIssue, PublishCheckResponse } from "../http/wire-types.ts";
 
 /** At most this many documents are asked about at once; the rest wait their turn. */
@@ -104,6 +108,11 @@ export interface ReadinessStep {
 
 export const initialReadiness = (): ReadinessState => ({ sheet: false, docs: {}, queue: [], floor: 0 });
 
+/** Whether field path `path` is `root` or lies under it (`team` holds `team.0.name` and `team[_key=a].name`). */
+export function within(path: string, root: string): boolean {
+  return path === root || path.startsWith(`${root}.`) || path.startsWith(`${root}[`);
+}
+
 /** Phases in which an answer is on its way: the row waits, and Confirm waits with it. */
 const asking = (phase: Phase) => phase === "checking" || phase === "stale";
 
@@ -153,6 +162,16 @@ function tidy(state: ReadinessState, key: string): void {
   if (!doc || doc.request !== "idle" || doc.phase !== "none" || doc.marks.length > 0) return;
   state.floor = Math.max(state.floor, doc.ticket);
   delete state.docs[key];
+}
+
+/** Takes off the document's markers at `root` or under it, as one `unmark` naming them. */
+function unmarkWithin(state: ReadinessState, key: string, root: string, effects: ReadinessEffect[]): void {
+  const doc = state.docs[key];
+  if (!doc) return;
+  const gone = doc.marks.filter((mark) => within(mark.path, root));
+  if (gone.length === 0) return;
+  doc.marks = doc.marks.filter((mark) => !within(mark.path, root));
+  effects.push({ type: "unmark", key, paths: gone.map((mark) => mark.path) });
 }
 
 function unmarkAll(state: ReadinessState, key: string, effects: ReadinessEffect[]): void {
@@ -243,19 +262,14 @@ export function stepReadiness(previous: ReadinessState, event: ReadinessEvent): 
         effects.push({ type: "announce", key: event.key, kind: "notReady", count: event.issues.length });
       }
       break;
-    case "save": {
-      if (doc) {
-        const gone = doc.marks.filter((mark) => mark.path === event.path);
-        if (gone.length > 0) {
-          doc.marks = doc.marks.filter((mark) => mark.path !== event.path);
-          effects.push({ type: "unmark", key: event.key, paths: [event.path] });
-        }
-      }
+    case "save":
+      // A save of a whole list replaces its items too: their markers go with the field's own.
+      unmarkWithin(state, event.key, event.path, effects);
       draftMoved(state, event.key, effects);
       break;
-    }
     case "listChange":
-      draftMoved(state, event.key, effects);
+      unmarkWithin(state, event.key, event.path, effects);
+      if (event.written) draftMoved(state, event.key, effects);
       break;
     case "catchUp":
       unmarkAll(state, event.key, effects);
