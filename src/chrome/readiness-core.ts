@@ -26,6 +26,10 @@
 //   Restore, `done`, `destroy`, and losing edit access. Every marker removal is an `unmark` effect, so the shell's DOM
 //   and the state never disagree. `sheetClosed` leaves markers alone. After a `save` or `listChange` at path p, no
 //   marker of the document sits at p or under it (`within`).
+// - EDITING (review round 2). `editing` follows edit mode: true at mount, false after `done` and `destroy`, true again
+//   on `edit`. Markers exist only while editing: `marks` is empty whenever `editing` is false, because `done` and
+//   `destroy` take every marker off and a `goTo` while not editing is ignored (no marks stored, no focus). The sheet
+//   may still be open outside editing (a review after a host `api.publish` conflict): its checks run as usual.
 // - BOUND. No timer here: the 10 s timeout is an event (`timedOut`) the shell sends once per running request, and no
 //   automatic retry exists (`retry` is the editor's press). One re-ask at most per landed draft change: a `listChange`
 //   asks again only when `written` (a write landed); a markup-only swap or arrangement never asks.
@@ -110,6 +114,7 @@ export interface ReadinessStep {
   effects: ReadinessEffect[];
 }
 
+/** The chrome mounts in edit mode, so a fresh core is editing. */
 export const initialReadiness = (): ReadinessState => ({ sheet: false, editing: true, docs: {}, queue: [], floor: 0 });
 
 /** Whether field path `path` is `root` or lies under it (`team` holds `team.0.name` and `team[_key=a].name`). */
@@ -233,6 +238,7 @@ export function stepReadiness(previous: ReadinessState, event: ReadinessEvent): 
   const doc = "key" in event ? state.docs[event.key] : undefined;
   switch (event.type) {
     case "edit":
+      state.editing = true;
       break;
     case "sheetOpened": {
       closeSheet(state, effects);
@@ -288,6 +294,8 @@ export function stepReadiness(previous: ReadinessState, event: ReadinessEvent): 
       }
       break;
     case "goTo": {
+      // Markers dress fields, and fields are dressed only while editing: outside it there is nothing to go to.
+      if (!state.editing) break;
       const target = (state.docs[event.key] ??= {
         phase: "none",
         request: "idle",
@@ -326,6 +334,7 @@ export function stepReadiness(previous: ReadinessState, event: ReadinessEvent): 
       }
       state.queue = [];
       state.sheet = false;
+      state.editing = false;
       break;
   }
   if ("key" in event) tidy(state, event.key);

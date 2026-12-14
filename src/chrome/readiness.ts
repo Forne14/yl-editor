@@ -22,6 +22,9 @@
 //   takes back the badge, the `aria-describedby` id and the `unready` state.
 // - RESOLUTION. Markup decides which fields an issue reaches, never layout (ruled in review round 1): the field at the
 //   issue's path or the nearest above it; else every field under it, in page order. "Not on this page" only when none.
+//   First, in this order (review round 2): an empty path is the whole document's (`document`), and while not editing
+//   no issue reaches a field (`notEditing`); both show the host's message only, with no Go to field, no note and no
+//   console warning. Only an `off` issue warns, once per document per mount.
 // - REDRAW. `sync()` from the outside (a scan, a swap, a dressing, a refresh) notifies the subscribers, so a sheet row
 //   that shows Go to field, Not on this page or Needs edit access redraws when the fields, payload or edit access it
 //   was drawn from change.
@@ -49,7 +52,7 @@ export const CHECK_TIMEOUT_MS = 10_000;
 export type IssueStatus = "field" | "off" | "locked" | "document" | "notEditing";
 
 /**
- * An issue as the sheet row shows it. For "field": `paths` are every field it reaches, in page order, and `path` is the
+ * An issue as the sheet row shows it. "document" (an empty path) and "notEditing" show the message only. For "field": `paths` are every field it reaches, in page order, and `path` is the
  * first of them, the one Go to field focuses.
  */
 export interface ResolvedIssue {
@@ -101,7 +104,8 @@ const byPageOrder = (a: FieldRecord, b: FieldRecord) =>
       : 1;
 
 /**
- * Which page fields, if any, each issue of `key` reaches: markup decides, never layout. The field at the issue's path or
+ * Which page fields, if any, each issue of `key` reaches: markup decides, never layout. An empty path reaches none
+ * (`document`), and nothing does while not editing (`notEditing`). Else the field at the issue's path or
  * the nearest above it first; else every field under the issue's path (an issue on `cover` reaches `cover.desktop` and
  * `cover.phone`), in page order, so Go to field focuses the first and marks them all. "off" only when none exist.
  */
@@ -111,11 +115,15 @@ export function resolveIssues(
   fields: readonly FieldRecord[],
   payload: unknown,
   canEdit: boolean,
-  _editing: boolean,
+  editing: boolean,
 ): ResolvedIssue[] {
   // The records' own order is not the page's (a swap appends what it brings in): sort by the markup.
   const mine = fields.filter((record) => record.info.key === key && !inHiddenSubtree(record.element)).sort(byPageOrder);
   return issues.map((issue) => {
+    // A root-level rule names no field: the message is all there is (ruled in review round 2).
+    if (issue.path.length === 0) return { message: issue.message, status: "document" };
+    // Fields are dressed, and Go to field means something, only while editing.
+    if (!editing) return { message: issue.message, status: "notEditing" };
     if (!canEdit) return { message: issue.message, status: "locked" };
     const candidates = candidatePaths(issue.path, payload);
     for (const forms of candidates) {
