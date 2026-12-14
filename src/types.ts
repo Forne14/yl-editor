@@ -157,11 +157,17 @@ export interface ContentStore {
    * The values also go into the draft when there is one (validated only if the draft passed its schema before); the
    * draft is dropped, with its schedule, when it then equals the published payload, and otherwise kept with its
    * schedule. Returns the published view, as `publish` does: never draft content. Throws `PathError` for an empty list,
-   * a duplicate or nested path, a path the published payload or an existing draft cannot take (a draft-only item), an
-   * index step whose items carry different `_key`s in the two payloads, and a no-value path undefined in the draft;
-   * `DocumentStateError` for a never-published document and for a no-value entry with no draft;
-   * `ContentValidationError` when the published result fails the schema or a valid draft would become invalid. A
-   * refusal writes nothing.
+   * a duplicate or nested path, a path the published payload or an existing draft cannot take (a draft-only item), and
+   * a no-value path undefined in the draft; `DocumentStateError` for a never-published document and for a no-value
+   * entry with no draft; `ContentValidationError` when the published result fails the schema or a valid draft would
+   * become invalid. A refusal writes nothing.
+   *
+   * Index paths: with a draft, every index step must land on items carrying the same `_key` in the published payload
+   * and the draft, or the call throws `PathError` (an unkeyed item, a key on one side only, different keys). Publish a
+   * plain array whole, or use a `[_key=…]` path. With no draft, index paths resolve against the published payload.
+   *
+   * Known limits: a draft that only fails the schema is tolerated (values set, stored as is). A draft that can't be read
+   * or migrated, and a live result that fails the schema, refuse; the host fixes them with a migration.
    *
    * @see docs/store.md → publishPaths
    */

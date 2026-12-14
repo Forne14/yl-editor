@@ -334,17 +334,19 @@ export function createSqliteContentStore(
    */
 
   /*
-   * `publishPaths` invariants (#82, review round 1 of PR #88):
+   * `publishPaths` invariants (#82, review rounds 1 and 2 of PR #88):
    * - Claim: one `mutate` transaction. The row read, every check and every write are atomic. A refusal (empty list, a
-   *   bad, duplicate or nested path, a path the published payload or an existing draft cannot take, an index step whose
-   *   items carry different `_key`s in the two payloads, a never-published document, a no-value entry with no draft or
-   *   whose draft value is undefined, a published payload failing the schema, a valid draft made invalid, a stale
-   *   version) throws before the first write, so it writes nothing.
+   *   bad, duplicate or nested path, a path the published payload or an existing draft cannot take, an index step that
+   *   does not land on same-`_key` items in the two payloads, a never-published document, a no-value entry with no
+   *   draft or whose draft value is undefined, a stored payload that can't be read or migrated, a published result
+   *   failing the schema, a valid draft made invalid, a stale version) throws before the first write, so it writes
+   *   nothing.
    * - What goes live: the published payload, migrated, with each entry's value set at its path, validated as a whole.
    *   A value is the entry's own, or else the draft's value at the path. Nothing else of the draft goes live.
-   * - Same item: every entry's path, with or without a value, is walked in the published payload and the draft (when
-   *   there is one). At each index step where both elements are objects carrying `_key`, the keys are equal; otherwise
-   *   the index names different items in the two payloads, and the call throws `PathError`.
+   * - Same item (ruling 1 of round 2): with a draft, every entry's path, with or without a value, is walked in the
+   *   published payload and the draft. Every index step lands, on both sides, on an object carrying `_key`, and the two
+   *   keys are equal; an unkeyed element, a key on one side only, a missing element or differing keys throw `PathError`.
+   *   With no draft, index steps resolve against the published payload alone. `_key` steps match by key on each side.
    * - The draft holds what went live: with a draft, a value entry is also set in it, and a path the draft cannot take
    *   is a `PathError`. Rulings 3 and 5 keep the schedule because the draft already matches the published paths; a
    *   draft that did not would undo them when the schedule fires.
@@ -380,8 +382,9 @@ export function createSqliteContentStore(
     typeof node === "object" && node !== null && !Array.isArray(node) && Object.hasOwn(node, "_key");
 
   /**
-   * Throws `PathError` when an index step of `segments` reaches items with different `_key`s in the published payload
-   * and the draft: the index would name one item live and another in the draft. Missing steps are left to `setAt`/`getAt`.
+   * Throws `PathError` unless every index step of `segments` lands on items carrying the same `_key` in the published
+   * payload and the draft. An index alone can't tell an item moved, removed or inserted, so without keys on both sides
+   * it could name one item live and another in the draft. A missing non-index step is left to `setAt`/`getAt`.
    */
   const requireSameItems = (published: unknown, draft: unknown, segments: readonly Segment[]): void => {
     let live = published;
@@ -389,11 +392,12 @@ export function createSqliteContentStore(
     for (const segment of segments) {
       live = getAt(live, [segment]);
       pending = getAt(pending, [segment]);
-      if (live === undefined || pending === undefined) return;
-      if (typeof segment === "number" && hasOwnKey(live) && hasOwnKey(pending) && live._key !== pending._key)
-        throw new PathError(
-          `publishPaths: index ${segment} is a different item in the published payload and the draft`,
-        );
+      if (typeof segment === "number") {
+        if (!hasOwnKey(live) || !hasOwnKey(pending) || live._key !== pending._key)
+          throw new PathError(
+            `publishPaths: index ${segment} must land on items with the same _key in the published payload and the draft; publish the whole array or use a [_key=…] path`,
+          );
+      } else if (live === undefined || pending === undefined) return;
     }
   };
 
