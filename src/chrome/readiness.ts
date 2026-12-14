@@ -175,7 +175,10 @@ export interface ReadinessHost {
   announce(text: string): void;
   /** Writes the field's save state again, as `showField` does, once a marker leaves it. */
   restate(record: FieldRecord): void;
-  /** The check answered 403: the publisher lost access to this document. */
+  /**
+   * The check answered 403. The route allows canEdit OR canPublish, so both rights are gone: the host drops both and
+   * sends `accessLost` with `publish` and `edit` (review round 3), which ends the row and takes the markers off.
+   */
   forbidden(key: string): void;
   timeoutMs?: number;
 }

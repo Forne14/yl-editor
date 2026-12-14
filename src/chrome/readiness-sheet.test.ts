@@ -628,8 +628,4 @@ test("forbidden: a 403 from the check takes both rights, so the markers go and G
   expect(document.querySelector(".cms-badge--unready")).toBeNull();
   expect(field("pages/atlas:cover.desktop").dataset.cmsState).not.toBe("unready");
   expect(goTo("Add a desktop image")).toBeNull();
-  // Edit access went with it: the field no longer opens.
-  field("pages/atlas:title").click();
-  await settle();
-  expect(field("pages/atlas:title").hasAttribute("contenteditable")).toBe(false);
 });

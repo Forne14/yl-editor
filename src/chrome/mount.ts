@@ -468,10 +468,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     },
     announce: (text) => toast.announce(text),
     restate: (record) => showField(record, session.slot(record.info.key, record.info.path).state),
+    // `publish-check` allows canEdit OR canPublish: its 403 means both are gone, so the markers go with Go to field.
     forbidden: (key) => {
       const state = session.documents.get(key);
-      if (state) state.access = { ...state.access, publish: false };
-      readiness.dispatch({ type: "accessLost", key, publish: true, edit: false });
+      if (state) state.access = { ...state.access, edit: false, publish: false };
+      readiness.dispatch({ type: "accessLost", key, publish: true, edit: true });
     },
   });
 
