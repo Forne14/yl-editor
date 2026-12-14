@@ -699,6 +699,13 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   /** The floating badge; a ready entry's field says it is ready to save (rule 2). */
   function showBadge(record: FieldRecord): void {
     badgeShown = record;
+    // A marked field's marker badge takes the place of its label badge, as the board draws it (review round 3 of
+    // #101): nothing else is drawn over it. Once the marker goes, the next hover or focus shows the label again.
+    if (readiness.isMarked(record)) {
+      describeMedia(record);
+      hideBadge();
+      return;
+    }
     badge.show(record);
     const entry = tasks.get(record.id);
     badge.node.classList.toggle("cms-badge--ready", entry?.ready !== undefined);
