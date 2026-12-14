@@ -14,14 +14,14 @@ const issue = (...path: (string | number)[]) => ({ path, message: `missing ${pat
 
 test("an issue reaches the field with its exact path", () => {
   const fields = page(`<i data-edit-field="a/b:cover.desktop"></i>`);
-  expect(resolveIssues("a/b", [issue("cover", "desktop")], fields, {}, true)).toEqual([
+  expect(resolveIssues("a/b", [issue("cover", "desktop")], fields, {}, true, true)).toEqual([
     { message: "missing cover.desktop", status: "field", path: "cover.desktop", paths: ["cover.desktop"] },
   ]);
 });
 
 test("an issue below a field reaches the nearest field above it", () => {
   const fields = page(`<i data-edit-field="a/b:cover"></i>`);
-  expect(resolveIssues("a/b", [issue("cover", "desktop")], fields, {}, true)[0]).toMatchObject({ path: "cover" });
+  expect(resolveIssues("a/b", [issue("cover", "desktop")], fields, {}, true, true)[0]).toMatchObject({ path: "cover" });
 });
 
 test("an issue with no field at or above it reaches every field under it, the first in page order first", () => {
@@ -29,14 +29,14 @@ test("an issue with no field at or above it reaches every field under it, the fi
     `<i data-edit-field="a/b:cover.desktop"></i><i data-edit-field="a/b:covers.x"></i><i data-edit-field="a/b:cover.phone"></i>`,
   );
   // The records' own order is not the page's: a swap appends the fields it brings in.
-  expect(resolveIssues("a/b", [issue("cover")], [...fields].reverse(), {}, true)).toEqual([
+  expect(resolveIssues("a/b", [issue("cover")], [...fields].reverse(), {}, true, true)).toEqual([
     { message: "missing cover", status: "field", path: "cover.desktop", paths: ["cover.desktop", "cover.phone"] },
   ]);
 });
 
 test("a field at or above the issue wins over the fields under it", () => {
   const fields = page(`<i data-edit-field="a/b:cover.desktop"></i><i data-edit-field="a/b:cover"></i>`);
-  expect(resolveIssues("a/b", [issue("cover")], fields, {}, true)[0]).toMatchObject({
+  expect(resolveIssues("a/b", [issue("cover")], fields, {}, true, true)[0]).toMatchObject({
     path: "cover",
     paths: ["cover"],
   });
@@ -47,7 +47,7 @@ test("an issue on a list item reaches the item's fields under it, keyed or index
   const fields = page(
     `<i data-edit-field="a/b:team[_key=ana].photo"></i><i data-edit-field="a/b:team[_key=bo].photo"></i><i data-edit-field="a/b:team[_key=ana].name"></i>`,
   );
-  expect(resolveIssues("a/b", [issue("team", 0)], fields, payload, true)[0]).toMatchObject({
+  expect(resolveIssues("a/b", [issue("team", 0)], fields, payload, true, true)[0]).toMatchObject({
     status: "field",
     paths: ["team[_key=ana].photo", "team[_key=ana].name"],
   });
@@ -61,6 +61,7 @@ test("an index in the issue reaches a keyed item field, and an indexed one", () 
     [issue("team", 0, "photo"), issue("team", 1, "photo")],
     fields,
     payload,
+    true,
     true,
   );
   expect(first).toMatchObject({ status: "field", path: "team[_key=ana].photo" });
@@ -77,13 +78,33 @@ test("no field, another document's field, or a hidden or inert subtree is off th
     fields,
     {},
     true,
+    true,
   );
   expect(statuses.map((entry) => entry.status)).toEqual(["off", "off", "off", "off"]);
 });
 
 test("a publisher without edit access gets locked issues, never a field", () => {
   const fields = page(`<i data-edit-field="a/b:title"></i>`);
-  expect(resolveIssues("a/b", [issue("title")], fields, {}, false)[0]?.status).toBe("locked");
+  expect(resolveIssues("a/b", [issue("title")], fields, {}, false, true)[0]?.status).toBe("locked");
+});
+
+test("an issue with an empty path (a root-level refine) is the document's: message only, whatever the page or access", () => {
+  const fields = page(`<i data-edit-field="a/b:title"></i>`);
+  const root = { path: [], message: "Fill in the page" };
+  for (const canEdit of [true, false])
+    expect(resolveIssues("a/b", [root], fields, {}, canEdit, true)).toEqual([
+      { message: "Fill in the page", status: "document" },
+    ]);
+});
+
+test("while not editing no issue reaches a field: message only, no Go to field and no note", () => {
+  const fields = page(`<i data-edit-field="a/b:title"></i>`);
+  const statuses = resolveIssues("a/b", [issue("title"), issue("none")], fields, {}, true, false);
+  expect(statuses).toEqual([
+    { message: "missing title", status: "notEditing" },
+    { message: "missing none", status: "notEditing" },
+  ]);
+  expect(resolveIssues("a/b", [issue("title")], fields, {}, false, false)[0]?.status).toBe("notEditing");
 });
 
 test("two issues on one field give one marker with both messages", () => {

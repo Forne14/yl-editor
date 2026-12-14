@@ -245,6 +245,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   let badgeShown: FieldRecord | undefined;
   /** The one ready toast's token (rule 2), while it may be showing: the core decides which entry it names. */
   let readyToastToken: number | undefined;
+  /** The toast after a run that held documents back (Show what's missing): hidden on Done. */
+  let heldToastToken: number | undefined;
   /** Per entry id, the failure toast shown for it, while it may be showing. */
   const failureToasts = new Map<number, number>();
   /**
@@ -1224,6 +1226,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     bar.hidden = !next;
     enterButton.hidden = next;
     if (next) {
+      // Before the dressing: a sheet row redrawn from it may offer Go to field again.
+      readiness.dispatch({ type: "edit" });
       for (const record of fields) attachRecord(record);
       for (const list of lists) attachListRecord(list);
       attachGroups();
@@ -1240,6 +1244,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       lifecycleStep({ type: "done" });
       // Markers first: they hand the host's markup back before the fields let go of theirs.
       readiness.dispatch({ type: "done" });
+      // Show what's missing goes to Go to field, which exists only while editing: its toast goes with Done.
+      if (heldToastToken !== undefined) toast.hideIf(heldToastToken);
+      heldToastToken = undefined;
       hideBadge();
       // Not editing: no guard, no veil (§8.7).
       syncMediaChrome();
@@ -2968,6 +2975,20 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    * Bulk publish and discard act on touched documents the user may publish, listed before anything happens. `only`
    * lists these documents instead, touched or not: the one whose publish conflicted, or every document a run held back
    * as not ready (Show what's missing).
+   *
+   * Invariants of the sheet (review round 2 of #101, feat(chrome): publish readiness on the Publish sheet):
+   * - ROWS. A row leaves by `drop` only: through `recheckRows` (access lost, or a save that never changed it) or a
+   *   run's own success. While `running`, from Confirm's press to `resume` or the sheet's close, `recheckRows` runs only
+   *   before the run's plan is made; once made, no row leaves except by being sent, so every planned key is either
+   *   done (its row gone) or not done (its row still there). A key whose publisher access went during the run is not
+   *   sent and counts as not done; `resume` then takes its row off.
+   * - EMPTY. When the last row leaves, the body says there is nothing to do and Confirm leaves with the rows (disabled,
+   *   and `syncConfirm` keeps it disabled with no rows): an empty sheet never has an enabled Confirm.
+   * - CHECKS (publish). The sheet owns the readiness requests: `sheetOpened` at open, `sheetClosed` at teardown, and a
+   *   dropped row ends its check (`accessLost`). It may be open outside editing (a review after a host `api.publish`
+   *   conflict): then each issue shows its message only, and the held toast offers Show what's missing only while
+   *   editing (Done hides it), because Go to field and markers exist only while editing.
+   * Bounds: one `settling` wait per document; one readiness subscription per sheet, ended at teardown.
    */
   function openBulk(kind: "publish" | "discard", opener: HTMLElement, only?: readonly string[], quiet = false): void {
     const title = kind === "publish" ? strings.publishTitle : strings.discardTitle;
@@ -3078,38 +3099,58 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           settling.set(key, wait);
           return wait;
         };
-        /**
-         * Brings the rows up to date with the writes that have settled. A document listed only because its save was on
-         * its way, and which that save never changed, is another editor's to publish or discard, or to lose: it goes.
-         * `only` listed its document on purpose, touched or not.
-         */
         /** A row that leaves the sheet ends its check: the core takes it as the row's access ending. */
         const leave = (key: string) => {
           if (kind === "publish") readiness.dispatch({ type: "accessLost", key, publish: true, edit: false });
         };
-        const recheckRows = () => {
+        /** Takes a row off the sheet: its node, its diff read and review, its upload lines. */
+        const drop = (key: string, row: SheetRow) => {
+          row.item.remove();
+          row.ticket += 1;
+          if (row.review) session.endReview(key, row.review);
+          rows.delete(key);
+          uploadRows.delete(key);
+        };
+        /** Publish: a row whose publisher access went (a 403, a refresh) can't be published from here. */
+        const accessGone = (key: string) => kind === "publish" && session.documents.get(key)?.access.publish !== true;
+        /**
+         * Brings the rows up to date: the one path by which rows leave, besides a run's own successes. A row whose
+         * publisher access went goes (its check already ended with the `accessLost` that took it). With `untouched`, so
+         * does a document listed only because its save was on its way, and which that save never changed: it is another
+         * editor's to publish or discard, or to lose (`only` listed its document on purpose, touched or not).
+         * A run calls it only before it plans (while it waits for saves and answers) and in `resume` after it: in
+         * between the rows stay put, so every key it planned is either sent or counted not done.
+         */
+        const recheckRows = (untouched = true) => {
           syncOthers();
+          let lost = false;
           const gone: string[] = [];
-          for (const [key, row] of rows) {
+          for (const [key, row] of [...rows]) {
+            // `leave` notifies the sheet, which may have dropped this row already.
+            if (rows.get(key) !== row) continue;
             const state = session.documents.get(key);
+            if (accessGone(key)) {
+              drop(key, row);
+              lost = true;
+              continue;
+            }
             if (state) row.count.data = ` · ${changeCount(state)}`;
-            if (only !== undefined || state?.touched === true || session.isSaving(key)) continue;
-            row.item.remove();
-            row.ticket += 1;
-            if (row.review) session.endReview(key, row.review);
-            rows.delete(key);
-            uploadRows.delete(key);
+            if (!untouched || only !== undefined || state?.touched === true || session.isSaving(key)) continue;
+            drop(key, row);
             leave(key);
             gone.push(key);
           }
           syncUploads();
-          if (gone.length === 0) return;
-          leftOut.push(...gone);
-          // The note lists every document left out; the live region says only what is new.
-          toast.announce(format(strings.bulkLeftOut, { keys: gone.join(", ") }));
-          leftOutNote.textContent = format(strings.bulkLeftOut, { keys: leftOut.join(", ") });
-          leftOutNote.hidden = false;
-          if (rows.size > 0) return;
+          if (gone.length > 0) {
+            leftOut.push(...gone);
+            // The note lists every document left out; the live region says only what is new.
+            toast.announce(format(strings.bulkLeftOut, { keys: gone.join(", ") }));
+            leftOutNote.textContent = format(strings.bulkLeftOut, { keys: leftOut.join(", ") });
+            leftOutNote.hidden = false;
+          }
+          if ((gone.length === 0 && !lost) || rows.size > 0) return;
+          // The last row went: the sheet says there is nothing to publish, and Confirm leaves with the rows.
+          confirm.disabled = true;
           const focusWasInside = body.contains(document.activeElement);
           body.replaceChildren(nothing(), uploadsApart, leftOutNote, othersNote);
           if (focusWasInside) sheet.node.querySelector("button")?.focus();
@@ -3231,11 +3272,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
               "ghost",
               { "aria-label": format(strings.readinessGoToFor, { message: issue.message }) },
             );
-          } else if (!muted) {
+          } else if (!muted && (issue.status === "locked" || issue.status === "off")) {
             action = element("span", { class: "cms-muted" }, [
               issue.status === "locked" ? strings.readinessLocked : strings.readinessOffPage,
             ]);
           }
+          // "document" (an empty path) and "notEditing": the host's message only.
           return element("li", { class: "cms-readiness__item" }, [
             element("span", { class: "cms-readiness__text" }, [issue.message]),
             action,
@@ -3304,15 +3346,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         const unsubscribeReadiness =
           kind === "publish"
             ? readiness.subscribe(() => {
-                // A row whose publisher access went (a 403, a refresh) leaves, as it does when its save never changed it.
-                for (const [key, row] of [...rows]) {
-                  if (session.documents.get(key)?.access.publish === true) continue;
-                  row.item.remove();
-                  row.ticket += 1;
-                  if (row.review) session.endReview(key, row.review);
-                  rows.delete(key);
-                  uploadRows.delete(key);
-                }
+                // A row whose publisher access went (a 403, a refresh) leaves, as it does when its save never changed
+                // it; during a run it stays until the run ends (`resume` rechecks), so the run's count stays true.
+                if (!running && [...rows.keys()].some(accessGone)) recheckRows(false);
                 drawReadiness();
                 syncConfirm();
               })
@@ -3351,7 +3387,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             if (heldTitle !== undefined && confirm.textContent !== heldTitle) confirm.textContent = heldTitle;
             if (heldTitle === undefined && kind === "publish" && confirm.textContent !== strings.publish)
               confirm.textContent = strings.publish;
-            confirm.disabled = allHeld;
+            confirm.disabled = allHeld || rows.size === 0;
             return;
           }
           // Setting `min`, even to the same value, empties a half-typed datetime-local in Chromium.
@@ -3374,11 +3410,17 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             if (reason !== undefined) publishAt.setAttribute("aria-invalid", "true");
             else publishAt.removeAttribute("aria-invalid");
           }
-          confirm.disabled = incomplete || past || allHeld;
+          confirm.disabled = incomplete || past || allHeld || rows.size === 0;
         };
-        /** Back to a sheet that can be confirmed, after a run that left something to do. */
+        /**
+         * Back to a sheet that can be confirmed, after a run that left something to do. The rows the run kept in place
+         * (access lost meanwhile) leave now; if none is left, the sheet says so and nothing can be confirmed.
+         */
         const resume = () => {
           running = false;
+          // Lost access only: a row the run failed keeps its notice, whatever its save state now.
+          recheckRows(false);
+          if (rows.size === 0) return;
           if (publishAt) publishAt.disabled = false;
           syncConfirm();
           confirm.focus();
@@ -3444,16 +3486,14 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
               // Closing the sheet stops what hasn't started; its reviews have ended, and nobody is looking.
               if (!isOpen) break;
               const row = rows.get(key);
-              if (!row) continue;
+              // Its publisher access went during the run: not sent, and its row (still there) counts it as not done.
+              if (!row || accessGone(key)) continue;
               inFlight = key;
               try {
                 if (kind === "publish") await publish(key, when, row.review);
                 else await discard(key);
-                row.item.remove();
-                rows.delete(key);
-                uploadRows.delete(key);
+                drop(key, row);
                 leave(key);
-                if (row.review) session.endReview(key, row.review);
               } catch (error) {
                 // Reported below and by `lifecycle`; carry on with the rest.
                 failed.push({ key, error });
@@ -3466,17 +3506,22 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             if (notDone.length === 0) {
               if (held.length > 0) {
                 const skipped = when !== undefined ? strings.readinessScheduledSkipped : strings.readinessSkipped;
-                toast.show(
+                heldToastToken = toast.show(
                   format(skipped, { done: total, total: total + held.length, keys: held.join(", ") }),
                   "info",
                   [
-                    {
-                      label: strings.readinessShow,
-                      // Every held document, not only the first.
-                      onClick: () => openBulk("publish", publishButton, held, true),
-                      variant: "primary",
-                    },
-                    { label: strings.close, onClick: () => toast.hide(), variant: "ghost" },
+                    // Only while editing: Done hides this toast, and a sheet opened outside editing has no Go to field.
+                    ...(editing
+                      ? [
+                          {
+                            label: strings.readinessShow,
+                            // Every held document, not only the first.
+                            onClick: () => openBulk("publish", publishButton, held, true),
+                            variant: "primary" as const,
+                          },
+                        ]
+                      : []),
+                    { label: strings.close, onClick: () => toast.hide(), variant: "ghost" as const },
                   ],
                 );
               } else if (total > 1) toast.show(format(strings.bulkDone, { action, total }), "saved");
