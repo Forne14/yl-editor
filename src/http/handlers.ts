@@ -81,6 +81,7 @@ export type ChangeAction =
   | "field"
   | "array"
   | "publish"
+  | "schedule"
   | "unpublish"
   | "discard"
   | "retire"
