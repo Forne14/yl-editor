@@ -622,12 +622,15 @@ each document still lacks before anyone presses Publish.
   row renders.
 - **Not ready.** A draft that fails its own schema is not ready either, on any host, with or without `publishSchema`
   (ruled 2026-12-15). The row lists the host's own messages (the `publishSchema`'s zod messages: owner copy stays in the
-  host's schema), each with Go to field. An issue whose path matches no field on the page reads `readinessOffPage`
+  host's schema), each with Go to field. An issue is matched to the field at its path or the nearest one above it; failing that, to the page's
+  fields under it (an issue on a missing `cover` reaches `cover.desktop` and `cover.phone`: Go to field focuses the
+  first and marks them all). An issue that reaches no field on the page reads `readinessOffPage`
   and warns once per document per mount. A publisher without edit access sees the messages and `readinessLocked`
   instead of the button.
 - **Publish all skips** a not-ready document and says so: Confirm reads `publishSome` ("Publish 2 of 3"), or
   `scheduleSome` with a time set, a line under the rows says what stays a draft, and a toast after the run names the
-  held documents, with `readinessShow` to reopen the sheet on them. When nothing is ready, Confirm is disabled and
+  held documents (`readinessScheduledSkipped` when a time was set), with `readinessShow` to reopen the sheet on all
+  of them. When nothing is ready, Confirm is disabled and
   `readinessAllHeld` says why. A not-ready draft is never scheduled.
 - **A check that fails** (network, 5xx, 10 s) shows `readinessFailed` with Retry and never blocks: the server refuses
   a rule break anyway, and its `422` (`rule: "publish"`) draws the same row.
@@ -635,7 +638,8 @@ each document still lacks before anyone presses Publish.
   every missing field of that document: `data-cms-state="unready"` on the field and a `cms-badge--unready` badge with
   the message, described to it. Saving a marked field drops its marker without asking the server again (a value that
   is still wrong is told at the next Publish). Done, `destroy()`, Discard, Restore, a catch-up that replaced the draft,
-  or losing access clears the markers, and the host markup comes back exactly as found.
+  or losing access clears the markers, and a list change (move, add, remove, swap) clears those on that list, so a
+  marker never stays on an index another item now holds, and the host markup comes back exactly as found.
   The marker is the field's own outline, so an empty text field the host renders with no height shows only its badge:
   give empty slots a size (`p:empty { min-block-size: 1.5em }`), as clicking them already needs. Media fields mark
   their empty wrapper as they draw it today.
