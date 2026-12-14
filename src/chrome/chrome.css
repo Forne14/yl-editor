@@ -181,6 +181,13 @@
   outline-color: var(--cms-success);
 }
 
+/* A field the publish rule found missing, marked after Go to field (#84): solid, in the warning colour, also while
+   focused, until it is saved, or Done, destroy(), Discard, Restore or a catch-up clears the markers. */
+:where(.cms-field[data-cms-state="unready"], .cms-field[data-cms-state="unready"]:focus-visible) {
+  outline-style: solid;
+  outline-color: var(--cms-warning);
+}
+
 :where(.cms-input) {
   min-height: var(--cms-control-h);
   width: 100%;
@@ -298,6 +305,51 @@
 :where(.cms-root .cms-badge--ready) {
   background: var(--cms-success);
   color: var(--cms-bg);
+}
+
+/* The marker's badge: the host's message for a field the publish rule found missing (#84). */
+:where(.cms-root .cms-badge--unready) {
+  background: var(--cms-warning);
+  color: var(--cms-bg);
+}
+
+/* A Publish sheet row's "not ready" block: the host's messages, each with Go to field (#84). */
+:where(.cms-root .cms-readiness) {
+  margin-block-start: var(--cms-space-2);
+  padding-inline-start: var(--cms-space-3);
+  border-inline-start: medium solid var(--cms-warning);
+  font-size: var(--cms-size-sm);
+}
+
+:where(.cms-root .cms-readiness__title) {
+  display: flex;
+  align-items: center;
+  gap: var(--cms-space-2);
+  margin: 0;
+  color: var(--cms-warning);
+  font-weight: 600;
+}
+
+:where(.cms-root .cms-readiness__list) {
+  display: grid;
+  gap: var(--cms-space-1);
+  margin: var(--cms-space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+:where(.cms-root .cms-readiness__item) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cms-space-1) var(--cms-space-3);
+}
+
+:where(.cms-root .cms-readiness__text) {
+  flex: 1 1 10em;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* ---------- Toast ---------- */
