@@ -25,7 +25,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   host's messages with Go to field, and Publish all skips a document that isn't ready ("Publish 2 of 3"). Go to field
   marks the missing fields until they are saved or editing ends. New `defaultStrings` keys: `readinessChecking`,
   `readinessOne`, `readinessMany`, `readinessGoTo`, `readinessGoToFor`, `readinessOffPage`, `readinessLocked`,
-  `readinessFailed`, `readinessStale`, `readinessSkipNote`, `readinessAllHeld`, `readinessSkipped`, `readinessShow`,
+  `readinessFailed`, `readinessStale`, `readinessSkipNote`, `readinessAllHeld`, `readinessSkipped`,
+  `readinessScheduledSkipped`, `readinessShow`,
   `publishSome`, `scheduleSome`. See `docs/chrome.md` → Publish readiness.
 
 ### Changed

@@ -113,6 +113,7 @@ const base = {
   readinessSkipNote: "{held} of {total} won’t be published until fixed. It stays a draft.",
   readinessAllHeld: "Nothing here is ready to publish yet. Fix the items above first.",
   readinessSkipped: "Published {done} of {total}. {keys} stayed a draft: not ready.",
+  readinessScheduledSkipped: "Scheduled {done} of {total}. {keys} stayed a draft: not ready.",
   readinessShow: "Show what’s missing",
   publishSome: "Publish {ready} of {total}",
   scheduleSome: "Schedule {ready} of {total}",

@@ -1113,6 +1113,11 @@
   outline-offset: calc(-1 * var(--cms-space-1) / 2);
 }
 
+:where(.cms-item .cms-field[data-cms-state="unready"], .cms-item .cms-field[data-cms-state="unready"]:focus-visible) {
+  outline: medium solid var(--cms-warning);
+  outline-offset: calc(-1 * var(--cms-space-1) / 2);
+}
+
 /* A group (#44): the list frame's look for plain fields inside a [data-edit-group] wrapper. One dashed outline, the
  * wrapper's box plus --cms-list-pad; thin dashed lines between the fields, set by the chrome from the fields' boxes. Its
  * members ([data-cms-member], set by the chrome while the group is drawn) lose their own outline; their states are solid
@@ -1204,6 +1209,14 @@
   .cms-field[data-cms-state="ready"][data-cms-member]:focus-visible
 ) {
   outline: medium solid var(--cms-success);
+  outline-offset: calc(-1 * var(--cms-space-1) / 2);
+}
+
+:where(
+  .cms-field[data-cms-state="unready"][data-cms-member],
+  .cms-field[data-cms-state="unready"][data-cms-member]:focus-visible
+) {
+  outline: medium solid var(--cms-warning);
   outline-offset: calc(-1 * var(--cms-space-1) / 2);
 }
 
