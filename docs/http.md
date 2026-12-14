@@ -99,7 +99,7 @@ All bodies are JSON. `{base}` is the configured base.
   (see [Gating](#gating)).
 - `publish` with `at` (an ISO 8601 datetime with `Z` or an offset, such as `2030-01-01T09:00:00+02:00`) does not publish:
   it validates the draft and sets `scheduledAt`, and `publish-due` promotes it later. Anything else in `at` is a
-  `400 bad_request`. The change it fires is still `publish`.
+  `400 bad_request`. The change it fires is `schedule`, carrying the draft; `publish-due` fires `publish` when it comes due.
 - `unpublish` takes a published document back to draft-only without retiring it. The published payload becomes the
   draft unless a draft already exists. A document that was never published is a `409 state`.
 - `restore-revision` copies the payload of revision `revisionId` (an `id` from `revisions`) into the draft; the
@@ -381,13 +381,13 @@ it.
 After every successful write the handlers call `onChange` with:
 
 ```ts
-{ action: "create" | "field" | "array" | "publish" | "unpublish" | "discard" | "retire" | "restore" | "rename"
+{ action: "create" | "field" | "array" | "publish" | "schedule" | "unpublish" | "discard" | "retire" | "restore" | "rename"
     | "restore_revision";
   key: string; document: StoredDocument | null; actor?: string }
 ```
 
 `key` is the key the request named (for `rename`, the old key; `document.key` is the new one). `publish` with `at`
-fires `publish` with the scheduled draft, `publish-paths` fires `publish` with the published document, and `publish-due` fires one `publish` per document it
+fires `schedule` with the scheduled draft (nothing went live, so it never fires `publish`), `publish-paths` fires `publish` with the published document, and `publish-due` fires one `publish` per document it
 published. Reads never fire it,
 and neither do refused or failed writes. It runs after the response is built and is not awaited on the response path; its errors are logged with
 `console.error`, not returned. The write's response is unchanged: the change has already happened, and a broken activity log must not tell the editor it

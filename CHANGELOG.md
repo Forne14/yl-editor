@@ -13,6 +13,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   without publishing the rest of the draft). A custom store must implement it before upgrading, or it no longer
   type-checks and fails `runContentStoreContract`. The shipped SQLite store has it and needs no migration. Semantics:
   `docs/store.md` → `publishPaths`. This ships as 2.0.0.
+- #89 (a scheduled publish fires a `schedule` event): `POST publish` with `at` now notifies `onChange` as `action:
+  "schedule"`, with the scheduled draft as `document`, and no longer as `publish`. The `ChangeAction` union gains
+  `schedule`, so a host with an exhaustive switch over `action` must handle it, and a cache rebuild listening to
+  `publish` no longer sees draft content. `publish` without `at`, `publish-paths` and `publish-due` still fire
+  `publish`. This ships as 2.0.0.
 
 ### Added
 
