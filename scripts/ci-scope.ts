@@ -18,6 +18,7 @@ const SAFE: RegExp[] = [
   /^src\/.*\.test\.ts$/,
   /^src\/test-support\.ts$/,
   /^scripts\/release\.mjs$/,
+  /^scripts\/release-notes\.mjs$/,
   /^scripts\/capture-theme\.ts$/,
   /^scripts\/ci-scope\.ts$/,
   /^scripts\/[^/]*\.test\.ts$/,
