@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { MediaRefusal, type MediaRender } from "@yl/editor";
 import { createContentHandlers, type ContentHandlers } from "@yl/editor/http";
 import { createTestMediaStore, type TestMediaMode, type TestMediaStore } from "../../src/media-test-store.ts";
-import { access, canEditAnything, PROJECT_CARDS, PROJECTS_DOC, registry, type Session } from "./content.ts";
+import { access, canEditAnything, PROJECT_CARDS, PROJECTS_DOC, registry, STORY_DOC, type Session } from "./content.ts";
 import { buns, loaf, makePng } from "./media-images.ts";
 import { renderPage } from "./render.ts";
 import { richTextBundle } from "./richtext-bundle.ts";
@@ -240,9 +240,10 @@ async function renderHome(request: Request, tenant: Tenant): Promise<Response> {
   const nolead = url.searchParams.get("nolead") === "1";
   const groups = url.searchParams.get("groups") === "1";
   const media = url.searchParams.get("media") === "1";
+  const publishrule = url.searchParams.get("publishrule") === "1";
   // The only accepted value; it picks a stylesheet from a fixed list and is never put into the page as given.
   const theme = url.searchParams.get("theme") === "editorial" ? ("editorial" as const) : undefined;
-  const [home, about, settings, team, crew, gallery, projects, ...projectCards] = await Promise.all([
+  const [home, about, settings, team, crew, gallery, projects, story, ...projectCards] = await Promise.all([
     read("pages/home"),
     read("pages/about"),
     read("settings/site"),
@@ -250,6 +251,7 @@ async function renderHome(request: Request, tenant: Tenant): Promise<Response> {
     rowlist ? read("pages/crew") : null,
     media ? read("pages/gallery") : null,
     valuelist ? read(PROJECTS_DOC) : null,
+    publishrule ? read(STORY_DOC) : null,
     ...Object.keys(PROJECT_CARDS).map((slug) => (valuelist ? read(`pages/${slug}`) : null)),
   ]);
   const cards = Object.fromEntries(
@@ -270,7 +272,7 @@ async function renderHome(request: Request, tenant: Tenant): Promise<Response> {
   const heroMaxBytes = Number(url.searchParams.get("heroMaxBytes"));
   return html(
     renderPage(
-      { home, about, settings, team, crew, gallery, projects, cards },
+      { home, about, settings, team, crew, gallery, projects, cards, story },
       {
         session,
         editing,
@@ -282,6 +284,7 @@ async function renderHome(request: Request, tenant: Tenant): Promise<Response> {
         nolead,
         groups,
         media,
+        publishrule,
         ...(theme ? { theme } : {}),
         renders,
         ...(Number.isFinite(timeout) && timeout > 0 ? { mediaJobTimeoutMs: timeout } : {}),
