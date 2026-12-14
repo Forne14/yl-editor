@@ -72,7 +72,9 @@ All bodies are JSON. `{base}` is the configured base.
 - `publish-check` asks whether the document's draft view would pass its publish rule, without writing:
   `{ ready: true }` or `{ ready: false, issues: [{ path, message }] }`, `path` the zod issue path (an array, as in
   a `422`'s `issues`) and `message` the host's zod message. A draft that fails its own schema answers
-  `ready: false` with those issues; with no draft, the published payload is checked. It needs `canEdit` or
+  `ready: false` with those issues; with no draft, the published payload is checked. `ready` speaks for the rules only (the
+  draft schema and `publishSchema`), not for the document's state: a document with no draft, or a retired one, can
+  answer `ready: true` and still be refused by `publish` with `409 state`. It needs `canEdit` or
   `canPublish` on the document (both denied is `403` with the `canPublish` reason). An unknown key is
   `404 not_found`. One key per request.
 - A `publish-due` `failed` entry refused by the publish rule carries `rule: "publish"`: its schedule was cleared and it

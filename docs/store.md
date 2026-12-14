@@ -151,6 +151,8 @@ const entry: RegistryEntry = {
   live until the rule is met.
 - **Scheduled documents.** A due document that fails the rule is not retried: see
   [When a due document fails](#when-a-due-document-fails).
+- **Synchronous only.** Like `schema`, `publishSchema` is run with `safeParse`, so an async refinement throws instead
+  of refusing.
 - **Asking before publishing.** `publishIssues(entry, payload)` (from `@yl/editor`) is the pure check the store runs:
   it returns `[]` when the payload passes (or the entry has no `publishSchema`), else `[{ path, message }]`, with
   `path` the zod issue path (an array such as `["cover", "image"]`). The chrome asks the same question over HTTP with `POST publish-check` (see
@@ -195,6 +197,9 @@ A due document that fails its [publish rule](#publish-only-rules-publishschema) 
 until someone writes the draft, and a draft write clears the schedule anyway. So the run clears its `scheduledAt`
 (the version bumps, no revision is written), reports the `PublishRuleError` once through `onFailure`, and does not
 see it again. The owner sees it once in `publish-due`'s `failed` list and the document as no longer scheduled.
+Known limit: the cleared schedule bumps the version, but `publish-due` notifies `onChange` only for the documents it
+published, so a host's activity log does not see the clear, and an editor holding the old version gets a `conflict` on
+its next write (the chrome's catch-up handles it). The `failed` entry, with `rule: "publish"`, is the record.
 
 Failures of the document, including a `migrate` that throws or a per-document SQLite error such as `SQLITE_CONSTRAINT*`
 or `SQLITE_TOOBIG`, do not stop the run. A database-wide failure does. In the SQLite store that is a `SqliteError` whose
