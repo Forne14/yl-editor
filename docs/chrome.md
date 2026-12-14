@@ -634,6 +634,9 @@ each document still lacks before anyone presses Publish.
   the message, described to it. Saving a marked field drops its marker without asking the server again (a value that
   is still wrong is told at the next Publish). Done, `destroy()`, Discard, Restore, a catch-up that replaced the draft,
   or losing access clears the markers, and the host markup comes back exactly as found.
+  The marker is the field's own outline, so an empty text field the host renders with no height shows only its badge:
+  give empty slots a size (`p:empty { min-block-size: 1.5em }`), as clicking them already needs. Media fields mark
+  their empty wrapper as they draw it today.
 - **No host event.** There is no `cms:readiness` event in this release; a host panel can call
   `ContentClient.publishCheck` itself.
 - **Known limit.** A scheduled publish that fails the rule when it comes due loses its schedule (see

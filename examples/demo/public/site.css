@@ -189,3 +189,9 @@ body {
   gap: 3.75rem 1.5rem;
   margin-top: 3.5rem;
 }
+
+/* `?publishrule=1`: the story's image slots may be empty, so the host gives an empty slot a line's height, as a
+   site with empty fields must for them to be clicked or marked (#84). */
+.story p:empty {
+  min-block-size: 1.5em;
+}
