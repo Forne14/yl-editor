@@ -11,7 +11,8 @@
 //   save, list change, catch-up or version-moving refresh while the sheet is open.
 // - SHEET CLOSED. Closing the sheet (by any route, `done` and `destroy` included) aborts every running request and
 //   leaves every phase `none` with no issues. What outlives it is the markers (`marks`), a snapshot taken by `goTo`.
-// - TICKETS. One ticket per document, only ever increasing: every new ask, and every `refused`, takes the next one. An
+// - TICKETS. One ticket per document, only ever increasing (a document that leaves and comes back starts above its
+//   old ticket, `floor`): every new ask, and every `refused`, takes the next one. An
 //   `answered` or `timedOut` counts only when it carries the document's newest ticket while its request is running;
 //   an older one changes nothing, so a late answer can't overwrite a newer state.
 // - ONE REQUEST. At most one outstanding `ask` per document (every ask after the first is preceded by the `abort` of
@@ -56,6 +57,8 @@ export interface ReadinessState {
   docs: Record<string, DocReadiness>;
   /** Keys with a queued request, oldest first. */
   queue: string[];
+  /** The highest ticket of a document that left `docs`: one that comes back starts above it, so a late answer can't match. */
+  floor: number;
 }
 
 export type ReadinessEvent =
@@ -94,7 +97,7 @@ export interface ReadinessStep {
   effects: ReadinessEffect[];
 }
 
-export const initialReadiness = (): ReadinessState => ({ sheet: false, docs: {}, queue: [] });
+export const initialReadiness = (): ReadinessState => ({ sheet: false, docs: {}, queue: [], floor: 0 });
 
 export function stepReadiness(_state: ReadinessState, _event: ReadinessEvent): ReadinessStep {
   throw new Error("not implemented");

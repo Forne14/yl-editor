@@ -40,9 +40,15 @@ const open = (phase: Phase, extra: Partial<DocReadiness> = {}): ReadinessState =
   sheet: true,
   docs: { [A]: doc(phase, extra) },
   queue: [],
+  floor: 0,
 });
 /** The table's "not ready" column with the sheet closed: only the markers of Go to field are left. */
-const marked = (): ReadinessState => ({ sheet: false, docs: { [A]: doc("none", { marks: MARKS }) }, queue: [] });
+const marked = (): ReadinessState => ({
+  sheet: false,
+  docs: { [A]: doc("none", { marks: MARKS }) },
+  queue: [],
+  floor: 0,
+});
 /** "Not ready" or "ready" with markers standing and the sheet open again. */
 const none = (): ReadinessState => initialReadiness();
 
@@ -645,6 +651,7 @@ describe("Confirm's plan (Publish and Publish at)", () => {
       sheet: true,
       docs: { [A]: doc("notReady"), "pages/harbor": doc("ready"), "settings/site": doc("failed") },
       queue: [],
+      floor: 0,
     };
     expect(confirmPlan(state, [A, "pages/harbor", "settings/site"])).toEqual({
       wait: [],
@@ -754,7 +761,7 @@ describe("at most four requests in flight", () => {
     const opened = stepReadiness(none(), { type: "sheetOpened", keys }).state;
     const step = stepReadiness(opened, { type: "sheetClosed" });
     expect(step.effects).toEqual(keys.slice(0, MAX_IN_FLIGHT).map((key) => abort(1, key)));
-    expect(step.state).toEqual(initialReadiness());
+    expect(step.state).toMatchObject({ sheet: false, docs: {}, queue: [] });
   });
 
   test("a save on a waiting row stays waiting with a new ticket, and does not jump the queue past the limit", () => {
