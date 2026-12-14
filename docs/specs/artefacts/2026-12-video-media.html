@@ -1,0 +1,2948 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Video media values in the chrome (#90)</title>
+    <style>
+      /* ---- The board's own page (house style of 2026-12-list-tag.html) ---- */
+      :root {
+        --fg: #16181d;
+        --muted: #5b6170;
+        --line: #d5d8e0;
+        --accent: #2557d6;
+        --good: #1f7a45;
+        --bad: #b42318;
+        --warn: #a15c07;
+        --paper: #fbfaf7;
+        font:
+          16px/1.55 ui-sans-serif,
+          system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+        color: var(--fg);
+        background: var(--paper);
+      }
+      body {
+        margin: 0;
+      }
+      main {
+        max-width: 1120px;
+        margin: 0 auto;
+        padding: 40px 24px 96px;
+      }
+      h1 {
+        font-size: 1.9rem;
+        line-height: 1.2;
+        margin: 0 0 8px;
+      }
+      h2 {
+        font-size: 1.35rem;
+        margin: 56px 0 12px;
+        padding-top: 16px;
+        border-top: 1px solid var(--line);
+      }
+      h3 {
+        font-size: 1.1rem;
+        margin: 28px 0 8px;
+      }
+      p,
+      li {
+        max-width: 72ch;
+      }
+      .lede {
+        color: var(--muted);
+        font-size: 1.05rem;
+      }
+      code {
+        font:
+          0.88em ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+        background: #eef0f4;
+        padding: 1px 4px;
+        border-radius: 4px;
+      }
+      .shots {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(440px, 1fr));
+        gap: 20px;
+        margin: 16px 0;
+      }
+      .shots--wide {
+        grid-template-columns: repeat(auto-fill, minmax(480px, 1fr));
+      }
+      .shots--one {
+        grid-template-columns: 1fr;
+      }
+      .shots--pair {
+        grid-template-columns: 2.4fr 1fr;
+        align-items: start;
+      }
+      .shots--phones2 {
+        grid-template-columns: repeat(2, minmax(0, 340px));
+        align-items: start;
+      }
+      .shots--tiles {
+        grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+        align-items: start;
+      }
+      h4 {
+        margin: 24px 0 4px;
+        font-size: 1rem;
+      }
+      details {
+        margin: 12px 0;
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 600;
+      }
+      .shots--phones {
+        grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      }
+      .shots figure {
+        margin: 0;
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 12px;
+      }
+      .shots figure img {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+      .shots figcaption {
+        margin-top: 8px;
+        font-size: 0.9rem;
+        color: var(--muted);
+      }
+      .shots figcaption strong {
+        color: var(--fg);
+      }
+      .opt {
+        margin: 24px 0;
+        padding: 20px 24px;
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+      }
+      .opt--rec {
+        border: 2px solid var(--accent);
+      }
+      .opt h3 {
+        margin-top: 0;
+      }
+      .pill {
+        display: inline-block;
+        font-size: 0.78rem;
+        font-weight: 600;
+        padding: 2px 8px;
+        border-radius: 999px;
+        vertical-align: middle;
+        margin-left: 8px;
+      }
+      .pill--rec {
+        background: var(--accent);
+        color: #fff;
+      }
+      .pros,
+      .cons {
+        margin: 8px 0;
+        padding-left: 20px;
+      }
+      .pros li::marker {
+        content: "+  ";
+        color: var(--good);
+        font-weight: 700;
+      }
+      .cons li::marker {
+        content: "–  ";
+        color: var(--bad);
+        font-weight: 700;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        background: #fff;
+        font-size: 0.92rem;
+      }
+      th,
+      td {
+        border: 1px solid var(--line);
+        padding: 7px 9px;
+        text-align: left;
+        vertical-align: top;
+      }
+      th {
+        background: #f1f2f6;
+      }
+      .tablewrap {
+        overflow-x: auto;
+        margin: 12px 0;
+      }
+      .y {
+        color: var(--good);
+        font-weight: 600;
+      }
+      .n {
+        color: var(--bad);
+        font-weight: 600;
+      }
+      .m {
+        color: var(--warn);
+        font-weight: 600;
+      }
+      pre {
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 12px 14px;
+        overflow-x: auto;
+        font:
+          0.85rem/1.5 ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+      }
+      .q {
+        background: #fff;
+        border-left: 4px solid var(--accent);
+        padding: 12px 16px;
+        margin: 16px 0;
+        border-radius: 0 8px 8px 0;
+      }
+      .q p {
+        margin: 4px 0;
+      }
+      .note {
+        color: var(--muted);
+        font-size: 0.92rem;
+      }
+      dl.contract dt {
+        font-weight: 700;
+        margin-top: 14px;
+      }
+      dl.contract dd {
+        margin: 4px 0 0 0;
+        max-width: 80ch;
+      }
+      .try {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 16px;
+        align-items: center;
+        margin: 12px 0;
+      }
+      .try label {
+        display: inline-flex;
+        gap: 6px;
+        align-items: center;
+      }
+      .trygrid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+        gap: 20px;
+        align-items: start;
+      }
+
+      /* ---- The chrome, copied from src/chrome/chrome.css (rules unchanged) ---- */
+      :where(.cms-field) {
+        outline: var(--cms-outline);
+        outline-offset: var(--cms-space-1);
+        border-radius: var(--cms-radius);
+        cursor: text;
+      }
+
+      :where(.cms-field:hover, .cms-field:focus-visible) {
+        outline-color: var(--cms-fg);
+      }
+
+      :where(.cms-field--editing) {
+        outline-style: solid;
+        outline-color: var(--cms-accent);
+      }
+
+      :where(.cms-field--locked) {
+        outline-color: var(--cms-muted);
+        cursor: not-allowed;
+      }
+
+      :where(.cms-field--saving) {
+        outline-color: var(--cms-warning);
+      }
+
+      :where(.cms-field--failed) {
+        outline-style: solid;
+        outline-color: var(--cms-danger);
+      }
+
+      .cms-root [hidden] {
+        display: none;
+      }
+
+      :where(.cms-btn) {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: var(--cms-space-1);
+        min-height: var(--cms-control-h);
+        min-width: var(--cms-control-h);
+        padding: 0 var(--cms-space-3);
+        border: thin solid var(--cms-border);
+        border-radius: var(--cms-radius);
+        background: var(--cms-bg);
+        color: var(--cms-fg);
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      :where(.cms-btn--primary) {
+        border-color: var(--cms-accent);
+        background: var(--cms-accent);
+        color: var(--cms-accent-fg);
+      }
+
+      :where(.cms-btn--danger) {
+        border-color: var(--cms-danger);
+        color: var(--cms-danger);
+      }
+
+      :where(.cms-btn--ghost) {
+        background: transparent;
+      }
+
+      :where(.cms-btn:disabled) {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      :where(
+        .cms-root :focus-visible,
+        .cms-field:focus-visible,
+        .cms-root input:is([type="date"], [type="datetime-local"]):focus-within
+      ) {
+        outline: medium solid var(--cms-accent);
+        outline-offset: var(--cms-space-1);
+      }
+
+      :where(.cms-field--saving:focus-visible) {
+        outline-color: var(--cms-warning);
+      }
+
+      :where(.cms-field--failed:focus-visible) {
+        outline-color: var(--cms-danger);
+      }
+
+      :where(.cms-field[data-cms-state="ready"], .cms-field[data-cms-state="ready"]:focus-visible) {
+        outline-style: solid;
+        outline-color: var(--cms-success);
+      }
+
+      :where(.cms-input) {
+        min-height: var(--cms-control-h);
+        width: 100%;
+        padding: 0 var(--cms-space-2);
+        border: thin solid var(--cms-input-border);
+        border-radius: var(--cms-radius);
+        background: var(--cms-bg);
+        color: var(--cms-fg);
+        font: inherit;
+      }
+
+      :where(.cms-root .cms-input)::placeholder {
+        color: var(--cms-muted);
+        opacity: 1;
+      }
+
+      :where(select.cms-input) {
+        height: var(--cms-control-h);
+      }
+
+      :where(.cms-muted) {
+        color: var(--cms-muted);
+      }
+
+      :where(.cms-error) {
+        color: var(--cms-danger);
+      }
+
+      :where(.cms-visually-hidden, .cms-live) {
+        position: absolute;
+        inline-size: 1em;
+        block-size: 1em;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+
+      :where(.cms-bar) {
+        position: fixed;
+        right: max(var(--cms-space-4), env(safe-area-inset-right));
+        bottom: max(var(--cms-space-4), env(safe-area-inset-bottom));
+        left: max(var(--cms-space-4), env(safe-area-inset-left));
+        z-index: var(--cms-z);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--cms-space-2) var(--cms-space-4);
+        padding: var(--cms-space-2) var(--cms-space-4);
+        border-radius: var(--cms-radius);
+        background: var(--cms-bg);
+        box-shadow: var(--cms-shadow);
+      }
+
+      :where(.cms-bar__state) {
+        display: grid;
+        flex: 1 1 18em;
+        min-width: 0;
+      }
+
+      :where(.cms-bar__changes) {
+        color: var(--cms-muted);
+        font-size: var(--cms-size-sm);
+      }
+
+      :where(.cms-bar__scheduled) {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--cms-space-2);
+        margin: 0;
+        color: var(--cms-warning);
+      }
+
+      :where(.cms-bar__actions) {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--cms-space-2);
+      }
+
+      :where(.cms-badge) {
+        position: fixed;
+        top: var(--cms-badge-top, 0);
+        left: var(--cms-badge-left, 0);
+        z-index: var(--cms-z);
+        transform: translateY(calc(-100% - var(--cms-space-1)));
+        padding: var(--cms-space-1) var(--cms-space-2);
+        border-radius: var(--cms-radius);
+        background: var(--cms-accent);
+        color: var(--cms-accent-fg);
+        font-size: var(--cms-size-sm);
+        white-space: nowrap;
+        pointer-events: none;
+      }
+
+      :where(.cms-badge--locked) {
+        background: var(--cms-muted);
+        color: var(--cms-bg);
+      }
+
+      :where(.cms-root .cms-badge--ready) {
+        background: var(--cms-success);
+        color: var(--cms-bg);
+      }
+
+      :where(.cms-field-label) {
+        display: grid;
+        gap: var(--cms-space-1);
+        margin-block: var(--cms-space-3);
+        font-size: var(--cms-size-sm);
+      }
+
+      :where(.cms-popover) {
+        position: absolute;
+        top: calc(var(--cms-popover-top, 0) + var(--cms-space-2));
+        left: var(--cms-popover-left, 0);
+        z-index: var(--cms-z);
+        display: grid;
+        gap: var(--cms-space-2);
+
+        transform: translateX(
+          max(
+            env(safe-area-inset-left) + var(--cms-popover-scroll, 0rem) - var(--cms-popover-left, 0rem),
+            min(
+              0rem,
+              100vw - max(var(--cms-space-4), env(safe-area-inset-right)) + var(--cms-popover-scroll, 0rem) -
+                var(--cms-popover-left, 0rem) - 100%
+            )
+          )
+        );
+        width: min(
+          22em,
+          100vw - max(var(--cms-space-4), env(safe-area-inset-left)) -
+            max(var(--cms-space-4), env(safe-area-inset-right)) - 2 * var(--cms-space-3)
+        );
+        padding: var(--cms-space-3);
+        border-radius: var(--cms-radius);
+        background: var(--cms-bg);
+        box-shadow: var(--cms-shadow);
+      }
+
+      :where(.cms-popover--note) {
+        color: var(--cms-muted);
+        font-size: var(--cms-size-sm);
+      }
+
+      :where(.cms-popover__actions) {
+        scroll-margin-block-end: calc(var(--cms-space-3) + env(safe-area-inset-bottom));
+      }
+
+      :where(.cms-popover__title) {
+        margin: 0;
+        font-size: var(--cms-size-sm);
+        font-weight: 600;
+      }
+
+      :where(.cms-btn[aria-disabled="true"]) {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      :where(.cms-root.cms-media) {
+        width: min(
+          26em,
+          100vw - max(var(--cms-space-4), env(safe-area-inset-left)) -
+            max(var(--cms-space-4), env(safe-area-inset-right)) - 2 * var(--cms-space-3)
+        );
+        overflow-wrap: anywhere;
+      }
+
+      :where(.cms-root .cms-media__drop) {
+        display: grid;
+        justify-items: center;
+        gap: var(--cms-space-2);
+        padding: var(--cms-space-4) var(--cms-space-3);
+        border: medium dashed var(--cms-border);
+        border-radius: var(--cms-radius);
+        text-align: center;
+      }
+
+      :where(.cms-root .cms-media__drop[data-over]) {
+        border-color: var(--cms-accent);
+        background: var(--cms-list-tint);
+      }
+
+      :where(.cms-root .cms-media__drop p) {
+        margin: 0;
+        font-size: var(--cms-size-sm);
+      }
+
+      :where(.cms-root .cms-media__file) {
+        display: grid;
+        grid-template-columns: calc(var(--cms-control-h) * 1.5) 1fr;
+        align-items: center;
+        gap: var(--cms-space-3);
+      }
+
+      :where(.cms-root .cms-media__thumb) {
+        display: block;
+        inline-size: calc(var(--cms-control-h) * 1.5);
+        block-size: var(--cms-control-h);
+        border-radius: var(--cms-radius);
+        object-fit: cover;
+        background: var(--cms-list-tint);
+      }
+
+      :where(.cms-root .cms-media__name) {
+        margin: 0;
+        font-weight: 600;
+        overflow-wrap: anywhere;
+      }
+
+      :where(.cms-root .cms-media__meta) {
+        margin: 0;
+        color: var(--cms-muted);
+        font-size: var(--cms-size-sm);
+      }
+
+      :where(.cms-root .cms-media__preview) {
+        display: grid;
+        place-items: center;
+        margin: 0;
+        min-block-size: calc(var(--cms-control-h) * 3);
+        max-block-size: calc(var(--cms-control-h) * 5);
+        border-radius: var(--cms-radius);
+        background: var(--cms-list-tint);
+        overflow: hidden;
+      }
+
+      :where(.cms-root .cms-media__preview img) {
+        max-inline-size: 100%;
+        max-block-size: calc(var(--cms-control-h) * 5);
+        object-fit: contain;
+      }
+
+      :where(.cms-root .cms-media__preview p) {
+        margin: 0;
+        font-size: var(--cms-size-sm);
+      }
+
+      :where(.cms-root .cms-progress) {
+        appearance: none;
+        inline-size: 100%;
+        block-size: var(--cms-space-2);
+        border: none;
+        border-radius: var(--cms-radius);
+        background: var(--cms-border);
+        color: var(--cms-accent);
+        overflow: hidden;
+      }
+
+      :where(.cms-root .cms-progress)::-webkit-progress-bar {
+        background: var(--cms-border);
+      }
+
+      :where(.cms-root .cms-progress)::-webkit-progress-value {
+        background: var(--cms-accent);
+      }
+
+      :where(.cms-root .cms-progress)::-moz-progress-bar {
+        background: var(--cms-accent);
+      }
+
+      :where(.cms-root .cms-progress:indeterminate) {
+        background: linear-gradient(90deg, transparent 0 30%, var(--cms-accent) 30% 60%, transparent 60% 100%) 0 0 /
+          200% 100% var(--cms-border);
+        animation: cms-progress-slide 1.4s linear infinite;
+      }
+
+      :where(.cms-root .cms-progress:indeterminate)::-webkit-progress-bar {
+        background: transparent;
+      }
+
+      :where(.cms-root .cms-progress:indeterminate)::-moz-progress-bar {
+        background: transparent;
+      }
+
+      @keyframes cms-progress-slide {
+        from {
+          background-position: 100% 0;
+        }
+
+        to {
+          background-position: -100% 0;
+        }
+      }
+
+      :where(.cms-root .cms-media__status) {
+        margin: 0;
+        font-size: var(--cms-size-sm);
+      }
+
+      :where(.cms-root .cms-media__status--warn) {
+        color: var(--cms-warning);
+      }
+
+      :where(.cms-field[data-cms-empty]) {
+        min-block-size: calc(var(--cms-control-h) * 3);
+        background: var(--cms-list-tint);
+        cursor: pointer;
+      }
+
+      :where(.cms-field[data-cms-empty])::before {
+        content: attr(data-cms-empty);
+        display: block;
+        padding: var(--cms-space-5) var(--cms-space-3);
+        color: var(--cms-accent);
+        font-family: var(--cms-font);
+        font-size: var(--cms-size-md);
+        font-weight: 600;
+        text-align: center;
+      }
+
+      :where(.cms-field--drop) {
+        outline-style: solid;
+        outline-color: var(--cms-accent);
+        outline-offset: calc(var(--cms-space-1) * -1);
+      }
+
+      :where(.cms-root .cms-media-veil) {
+        position: fixed;
+        top: var(--cms-veil-top, 0);
+        left: var(--cms-veil-left, 0);
+        z-index: var(--cms-z);
+        display: grid;
+        align-content: end;
+        gap: var(--cms-space-1);
+        inline-size: var(--cms-veil-width, 0);
+        block-size: var(--cms-veil-height, 0);
+        overflow: hidden;
+        padding: var(--cms-space-2);
+        border-radius: var(--cms-radius);
+        background: linear-gradient(transparent 40%, color-mix(in srgb, var(--cms-bg) 85%, transparent));
+        color: var(--cms-fg);
+        pointer-events: none;
+      }
+
+      :where(.cms-root .cms-media-veil__text) {
+        overflow: hidden;
+        font-weight: 600;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      :where(.cms-root .cms-badge--warning) {
+        position: fixed;
+        top: var(--cms-badge-top, 0);
+        left: var(--cms-badge-left, 0);
+        z-index: var(--cms-z);
+
+        margin-left: var(--cms-space-1);
+        padding: var(--cms-space-1) var(--cms-space-2);
+        border-radius: var(--cms-radius);
+        background: var(--cms-warning);
+        color: var(--cms-bg);
+        font-size: var(--cms-size-sm);
+        white-space: nowrap;
+        pointer-events: none;
+      }
+
+      :where(.cms-popover) {
+        transition: opacity 160ms ease;
+      }
+
+      /* ---- Mock stage: tokens come from chrome.css; the dark set is scoped so both themes show on one page ---- */
+      .stage {
+        --cms-font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+        --cms-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        --cms-size-sm: 0.8125rem;
+        --cms-size-md: 0.9375rem;
+        --cms-line: 1.4;
+        --cms-bg: #ffffff;
+        --cms-fg: #16181d;
+        --cms-muted: #5b6170;
+        --cms-border: #d5d8e0;
+        --cms-input-border: #878c98;
+        --cms-accent: #2557d6;
+        --cms-accent-fg: #ffffff;
+        --cms-danger: #b42318;
+        --cms-success: #1f7a45;
+        --cms-warning: #a15c07;
+        --cms-outline: 2px dashed #2557d6;
+        --cms-radius: 6px;
+        --cms-space-1: 4px;
+        --cms-space-2: 8px;
+        --cms-space-3: 12px;
+        --cms-space-4: 16px;
+        --cms-space-5: 24px;
+        --cms-shadow: 0 8px 28px rgb(15 18 30 / 18%);
+        --cms-control-h: 44px;
+        --cms-list-tint: color-mix(in srgb, var(--cms-accent) 7%, transparent);
+        --host-bg: #ffffff;
+        --host-fg: #16181d;
+        --host-muted: #5b6170;
+        background: var(--host-bg);
+        color: var(--host-fg);
+        font-family: var(--cms-font);
+        font-size: var(--cms-size-md);
+        line-height: var(--cms-line);
+        box-sizing: border-box;
+      }
+      .stage[data-theme="dark"] {
+        --cms-bg: #1b1d24;
+        --cms-fg: #f3f4f8;
+        --cms-muted: #aab0bf;
+        --cms-border: #3a3e4a;
+        --cms-input-border: #6e7383;
+        --cms-accent: #6b9bff;
+        --cms-accent-fg: #0b1020;
+        --cms-danger: #ff8a7a;
+        --cms-success: #5fd394;
+        --cms-warning: #f0b429;
+        --cms-outline: 2px dashed #6b9bff;
+        --cms-shadow: 0 10px 30px rgb(0 0 0 / 45%);
+        --host-bg: #121316;
+        --host-fg: #f1f1f4;
+        --host-muted: #a3a7b3;
+        color-scheme: dark;
+      }
+      .stage *,
+      .stage *::before,
+      .stage *::after {
+        box-sizing: border-box;
+      }
+      .stage h4,
+      .stage p {
+        max-width: none;
+      }
+      /* Surfaces that are fixed or absolute on the page sit in the flow here. */
+      .stage .cms-popover,
+      .stage .cms-bar,
+      .stage .cms-badge {
+        position: static;
+        transform: none;
+        inset: auto;
+      }
+      .stage .cms-popover {
+        width: 26em;
+        max-width: 100%;
+        font-size: var(--cms-size-md);
+        background: var(--cms-bg);
+      }
+      .stage .cms-popover h4 {
+        margin: 0;
+      }
+      .stage[data-size="phone"] .cms-popover {
+        width: 100%;
+        border-radius: var(--cms-radius) var(--cms-radius) 0 0;
+      }
+      .stage .cms-bar {
+        width: auto;
+        margin: 0;
+      }
+      :where(.cms-popover__actions) {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--cms-space-2);
+      }
+      .frames {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 24px;
+        align-items: flex-start;
+      }
+      .frame {
+        display: grid;
+        gap: 8px;
+        justify-items: start;
+        align-content: start;
+      }
+      .frame > .cap {
+        margin: 0;
+        font-size: var(--cms-size-sm);
+        color: var(--host-muted);
+      }
+      .frame > .cap strong {
+        color: var(--host-fg);
+      }
+      .stage[data-size="phone"] .frames {
+        flex-direction: column;
+        gap: 20px;
+      }
+      .stage[data-size="phone"] .frame {
+        justify-items: stretch;
+        width: 100%;
+      }
+      .stage[data-shot] {
+        padding: 24px;
+        min-height: 0;
+      }
+      .stage[data-size="phone"][data-shot] {
+        padding: 16px 0 24px;
+      }
+      .stage[data-size="phone"] .frame > .cap {
+        padding: 0 16px;
+      }
+      .rowpair {
+        display: grid;
+        grid-template-columns: 6.5rem 26em 26em;
+        gap: 24px;
+        align-items: start;
+        margin-bottom: 28px;
+      }
+      .rowpair > .rowname {
+        font-size: var(--cms-size-sm);
+        color: var(--host-muted);
+        font-weight: 600;
+      }
+      .colheads {
+        display: grid;
+        grid-template-columns: 6.5rem 26em 26em;
+        gap: 24px;
+        margin-bottom: 12px;
+        font-size: var(--cms-size-sm);
+        font-weight: 700;
+      }
+
+      /* ---- The video preview, the proposed new rules (to land in chrome.css when this is approved) ---- */
+      @property --t {
+        syntax: "<number>";
+        inherits: true;
+        initial-value: 0;
+      }
+      @keyframes loop-t {
+        to {
+          --t: 1;
+        }
+      }
+      /* A stand-in for a 6 s loop: a paper lantern swinging at dusk. --t is the position in the loop. */
+      .scene {
+        --t: 0;
+        position: relative;
+        container-type: inline-size;
+        inline-size: 100%;
+        aspect-ratio: 16 / 9;
+        overflow: hidden;
+        background:
+          radial-gradient(circle at 20% 18%, #fff7 0 0.25cqw, transparent 0.5cqw),
+          radial-gradient(circle at 72% 12%, #fff6 0 0.2cqw, transparent 0.45cqw),
+          radial-gradient(circle at 86% 30%, #fff5 0 0.2cqw, transparent 0.4cqw),
+          radial-gradient(circle at 8% 40%, #fff5 0 0.2cqw, transparent 0.4cqw),
+          linear-gradient(180deg, #232447 0%, #5b3b6b 40%, #d9825f 80%, #f0b27a 100%);
+        isolation: isolate;
+      }
+      .scene.is-new {
+        filter: hue-rotate(-38deg) saturate(1.1);
+      }
+      .scene .hill {
+        position: absolute;
+        inset: auto -6% -14% -6%;
+        block-size: 34%;
+        background: #1a1530;
+        border-radius: 50% 50% 0 0 / 100% 100% 0 0;
+      }
+      .scene .lantern {
+        position: absolute;
+        inset-inline-start: 50%;
+        inset-block-start: -3%;
+        inline-size: 0;
+        block-size: 34cqw;
+        transform-origin: 50% 0;
+        transform: rotate(calc(sin(var(--t) * 6.2832) * 9deg));
+      }
+      .scene .cord {
+        position: absolute;
+        inset-inline-start: -0.15cqw;
+        inset-block: 0 14cqw;
+        inline-size: 0.3cqw;
+        background: #f6dcaecc;
+      }
+      .scene .body {
+        position: absolute;
+        inset-inline-start: -5.5cqw;
+        inset-block-start: 19.5cqw;
+        inline-size: 11cqw;
+        block-size: 14cqw;
+        border-radius: 46%;
+        background:
+          repeating-linear-gradient(180deg, transparent 0 1.6cqw, #7a2a1344 1.6cqw 1.9cqw),
+          radial-gradient(circle at 50% 42%, #ffe6a8 0%, #f6a04a 62%, #c8582b 100%);
+        box-shadow: 0 0 calc(5cqw + sin(var(--t) * 12.5664) * 1.2cqw) 1.6cqw #ffae5a88;
+      }
+      .scene .lantern::after {
+        content: "";
+        position: absolute;
+        inset-inline-start: -2.2cqw;
+        inset-block-start: 18.4cqw;
+        inline-size: 4.4cqw;
+        block-size: 1.2cqw;
+        border-radius: 0.5cqw;
+        background: #3a1b14;
+      }
+      .scene.live {
+        animation: loop-t 5s linear infinite;
+      }
+      .scene.live.is-paused {
+        animation-play-state: paused;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .scene.live {
+          animation: none;
+        }
+      }
+      body.rm .scene.live {
+        animation: none;
+      }
+
+      :where(.cms-root .cms-media__preview--video) {
+        position: relative;
+        display: block;
+        min-block-size: 0;
+        max-block-size: none;
+        padding: 0;
+      }
+      :where(.cms-root .cms-media__preview--video .scene) {
+        max-block-size: calc(var(--cms-control-h) * 5);
+      }
+      :where(.cms-root .cms-media__play) {
+        position: absolute;
+        inset-block-end: var(--cms-space-2);
+        inset-inline-start: var(--cms-space-2);
+        display: grid;
+        place-items: center;
+        inline-size: var(--cms-control-h);
+        block-size: var(--cms-control-h);
+        padding: 0;
+        border: thin solid color-mix(in srgb, var(--cms-fg) 28%, transparent);
+        border-radius: 50%;
+        background: color-mix(in srgb, var(--cms-bg) 88%, transparent);
+        color: var(--cms-fg);
+        cursor: pointer;
+      }
+      :where(.cms-root .cms-media__hint) {
+        position: absolute;
+        inset-block-end: var(--cms-space-2);
+        inset-inline-start: var(--cms-space-2);
+        padding: var(--cms-space-1) var(--cms-space-2);
+        border-radius: var(--cms-radius);
+        background: color-mix(in srgb, var(--cms-bg) 88%, transparent);
+        color: var(--cms-fg);
+        font-size: var(--cms-size-sm);
+        font-weight: 600;
+      }
+      :where(.cms-root .cms-media__preview--video[data-hover]) {
+        outline: medium solid var(--cms-accent);
+        outline-offset: calc(var(--cms-space-1) * -1);
+      }
+      :where(.cms-root .cms-media__thumb--video) {
+        position: relative;
+        overflow: hidden;
+        padding: 0;
+      }
+      :where(.cms-root .cms-media__thumb--video .scene) {
+        position: absolute;
+        inset: 0;
+        block-size: 100%;
+        aspect-ratio: auto;
+      }
+      :where(.cms-root .cms-media__thumb--video .scene .body) {
+        box-shadow: none;
+      }
+      :where(.cms-root .cms-media__glyph) {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        color: #fff;
+        filter: drop-shadow(0 1px 2px #0008);
+      }
+      :where(.cms-root .cms-media__tile) {
+        display: grid;
+        place-items: center;
+        inline-size: calc(var(--cms-control-h) * 1.5);
+        block-size: var(--cms-control-h);
+        border-radius: var(--cms-radius);
+        background: var(--cms-list-tint);
+        color: var(--cms-muted);
+      }
+
+      /* ---- The host page mock ---- */
+      .host {
+        padding: 20px 24px 24px;
+        background: var(--host-bg);
+        color: var(--host-fg);
+        border-radius: 8px;
+        font-family: Georgia, "Times New Roman", serif;
+      }
+      .host h3 {
+        margin: 0;
+        font-size: 1.6rem;
+        line-height: 1.15;
+      }
+      .host .sub {
+        margin: 4px 0 16px;
+        color: var(--host-muted);
+        font-size: 0.95rem;
+      }
+      .frame > .host {
+        justify-self: stretch;
+        inline-size: 100%;
+      }
+      .host .cover {
+        position: relative;
+        margin-block: 30px 14px;
+      }
+      .host .cover .cms-field {
+        display: block;
+      }
+      .host .cover .cms-badge {
+        position: absolute;
+        inset-block-start: 0;
+        inset-inline-start: 0;
+        transform: translateY(calc(-100% - var(--cms-space-1)));
+        z-index: 2;
+      }
+      .host .copy {
+        margin: 0;
+        color: var(--host-muted);
+        font-size: 0.95rem;
+        max-width: 44ch;
+      }
+      .host .cms-bar {
+        margin-top: 16px;
+      }
+      .veil {
+        position: absolute;
+        inset: 0;
+        z-index: 1;
+        display: grid;
+        align-content: end;
+        gap: var(--cms-space-1);
+        padding: var(--cms-space-3);
+        border-radius: var(--cms-radius);
+        background: linear-gradient(transparent 35%, color-mix(in srgb, var(--cms-bg) 88%, transparent));
+        color: var(--cms-fg);
+        font-size: var(--cms-size-sm);
+        font-family: var(--cms-font);
+      }
+      .veil span {
+        font-weight: 600;
+      }
+      .stage .cms-bar {
+        font-family: var(--cms-font);
+        padding: var(--cms-space-3) var(--cms-space-4);
+      }
+      .stage .cms-bar__state span:first-child {
+        font-weight: 600;
+      }
+      .stage .cms-bar .cms-btn {
+        min-block-size: 36px;
+      }
+      .stage[data-size="phone"] .cms-bar__actions {
+        inline-size: 100%;
+      }
+      .stage[data-size="phone"] .cms-bar__actions .cms-btn {
+        flex: 1 1 auto;
+      }
+      .stage[data-size="phone"] .host {
+        border-radius: 0;
+        padding-inline: 16px;
+      }
+      .hostgrid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 20px;
+        padding: 0;
+        align-items: start;
+      }
+      .stage[data-size="phone"] .hostgrid {
+        grid-template-columns: 1fr;
+        gap: 12px;
+      }
+      .stage[data-size="phone"] .host {
+        padding-block: 12px 16px;
+      }
+
+      /* Hide the board when a single mock is asked for (the screenshots). */
+      body[data-shot] main,
+      body[data-shot] > header {
+        display: none;
+      }
+      body[data-shot] .stage {
+        display: block;
+      }
+      .shotroot {
+        display: none;
+      }
+      body[data-shot] .shotroot {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shotroot" id="shotroot"></div>
+    <main>
+      <h1>Video media values in the chrome</h1>
+      <p class="lede">
+        Issue #90 (Chrome: render and edit video media values, a still plus a loop). The owner's sentence:
+        <em>swap the loop on this project's cover and see it play where it sits.</em> Every picture of the chrome below
+        is one of two things: a real Chromium screenshot of today's chrome on the demo site (section 1), or a render of
+        the proposal built from the real <code>chrome.css</code> rules (copied unchanged into this file) plus the few
+        new rules the proposal needs. The "video" is a CSS stand-in (a lantern swinging, 5 s loop); no video file is
+        committed. Nothing is built yet.
+      </p>
+
+      <h2 id="rec">0. The proposal in one screen</h2>
+      <div class="q">
+        <p>
+          <strong>Recommended: option B, poster first and a play control.</strong> The owner sees the cover's still,
+          presses play, and the loop plays inside the popover; the control becomes pause. Nothing moves until the owner
+          asks, so reduced motion needs no special case: it is the same screen.
+        </p>
+        <p>
+          <strong>Where the owner sees it play "where it sits"</strong> is the page, not the popover: Done writes the
+          new <code>poster</code> and sources into the host's own <code>&lt;video&gt;</code>, which keeps the host's
+          <code>autoplay muted loop playsinline</code>, so the new loop plays in place the moment it lands (section 3).
+        </p>
+        <p>
+          <strong>Limits show only when a file is refused</strong>: the picker names types, never sizes or lengths. The
+          host's own reason is shown as the host wrote it.
+        </p>
+      </div>
+      <ul>
+        <li>
+          <strong>A</strong> · Plays under the pointer (the Live Photo way). Poster; hover or focus plays; a chip says
+          so. Touch and reduced motion fall back to B's button.
+        </li>
+        <li>
+          <strong>B</strong> · A play control on the poster. One rule, no hover or touch branch.
+          <strong>Recommended.</strong>
+        </li>
+        <li>
+          <strong>C</strong> · Always loops, muted, as the page does, with a pause control. Under reduced motion it
+          starts paused.
+        </li>
+      </ul>
+      <p>
+        Open questions for Yassine are in <a href="#questions">section 9</a>. The host contract is in
+        <a href="#contract">section 5</a>; the lifecycle and ownership tables are in <a href="#lifecycle">section 6</a>.
+      </p>
+
+      <h2 id="today">1. Today</h2>
+      <p>
+        Real chrome on the demo (<code>/?edit=1&amp;media=1</code>), Chromium, 2× pixels. The image states first, so the
+        proposal can match their language; then the gap.
+      </p>
+      <h3>1.1 The image widget's states</h3>
+      <h4>At rest, in edit mode</h4>
+      <div class="shots shots--pair">
+        <figure>
+          <img
+            src="2026-12-video-media-today-rest-1280-light.png"
+            alt="Today: At rest, in edit mode (1280 wide, light)."
+          />
+          <figcaption>At rest, in edit mode. <strong>1280, light.</strong></figcaption>
+        </figure>
+        <figure>
+          <img
+            src="2026-12-video-media-today-rest-390-light.png"
+            alt="Today: At rest, in edit mode (390 wide, light)."
+          />
+          <figcaption>At rest, in edit mode. <strong>390, light.</strong></figcaption>
+        </figure>
+      </div>
+      <details>
+        <summary>Dark</summary>
+        <div class="shots shots--pair">
+          <figure>
+            <img
+              src="2026-12-video-media-today-rest-1280-dark.png"
+              alt="Today: At rest, in edit mode (1280 wide, dark)."
+            />
+            <figcaption>At rest, in edit mode. <strong>1280, dark.</strong></figcaption>
+          </figure>
+          <figure>
+            <img
+              src="2026-12-video-media-today-rest-390-dark.png"
+              alt="Today: At rest, in edit mode (390 wide, dark)."
+            />
+            <figcaption>At rest, in edit mode. <strong>390, dark.</strong></figcaption>
+          </figure>
+        </div>
+      </details>
+      <h4>Filled, opened to replace</h4>
+      <div class="shots shots--pair">
+        <figure>
+          <img
+            src="2026-12-video-media-today-filled-1280-light.png"
+            alt="Today: Filled, opened to replace (1280 wide, light)."
+          />
+          <figcaption>Filled, opened to replace. <strong>1280, light.</strong></figcaption>
+        </figure>
+        <figure>
+          <img
+            src="2026-12-video-media-today-filled-390-light.png"
+            alt="Today: Filled, opened to replace (390 wide, light)."
+          />
+          <figcaption>Filled, opened to replace. <strong>390, light.</strong></figcaption>
+        </figure>
+      </div>
+      <details>
+        <summary>Dark</summary>
+        <div class="shots shots--pair">
+          <figure>
+            <img
+              src="2026-12-video-media-today-filled-1280-dark.png"
+              alt="Today: Filled, opened to replace (1280 wide, dark)."
+            />
+            <figcaption>Filled, opened to replace. <strong>1280, dark.</strong></figcaption>
+          </figure>
+          <figure>
+            <img
+              src="2026-12-video-media-today-filled-390-dark.png"
+              alt="Today: Filled, opened to replace (390 wide, dark)."
+            />
+            <figcaption>Filled, opened to replace. <strong>390, dark.</strong></figcaption>
+          </figure>
+        </div>
+      </details>
+      <h4>Uploading, 42%</h4>
+      <div class="shots shots--pair">
+        <figure>
+          <img
+            src="2026-12-video-media-today-uploading-1280-light.png"
+            alt="Today: Uploading, 42% (1280 wide, light)."
+          />
+          <figcaption>Uploading, 42%. <strong>1280, light.</strong></figcaption>
+        </figure>
+        <figure>
+          <img src="2026-12-video-media-today-uploading-390-light.png" alt="Today: Uploading, 42% (390 wide, light)." />
+          <figcaption>Uploading, 42%. <strong>390, light.</strong></figcaption>
+        </figure>
+      </div>
+      <details>
+        <summary>Dark</summary>
+        <div class="shots shots--pair">
+          <figure>
+            <img
+              src="2026-12-video-media-today-uploading-1280-dark.png"
+              alt="Today: Uploading, 42% (1280 wide, dark)."
+            />
+            <figcaption>Uploading, 42%. <strong>1280, dark.</strong></figcaption>
+          </figure>
+          <figure>
+            <img src="2026-12-video-media-today-uploading-390-dark.png" alt="Today: Uploading, 42% (390 wide, dark)." />
+            <figcaption>Uploading, 42%. <strong>390, dark.</strong></figcaption>
+          </figure>
+        </div>
+      </details>
+      <h4>Processing (the job answered 202)</h4>
+      <div class="shots shots--pair">
+        <figure>
+          <img
+            src="2026-12-video-media-today-processing-1280-light.png"
+            alt="Today: Processing (the job answered 202) (1280 wide, light)."
+          />
+          <figcaption>Processing (the job answered 202). <strong>1280, light.</strong></figcaption>
+        </figure>
+        <figure>
+          <img
+            src="2026-12-video-media-today-processing-390-light.png"
+            alt="Today: Processing (the job answered 202) (390 wide, light)."
+          />
+          <figcaption>Processing (the job answered 202). <strong>390, light.</strong></figcaption>
+        </figure>
+      </div>
+      <details>
+        <summary>Dark</summary>
+        <div class="shots shots--pair">
+          <figure>
+            <img
+              src="2026-12-video-media-today-processing-1280-dark.png"
+              alt="Today: Processing (the job answered 202) (1280 wide, dark)."
+            />
+            <figcaption>Processing (the job answered 202). <strong>1280, dark.</strong></figcaption>
+          </figure>
+          <figure>
+            <img
+              src="2026-12-video-media-today-processing-390-dark.png"
+              alt="Today: Processing (the job answered 202) (390 wide, dark)."
+            />
+            <figcaption>Processing (the job answered 202). <strong>390, dark.</strong></figcaption>
+          </figure>
+        </div>
+      </details>
+      <h4>Ready</h4>
+      <div class="shots shots--pair">
+        <figure>
+          <img src="2026-12-video-media-today-ready-1280-light.png" alt="Today: Ready (1280 wide, light)." />
+          <figcaption>Ready. <strong>1280, light.</strong></figcaption>
+        </figure>
+        <figure>
+          <img src="2026-12-video-media-today-ready-390-light.png" alt="Today: Ready (390 wide, light)." />
+          <figcaption>Ready. <strong>390, light.</strong></figcaption>
+        </figure>
+      </div>
+      <details>
+        <summary>Dark</summary>
+        <div class="shots shots--pair">
+          <figure>
+            <img src="2026-12-video-media-today-ready-1280-dark.png" alt="Today: Ready (1280 wide, dark)." />
+            <figcaption>Ready. <strong>1280, dark.</strong></figcaption>
+          </figure>
+          <figure>
+            <img src="2026-12-video-media-today-ready-390-dark.png" alt="Today: Ready (390 wide, dark)." />
+            <figcaption>Ready. <strong>390, dark.</strong></figcaption>
+          </figure>
+        </div>
+      </details>
+      <h4>Failed: the job failed</h4>
+      <div class="shots shots--pair">
+        <figure>
+          <img
+            src="2026-12-video-media-today-failed-1280-light.png"
+            alt="Today: Failed: the job failed (1280 wide, light)."
+          />
+          <figcaption>Failed: the job failed. <strong>1280, light.</strong></figcaption>
+        </figure>
+        <figure>
+          <img
+            src="2026-12-video-media-today-failed-390-light.png"
+            alt="Today: Failed: the job failed (390 wide, light)."
+          />
+          <figcaption>Failed: the job failed. <strong>390, light.</strong></figcaption>
+        </figure>
+      </div>
+      <details>
+        <summary>Dark</summary>
+        <div class="shots shots--pair">
+          <figure>
+            <img
+              src="2026-12-video-media-today-failed-1280-dark.png"
+              alt="Today: Failed: the job failed (1280 wide, dark)."
+            />
+            <figcaption>Failed: the job failed. <strong>1280, dark.</strong></figcaption>
+          </figure>
+          <figure>
+            <img
+              src="2026-12-video-media-today-failed-390-dark.png"
+              alt="Today: Failed: the job failed (390 wide, dark)."
+            />
+            <figcaption>Failed: the job failed. <strong>390, dark.</strong></figcaption>
+          </figure>
+        </div>
+      </details>
+      <h4>Refused: too large, checked before sending</h4>
+      <div class="shots shots--pair">
+        <figure>
+          <img
+            src="2026-12-video-media-today-toolarge-1280-light.png"
+            alt="Today: Refused: too large, checked before sending (1280 wide, light)."
+          />
+          <figcaption>Refused: too large, checked before sending. <strong>1280, light.</strong></figcaption>
+        </figure>
+        <figure>
+          <img
+            src="2026-12-video-media-today-toolarge-390-light.png"
+            alt="Today: Refused: too large, checked before sending (390 wide, light)."
+          />
+          <figcaption>Refused: too large, checked before sending. <strong>390, light.</strong></figcaption>
+        </figure>
+      </div>
+      <details>
+        <summary>Dark</summary>
+        <div class="shots shots--pair">
+          <figure>
+            <img
+              src="2026-12-video-media-today-toolarge-1280-dark.png"
+              alt="Today: Refused: too large, checked before sending (1280 wide, dark)."
+            />
+            <figcaption>Refused: too large, checked before sending. <strong>1280, dark.</strong></figcaption>
+          </figure>
+          <figure>
+            <img
+              src="2026-12-video-media-today-toolarge-390-dark.png"
+              alt="Today: Refused: too large, checked before sending (390 wide, dark)."
+            />
+            <figcaption>Refused: too large, checked before sending. <strong>390, dark.</strong></figcaption>
+          </figure>
+        </div>
+      </details>
+      <h4>Refused: type not taken</h4>
+      <div class="shots shots--pair">
+        <figure>
+          <img
+            src="2026-12-video-media-today-unsupported-1280-light.png"
+            alt="Today: Refused: type not taken (1280 wide, light)."
+          />
+          <figcaption>Refused: type not taken. <strong>1280, light.</strong></figcaption>
+        </figure>
+        <figure>
+          <img
+            src="2026-12-video-media-today-unsupported-390-light.png"
+            alt="Today: Refused: type not taken (390 wide, light)."
+          />
+          <figcaption>Refused: type not taken. <strong>390, light.</strong></figcaption>
+        </figure>
+      </div>
+      <details>
+        <summary>Dark</summary>
+        <div class="shots shots--pair">
+          <figure>
+            <img
+              src="2026-12-video-media-today-unsupported-1280-dark.png"
+              alt="Today: Refused: type not taken (1280 wide, dark)."
+            />
+            <figcaption>Refused: type not taken. <strong>1280, dark.</strong></figcaption>
+          </figure>
+          <figure>
+            <img
+              src="2026-12-video-media-today-unsupported-390-dark.png"
+              alt="Today: Refused: type not taken (390 wide, dark)."
+            />
+            <figcaption>Refused: type not taken. <strong>390, dark.</strong></figcaption>
+          </figure>
+        </div>
+      </details>
+      <h3>1.2 The gap: a <code>&lt;video&gt;</code> field</h3>
+      <p>
+        I swapped the demo hero's <code>&lt;img&gt;</code> for
+        <code>&lt;video autoplay muted loop playsinline poster&gt;</code> with a throwaway route (nothing committed).
+        Three things show. The chrome logs one warning,
+        <code>targets a &lt;video&gt;: video fields get no content render yet</code>. The popover opens as for a filled
+        image but its preview says "no preview in this browser" and offers Alt text. And after a replace, Done writes
+        the new value (the bar says "1 change", the toast "Draft saved"), but the page's own video does not change: the
+        cover still plays the old loop.
+      </p>
+      <h4>A video hero in edit mode, dressed like any field</h4>
+      <div class="shots shots--pair">
+        <figure>
+          <img
+            src="2026-12-video-media-today-gap-rest-1280-light.png"
+            alt="The gap: A video hero in edit mode, dressed like any field (1280 wide, light)."
+          />
+          <figcaption>A video hero in edit mode, dressed like any field. <strong>1280, light.</strong></figcaption>
+        </figure>
+        <figure>
+          <img
+            src="2026-12-video-media-today-gap-rest-390-light.png"
+            alt="The gap: A video hero in edit mode, dressed like any field (390 wide, light)."
+          />
+          <figcaption>A video hero in edit mode, dressed like any field. <strong>390, light.</strong></figcaption>
+        </figure>
+      </div>
+      <details>
+        <summary>Dark</summary>
+        <div class="shots shots--pair">
+          <figure>
+            <img
+              src="2026-12-video-media-today-gap-rest-1280-dark.png"
+              alt="The gap: A video hero in edit mode, dressed like any field (1280 wide, dark)."
+            />
+            <figcaption>A video hero in edit mode, dressed like any field. <strong>1280, dark.</strong></figcaption>
+          </figure>
+          <figure>
+            <img
+              src="2026-12-video-media-today-gap-rest-390-dark.png"
+              alt="The gap: A video hero in edit mode, dressed like any field (390 wide, dark)."
+            />
+            <figcaption>A video hero in edit mode, dressed like any field. <strong>390, dark.</strong></figcaption>
+          </figure>
+        </div>
+      </details>
+      <h4>Opened: no preview, and Alt text</h4>
+      <div class="shots shots--pair">
+        <figure>
+          <img
+            src="2026-12-video-media-today-gap-open-1280-light.png"
+            alt="The gap: Opened: no preview, and Alt text (1280 wide, light)."
+          />
+          <figcaption>Opened: no preview, and Alt text. <strong>1280, light.</strong></figcaption>
+        </figure>
+        <figure>
+          <img
+            src="2026-12-video-media-today-gap-open-390-light.png"
+            alt="The gap: Opened: no preview, and Alt text (390 wide, light)."
+          />
+          <figcaption>Opened: no preview, and Alt text. <strong>390, light.</strong></figcaption>
+        </figure>
+      </div>
+      <details>
+        <summary>Dark</summary>
+        <div class="shots shots--pair">
+          <figure>
+            <img
+              src="2026-12-video-media-today-gap-open-1280-dark.png"
+              alt="The gap: Opened: no preview, and Alt text (1280 wide, dark)."
+            />
+            <figcaption>Opened: no preview, and Alt text. <strong>1280, dark.</strong></figcaption>
+          </figure>
+          <figure>
+            <img
+              src="2026-12-video-media-today-gap-open-390-dark.png"
+              alt="The gap: Opened: no preview, and Alt text (390 wide, dark)."
+            />
+            <figcaption>Opened: no preview, and Alt text. <strong>390, dark.</strong></figcaption>
+          </figure>
+        </div>
+      </details>
+      <h4>After a replace and Done: the bar says 1 change, the page still plays the old loop</h4>
+      <div class="shots shots--pair">
+        <figure>
+          <img
+            src="2026-12-video-media-today-gap-after-1280-light.png"
+            alt="The gap: After a replace and Done: the bar says 1 change, the page still plays the old loop (1280 wide, light)."
+          />
+          <figcaption>
+            After a replace and Done: the bar says 1 change, the page still plays the old loop.
+            <strong>1280, light.</strong>
+          </figcaption>
+        </figure>
+        <figure>
+          <img
+            src="2026-12-video-media-today-gap-after-390-light.png"
+            alt="The gap: After a replace and Done: the bar says 1 change, the page still plays the old loop (390 wide, light)."
+          />
+          <figcaption>
+            After a replace and Done: the bar says 1 change, the page still plays the old loop.
+            <strong>390, light.</strong>
+          </figcaption>
+        </figure>
+      </div>
+      <details>
+        <summary>Dark</summary>
+        <div class="shots shots--pair">
+          <figure>
+            <img
+              src="2026-12-video-media-today-gap-after-1280-dark.png"
+              alt="The gap: After a replace and Done: the bar says 1 change, the page still plays the old loop (1280 wide, dark)."
+            />
+            <figcaption>
+              After a replace and Done: the bar says 1 change, the page still plays the old loop.
+              <strong>1280, dark.</strong>
+            </figcaption>
+          </figure>
+          <figure>
+            <img
+              src="2026-12-video-media-today-gap-after-390-dark.png"
+              alt="The gap: After a replace and Done: the bar says 1 change, the page still plays the old loop (390 wide, dark)."
+            />
+            <figcaption>
+              After a replace and Done: the bar says 1 change, the page still plays the old loop.
+              <strong>390, dark.</strong>
+            </figcaption>
+          </figure>
+        </div>
+      </details>
+
+      <h2 id="options">2. Options for the preview</h2>
+      <p>
+        One ready value, three ways to preview it. Each picture has three frames: how it opens, the other state, and
+        what <code>prefers-reduced-motion: reduce</code> does. Frames are frozen mid-loop here; the live versions are in
+        section 2.4.
+      </p>
+
+      <section class="opt" aria-labelledby="oa">
+        <h3 id="oa">A · Plays under the pointer</h3>
+        <p>
+          Poster first. Hover or keyboard focus on the preview plays it, muted and looping; leaving or blurring stops
+          it. A chip says "Hover to play" (mouse) or "Tap to play" (touch). Space or Enter on the focused preview pins
+          it playing or paused. Under reduced motion hover and focus do nothing and the chip becomes B's play button.
+        </p>
+        <div class="shots shots--one">
+          <figure>
+            <img src="2026-12-video-media-opt-a-1280-light.png" alt="Option A, three frames (1280 wide, light)." />
+            <figcaption>Option A. <strong>1280, light.</strong></figcaption>
+          </figure>
+        </div>
+        <div class="shots shots--phones2">
+          <figure>
+            <img src="2026-12-video-media-opt-a-390-light.png" alt="Option A, three frames (390 wide, light)." />
+            <figcaption>Option A. <strong>390, light.</strong></figcaption>
+          </figure>
+          <figure>
+            <img src="2026-12-video-media-opt-a-390-dark.png" alt="Option A, three frames (390 wide, dark)." />
+            <figcaption>Option A. <strong>390, dark.</strong></figcaption>
+          </figure>
+        </div>
+        <details>
+          <summary>1280, dark</summary>
+          <div class="shots shots--one">
+            <figure>
+              <img src="2026-12-video-media-opt-a-1280-dark.png" alt="Option A, three frames (1280 wide, dark)." />
+              <figcaption>Option A. <strong>1280, dark.</strong></figcaption>
+            </figure>
+          </div>
+        </details>
+        <ul class="pros">
+          <li>Closest to the issue's wording and to how Live Photos feel: the still comes alive under your finger.</li>
+          <li>No extra control on screen until the preview is touched.</li>
+        </ul>
+        <ul class="cons">
+          <li>The only way in is a hidden gesture, taught by a chip of copy.</li>
+          <li>Three input branches (pointer, keyboard, touch) plus reduced motion, each a row in the core's table.</li>
+          <li>Focus that starts motion is a surprise; WCAG 2.2.2 counts hover-started motion as auto-start.</li>
+        </ul>
+      </section>
+
+      <section class="opt opt--rec" aria-labelledby="ob">
+        <h3 id="ob">B · A play control on the poster <span class="pill pill--rec">Recommended</span></h3>
+        <p>
+          Poster first, a 44 px round control at its bottom-left corner. Press: the loop plays, muted, and the control
+          becomes pause. Leaving the ready state, closing the popover or a hidden tab stops it. Nothing moves unless the
+          owner pressed play, so reduced motion is the same screen.
+        </p>
+        <div class="shots shots--one">
+          <figure>
+            <img src="2026-12-video-media-opt-b-1280-light.png" alt="Option B, three frames (1280 wide, light)." />
+            <figcaption>Option B. <strong>1280, light.</strong></figcaption>
+          </figure>
+        </div>
+        <div class="shots shots--phones2">
+          <figure>
+            <img src="2026-12-video-media-opt-b-390-light.png" alt="Option B, three frames (390 wide, light)." />
+            <figcaption>Option B. <strong>390, light.</strong></figcaption>
+          </figure>
+          <figure>
+            <img src="2026-12-video-media-opt-b-390-dark.png" alt="Option B, three frames (390 wide, dark)." />
+            <figcaption>Option B. <strong>390, dark.</strong></figcaption>
+          </figure>
+        </div>
+        <details>
+          <summary>1280, dark</summary>
+          <div class="shots shots--one">
+            <figure>
+              <img src="2026-12-video-media-opt-b-1280-dark.png" alt="Option B, three frames (1280 wide, dark)." />
+              <figcaption>Option B. <strong>1280, dark.</strong></figcaption>
+            </figure>
+          </div>
+        </details>
+        <ul class="pros">
+          <li>
+            One rule: only the owner's press starts playback. Hover, focus, touch and reduced motion are all the same.
+          </li>
+          <li>A real button: keyboard (Enter, Space), screen reader name ("Play loop"), visible focus ring.</li>
+          <li>Passes WCAG 2.2.2 without a special case: no auto-start.</li>
+          <li>Looks like what it is. A loop of a few seconds does not need a scrubber, so there is none.</li>
+        </ul>
+        <ul class="cons">
+          <li>One press to see motion where A and C show it for free.</li>
+          <li>
+            A play button on a loop that is not a "video" can read as heavier than the thing it previews. The page
+            itself autoplays.
+          </li>
+        </ul>
+      </section>
+
+      <section class="opt" aria-labelledby="oc">
+        <h3 id="oc">C · Always loops, with a pause control</h3>
+        <p>
+          The preview plays as soon as it is ready, as the page does (the owner's "see it play"). A 44 px pause control
+          stays at the corner. Pausing shows the poster. Under reduced motion it opens paused, with B's play control.
+        </p>
+        <div class="shots shots--one">
+          <figure>
+            <img src="2026-12-video-media-opt-c-1280-light.png" alt="Option C, three frames (1280 wide, light)." />
+            <figcaption>Option C. <strong>1280, light.</strong></figcaption>
+          </figure>
+        </div>
+        <div class="shots shots--phones2">
+          <figure>
+            <img src="2026-12-video-media-opt-c-390-light.png" alt="Option C, three frames (390 wide, light)." />
+            <figcaption>Option C. <strong>390, light.</strong></figcaption>
+          </figure>
+          <figure>
+            <img src="2026-12-video-media-opt-c-390-dark.png" alt="Option C, three frames (390 wide, dark)." />
+            <figcaption>Option C. <strong>390, dark.</strong></figcaption>
+          </figure>
+        </div>
+        <details>
+          <summary>1280, dark</summary>
+          <div class="shots shots--one">
+            <figure>
+              <img src="2026-12-video-media-opt-c-1280-dark.png" alt="Option C, three frames (1280 wide, dark)." />
+              <figcaption>Option C. <strong>1280, dark.</strong></figcaption>
+            </figure>
+          </div>
+        </details>
+        <ul class="pros">
+          <li>Shows the truth at once: what the page will do is what the preview does.</li>
+          <li>No gesture to learn.</li>
+        </ul>
+        <ul class="cons">
+          <li>
+            Motion beside a form the owner is filling in (Replace, Done) for the length of the editing session, over 5
+            s, so the pause control is required, not optional.
+          </li>
+          <li>
+            Starts by itself, so it needs the reduced-motion branch and a <code>play()</code> rejection branch (autoplay
+            policy) that B never has.
+          </li>
+          <li>Every ready, every reopen and every Replace starts playback: more motion than the owner asked for.</li>
+        </ul>
+      </section>
+
+      <h3 id="try">2.4 · Try it</h3>
+      <p>
+        Live versions of the three, with the lantern animating. "Reduced motion" is a switch on this page; the real
+        operating system setting is honoured too. "No hover" mimics touch for A.
+      </p>
+      <div class="try">
+        <label><input type="checkbox" id="t-dark" /> Dark</label>
+        <label><input type="checkbox" id="t-rm" /> Reduced motion</label>
+        <label><input type="checkbox" id="t-touch" /> No hover (touch)</label>
+      </div>
+      <div class="trygrid" id="trygrid"></div>
+
+      <h2 id="states">3. The states, beside the image ones</h2>
+      <p>
+        Recommended option B. Left, the image widget as built; right, the video widget. Same rows, same buttons, same
+        wording wherever the thing is the same. What changes: the picker says video, the row's thumbnail is the first
+        frame with a play glyph, the preview has the play control, there is no Alt text (see question 2), and processing
+        carries one line, because a video takes longer than an image. The three refusals are the existing strings: the
+        limit appears here and nowhere else.
+      </p>
+      <div class="shots shots--one">
+        <figure>
+          <img
+            src="2026-12-video-media-states-1280-light.png"
+            alt="The states, image beside video (1280 wide, light)."
+          />
+          <figcaption>Image (left) and video (right), every state. <strong>1280, light.</strong></figcaption>
+        </figure>
+      </div>
+      <div class="shots shots--phones2">
+        <figure>
+          <img src="2026-12-video-media-states-390-light.png" alt="The states, image beside video (390 wide, light)." />
+          <figcaption>Image (left) and video (right), every state. <strong>390, light.</strong></figcaption>
+        </figure>
+        <figure>
+          <img src="2026-12-video-media-states-390-dark.png" alt="The states, image beside video (390 wide, dark)." />
+          <figcaption>Image (left) and video (right), every state. <strong>390, dark.</strong></figcaption>
+        </figure>
+      </div>
+      <details>
+        <summary>1280, dark</summary>
+        <div class="shots shots--one">
+          <figure>
+            <img
+              src="2026-12-video-media-states-1280-dark.png"
+              alt="The states, image beside video (1280 wide, dark)."
+            />
+            <figcaption>Image (left) and video (right), every state. <strong>1280, dark.</strong></figcaption>
+          </figure>
+        </div>
+      </details>
+      <p class="note">On a phone the popover is the bottom sheet, as today (right: video states only).</p>
+
+      <h3 id="host">3.1 Where it sits: the page</h3>
+      <p>
+        The cover is the host's markup: a still behind, a
+        <code>&lt;video autoplay muted loop playsinline&gt;</code> over it. While editing, the loop keeps playing under
+        the field's outline and badge. Replace in the background puts the existing veil over the cover. When the upload
+        is ready the field says so and waits for the owner's word, as for images. After Done the new loop plays in
+        place, and the chrome is gone.
+      </p>
+      <div class="shots shots--one">
+        <figure>
+          <img
+            src="2026-12-video-media-host-1280-light.png"
+            alt="The cover on the host page in four moments (1280 wide, light)."
+          />
+          <figcaption>Rest, replacing, ready, after Done. <strong>1280, light.</strong></figcaption>
+        </figure>
+      </div>
+      <div class="shots shots--phones2">
+        <figure>
+          <img
+            src="2026-12-video-media-host-390-light.png"
+            alt="The cover on the host page in four moments (390 wide, light)."
+          />
+          <figcaption>Rest, replacing, ready, after Done. <strong>390, light.</strong></figcaption>
+        </figure>
+        <figure>
+          <img
+            src="2026-12-video-media-host-390-dark.png"
+            alt="The cover on the host page in four moments (390 wide, dark)."
+          />
+          <figcaption>Rest, replacing, ready, after Done. <strong>390, dark.</strong></figcaption>
+        </figure>
+      </div>
+      <details>
+        <summary>1280, dark</summary>
+        <div class="shots shots--one">
+          <figure>
+            <img
+              src="2026-12-video-media-host-1280-dark.png"
+              alt="The cover on the host page in four moments (1280 wide, dark)."
+            />
+            <figcaption>Rest, replacing, ready, after Done. <strong>1280, dark.</strong></figcaption>
+          </figure>
+        </div>
+      </details>
+
+      <h3 id="rm">3.2 Reduced motion</h3>
+      <ul>
+        <li>
+          <strong>The widget's preview</strong> never starts by itself (option B: always; A and C: they fall back to B's
+          button). The third frame of each option picture is this.
+        </li>
+        <li>
+          <strong>The host's <code>&lt;video autoplay&gt;</code></strong> is the host's. The chrome never changes
+          <code>autoplay</code>, <code>muted</code>, <code>loop</code> or <code>playsinline</code>. It adds one rule: a
+          write that reloads the video (a new source needs <code>load()</code>, section 7) leaves it paused if it was
+          paused before. A host that pauses its loop under reduced motion with its own script keeps that after a swap.
+        </li>
+        <li>
+          I could not make a browser ignore <code>autoplay</code> from the media query itself: with the media query on,
+          an <code>autoplay muted</code> video still played in Chromium, Firefox and WebKit (section 7). Honouring
+          reduced motion on the page is the host's CSS or script.
+        </li>
+      </ul>
+
+      <h2 id="strings">4. Proposed <code>defaultStrings</code></h2>
+      <p>
+        New keys only (a minor release). Everything else is reused as it is: <code>mediaTooLarge</code>,
+        <code>mediaWrongType</code>, <code>mediaRefused</code>, <code>mediaJobFailed</code>, <code>mediaFileMeta</code>,
+        <code>mediaNoPreview</code>, the progress, ready and Done strings.
+      </p>
+      <div class="tablewrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Key</th>
+              <th>Copy</th>
+              <th>Used for</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>mediaAddVideo</code></td>
+              <td>Add video</td>
+              <td><code>data-cms-empty</code> of an empty video wrapper (as <code>mediaAdd</code>)</td>
+            </tr>
+            <tr>
+              <td><code>mediaEmptyVideo</code></td>
+              <td>No video yet. Press Enter to add one.</td>
+              <td>the field's description when empty</td>
+            </tr>
+            <tr>
+              <td><code>mediaChooseVideo</code></td>
+              <td>Choose video</td>
+              <td>picker button</td>
+            </tr>
+            <tr>
+              <td><code>mediaDropHintVideo</code></td>
+              <td>or drop a video here</td>
+              <td>picker line (no "paste": a clipboard rarely holds a video)</td>
+            </tr>
+            <tr>
+              <td><code>mediaRemoveVideo</code></td>
+              <td>Remove video</td>
+              <td>filled popover, wrapper field</td>
+            </tr>
+            <tr>
+              <td><code>mediaPlayVideo</code></td>
+              <td>Play loop</td>
+              <td>accessible name of the preview control while paused</td>
+            </tr>
+            <tr>
+              <td><code>mediaPauseVideo</code></td>
+              <td>Pause loop</td>
+              <td>accessible name while playing</td>
+            </tr>
+            <tr>
+              <td><code>mediaVideoProcessing</code></td>
+              <td>Making a web version and a poster. You can close this and keep editing.</td>
+              <td>one line under the progress while processing (question 9)</td>
+            </tr>
+            <tr>
+              <td><code>mediaPlayHint</code>, <code>mediaTapHint</code></td>
+              <td>Hover to play, Tap to play</td>
+              <td>option A only</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">
+        The picker's types line stays <code>mediaAcceptsTypes</code> ("MP4 or WebM"); a video field shows no
+        <code>mediaAcceptsSize</code>. The fixed type-name table gains <code>MP4</code>, <code>WebM</code> and
+        <code>MOV</code>. The badge's type word ("Cover loop · media") is the registered type, not a string, and stays.
+      </p>
+
+      <h2 id="contract">5. Host contract (the seven lines)</h2>
+      <dl class="contract">
+        <dt>1. Markup of a video field, and what decides it</dt>
+        <dd>
+          <p>
+            Markup decides, as for images, from the same candidate scan that exists today (<code>findTarget</code>
+            already returns kind <code>video</code>): the field element is a <code>&lt;video&gt;</code>, or a wrapper
+            holding exactly one <code>&lt;video&gt;</code> (and no <code>&lt;img&gt;</code>,
+            <code>&lt;picture&gt;</code> or other candidate: that is "many", no render). Never layout.
+          </p>
+          <pre>
+&lt;div class="cover"&gt;
+  &lt;img src="still.webp" alt="Lantern Festival" /&gt;            &lt;!-- field: cover.still --&gt;
+  &lt;video ${edit("loop", "media", { label: "Cover loop", accept: ["video/mp4", "video/webm"] })}
+         poster="loop.webp" autoplay muted loop playsinline&gt;
+    &lt;source src="loop.mp4" type="video/mp4" /&gt;
+  &lt;/video&gt;
+&lt;/div&gt;</pre>
+          <p>
+            <strong>A video field always has its <code>&lt;video&gt;</code> in the markup, even with no value</strong>
+            (no <code>src</code>, no poster). The chrome never creates a <code>&lt;video&gt;</code>, because
+            <code>muted</code>, <code>loop</code>, <code>playsinline</code>, <code>autoplay</code>,
+            <code>preload</code>, <code>controls</code>, class and aria are the host's. So an <em>empty wrapper</em> is
+            still an image field and still inserts an <code>&lt;img&gt;</code>. The popover's wording (Choose video,
+            drop a video) follows the target: a <code>&lt;video&gt;</code> target, else a field whose
+            <code>accept</code> tokens are all <code>video/*</code> or video extensions. An empty video field needs a
+            box from the host (aspect-ratio or min-height), as an empty <code>&lt;img&gt;</code> does.
+          </p>
+        </dd>
+
+        <dt>2. What the chrome writes into host markup, and how it gives it back</dt>
+        <dd>
+          <p>Only on the <code>&lt;video&gt;</code>, only when the content render lands:</p>
+          <ul>
+            <li><code>poster</code> from the render's <code>poster</code>; removed when the render has none.</li>
+            <li>
+              If the video has <code>&lt;source&gt;</code> children: each existing <code>&lt;source&gt;</code> gets
+              <code>src</code> and <code>type</code> from the render's <code>sources</code>, in order, in place; surplus
+              entries are added after the last source or removed (as for a <code>&lt;picture&gt;</code>). The video's
+              own <code>src</code> is never added, because it would win over the children.
+            </li>
+            <li>
+              If it has no <code>&lt;source&gt;</code> children: <code>src</code> from <code>render.src</code>. If it
+              has both, <code>src</code> wins by the spec: the chrome writes <code>src</code>, leaves the children, and
+              warns once.
+            </li>
+            <li>
+              Then <code>load()</code> once, only when the URL changed (a changed <code>&lt;source&gt;</code> without it
+              keeps the old video: measured, section 7). A video paused before is paused after (<code>pause()</code>
+              right after <code>load()</code>, because <code>autoplay</code> restarts it). One that was playing plays
+              again through the host's own <code>autoplay</code>; the chrome never calls <code>play()</code> on host
+              markup.
+            </li>
+            <li>
+              Never: <code>muted</code>, <code>loop</code>, <code>playsinline</code>, <code>autoplay</code>,
+              <code>controls</code>, <code>preload</code>, <code>width</code>, <code>height</code>, <code>class</code>,
+              <code>style</code>, <code>crossorigin</code>, <code>&lt;track&gt;</code>, aria attributes, any other
+              element. Render URLs only into <code>poster</code>, <code>src</code>, <code>&lt;source src&gt;</code>;
+              never <code>href</code> or CSS. The widget's local preview (a <code>blob:</code> URL) never reaches host
+              markup.
+            </li>
+          </ul>
+          <p>
+            <strong>Giving it back.</strong> While editing the field carries what every field carries (classes,
+            <code>tabindex</code>, <code>aria-describedby</code>, <code>data-cms-state</code>); Done and
+            <code>destroy()</code> take those off, including a <code>class</code> attribute the host never had. The
+            content render stays after Done, as for images ("the page shows the render until it re-renders"). Discard,
+            Restore and Esc-after-save go back to the value the page rendered by writing the host's own markup back: the
+            render's record keeps each attribute's before-value and each inserted or removed
+            <code>&lt;source&gt;</code> with its place, <code>restoreRender</code> undoes them in reverse (an attribute
+            the host never had is removed), then the same one <code>load()</code> rule. Calling it twice does nothing
+            more.
+          </p>
+        </dd>
+
+        <dt>3. Host CSS it can't support</dt>
+        <dd>
+          <ul>
+            <li>
+              A poster painted as a CSS <code>background-image</code>, or a lazy loader that reads
+              <code>data-src</code> on the video or its sources: render those from <code>cms:change</code> (warned
+              once).
+            </li>
+            <li>
+              <code>display: none</code> on the video (no box, so no outline or badge): the field is skipped like any
+              hidden field.
+            </li>
+            <li>
+              <code>pointer-events: none</code> on the video, or an overlay that covers it (a gradient, text): the
+              pointer never reaches the field; the keyboard still does. The host's to lift in edit mode.
+            </li>
+            <li>
+              Art direction by <code>&lt;source media&gt;</code>: the new source plays at every width (as for
+              <code>&lt;picture&gt;</code>), warned once.
+            </li>
+            <li>
+              Supported: <code>object-fit</code>, <code>object-position</code>, <code>aspect-ratio</code>, the host's
+              sizing and its poster-to-video fade.
+            </li>
+          </ul>
+        </dd>
+
+        <dt>4. Interactions: lists, groups, a still plus a loop in one cover</dt>
+        <dd>
+          <ul>
+            <li>
+              <strong>Lists.</strong> A video field in a keyed list item is dressed, rendered and dropped with its item
+              exactly as an image field: a list swap replaces markup and the render is applied again from the session
+              cache; Remove on the item aborts its upload.
+            </li>
+            <li><strong>Groups.</strong> Same as an image: it takes part in a <code>data-edit-group</code> outline.</li>
+            <li>
+              <strong>The pair.</strong> The still (<code>&lt;img&gt;</code> field) and the loop (<code
+                >&lt;video&gt;</code
+              >
+              field) sit in one box, so their dashed outlines coincide. Measured on the demo with a throwaway page
+              (still behind, video over it, both fields): no crossing-outline warning fires (one box inside the other is
+              not a crossing); hovering the cover shows the top field's solid outline and badge; the hit test at the
+              cover's centre returned <code>VIDEO</code>; both fields carry <code>tabindex="0"</code>, so Tab should
+              reach both (I did not press it). So:
+              <strong>the field on top takes the click, the other is reached by keyboard</strong>. The host decides
+              which by stacking. I recommend the loop on top, because it is the one the owner asked to swap. This is a
+              known limit, with question 4.
+            </li>
+          </ul>
+        </dd>
+
+        <dt>5. Lifecycle</dt>
+        <dd>
+          Section 6: the table (every state against every event) and who owns the blob URL, the preview's playback and
+          the job poll. Short form: the upload task, its job poll and the session cache are the chrome's and already
+          follow the image rules; this ticket adds two things the popover owns (a blob URL, a preview element) and one
+          the host owns (the page's video playback).
+        </dd>
+
+        <dt>6. Warnings, and how often</dt>
+        <dd>
+          <p>
+            One <code>console.warn</code> per field element per kind per mount, re-checked on refresh and swap, as
+            today. Removed: "targets a &lt;video&gt;: video fields get no content render yet". New (all kind
+            <code>video</code>
+            unless noted):
+          </p>
+          <ul>
+            <li>a video with <code>data-src</code>, or a <code>&lt;source data-src&gt;</code> (a lazy loader);</li>
+            <li>
+              a video with <code>src</code> and <code>&lt;source&gt;</code> children (<code>src</code> wins; the chrome
+              writes <code>src</code>);
+            </li>
+            <li>
+              a video with <code>autoplay</code> and no <code>muted</code> (browsers will not autoplay it, so the cover
+              stays on the poster);
+            </li>
+            <li>a <code>&lt;source media&gt;</code> (art direction);</li>
+            <li>
+              kind <code>kind</code>: a render of kind <code>image</code> for a video field, or <code>video</code> for
+              an image field: nothing is written, <code>cms:change</code> only.
+            </li>
+          </ul>
+          <p>
+            No warning for the blob preview and CSP: the browser prints its own violation, and the first
+            <code>error</code> or <code>securitypolicyviolation</code> on a preview turns video previews off for the
+            session (a separate switch from the image previews, because the directives differ:
+            <code>media-src</code> and <code>img-src</code>).
+          </p>
+        </dd>
+
+        <dt>7. Known limits</dt>
+        <dd>
+          <ul>
+            <li>
+              The chrome does not transcode, tell codecs apart, or read duration: the render has <code>width</code> and
+              <code>height</code> but no duration, so the row shows <code>{name} · {width} × {height}</code> as for
+              images. Limits such as "10 s at most" are the host's refusal text.
+            </li>
+            <li>
+              A local preview only for a type the engine says it can play (<code>canPlayType</code>) and up to 50 MB
+              (question 7); otherwise the plain tile and <code>mediaNoPreview</code>.
+            </li>
+            <li>
+              CSP: <code>media-src blob:</code> for the local preview, next to <code>img-src blob:</code>. Without it
+              the row is the plain tile until the server's render arrives.
+            </li>
+            <li>
+              The widget's preview needs the render's <code>poster</code> to show the still first; without one it shows
+              the first frame the browser decodes (<code>preload="metadata"</code>), which can be blank until the
+              browser has decoded it (not measured here).
+            </li>
+            <li>
+              Real iOS (Low Power Mode, autoplay policy on a phone) is not tested here: Playwright's WebKit is a desktop
+              build.
+            </li>
+          </ul>
+        </dd>
+      </dl>
+
+      <h2 id="lifecycle">6. Lifecycle and ownership</h2>
+      <p>
+        Rules live in a pure core, <code>media-video-core.ts</code> (<code>(state, event) → { state, effects }</code>),
+        one table-test row per cell below. The shell carries the effects out. States: <strong>uploading</strong> and
+        <strong>processing</strong> are the upload task; <strong>ready</strong> is a task that finished while its
+        popover is open; <strong>failed</strong> a task that ended in an error; <strong>held</strong> a ready value
+        whose popover is closed, waiting for the owner's word (including one a catch-up marked as a conflict). Events
+        run down and states across, so the table fits the page. Every cell is filled; a cell that is a decision is
+        marked <span class="m">decision</span>. "Popover" means the video preview, its blob URL and its playback; "task"
+        means the upload, its job poll and the session render.
+      </p>
+      <div class="tablewrap">
+        <table id="lifetable"></table>
+      </div>
+
+      <h3>6.1 Ownership</h3>
+      <div class="tablewrap">
+        <table id="owntable"></table>
+      </div>
+
+      <h2 id="browsers">7. Browser unknowns, proven</h2>
+      <p>
+        A throwaway Playwright script (not committed) ran each check on Chromium, Firefox and WebKit, the versions this
+        repo installs. Test video: a 4 s H.264 MP4 and a VP9 WebM, 960 × 540 (the autoplay-policy runs used copies with
+        a silent audio track, the others had none).
+      </p>
+      <div class="tablewrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Question</th>
+              <th>Chromium</th>
+              <th>Firefox</th>
+              <th>WebKit</th>
+              <th>So</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>
+                <code>autoplay muted loop playsinline</code> on <code>&lt;video&gt;</code> with two
+                <code>&lt;source&gt;</code>s
+              </td>
+              <td class="y">plays</td>
+              <td class="y">plays</td>
+              <td class="y">plays</td>
+              <td>A host's markup autoplays everywhere; the chrome leaves it alone.</td>
+            </tr>
+            <tr>
+              <td>Poster shown before any frame (<code>preload="none"</code>)</td>
+              <td class="y">shown</td>
+              <td class="y">shown</td>
+              <td class="y">shown</td>
+              <td>The poster is the first frame of every state; looked at in all three.</td>
+            </tr>
+            <tr>
+              <td>
+                Change a <code>&lt;source&gt;</code>'s <code>src</code>/<code>type</code> without <code>load()</code>
+              </td>
+              <td class="n">keeps old</td>
+              <td class="n">keeps old</td>
+              <td class="n">keeps old</td>
+              <td>
+                The chrome calls <code>load()</code> once after a write that changed a URL. After it, all three
+                switched.
+              </td>
+            </tr>
+            <tr>
+              <td>Change the video's own <code>src</code> attribute</td>
+              <td class="y">reloads</td>
+              <td class="y">reloads</td>
+              <td class="y">reloads</td>
+              <td>The <code>src</code>-only markup needs no <code>load()</code>, but it is harmless.</td>
+            </tr>
+            <tr>
+              <td><code>autoplay</code> while <code>prefers-reduced-motion: reduce</code> is on</td>
+              <td class="m">still plays</td>
+              <td class="m">still plays</td>
+              <td class="m">still plays</td>
+              <td>
+                The media query does not stop autoplay. <code>pause()</code> works afterwards in all three. Host's job;
+                the widget never autoplays under it.
+              </td>
+            </tr>
+            <tr>
+              <td><code>play()</code> rejected (autoplay policy)</td>
+              <td class="m">not reproduced</td>
+              <td class="y">
+                With <code>media.autoplay.default = 5</code>: muted <code>play()</code> rejected with NotAllowedError,
+                and the <code>autoplay</code> attribute stayed paused, silently. (An unmuted <code>play()</code> in the
+                same run resolved; not understood.)
+              </td>
+              <td class="m">not reproduced</td>
+              <td>
+                Playwright's Chromium and WebKit run with autoplay allowed (Chromium ignored my strict flag). Plan for
+                rejection: B only plays from a press, where the browser allows it; C and A must handle
+                <code>NotAllowedError</code>.
+              </td>
+            </tr>
+            <tr>
+              <td><code>play()</code> then <code>pause()</code> or <code>load()</code> before it settles</td>
+              <td class="y">AbortError</td>
+              <td class="y">AbortError</td>
+              <td class="y">AbortError</td>
+              <td>Not an error: a stale <code>play()</code> result is ignored through a generation token.</td>
+            </tr>
+            <tr>
+              <td>Local <code>blob:</code> video under <code>media-src 'self'</code></td>
+              <td class="n">blocked, error 4, <code>securitypolicyviolation</code> on <code>media-src</code></td>
+              <td class="n">same</td>
+              <td class="n">same</td>
+              <td><code>img-src blob:</code> does not cover video: <code>media-src blob:</code> is needed.</td>
+            </tr>
+            <tr>
+              <td>Same, with <code>media-src 'self' blob:</code></td>
+              <td class="y">loads</td>
+              <td class="y">loads</td>
+              <td class="y">loads</td>
+              <td></td>
+            </tr>
+            <tr>
+              <td>Revoke the blob URL after it loaded</td>
+              <td class="y">still plays</td>
+              <td class="y">still plays</td>
+              <td class="y">still plays</td>
+              <td>
+                A revoke that races the popover's close is harmless; the file was small, so a large one is a question
+                for the build's e2e.
+              </td>
+            </tr>
+            <tr>
+              <td><code>canPlayType</code> MP4 H.264 / WebM VP9</td>
+              <td>both</td>
+              <td>both</td>
+              <td>both</td>
+              <td>The local preview is gated by it anyway (a .mov in HEVC differs).</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">
+        The Chromium is the full build this repo installs (it played the H.264 file). The WebKit is Playwright's desktop
+        WebKit: iOS-specific autoplay and <code>playsinline</code> behaviour is not proven.
+      </p>
+
+      <h2 id="refs">8. References</h2>
+      <p>What I opened and what I took. Pages that would not load are named.</p>
+      <ul>
+        <li>
+          <a href="https://developer.apple.com/design/human-interface-guidelines/live-photos">Apple HIG, Live Photos</a>
+          (read through Apple's own documentation JSON, as the page is rendered by script). Took: a still that comes
+          alive is shown as the still first, with a hint of movement or a badge in a consistent corner; "never include a
+          playback button that a viewer can interpret as a video playback button" for a Live Photo; show progress while
+          it downloads and a sign when it is playable. This is the case for option A, and it is why B's control is a
+          quiet corner control, not a large centred triangle.
+        </li>
+        <li>
+          <a href="https://developer.apple.com/design/human-interface-guidelines/playing-video"
+            >Apple HIG, Playing video</a
+          >
+          (same route). Took: "letting them choose when to start playing a video"; always show the video at its original
+          aspect ratio (so the preview is contained, never cropped); Space plays and pauses; start playback immediately
+          and show a loading state only until it can; keep overlays small and unobtrusive.
+        </li>
+        <li>
+          <a href="https://developer.apple.com/design/human-interface-guidelines/motion">Apple HIG, Motion</a> (same
+          route). Took: "make motion optional", "add motion purposefully", and do not add motion to UI interactions that
+          occur frequently. Option C's always-on motion in a form is the thing this warns about.
+        </li>
+        <li>
+          <a href="https://www.w3.org/WAI/WCAG22/Understanding/pause-stop-hide.html"
+            >WCAG 2.2, 2.2.2 Pause, Stop, Hide</a
+          >. Took: moving content that starts automatically, lasts more than 5 s and sits beside other content needs a
+          way to pause, stop or hide it; hover-started motion counts as starting automatically; a pause that works only
+          while focus stays does not count.
+        </li>
+        <li>
+          <a href="https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Autoplay">MDN, Autoplay guide</a>. Took:
+          muted autoplay is generally allowed; <code>playsinline</code> is required for Safari;
+          <code>play()</code> rejects with <code>NotAllowedError</code> when denied, and a visible play control is the
+          fallback.
+        </li>
+        <li>
+          <a href="https://help.vimeo.com/hc/en-us/articles/12426285089681">Vimeo help, background mode</a> (found by
+          search; read through the search summary, the page itself I did not open). Took: the background mode is
+          autoplay, loop, muted with all controls off, and the keyboard still works; i.e. the "page" behaviour is a
+          separate mode from the "player" behaviour. This is why the host's markup, not the chrome, owns those flags.
+        </li>
+        <li>
+          <a href="https://www.mux.com/docs/guides/player-core-functionality">Mux Player, core functionality</a>. Took:
+          the poster is the first thing and is generated with the video; Mux calls <code>.play()</code> itself after
+          muting because the bare attribute is unreliable. The chrome does not do that on host markup (question 8).
+        </li>
+        <li>
+          <a href="https://www.framer.com/help/articles/how-are-videos-optimized-in-framer/"
+            >Framer, how videos are optimized</a
+          >
+          (via search). Took: a muted, looping, playing video with hidden controls is treated as a background loop and
+          wants a poster. Framer's video component is the native <code>&lt;video&gt;</code>. I found nothing on how it
+          treats reduced motion.
+        </li>
+        <li>
+          <a href="https://help.shopify.com/en/manual/products/product-media/product-media-types"
+            >Shopify, product media types</a
+          >. Took: the limits (10 minutes, 1 GB, mp4, mov, webm) are shown as the requirements and the server converts
+          to mp4 or HLS, i.e. a "processing" state is normal for video. Their upload and error screens are admin-only
+          and I did not see them.
+        </li>
+        <li>
+          Squarespace and Webflow background video. Squarespace's help article URL returned 404 and Webflow's returned
+          403, so I used the search summary of third-party guides: mobile browsers often block autoplay and Squarespace
+          shows a fallback image, so the poster is the fallback; the first frame is advised as the fallback. Low weight.
+        </li>
+        <li>
+          Apple Design Awards 2026 and Awwwards. Search results for the 2026 winners disagreed between regional Apple
+          pages, and Awwwards returned listings with no usable detail, so I took nothing from them.
+        </li>
+      </ul>
+
+      <h2 id="questions">9. Questions for Yassine</h2>
+      <ol>
+        <li><strong>Which preview, A, B or C?</strong> I recommend B. The costs of the others are in section 2.</li>
+        <li>
+          <strong>Alt text for a video.</strong> A <code>&lt;video&gt;</code> has no alt attribute and the chrome writes
+          only poster and sources, so Alt text has nowhere to go. I drew the video popover with no Alt text and no
+          Decorative, and the widget would store <code>{ id, alt: "", decorative: true }</code>, as a loop is the
+          cover's extra, and the still carries the alt. If the loop needs words, the answer is a new
+          <code>aria-label</code> write (new public behaviour). Which?
+        </li>
+        <li>
+          <strong>Does the page show the new loop before Done?</strong> Images write nothing until commit, and I kept
+          that: the popover previews, Done writes, the page plays it where it sits. A live preview on the page while the
+          popover is open would write host markup that the owner may Cancel. Confirm: no.
+        </li>
+        <li>
+          <strong>The still plus the loop in one box.</strong> The field on top takes the click; the other is reached by
+          Tab (section 5, line 4). Accept as a known limit, or ask for more (a "Still" link inside the loop's popover
+          that moves to the other field is a new interaction)?
+        </li>
+        <li>
+          <strong>Wire shape for video sources.</strong> <code>WireMediaRender.sources</code> is
+          <code>{ type, srcset }[]</code>. For video I document that <code>srcset</code> holds one URL (the chrome
+          writes it into <code>src</code>). No wire change, but the field name is odd. Alternative: an optional
+          <code>src</code> on a source entry (additive).
+        </li>
+        <li>
+          <strong>A render without a poster</strong> is allowed: the preview shows the browser's first frame and the
+          host's poster is removed. Or refuse a ready video with no poster?
+        </li>
+        <li>
+          <strong>Local preview cap.</strong> Images: 20 MB. Video: I propose 50 MB (a blob URL is a reference to the
+          file, not a copy), then the plain tile. To be proven in the build's e2e with a 40 MB file.
+        </li>
+        <li>
+          <strong>Never call <code>play()</code> on host markup</strong> (Mux does, to beat autoplay quirks): the chrome
+          reloads and leaves playback to the host's attributes, and re-pauses a video that was paused. Confirm.
+        </li>
+        <li>
+          <strong>The processing line</strong> ("Making a web version and a poster. You can close this and keep
+          editing."). Images show nothing there. Keep it for video only, or drop it?
+        </li>
+        <li>
+          <strong>Empty video field box.</strong> The host must size an empty <code>&lt;video&gt;</code>; the chrome
+          adds no min-height to a replaced element. Accept as a documented host duty?
+        </li>
+      </ol>
+    </main>
+
+    <script>
+      /* ===================== data and builders ===================== */
+      const ICON = {
+        play: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>',
+        pause:
+          '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor"/></svg>',
+      };
+      const scene = (t, extra = "") =>
+        `<div class="scene ${extra}" style="--t:${t}"><i class="hill"></i><div class="lantern"><i class="cord"></i><i class="body"></i></div></div>`;
+      const sceneLive = (extra = "") =>
+        `<div class="scene live ${extra}"><i class="hill"></i><div class="lantern"><i class="cord"></i><i class="body"></i></div></div>`;
+
+      const THEMES = ["light", "dark"];
+
+      /* A control over the preview. ctl: 'a' | 'b' | 'c'; frame names the state. */
+      function videoPreview(ctl, frame) {
+        const f = {
+          // frame: [t, control html, extra attr]
+          "a-rest": [0, `<span class="cms-media__hint">Hover to play</span>`, ""],
+          "a-touch": [0, `<span class="cms-media__hint">Tap to play</span>`, ""],
+          "a-hover": [0.2, `<span class="cms-media__hint">Playing</span>`, " data-hover"],
+          "a-reduced": [
+            0,
+            `<button class="cms-media__play" type="button" aria-label="Play loop">${ICON.play}</button>`,
+            "",
+          ],
+          "b-rest": [
+            0,
+            `<button class="cms-media__play" type="button" aria-label="Play loop">${ICON.play}</button>`,
+            "",
+          ],
+          "b-playing": [
+            0.2,
+            `<button class="cms-media__play" type="button" aria-label="Pause loop">${ICON.pause}</button>`,
+            "",
+          ],
+          "b-reduced": [
+            0,
+            `<button class="cms-media__play" type="button" aria-label="Play loop">${ICON.play}</button>`,
+            "",
+          ],
+          "c-playing": [
+            0.2,
+            `<button class="cms-media__play" type="button" aria-label="Pause loop">${ICON.pause}</button>`,
+            "",
+          ],
+          "c-paused": [
+            0,
+            `<button class="cms-media__play" type="button" aria-label="Play loop">${ICON.play}</button>`,
+            "",
+          ],
+          "c-reduced": [
+            0,
+            `<button class="cms-media__play" type="button" aria-label="Play loop">${ICON.play}</button>`,
+            "",
+          ],
+        }[`${ctl}-${frame}`];
+        return `<figure class="cms-media__preview cms-media__preview--video"${f[2]}>${scene(f[0])}${f[1]}</figure>`;
+      }
+
+      const LABEL = { video: "Cover loop", image: "Hero image" };
+      const FILE = { video: "cover-loop.mp4", image: "bake-day.png" };
+
+      const thumb = (kind) =>
+        kind === "video"
+          ? `<span class="cms-media__thumb cms-media__thumb--video">${scene(0)}<span class="cms-media__glyph">${ICON.play.replace(/18/g, "16")}</span></span>`
+          : `<span class="cms-media__thumb cms-media__thumb--video">${scene(0)}</span>`;
+
+      const buttons = (list) =>
+        `<div class="cms-popover__actions">${list
+          .map(
+            ([text, cls, extra]) => `<button class="cms-btn ${cls || ""}" type="button"${extra || ""}>${text}</button>`,
+          )
+          .join("")}</div>`;
+
+      const altBlock = (checked) => `
+        <label class="cms-field-label">Alt text<input class="cms-input" type="text" value="A paper lantern swinging at dusk" /></label>
+        <p class="cms-media__status cms-muted">Say what the image shows, for people who can’t see it.</p>
+        <label><input type="checkbox" ${checked ? "checked" : ""} /> Decorative: screen readers skip it</label>`;
+
+      function picker(kind, error) {
+        const v = kind === "video";
+        return `
+          <div class="cms-media__drop">
+            <button class="cms-btn cms-btn--primary" type="button">${v ? "Choose video" : "Choose file"}</button>
+            <p>${v ? "or drop a video here" : "or drop an image here, or paste one"}</p>
+            <p class="cms-muted">${v ? "MP4 or WebM" : "JPEG, PNG, WebP, AVIF, or HEIC · up to 8 MB"}</p>
+          </div>
+          ${error ? `<p class="cms-media__status cms-error" role="alert">${error}</p>` : ""}
+          ${buttons([["Cancel", ""]])}`;
+      }
+
+      function fileRow(kind, status, pct, indeterminate, ctl) {
+        const size = kind === "video" ? "18 MB" : "3 MB";
+        return `
+          <div class="cms-media__file">${thumb(kind)}
+            <div><p class="cms-media__name">${FILE[kind]}</p><p class="cms-media__meta">${size} · ${status}</p></div>
+          </div>
+          <progress class="cms-progress" max="100" ${indeterminate ? "" : `value="${pct}"`} aria-label="${status}"></progress>`;
+      }
+
+      /* One popover. state: picker | filled | uploading | processing | ready | failed | toolarge | unsupported | invalid */
+      function popover(kind, state, ctl = "b", frame = "rest") {
+        const v = kind === "video";
+        const name = FILE[kind];
+        let body = "";
+        const preview = (replaceHtml) =>
+          v ? videoPreview(ctl, frame) : `<figure class="cms-media__preview">${scene(0)}</figure>`;
+        switch (state) {
+          case "picker":
+            body = picker(kind);
+            break;
+          case "filled":
+            body = `${preview()}${v ? "" : altBlock(false)}
+              ${buttons([
+                ["Replace", ""],
+                [v ? "Remove video" : "Remove image", "cms-btn--danger"],
+                ["Cancel", ""],
+                ["Done", "cms-btn--primary"],
+              ])}`;
+            break;
+          case "uploading":
+            body = `${fileRow(kind, "42%", 42, false)}${v ? "" : altBlock(false)}
+              ${buttons([
+                ["Cancel upload", "cms-btn--danger"],
+                ["Done", "cms-btn--primary", ' aria-disabled="true" style="opacity:.5"'],
+              ])}`;
+            break;
+          case "processing":
+            body = `${fileRow(kind, "Processing…", 0, true)}
+              ${v ? `<p class="cms-media__status cms-muted">Making a web version and a poster. You can close this and keep editing.</p>` : ""}
+              ${v ? "" : altBlock(false)}
+              ${buttons([
+                ["Cancel upload", "cms-btn--danger"],
+                ["Done", "cms-btn--primary", ' aria-disabled="true" style="opacity:.5"'],
+              ])}`;
+            break;
+          case "ready":
+            body = `${preview()}<p class="cms-media__meta">${name} · ${v ? "1280 × 720" : "1600 × 900"}</p>${v ? "" : altBlock(false)}
+              ${buttons([
+                ["Replace", ""],
+                ["Cancel", ""],
+                ["Done", "cms-btn--primary"],
+              ])}`;
+            break;
+          case "failed":
+            body = `<div class="cms-media__file">${thumb(kind)}<div><p class="cms-media__name">${name}</p><p class="cms-media__meta">${v ? "18 MB" : "3 MB"}</p></div></div>
+              <p class="cms-media__status cms-error" role="alert">The server couldn’t process ${name}: ${v ? "The file has no video stream." : "The encoder could not read this file."}</p>
+              ${buttons([
+                ["Retry", "cms-btn--primary"],
+                ["Choose another file", ""],
+                ["Cancel", ""],
+              ])}`;
+            break;
+          case "toolarge":
+            body = picker(
+              kind,
+              v ? "loop-long.mp4 is 48 MB. The limit here is 20 MB." : "big.png is 9 MB. The limit here is 8 MB.",
+            );
+            break;
+          case "unsupported":
+            body = picker(
+              kind,
+              v
+                ? ".mov isn’t supported. Use MP4 or WebM."
+                : ".gif isn’t supported. Use JPEG, PNG, WebP, AVIF, or HEIC.",
+            );
+            break;
+          case "invalid":
+            body = picker(
+              kind,
+              v
+                ? "The server refused loop-long.mp4: A cover loop can be 10 seconds at most; this one is 24."
+                : "The server refused bake-day.png: The image must be at least 1200 px wide; this one is 640.",
+            );
+            break;
+        }
+        return `<div class="cms-root cms-popover cms-media" role="group" aria-label="${LABEL[kind]}"><h4 class="cms-popover__title">${LABEL[kind]}</h4>${body}</div>`;
+      }
+
+      const frameBox = (cap, html) => `<div class="frame">${html}<p class="cap">${cap}</p></div>`;
+
+      const OPTION_FRAMES = {
+        a: [
+          ["a", "rest", "<strong>Opens.</strong> Poster, a chip says how."],
+          ["a", "hover", "<strong>Hovered or focused.</strong> Plays, muted, looping."],
+          ["a", "reduced", "<strong>Reduced motion, or no hover.</strong> Hover does nothing; a play control."],
+        ],
+        b: [
+          ["b", "rest", "<strong>Opens.</strong> Poster and a play control."],
+          ["b", "playing", "<strong>Playing.</strong> The control is pause."],
+          ["b", "reduced", "<strong>Reduced motion.</strong> The same screen."],
+        ],
+        c: [
+          ["c", "playing", "<strong>Opens.</strong> Already looping; a pause control."],
+          ["c", "paused", "<strong>Paused by the owner.</strong> Poster and play."],
+          ["c", "reduced", "<strong>Reduced motion.</strong> Opens paused."],
+        ],
+      };
+
+      function optionShot(opt, theme, size) {
+        const frames = OPTION_FRAMES[opt]
+          .map(([ctl, fr, cap], i) => frameBox(cap, popover("video", "ready", ctl, fr)))
+          .join("");
+        return `<div class="stage" data-shot data-theme="${theme}" data-size="${size}"><div class="frames">${frames}</div></div>`;
+      }
+
+      const STATE_ORDER = [
+        ["picker", "Empty: the picker"],
+        ["filled", "Filled: opened to replace"],
+        ["uploading", "Uploading"],
+        ["processing", "Processing"],
+        ["ready", "Ready"],
+        ["failed", "Failed (the job failed)"],
+        ["toolarge", "Refused: too_large"],
+        ["unsupported", "Refused: unsupported"],
+        ["invalid", "Refused: invalid, with the host’s reason"],
+      ];
+
+      function statesShot(theme, size) {
+        if (size === "phone") {
+          const frames = STATE_ORDER.map(([s, name]) =>
+            frameBox(`<strong>${name}</strong>`, popover("video", s, "b", "rest")),
+          ).join("");
+          return `<div class="stage" data-shot data-theme="${theme}" data-size="phone"><div class="frames">${frames}</div></div>`;
+        }
+        const rows = STATE_ORDER.map(
+          ([s, name]) =>
+            `<div class="rowpair"><div class="rowname">${name}</div>${popover("image", s)}${popover("video", s, "b", "rest")}</div>`,
+        ).join("");
+        return `<div class="stage" data-shot data-theme="${theme}" data-size="desktop">
+          <div class="colheads"><span></span><span>Image (built)</span><span>Video (proposed)</span></div>${rows}</div>`;
+      }
+
+      const bar = (state, changes) => `
+        <div class="cms-root cms-bar" role="group" aria-label="Editing">
+          <div class="cms-bar__state"><span>Editing as Editor · drafts save as you go</span>
+            <span class="cms-bar__changes">${changes}</span></div>
+          <div class="cms-bar__actions">
+            <button class="cms-btn" type="button">Revisions</button><button class="cms-btn" type="button">Done</button>
+            <button class="cms-btn cms-btn--danger" type="button">Discard</button><button class="cms-btn cms-btn--primary" type="button">Publish</button></div>
+        </div>`;
+
+      function hostPanel(kind) {
+        const heading = `<h3>Lantern Festival</h3><p class="sub">3D site · 2026</p>`;
+        const copy = `<p class="copy">An interactive night market built in the browser: lanterns you can push, light that follows the cursor.</p>`;
+        let cover = "";
+        let barHtml = "";
+        let cap = "";
+        if (kind === "rest") {
+          cover = `<div class="cover"><span class="cms-root cms-badge">Cover loop · media</span><div class="cms-field cms-field--editing" tabindex="0">${scene(0.22)}</div></div>`;
+          barHtml = bar("", "No changes yet · published version unchanged until you press Publish");
+          cap = "<strong>Editing.</strong> The host’s loop keeps playing under the outline and badge.";
+        } else if (kind === "veil") {
+          cover = `<div class="cover"><span class="cms-root cms-badge">Cover loop · uploading</span><div class="cms-field cms-field--editing" data-cms-state="uploading" tabindex="0">${scene(0.22)}
+            <div class="veil cms-root"><progress class="cms-progress" max="100" value="42" aria-hidden="true"></progress><span>cover-loop.mp4 · 42%</span></div></div></div>`;
+          barHtml = bar("", "No changes yet · published version unchanged until you press Publish");
+          cap = "<strong>Replacing in the background.</strong> The veil is the one images already have.";
+        } else if (kind === "ready") {
+          cover = `<div class="cover"><span class="cms-root cms-badge cms-badge--ready">Cover loop · ready to save</span><div class="cms-field" data-cms-state="ready" tabindex="0">${scene(0.6)}</div></div>`;
+          barHtml = bar("", "No changes yet · published version unchanged until you press Publish");
+          cap = "<strong>Ready to save.</strong> Nothing is written to the page until the owner says so.";
+        } else {
+          cover = `<div class="cover">${scene(0.6, "is-new")}</div>`;
+          cap = "<strong>After Done.</strong> The new loop plays where it sits; no chrome.";
+        }
+        return `<div class="frame"><div class="host">${heading}${cover}${copy}${barHtml}</div><p class="cap">${cap}</p></div>`;
+      }
+
+      function hostShot(theme, size) {
+        const kinds = ["rest", "veil", "ready", "done"];
+        return `<div class="stage" data-shot data-theme="${theme}" data-size="${size === "phone" ? "phone" : "desktop"}">
+          <div class="hostgrid">${kinds.map(hostPanel).join("")}</div></div>`;
+      }
+
+      /* ===================== tables ===================== */
+      const ST = ["uploading", "processing", "ready", "failed", "held"];
+      const LIFE = [
+        [
+          "Edit (the owner opens this field)",
+          [
+            "Popover mounts from <code>ctx.background</code>: the file row with its name and %. A new blob URL is made from the task’s <code>File</code> for the thumbnail (<code>media-src blob:</code>; plain tile without it).",
+            "Same row with <code>Processing…</code>, an indeterminate bar and the hint line. The thumbnail gets a new blob URL as above.",
+            "Preview mounts from the render: poster, play control paused. Nothing plays.",
+            "Failed row with the error and Retry; no preview, no blob (the file is kept for Retry).",
+            "Opens as ready from the held entry (<code>ctx.background</code> is the task): preview paused. Done saves it; Cancel or Esc keeps it held.",
+          ],
+        ],
+        [
+          "Done (the bar’s Done)",
+          [
+            "Finish sheet lists it (<code>mediaUploadPendingOne</code>); Keep uploading stays in edit mode, Stop and finish aborts the task. Any open popover commits first (hands the task back).",
+            "Same sheet line; processing is stoppable the same way (job cancelled).",
+            "Finish sheet: Save and finish writes and renders it, then Done goes ahead; Discard upload drops it.",
+            "Done drops the failed task and its toast; nothing is written, nothing uploads.",
+            "As ready: Save and finish / Discard upload; a value held as a conflict keeps edit mode with its toast.",
+          ],
+        ],
+        [
+          "destroy()",
+          [
+            "Open popover’s own commit first (hands the task back), then every running task is aborted. Blob URL revoked, preview element pause()d and removed. Nothing written after.",
+            "Same: job cancelled, poll timer cleared.",
+            "Ready value dropped, never written. Preview and blob released.",
+            "Task dropped, toasts cleared.",
+            "Held value dropped, never written.",
+          ],
+        ],
+        [
+          "Discard (api.discard)",
+          [
+            "On success the task is aborted and the toast names it (<code>mediaStoppedBy</code>); the Discard sheet names it first (<code>mediaDiscardStops</code>). A failed Discard leaves it running.",
+            "Same; the job is cancelled on the server.",
+            "Dropped, never written; sheet says <code>mediaDiscardDropsReady</code>. A popover open on it closes, releasing blob and preview.",
+            "Dropped (<code>mediaDiscardDropsFailed</code>).",
+            "Dropped, never written. Never-published document: the draft is deleted, the field renders its host markup back (empty <code>&lt;video&gt;</code>: <code>poster</code> and sources removed, one <code>load()</code>).",
+          ],
+        ],
+        [
+          "Restore (api.restoreRevision)",
+          [
+            "As Discard: running tasks stop on success, listed first by the sheet.",
+            "As Discard.",
+            "As Discard: dropped, never written.",
+            "As Discard.",
+            "As Discard. The restored value renders through the content render: sources, poster, one <code>load()</code>, paused-stays-paused.",
+          ],
+        ],
+        [
+          "Publish",
+          [
+            "The sheet notes it (<code>mediaPublishPending</code>): not in this publish. Nothing saves behind the sheet.",
+            "Same note.",
+            "Note <code>mediaReadyNotPublished</code>: not saved, so not in this publish. No “no alt text” note for a video field.",
+            "No note: nothing exists to publish.",
+            "<code>mediaReadyNotPublished</code>. No ready toast while the sheet is open; told once it closes.",
+          ],
+        ],
+        [
+          "List change (add, remove, move, swap)",
+          [
+            "Remove on the item aborts it (counted in <code>removedDroppedToast</code>). Keyed address follows its key; a positional address dropped if a write to its list lands (<code>mediaListChanged</code>). Swap: popover closes (blob, preview released), the task goes on.",
+            "Same, job cancelled when aborted.",
+            "Same: dropped with the item, or with a positional list write (a no-op, refused or conflicted write drops nothing). A swap re-applies the held render to the new markup from the cache.",
+            "Dropped with the item or a positional list write.",
+            "As ready. Save while a list write is on its way says <code>listBusy</code> and writes nothing over it.",
+          ],
+        ],
+        [
+          "Catch-up (the document changed elsewhere)",
+          [
+            "Task is not touched (<code>ctx.unsaved</code> is about saves). At ready it is held as a conflict if the field was marked.",
+            "Same.",
+            "If the field was marked by the catch-up: held as a conflict, not saved over. Otherwise unaffected. The page’s <code>&lt;video&gt;</code> is re-rendered with the new value (sources, poster, one <code>load()</code>).",
+            "Unaffected.",
+            "A value marked by a catch-up is held as a conflict on Save: the owner decides (Take theirs gives the host’s markup back directly, with no <code>GET media</code>).",
+          ],
+        ],
+        [
+          "refresh()",
+          [
+            "Document gone or no longer editable: task aborted, toast <code>mediaCantSave</code>. A failed load locks every field and drops nothing.",
+            "Same, job cancelled.",
+            "Same: dropped. Otherwise unaffected; the dressed field is re-checked for markup warnings.",
+            "Same.",
+            "Same.",
+          ],
+        ],
+        [
+          "Access lost (<code>canEdit</code> false, 403)",
+          [
+            "Send ends as a refusal (<code>mediaCantSave</code> style); no retry: Choose-file picker with the error.",
+            "A poll answer 403 is terminal: failed, no Retry.",
+            "Dropped at refresh (above). Save on a document that can’t be edited says <code>mediaCantSave</code>.",
+            "No Retry offered for a 403.",
+            "As ready.",
+          ],
+        ],
+        [
+          "Finishing while a popover is open",
+          [
+            "<span class='m'>decision</span> A task finishing (ready) while its own popover is open is the popover’s: the row becomes the ready preview (paused: nothing autoplays), focus moves to the first control only if its own was hidden. Blob kept for the preview poster fallback, revoked at close.",
+            "Becomes ready the same way, or failed: the row becomes the error, focus to Retry.",
+            "n/a: it already finished. A <em>second</em> field’s task finishing while this popover is open is told once the popover closes (one ready toast for the newest; each failure).",
+            "A poll that settles after the popover moved on is the chrome’s: the failure toast names the field (<code>mediaFieldMessage</code>).",
+            "A held entry whose Save toast is hidden because a popover or the Publish sheet is open is offered when they close. Nothing saves behind them.",
+          ],
+        ],
+      ];
+      const OWN = [
+        ["", "Who reads it", "Who cancels it", "Who cleans it up", "When ownership passes"],
+        [
+          "<strong>Blob URL</strong> of the picked file (thumbnail and local preview)",
+          "The popover’s row, and its preview <code>&lt;video&gt;</code> while the row shows the local file. Never host markup, never the veil.",
+          "The popover, when the row changes (a new file, Replace, an error).",
+          "The popover: <code>revokeObjectURL</code> at close on every path (Done, Cancel, Esc, outside press, destroy, Discard). Measured: an already loaded video keeps playing after a revoke, so a revoke that races a close is harmless.",
+          "Never to the chrome. A hand-over to the background keeps the <code>File</code> with the task, not the URL: it is revoked then, and a reopen makes a new one.",
+        ],
+        [
+          "<strong>The preview’s playback</strong> (its <code>&lt;video&gt;</code> and its <code>play()</code> promises)",
+          "The popover’s preview state (idle, playing, paused, can’t play). The core holds it.",
+          "The popover: on close, on leaving ready (Replace, an upload starts), on a hidden tab (<code>visibilitychange</code>), and when a newer press starts. Each <code>play()</code> carries a generation: a result that isn’t the newest, and any <code>AbortError</code>, changes nothing.",
+          "The popover: <code>pause()</code>, remove <code>src</code>, <code>load()</code> to free the decoder, remove the element. Any other rejection puts the control back to “Play loop” and, for an <code>error</code> event, shows <code>mediaNoPreview</code>.",
+          "Never. It does not outlive the popover, and a task handed to the background carries no playback.",
+        ],
+        [
+          "<strong>The host’s <code>&lt;video&gt;</code> playback</strong> (autoplay, loop)",
+          "The host’s attributes and the browser. The chrome reads only “was it paused?” once, before a write.",
+          "The host. The chrome never calls <code>play()</code> on it; it calls <code>pause()</code> only to keep a paused video paused after <code>load()</code>.",
+          "The host. The chrome gives back only what it added (classes, attributes while editing); the render stays after Done, as for images.",
+          "Not applicable: it is the host’s throughout. The chrome writes at render time, once per landing render, through the existing ticket rule (a late render never overwrites a newer one; none after destroy()).",
+        ],
+        [
+          "<strong>The job poll</strong> (and the upload send)",
+          "The upload task (<code>media-task.ts</code>), through the client. The popover and the field read its state.",
+          "The task’s abort: Cancel upload, Esc on a running one, Discard, Restore, Stop and finish, Remove on the item, refresh finding the document gone, destroy(). Server side, <code>cancelJob</code>.",
+          "The task: timers cleared, request aborted, job cancelled. Unchanged by this ticket: a video job simply takes longer, so the existing 10-minute give-up (<code>jobTimeoutMs</code>) and “Keep waiting” apply.",
+          "Popover → chrome at <code>continueInBackground</code> (it finishes there, never saves by itself). Chrome → popover at reopen (<code>ctx.background</code>). At ready: the render goes into the session cache; the value waits held.",
+        ],
+        [
+          "<strong>The poster and video loads</strong> (host element)",
+          "The browser, for the host’s element.",
+          "The browser on a new <code>load()</code>.",
+          "Nothing to clean: the chrome sets URLs and calls <code>load()</code>; it does not wait on, retry or verify them. A 404 shows as the host’s poster or blank; no chrome state.",
+          "Not applicable.",
+        ],
+      ];
+      function renderTables() {
+        const life = document.getElementById("lifetable");
+        if (life)
+          life.innerHTML =
+            `<thead><tr><th>Event</th>${ST.map((s) => `<th>${s}</th>`).join("")}</tr></thead><tbody>` +
+            LIFE.map(([e, cells]) => `<tr><th>${e}</th>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("") +
+            "</tbody>";
+        const own = document.getElementById("owntable");
+        if (own)
+          own.innerHTML =
+            `<thead><tr>${OWN[0].map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>` +
+            OWN.slice(1)
+              .map(
+                (r) =>
+                  `<tr><th>${r[0]}</th>${r
+                    .slice(1)
+                    .map((c) => `<td>${c}</td>`)
+                    .join("")}</tr>`,
+              )
+              .join("") +
+            "</tbody>";
+      }
+
+      /* ===================== live "Try it" ===================== */
+      const prefersReduced = () =>
+        document.body.classList.contains("rm") || matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const noHover = () => document.getElementById("t-touch")?.checked;
+
+      function live(opt, host) {
+        host.innerHTML = `<div class="stage" data-theme="light"><div class="cms-root cms-popover cms-media" role="group" aria-label="Cover loop">
+          <h4 class="cms-popover__title">Cover loop</h4>
+          <figure class="cms-media__preview cms-media__preview--video" tabindex="${opt === "a" ? 0 : -1}">${sceneLive("is-paused")}
+            <span class="cms-media__hint" hidden></span>
+            <button class="cms-media__play" type="button" aria-label="Play loop"></button></figure>
+          <p class="cms-media__meta">cover-loop.mp4 · 1280 × 720</p>
+          <div class="cms-popover__actions"><button class="cms-btn" type="button">Replace</button><button class="cms-btn" type="button">Cancel</button><button class="cms-btn cms-btn--primary" type="button">Done</button></div></div></div>`;
+        const fig = host.querySelector("figure");
+        const sc = host.querySelector(".scene");
+        const btn = host.querySelector("button.cms-media__play");
+        const hint = host.querySelector(".cms-media__hint");
+        let playing = false;
+        const set = (on) => {
+          playing = on;
+          sc.classList.toggle("is-paused", !on);
+          btn.innerHTML = on ? ICON.pause : ICON.play;
+          btn.setAttribute("aria-label", on ? "Pause loop" : "Play loop");
+          if (opt === "a") fig.toggleAttribute("data-hover", on);
+        };
+        const refresh = () => {
+          const rm = prefersReduced();
+          if (opt === "a") {
+            const useButton = rm;
+            btn.hidden = !useButton;
+            hint.hidden = useButton || playing;
+            hint.textContent = noHover() ? "Tap to play" : "Hover to play";
+            if (rm) set(false);
+          }
+          if (opt === "c" && rm && playing) set(false);
+        };
+        btn.hidden = opt === "a";
+        set(opt === "c" && !prefersReduced());
+        btn.addEventListener("click", () => set(!playing));
+        if (opt === "a") {
+          fig.addEventListener(
+            "pointerenter",
+            () => !noHover() && !prefersReduced() && (set(true), (hint.hidden = true)),
+          );
+          fig.addEventListener("pointerleave", () => !prefersReduced() && (set(false), refresh()));
+          fig.addEventListener("focus", () => !prefersReduced() && (set(true), (hint.hidden = true)));
+          fig.addEventListener("blur", () => !prefersReduced() && (set(false), refresh()));
+          fig.addEventListener("click", () => noHover() && !prefersReduced() && (set(!playing), refresh()));
+          fig.addEventListener("keydown", (e) => {
+            if ((e.key === " " || e.key === "Enter") && !prefersReduced()) {
+              e.preventDefault();
+              set(!playing);
+            }
+          });
+        }
+        refresh();
+        host.refresh = refresh;
+      }
+
+      function mountTry() {
+        const grid = document.getElementById("trygrid");
+        if (!grid) return;
+        const caps = {
+          a: "A · Plays under the pointer",
+          b: "B · A play control (recommended)",
+          c: "C · Always loops, with pause",
+        };
+        grid.innerHTML = ["a", "b", "c"]
+          .map((o) => `<div><p class="note"><strong>${caps[o]}</strong></p><div data-opt="${o}"></div></div>`)
+          .join("");
+        const hosts = [...grid.querySelectorAll("[data-opt]")];
+        const build = () => hosts.forEach((h) => live(h.dataset.opt, h));
+        build();
+        const apply = () => {
+          document.body.classList.toggle("rm", document.getElementById("t-rm").checked);
+          grid
+            .querySelectorAll(".stage")
+            .forEach((s) => (s.dataset.theme = document.getElementById("t-dark").checked ? "dark" : "light"));
+          hosts.forEach((h) => h.refresh && h.refresh());
+          if (document.getElementById("t-rm").checked || document.getElementById("t-touch").checked)
+            (build(),
+              grid
+                .querySelectorAll(".stage")
+                .forEach((s) => (s.dataset.theme = document.getElementById("t-dark").checked ? "dark" : "light")));
+        };
+        ["t-dark", "t-rm", "t-touch"].forEach((id) => document.getElementById(id).addEventListener("change", apply));
+      }
+
+      /* ===================== screenshots and boot ===================== */
+      const q = new URLSearchParams(location.search);
+      const shot = q.get("shot");
+      if (shot) {
+        document.body.dataset.shot = shot;
+        const theme = q.get("theme") || "light";
+        const size = q.get("size") === "390" ? "phone" : "desktop";
+        const root = document.getElementById("shotroot");
+        if (shot.startsWith("opt-")) root.innerHTML = optionShot(shot.slice(4), theme, size);
+        else if (shot === "states") root.innerHTML = statesShot(theme, size);
+        else if (shot === "host") root.innerHTML = hostShot(theme, size);
+        document.body.style.background = theme === "dark" ? "#121316" : "#fff";
+      } else {
+        renderTables();
+        mountTry();
+      }
+    </script>
+  </body>
+</html>
