@@ -13,6 +13,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   without publishing the rest of the draft). A custom store must implement it before upgrading, or it no longer
   type-checks and fails `runContentStoreContract`. The shipped SQLite store has it and needs no migration. Semantics:
   `docs/store.md` → `publishPaths`. This ships as 2.0.0.
+- Revisions record their payload version (#86, restore migrates old revisions). **Apply `migrations/0005_revision_payload_version.sql`
+  before upgrading**: it adds the nullable `revisions.payload_version` and sets it to 1 where the document is at payload
+  version 1, else leaves it `NULL` (unknown). `Revision` and `WireRevision` gain a read-only `payloadVersion: number | null`.
+  A custom store must store the version on every revision (the entry's current version for `publish`, `publishPaths`
+  and `restore_revision`; the document's payload version for `retire`, `restore`, `rename` and `unpublish`), return
+  it from `revisions()`, and pass the two new contract cases, which need the new `forgetRevisionVersions` option next to
+  `reopen`. See `docs/store.md` → Restoring an old revision.
 
 ### Added
 
@@ -40,6 +47,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   and the chip previews its removal in the danger colour; opacity only with reduced motion. A long tag wraps inside its
   chip. The chip markup (`div`s with grid roles, new internal classes `cms-chip__cell`, `cms-chip__label` and
   `cms-chip__remove`) is internal; the × is out of the Tab order, reached through the chip's keys.
+
+### Fixed
+
+- `restoreRevision` restored a revision written under an older schema without migrating it, so it failed validation
+  (#86, restore migrates old revisions). A revision behind the entry's version now runs `migrate` first; a revision of
+  unknown version is validated as stored and, failing, refused with `DocumentStateError` ("revision predates version
+  tracking"). Nothing is written on a refusal.
 
 ## [1.0.0] - 2026-12-13
 

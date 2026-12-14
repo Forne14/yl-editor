@@ -45,6 +45,7 @@ interface RevisionRow {
   payload: string;
   created_at: string;
   actor: string | null;
+  payload_version: number | null;
 }
 
 const SLUG_LIST = z.array(z.string());
@@ -267,12 +268,22 @@ export function createSqliteContentStore(
     );
   };
 
-  const addRevision = (row: Row, action: Revision["action"], payload: string, context: WriteContext) =>
+  /**
+   * The one revision insert. `payloadVersion` is the registry version the payload was written under: see the revision
+   * version invariants above `restoreRevision`.
+   */
+  const addRevision = (
+    row: Row,
+    action: Revision["action"],
+    payload: string,
+    payloadVersion: number,
+    context: WriteContext,
+  ) =>
     db
       .prepare(
-        "INSERT INTO revisions (document_id, action, slug, payload, created_at, actor) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO revisions (document_id, action, slug, payload, created_at, actor, payload_version) VALUES (?, ?, ?, ?, ?, ?, ?)",
       )
-      .run(row.id, action, row.slug, payload, now(), context.actor ?? null);
+      .run(row.id, action, row.slug, payload, now(), context.actor ?? null, payloadVersion);
 
   /** Validates the draft and moves it to published, clearing any schedule; writes the `publish` revision. */
   const promote = (row: Row, context: WriteContext): StoredDocument => {
@@ -283,7 +294,7 @@ export function createSqliteContentStore(
     db.prepare(
       "UPDATE documents SET published_payload = ?, draft_payload = NULL, draft_updated_at = NULL, payload_version = ?, published_at = ?, scheduled_at = NULL, version = version + 1 WHERE id = ?",
     ).run(valid, currentVersion(row.type, row.key), now(), row.id);
-    addRevision(row, "publish", valid, context);
+    addRevision(row, "publish", valid, currentVersion(row.type, row.key), context);
     return mustDoc(row.key, false);
   };
 
@@ -407,7 +418,7 @@ export function createSqliteContentStore(
    * that cannot be migrated must not refuse a valid draft, so the statement leaves that column out: naming it would run
    * its CHECK on what is already stored.
    */
-  const writeDraft = (row: Row, payload: unknown): void => {
+  const writeDraft = (row: Row, payload: unknown): unknown => {
     const valid = validate(row.key, row.type, payload);
     const published = migratedPublished(row);
     db.prepare(
@@ -419,6 +430,7 @@ export function createSqliteContentStore(
       now(),
       row.id,
     );
+    return valid;
   };
 
   return {
@@ -535,7 +547,7 @@ export function createSqliteContentStore(
           args.push(JSON.stringify(settledDraft), isDeepStrictEqual(nextDraft, draft) ? row.draft_updated_at : now());
         }
         db.prepare(`UPDATE documents SET ${sets.join(", ")} WHERE id = ?`).run(...args, row.id);
-        addRevision(row, "publish", JSON.stringify(validPublished), context);
+        addRevision(row, "publish", JSON.stringify(validPublished), currentVersion(row.type, key), context);
         return mustDoc(key, false);
       });
     },
@@ -586,22 +598,45 @@ export function createSqliteContentStore(
         db.prepare(
           "UPDATE documents SET draft_payload = ?, draft_updated_at = ?, published_payload = NULL, published_at = NULL, scheduled_at = NULL, version = version + 1 WHERE id = ?",
         ).run(draft, row.draft_payload === null ? now() : row.draft_updated_at, row.id);
-        addRevision(row, "unpublish", row.published_payload, context);
+        addRevision(row, "unpublish", row.published_payload, row.payload_version, context);
         return settledDoc(key);
       });
     },
 
+    /*
+     * Revision version invariants (#86, restore migrates old revisions):
+     * - Every revision row goes through `addRevision`, which stamps `payload_version`, the registry version its payload
+     *   was written under. `publish` (and `publishDue` through `promote`), `publishPaths` and `restore_revision` write a
+     *   payload they just validated, so they stamp the entry's current version. `retire`, `restore`, `rename` and
+     *   `unpublish` copy a stored column, so they stamp the document's `payload_version`.
+     * - `NULL` means unknown: only migration 0005 leaves it, on revisions it cannot prove were written at version 1.
+     * - `revisions()` returns every payload as stored, with its version; it never migrates.
+     * - `restoreRevision` writes only after the payload is at the current version and valid. A known version behind the
+     *   entry's runs `migrate(version, payload)` first; a `migrate` that throws passes its error on. An unknown version
+     *   is validated as stored, never migrated (no guessing), and a failure is `DocumentStateError`. Every refusal
+     *   throws inside the `mutate` transaction before the draft write, so it writes nothing.
+     */
     async restoreRevision(key, revisionId, context = {}) {
       return mutate(key, context, (row) => {
         const revision = db
-          .prepare<[number, number], { payload: string }>(
-            "SELECT payload FROM revisions WHERE id = ? AND document_id = ?",
+          .prepare<[number, number], { payload: string; payload_version: number | null }>(
+            "SELECT payload, payload_version FROM revisions WHERE id = ? AND document_id = ?",
           )
           .get(revisionId, row.id);
         if (!revision) throw new DocumentNotFoundError(key);
-        const payload = parseColumn(key, "revisions.payload", revision.payload, z.unknown());
-        writeDraft(row, payload);
-        addRevision(row, "restore_revision", JSON.stringify(payload), context);
+        const stored = parseColumn(key, "revisions.payload", revision.payload, z.unknown());
+        const entry = entryFor(row.type, key);
+        const version = currentVersion(row.type, key);
+        let payload = stored;
+        if (revision.payload_version === null) {
+          if (!entry.schema.safeParse(stored).success)
+            throw new DocumentStateError(
+              `Document ${key}: revision predates version tracking and fails the current schema (revision ${revisionId})`,
+            );
+        } else if (revision.payload_version < version && entry.migrate)
+          payload = entry.migrate(revision.payload_version, stored);
+        const valid = writeDraft(row, payload);
+        addRevision(row, "restore_revision", JSON.stringify(valid), version, context);
         return mustDoc(key);
       });
     },
@@ -623,7 +658,7 @@ export function createSqliteContentStore(
       return mutate(key, context, (row) => {
         if (row.retired_at) throw new DocumentStateError(`Document ${key} is already retired`);
         db.prepare("UPDATE documents SET retired_at = ?, version = version + 1 WHERE id = ?").run(now(), row.id);
-        addRevision(row, "retire", livePayload(row), context);
+        addRevision(row, "retire", livePayload(row), row.payload_version, context);
         return settledDoc(key);
       });
     },
@@ -632,7 +667,7 @@ export function createSqliteContentStore(
       return mutate(key, context, (row) => {
         if (!row.retired_at) throw new DocumentStateError(`Document ${key} is not retired`);
         db.prepare("UPDATE documents SET retired_at = NULL, version = version + 1 WHERE id = ?").run(row.id);
-        addRevision(row, "restore", livePayload(row), context);
+        addRevision(row, "restore", livePayload(row), row.payload_version, context);
         return settledDoc(key);
       });
     },
@@ -648,7 +683,7 @@ export function createSqliteContentStore(
         db.prepare(
           "UPDATE documents SET key = ?, slug = ?, previous_slugs = ?, version = version + 1 WHERE id = ?",
         ).run(newKey, newSlug, JSON.stringify(previous), row.id);
-        addRevision({ ...row, slug: newSlug }, "rename", livePayload(row), context);
+        addRevision({ ...row, slug: newSlug }, "rename", livePayload(row), row.payload_version, context);
         return settledDoc(newKey);
       });
     },
@@ -657,7 +692,7 @@ export function createSqliteContentStore(
       const row = requireRow(key);
       return db
         .prepare<[number], RevisionRow>(
-          "SELECT id, action, slug, payload, created_at, actor FROM revisions WHERE document_id = ? ORDER BY id",
+          "SELECT id, action, slug, payload, created_at, actor, payload_version FROM revisions WHERE document_id = ? ORDER BY id",
         )
         .all(row.id)
         .map((revision) => {
@@ -668,6 +703,7 @@ export function createSqliteContentStore(
             payload: parseColumn(key, "revisions.payload", revision.payload, z.unknown()),
             createdAt: revision.created_at,
             actor: revision.actor,
+            payloadVersion: revision.payload_version,
           });
           if (!parsed.success)
             throw new Error(`Document ${key}: revision ${revision.id} is malformed: ${parsed.error.message}`);
