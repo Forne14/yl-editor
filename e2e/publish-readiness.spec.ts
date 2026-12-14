@@ -82,3 +82,29 @@ test("saving a marked field drops its marker and keeps the other; Done gives the
   for (const name of ["data-cms-state", "aria-describedby", "tabindex", "class"])
     await expect(phone).not.toHaveAttribute(name, /.*/);
 });
+
+test("an issue on the whole cover reaches both cover fields: Go to field focuses the first and marks both", async ({
+  page,
+  demo,
+}) => {
+  // No cover at all: the rule names `cover` itself, a path above the page's two cover fields (ruled in review round 1).
+  await demo.seed({
+    key: "stories/atlas",
+    published: { title: "Atlas", cover: { desktop: "d.png", phone: "p.png" }, category: "app" },
+    draft: { title: "Atlas" },
+  });
+  await demo.openEditor({ extra: "&publishrule=1" });
+  await openSheet(page);
+  await expect(row(page).locator(".cms-readiness__title")).toHaveText("2 things to fix before this can go live");
+  // The category is the only issue not on this page; the cover's has Go to field.
+  await expect(row(page).getByText("Not on this page")).toHaveCount(1);
+  const cover = row(page).getByRole("button", { name: /^Go to field: / });
+  await expect(cover).toHaveCount(1);
+  await cover.focus();
+  await page.keyboard.press("Enter");
+  await expect(sheet(page)).toBeHidden();
+  await expect(page.locator("#story-desktop")).toBeFocused();
+  await expect(page.locator("#story-desktop")).toHaveAttribute("data-cms-state", "unready");
+  await expect(page.locator("#story-phone")).toHaveAttribute("data-cms-state", "unready");
+  await expect(page.locator(".cms-badge--unready")).toHaveCount(2);
+});

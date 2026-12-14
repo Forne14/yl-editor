@@ -1,14 +1,32 @@
 // The Publish sheet's readiness shell (#84): carries out what `readiness-core.ts` decides. It asks `publish-check`
-// (one ticket and one AbortController per request, a 10 s timeout), matches the host's issues to the page's fields, and
-// draws and takes back the markers that follow Go to field. Rules live in the core; this file only does effects.
+// (one ticket and one AbortController per request, a 10 s timeout on the request), matches the host's issues to the
+// page's fields, and draws and takes back the markers that follow Go to field. Rules live in the core; this file only
+// does effects.
 //
 // What it adds to host markup (host contract 2 on the board): while a field is marked, `data-cms-state="unready"` on
 // the field (only while its save state is idle), and the marker badge's id in its `aria-describedby`. The badge itself
 // is a node in the chrome root. Unmarking, Done and `destroy()` take both back: the attribute comes back through
 // `host.restate`, the id leaves the list, the badge goes. Nothing is written while not editing (an undressed field is
 // never marked).
-// Bounds: one controller and one timer per running request (at most four, the core's limit), both gone when the
-// request ends; one badge per marked field element; scroll and resize listeners exist only while a badge does.
+//
+// Invariants of the shell (review round 1 of #101, feat(chrome): publish readiness on the Publish sheet):
+// - CLAIMS AND RELEASES. `running` holds one entry per `ask` the core issued and has not ended: `start` claims it, and
+//   exactly one of `finish` (an answer or a failure landed) or `stop` (an `abort` effect, `destroy`) releases it, each
+//   clearing that entry's timer if it has one. An entry is only released by its own run (`running.get(key) === run`),
+//   so a superseded run never frees its successor.
+// - TIMEOUT. The 10 s cover the `publish-check` request only: the timer starts once `host.settled(key)` has resolved
+//   and the request goes out, never during the wait for the document's writes. An abort during that wait (the sheet
+//   closing, a newer ticket) ends the run before any timer or request exists. One timer per running request, at most.
+// - MARKERS. `applied` holds one badge per marked field element, exactly the dressed, visible fields the core's marks
+//   name (`wanted()`); every `mark`/`unmark` effect and every `sync()` makes `applied` equal to it. Removing an entry
+//   takes back the badge, the `aria-describedby` id and the `unready` state.
+// - RESOLUTION. Markup decides which fields an issue reaches, never layout (ruled in review round 1): the field at the
+//   issue's path or the nearest above it; else every field under it, in page order. "Not on this page" only when none.
+// - REDRAW. `sync()` from the outside (a scan, a swap, a dressing, a refresh) notifies the subscribers, so a sheet row
+//   that shows Go to field, Not on this page or Needs edit access redraws when the fields, payload or edit access it
+//   was drawn from change.
+// Bounds: one controller and at most one timer per running request (at most four, the core's limit), both gone when
+// the request ends; one badge per marked field element; scroll and resize listeners exist only while a badge does.
 import { ContentRequestError, type ContentClient } from "../http/client.ts";
 import type { PublishCheckResponse } from "../http/wire-types.ts";
 import { element, uniqueId } from "./dom.ts";
@@ -21,6 +39,7 @@ import {
   type ReadinessEffect,
   type ReadinessEvent,
   type ReadinessState,
+  within,
 } from "./readiness-core.ts";
 import { format, type Strings } from "./strings.ts";
 
@@ -29,11 +48,15 @@ export const CHECK_TIMEOUT_MS = 10_000;
 
 export type IssueStatus = "field" | "off" | "locked";
 
-/** An issue as the sheet row shows it. `path` is the matched field's own path, for "field". */
+/**
+ * An issue as the sheet row shows it. For "field": `paths` are every field it reaches, in page order, and `path` is the
+ * first of them, the one Go to field focuses.
+ */
 export interface ResolvedIssue {
   message: string;
   status: IssueStatus;
   path?: string;
+  paths?: string[];
 }
 
 const KEYED = (key: string) => `[_key=${key}]`;
@@ -70,7 +93,18 @@ export function candidatePaths(path: readonly (string | number)[], payload: unkn
 
 const inHiddenSubtree = (node: Element) => node.closest("[hidden], [inert]") !== null;
 
-/** Which page field, if any, each issue of `key` reaches: markup decides, never layout. */
+const byPageOrder = (a: FieldRecord, b: FieldRecord) =>
+  a.element === b.element
+    ? 0
+    : a.element.compareDocumentPosition(b.element) & Node.DOCUMENT_POSITION_FOLLOWING
+      ? -1
+      : 1;
+
+/**
+ * Which page fields, if any, each issue of `key` reaches: markup decides, never layout. The field at the issue's path or
+ * the nearest above it first; else every field under the issue's path (an issue on `cover` reaches `cover.desktop` and
+ * `cover.phone`), in page order, so Go to field focuses the first and marks them all. "off" only when none exist.
+ */
 export function resolveIssues(
   key: string,
   issues: readonly Issue[],
@@ -78,25 +112,42 @@ export function resolveIssues(
   payload: unknown,
   canEdit: boolean,
 ): ResolvedIssue[] {
-  const mine = fields.filter((record) => record.info.key === key && !inHiddenSubtree(record.element));
+  // The records' own order is not the page's (a swap appends what it brings in): sort by the markup.
+  const mine = fields.filter((record) => record.info.key === key && !inHiddenSubtree(record.element)).sort(byPageOrder);
   return issues.map((issue) => {
     if (!canEdit) return { message: issue.message, status: "locked" };
-    for (const forms of candidatePaths(issue.path, payload)) {
+    const candidates = candidatePaths(issue.path, payload);
+    for (const forms of candidates) {
       const hit = mine.find((record) => forms.includes(record.info.path));
-      if (hit) return { message: issue.message, status: "field", path: hit.info.path };
+      if (hit) return { message: issue.message, status: "field", path: hit.info.path, paths: [hit.info.path] };
     }
+    const exact = candidates[0] ?? [];
+    const under = [
+      ...new Set(
+        mine
+          .filter((record) => exact.some((form) => within(record.info.path, form) && record.info.path !== form))
+          .map((record) => record.info.path),
+      ),
+    ];
+    const [first] = under;
+    if (first !== undefined) return { message: issue.message, status: "field", path: first, paths: under };
     return { message: issue.message, status: "off" };
   });
 }
 
-/** One mark per field, with every message that reaches it (two issues on one field give one marker). */
+/**
+ * One mark per field, with every message that reaches it (two issues on one field give one marker; an issue that
+ * reaches several fields marks each).
+ */
 export function marksOf(resolved: readonly ResolvedIssue[]): Mark[] {
   const marks = new Map<string, Mark>();
   for (const issue of resolved) {
-    if (issue.status !== "field" || issue.path === undefined) continue;
-    const mark = marks.get(issue.path) ?? { path: issue.path, messages: [] };
-    mark.messages.push(issue.message);
-    marks.set(issue.path, mark);
+    if (issue.status !== "field") continue;
+    for (const path of issue.paths ?? (issue.path === undefined ? [] : [issue.path])) {
+      const mark = marks.get(path) ?? { path, messages: [] };
+      mark.messages.push(issue.message);
+      marks.set(path, mark);
+    }
   }
   return [...marks.values()];
 }
@@ -126,7 +177,10 @@ export interface Readiness {
   subscribe(listener: () => void): () => void;
   /** The document's issues as the row shows them, with the console warning once per document. */
   resolve(key: string, issues: readonly Issue[]): ResolvedIssue[];
-  /** Re-matches every standing marker against the page's fields: after a scan, a swap or a dressing. */
+  /**
+   * Re-matches every standing marker against the page's fields: after a scan, a swap or a dressing. Then tells the
+   * subscribers, so a sheet row drawn from the old fields redraws.
+   */
   sync(): void;
   /** Writes `unready` on a marked field whose save state is idle (the caller just wrote its state). */
   restateMarked(record: FieldRecord): void;
@@ -137,7 +191,8 @@ export interface Readiness {
 interface Running {
   ticket: number;
   controller: AbortController;
-  timer: ReturnType<typeof setTimeout>;
+  /** Set once the writes have settled and the request goes out: the timeout covers the request only. */
+  timer?: ReturnType<typeof setTimeout>;
 }
 
 interface Applied {
@@ -156,7 +211,7 @@ export function createReadiness(host: ReadinessHost): Readiness {
   let destroyed = false;
   const listeners = new Set<() => void>();
   const running = new Map<string, Running>();
-  /** Per document key, the elements dressed as unready. */
+  /** Per marked field element, its badge and the record it was drawn for. */
   const applied = new Map<HTMLElement, Applied>();
   const warned = new Set<string>();
   let watching = false;
@@ -280,22 +335,20 @@ export function createReadiness(host: ReadinessHost): Readiness {
   }
 
   function stop(key: string, run: Running): void {
-    clearTimeout(run.timer);
+    if (run.timer !== undefined) clearTimeout(run.timer);
     run.controller.abort();
     if (running.get(key) === run) running.delete(key);
   }
 
   function start(key: string, ticket: number): void {
     const controller = new AbortController();
-    const run: Running = {
-      ticket,
-      controller,
-      timer: setTimeout(() => dispatch({ type: "timedOut", key, ticket }), host.timeoutMs ?? CHECK_TIMEOUT_MS),
-    };
+    const run: Running = { ticket, controller };
     running.set(key, run);
     void (async () => {
       try {
+        // Closing the sheet or a newer ticket ends this wait: no timer exists yet, and no request goes out.
         await Promise.race([host.settled(key), rejectOnAbort(controller.signal)]);
+        run.timer = setTimeout(() => dispatch({ type: "timedOut", key, ticket }), host.timeoutMs ?? CHECK_TIMEOUT_MS);
         // Aborting cancels the request itself; the race still drops an answer that was already on its way.
         const result: PublishCheckResponse = await Promise.race([
           host.client.publishCheck(key, { signal: controller.signal }),
@@ -313,7 +366,7 @@ export function createReadiness(host: ReadinessHost): Readiness {
   }
 
   function finish(key: string, run: Running): void {
-    clearTimeout(run.timer);
+    if (run.timer !== undefined) clearTimeout(run.timer);
     if (running.get(key) === run) running.delete(key);
   }
 
@@ -322,6 +375,10 @@ export function createReadiness(host: ReadinessHost): Readiness {
     const step = stepReadiness(state, event);
     state = step.state;
     for (const effect of step.effects) carryOut(effect);
+    notify();
+  }
+
+  function notify(): void {
     for (const listener of [...listeners]) listener();
   }
 
@@ -345,7 +402,12 @@ export function createReadiness(host: ReadinessHost): Readiness {
       }
       return resolved;
     },
-    sync,
+    sync() {
+      if (destroyed) return;
+      sync();
+      // The fields, payload or edit access a sheet row was drawn from may have changed: it redraws what differs.
+      notify();
+    },
     restateMarked: (record) => {
       if (applied.has(record.element)) markState(record);
     },
