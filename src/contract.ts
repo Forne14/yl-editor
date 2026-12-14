@@ -6,6 +6,7 @@ import {
   DocumentNotFoundError,
   DocumentStateError,
   PathError,
+  PublishRuleError,
   MediaRefusal,
   SlugError,
   type ContentStore,
@@ -25,11 +26,15 @@ const noteEntry: RegistryEntry = {
   type: "note",
   collection: "notes",
   schema: z.strictObject({ title: z.string().min(1), tags: z.array(z.string()) }),
+  publishSchema: z.any().superRefine((payload, context) => {
+    if ((payload as { tags?: unknown }).tags instanceof Array && (payload as { tags: unknown[] }).tags.includes("wip"))
+      context.addIssue({ code: "custom", path: ["tags"], message: "Remove the wip tag before publishing" });
+  }),
 };
 
 /**
  * The one-type registry the contract assumes: `note` under the `notes` collection, `{ title: string (min 1),
- * tags: string[] }`. Seed the host's schema registry with it (or merge its entry) when running the contract.
+ * tags: string[] }`, whose `publishSchema` refuses a `wip` tag (path `["tags"]`). Seed the host's schema registry with it (or merge its entry) when running the contract.
  */
 export const contractRegistry: SchemaRegistry = {
   entry: (type) => (type === noteEntry.type ? noteEntry : undefined),
@@ -57,6 +62,8 @@ export interface ContentStoreContractOptions {
    */
   forgetRevisionVersions?: () => MaybePromise<void>;
 }
+// The `publish rule` cases run on every store; the ones that need a rule failing at fire time or on a live document
+// also need `reopen`, because only a registry change can make a scheduled or live payload fail it.
 
 const registryOf = (entry: RegistryEntry): SchemaRegistry => ({
   entry: (type) => (type === entry.type ? entry : undefined),
@@ -685,6 +692,163 @@ export function runContentStoreContract(
         await store.create("note", "first", { title: "A", tags: [] });
         await store.publish("notes/first", { at: future });
         expect((await store.publish("notes/first")).scheduledAt).toBeNull();
+      });
+    });
+
+    describe("publish rule (#84)", () => {
+      const wip = { title: "W", tags: ["wip"] };
+      const past = "2000-01-01T00:00:00.000Z";
+      const future = "2999-01-01T00:00:00.000Z";
+      const rule = (error: unknown) => {
+        expect(error).toBeInstanceOf(PublishRuleError);
+        expect(error).toBeInstanceOf(ContentValidationError);
+        expect((error as PublishRuleError).issues).toMatchObject([{ path: ["tags"] }]);
+      };
+      const refused = async (attempt: Promise<unknown>) => {
+        const error = await attempt.then(
+          () => undefined,
+          (thrown: unknown) => thrown,
+        );
+        rule(error);
+      };
+
+      test("publish refuses a draft failing publishSchema and writes nothing", async () => {
+        const created = await store.create("note", "first", wip);
+        await refused(store.publish("notes/first"));
+        expect(await store.get("notes/first")).toBeNull();
+        expect((await store.get("notes/first", { draft: true }))?.version).toBe(created.version);
+        expect(await store.revisions("notes/first")).toEqual([]);
+      });
+      test("publish with at refuses at schedule time and stores no schedule", async () => {
+        const created = await store.create("note", "first", wip);
+        await refused(store.publish("notes/first", { at: future }));
+        const after = await store.get("notes/first", { draft: true });
+        expect(after?.scheduledAt).toBeNull();
+        expect(after?.version).toBe(created.version);
+      });
+      test("publishPaths refuses a live result failing publishSchema and writes nothing", async () => {
+        await createPublished("first");
+        await store.writeField("notes/first", "tags", ["wip"]);
+        const before = await store.get("notes/first", { draft: true });
+        await refused(store.publishPaths("notes/first", [{ path: "tags" }]));
+        await refused(store.publishPaths("notes/first", [{ path: "tags", value: ["wip"] }]));
+        expect(await store.get("notes/first", { draft: true })).toEqual(before);
+        expect((await store.get("notes/first"))?.payload).toEqual({ title: "A", tags: [] });
+        expect(await store.revisions("notes/first")).toMatchObject([{ action: "publish" }]);
+      });
+      test("publishPaths checks the whole live payload, not only the paths it sets", async () => {
+        await createPublished("first");
+        await store.writeField("notes/first", "title", "B");
+        await store.writeField("notes/first", "tags", ["wip"]);
+        const live = await store.publishPaths("notes/first", [{ path: "title" }]);
+        expect(live.payload).toEqual({ title: "B", tags: [] });
+      });
+      test("reads and draft writes never check publishSchema", async () => {
+        await store.create("note", "first", wip);
+        await store.create("note", "second", { title: "S", tags: [] });
+        await store.writeField("notes/second", "tags", ["wip"]);
+        await store.arrayOp("notes/second", "tags", { kind: "insert", index: 0, value: "wip" });
+        expect((await store.get("notes/first", { draft: true }))?.payload).toEqual(wip);
+        expect((await store.list("note", { draft: true })).map((doc) => doc.key)).toEqual(
+          expect.arrayContaining(["notes/first", "notes/second"]),
+        );
+      });
+
+      describe.skipIf(!options.reopen)("with a registry change", () => {
+        const reopen: ReopenStore = (reg, hooks) => (options.reopen as ReopenStore)(reg, hooks);
+        const noop = () => undefined;
+        const { publishSchema: _rule, ...unruled } = noteEntry;
+        void _rule;
+
+        /** A store over the same storage whose registry has no rule: the way a document goes live or scheduled with `wip`. */
+        const loose = () => reopen(registryOf(unruled), { onReadIssue: noop });
+        /** The same storage under the real rule. */
+        const strict = (entry: RegistryEntry = noteEntry) => reopen(registryOf(entry), { onReadIssue: noop });
+
+        test("a live document failing publishSchema still serves and can be edited, but cannot be re-published", async () => {
+          const open = await loose();
+          await open.create("note", "first", wip);
+          await open.publish("notes/first");
+          const next = await strict();
+          expect((await next.get("notes/first"))?.payload).toEqual(wip);
+          expect((await next.list("note")).map((doc) => doc.key)).toEqual(["notes/first"]);
+          await next.writeField("notes/first", "title", "Edited");
+          await refused(next.publish("notes/first"));
+          await refused(next.publishPaths("notes/first", [{ path: "title" }]));
+          await next.writeField("notes/first", "tags", []);
+          expect((await next.publish("notes/first")).payload).toEqual({ title: "Edited", tags: [] });
+        });
+
+        interface DueRow {
+          name: string;
+          draft: { title: string; tags: string[] };
+          entry: RegistryEntry;
+          /** What each run reports and leaves, first run then second. */
+          runs: { published: string[]; failures: "rule" | "other" | "none"; scheduled: boolean }[];
+          bumped: boolean;
+        }
+        const rows: DueRow[] = [
+          {
+            name: "rule fails: clears the schedule, reports once, never retries",
+            draft: wip,
+            entry: noteEntry,
+            runs: [
+              { published: [], failures: "rule", scheduled: false },
+              { published: [], failures: "none", scheduled: false },
+            ],
+            bumped: true,
+          },
+          {
+            name: "rule passes: publishes on the first run, nothing on the second",
+            draft: { title: "Fine", tags: [] },
+            entry: noteEntry,
+            runs: [
+              { published: ["notes/due"], failures: "none", scheduled: false },
+              { published: [], failures: "none", scheduled: false },
+            ],
+            bumped: true,
+          },
+          {
+            name: "other failure: stays scheduled and is reported on every run",
+            draft: { title: "Plain", tags: [] },
+            entry: noteTightened,
+            runs: [
+              { published: [], failures: "other", scheduled: true },
+              { published: [], failures: "other", scheduled: true },
+            ],
+            bumped: false,
+          },
+        ];
+        test.each(rows)("publishDue $name", async ({ draft, entry, runs, bumped }) => {
+          const open = await loose();
+          await open.create("note", "due", draft);
+          const scheduled = await open.publish("notes/due", { at: past });
+          const next = await strict(entry);
+          for (const expected of runs) {
+            const failures: [string, unknown][] = [];
+            const published = await next.publishDue(undefined, {
+              onFailure: (key, error) => failures.push([key, error]),
+            });
+            expect(published.map((doc) => doc.key)).toEqual(expected.published);
+            if (expected.failures === "none") expect(failures).toEqual([]);
+            else {
+              expect(failures).toHaveLength(1);
+              expect(failures[0]?.[0]).toBe("notes/due");
+              if (expected.failures === "rule") rule(failures[0]?.[1]);
+              else {
+                expect(failures[0]?.[1]).toBeInstanceOf(ContentValidationError);
+                expect(failures[0]?.[1]).not.toBeInstanceOf(PublishRuleError);
+              }
+            }
+            const after = await next.get("notes/due", { draft: true, unvalidated: true });
+            expect(after?.scheduledAt === null).toBe(!expected.scheduled);
+            if (!runs.some((run) => run.published.length > 0)) {
+              expect(await next.get("notes/due")).toBeNull();
+              expect(await next.revisions("notes/due")).toEqual([]);
+              expect(after?.version).toBe(scheduled.version + (bumped ? 1 : 0));
+            }
+          }
+        });
       });
     });
 

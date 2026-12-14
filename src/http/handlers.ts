@@ -17,6 +17,8 @@ import type { z } from "zod";
 import {
   ConflictError,
   ContentValidationError,
+  PublishRuleError,
+  type RegistryEntry,
   DocumentNotFoundError,
   DocumentStateError,
   MediaRefusal,
@@ -49,6 +51,7 @@ import {
   MediaJobQuerySchema,
   mediaFilename,
   MediaQuerySchema,
+  PublishCheckRequestSchema,
   PublishDueRequestSchema,
   PublishPathsRequestSchema,
   PublishRequestSchema,
@@ -67,6 +70,8 @@ import {
   type MediaResolveResponse,
   type MediaUploadProcessingResponse,
   type MediaUploadReadyResponse,
+  type PublishCheckIssue,
+  type PublishCheckResponse,
   type PublishDueFailure,
   type WireMedia,
   type WireMediaRender,
@@ -74,6 +79,7 @@ import {
 } from "./wire.ts";
 import { MAX_DOCUMENT_KEYS } from "./limits.ts";
 import { SLUG } from "../keys.ts";
+import { publishIssues } from "../publish-rule.ts";
 
 /**
  * What a successful write did. `field` and `array` are draft edits, the rest are document lifecycle steps.
@@ -199,7 +205,7 @@ const json = (status: number, body: unknown, headers: Record<string, string> = {
     headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...headers },
   });
 
-type ErrorExtra = Pick<ErrorEnvelope["error"], "issues" | "current" | "limit">;
+type ErrorExtra = Pick<ErrorEnvelope["error"], "issues" | "rule" | "current" | "limit">;
 
 const errorResponse = (
   code: ErrorCode,
@@ -262,6 +268,8 @@ function describeError(error: unknown): DescribedError {
   }
   if (error instanceof DocumentNotFoundError) return { code: "not_found", message: error.message };
   if (error instanceof ConflictError) return { code: "conflict", message: error.message };
+  if (error instanceof PublishRuleError)
+    return { code: "validation", message: error.message, extra: { issues: error.issues, rule: "publish" } };
   if (error instanceof ContentValidationError)
     return { code: "validation", message: error.message, extra: { issues: error.issues } };
   if (error instanceof PathError) return { code: "path", message: error.message };
@@ -752,6 +760,30 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
     return document;
   };
 
+  /**
+   * What `publish` would find in the draft view of `key`, without writing: a draft that fails its schema is not ready
+   * either, with the schema's issues. One draft read and one parse, no more.
+   */
+  const publishCheck = async (key: string, entry: RegistryEntry): Promise<PublishCheckResponse> => {
+    let issues: z.core.$ZodIssue[];
+    try {
+      const document = await store.get(key, DRAFT_VIEW);
+      if (!document) throw new HttpError("not_found", `No document ${key}`);
+      issues = publishIssues(entry, document.payload);
+    } catch (error) {
+      if (!(error instanceof ContentValidationError)) throw error;
+      issues = error.issues;
+    }
+    if (issues.length === 0) return { ready: true };
+    return {
+      ready: false,
+      issues: issues.map((issue): PublishCheckIssue => ({
+        path: issue.path.map((step) => (typeof step === "number" ? step : String(step))),
+        message: issue.message,
+      })),
+    };
+  };
+
   const parseBody = async <Schema extends z.ZodType>(request: Request, schema: Schema): Promise<z.infer<Schema>> => {
     const text = await readJsonText(request, maxJsonBytes);
     let body: unknown;
@@ -921,6 +953,22 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
         return { body: { document }, change: { action: "publish", key: body.key, document } };
       },
     },
+    "publish-check": {
+      POST: async (context) => {
+        const { key } = await parseBody(context.request, PublishCheckRequestSchema);
+        const stored = await existing(key);
+        const ref = { type: stored.type, key: stored.key };
+        // Either right may ask: an editor wants to know before asking a publisher, a publisher before publishing.
+        const [edit, publish] = await Promise.all([
+          access.canEdit(context.locals, ref),
+          access.canPublish(context.locals, ref),
+        ]);
+        if (!edit.allowed) deny(publish);
+        const entry = registry.entry(stored.type);
+        if (!entry) throw new HttpError("not_found", `No document ${key}`);
+        return { body: await publishCheck(key, entry) };
+      },
+    },
     unpublish: {
       POST: async (context) => {
         const body = await parseBody(context.request, UnpublishRequestSchema);
@@ -951,8 +999,8 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
         const documents = await store.publishDue(undefined, {
           ...context.writeContext(),
           onFailure: (key, error) => {
-            const { code, message } = describeError(error);
-            failed.push({ key, code, message });
+            const { code, message, extra } = describeError(error);
+            failed.push({ key, code, message, ...(extra?.rule === undefined ? {} : { rule: extra.rule }) });
           },
         });
         return {

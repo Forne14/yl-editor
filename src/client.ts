@@ -31,6 +31,8 @@ export {
   type MediaUploadProcessingResponse,
   type MediaUploadReadyResponse,
   type MediaUploadResult,
+  type PublishCheckIssue,
+  type PublishCheckResponse,
   type PublishDueFailure,
   type PublishDueResponse,
   type RevisionsResponse,

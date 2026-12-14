@@ -19,6 +19,13 @@ export interface RegistryEntry {
   type: string;
   collection: string;
   schema: z.ZodType;
+  /**
+   * A rule the payload must pass to go live, on top of `schema`. Parsed against the whole, migrated payload that would
+   * become the published one, and only when publishing (`publish`, `publish` with `at`, `publishDue`, `publishPaths`):
+   * never on reads or draft writes, so a live document that fails it still serves and can be edited. A refine-only rule
+   * is `z.any().superRefine(...)`. A failure is a `PublishRuleError`. Custom stores call `publishIssues`.
+   */
+  publishSchema?: z.ZodType;
   /** The payload shape version this entry's schema describes. Defaults to 1. Bump it when the schema changes shape. */
   version?: number;
   /**
@@ -123,7 +130,9 @@ export interface ReadOptions {
 /** Trailing argument of `publishDue`. */
 export interface PublishDueContext extends WriteContext {
   /**
-   * Called for each due document that could not be published; it stays scheduled and is retried on the next run.
+   * Called for each due document that could not be published. A `PublishRuleError` is reported once and the
+   * document's schedule is cleared (a version bump, no revision): no retry could pass before a draft write, and a draft
+   * write clears the schedule anyway. Any other failure leaves it scheduled and it is retried on the next run.
    * When a database failure stops the run, it is also called with that error for every document not reached. Without
    * it the store logs with `console.warn`.
    */
@@ -145,13 +154,16 @@ export interface ContentStore {
   arrayOp(key: string, path: string, op: ArrayOp, context?: WriteContext): Promise<StoredDocument>;
   /**
    * Promotes the draft. With `at` (ISO string) nothing is published yet: the time is stored, the version bumps, no
-   * revision is written and the draft document is returned. `publishDue` does the promotion later.
+   * revision is written and the draft document is returned. `publishDue` does the promotion later. Throws
+   * `PublishRuleError` (writing nothing, at schedule time too) when the draft fails the entry's `publishSchema`.
    */
   publish(key: string, context?: WriteContext & { at?: string }): Promise<StoredDocument>;
   /**
    * Publishes every document whose `scheduledAt` is at or before `now` (default: the store clock), each on its own, and
-   * returns the ones published. One that fails stays scheduled and is reported through `context.onFailure`; the others
-   * still publish, unless the database itself is failing, which stops the run and reports the rest as failed too.
+   * returns the ones published. One that fails the entry's `publishSchema` has its schedule cleared and is reported
+   * once through `context.onFailure` with a `PublishRuleError`. Any other failure stays scheduled and is reported
+   * (and retried next run). The others still publish, unless the database itself is failing, which stops the run and
+   * reports the rest as failed too.
    */
   publishDue(now?: string, context?: PublishDueContext): Promise<StoredDocument[]>;
   /**
@@ -163,7 +175,8 @@ export interface ContentStore {
    * a duplicate or nested path, a path the published payload or an existing draft cannot take (a draft-only item), and
    * a no-value path undefined in the draft; `DocumentStateError` for a never-published document and for a no-value
    * entry with no draft; `ContentValidationError` when the published result fails the schema or a valid draft would
-   * become invalid. A refusal writes nothing.
+   * become invalid; `PublishRuleError` when the published result fails the entry's `publishSchema`. A refusal writes
+   * nothing.
    *
    * Index paths: with a draft, every index step must land on items carrying the same `_key` in the published payload
    * and the draft, or the call throws `PathError` (an unkeyed item, a key on one side only, different keys). Publish a
@@ -336,6 +349,17 @@ export class ContentValidationError extends Error {
       `Document ${key} does not match its schema: ${issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`,
     );
     this.name = "ContentValidationError";
+  }
+}
+
+/**
+ * Thrown when a payload that would go live fails its entry's `publishSchema`. A `ContentValidationError`, so existing
+ * `instanceof` checks still catch it; on the wire it is the `validation` error with `rule: "publish"`.
+ */
+export class PublishRuleError extends ContentValidationError {
+  constructor(key: string, issues: z.core.$ZodIssue[]) {
+    super(key, issues);
+    this.name = "PublishRuleError";
   }
 }
 

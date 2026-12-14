@@ -47,6 +47,7 @@ All bodies are JSON. `{base}` is the configured base.
 | POST   | `{base}/array`              | `{ key, path, op, expectedVersion? }`    | `200 { document }`                                 |
 | POST   | `{base}/publish`            | `{ key, at?, expectedVersion? }`         | `200 { document }`                                 |
 | POST   | `{base}/publish-paths`      | `{ key, entries, expectedVersion? }`     | `200 { document }`                                 |
+| POST   | `{base}/publish-check`      | `{ key }`                                | `200 { ready, issues? }`                           |
 | POST   | `{base}/unpublish`          | `{ key, expectedVersion? }`              | `200 { document }`                                 |
 | POST   | `{base}/restore-revision`   | `{ key, revisionId, expectedVersion? }`  | `200 { document }`                                 |
 | POST   | `{base}/publish-due`        | `{}`                                     | `200 { documents: [document], failed: [failure] }` |
@@ -65,6 +66,19 @@ All bodies are JSON. `{base}` is the configured base.
   never-published document, or an entry without `value` and no draft, is `409 state`. JSON cannot carry `undefined`,
   so `ContentClient.publishPaths` rejects an entry whose `value` key holds `undefined` with a `TypeError` before
   sending: on the wire it would read as "take the draft's value".
+- `publish`, `publish-paths` and `publish-due` refuse a payload that fails the entry's `publishSchema`
+  ([store.md](store.md#publish-only-rules-publishschema)) with `422 validation`, `issues`, and `rule: "publish"` in
+  the error envelope, so a client can tell "not ready to go live" from "not valid to store".
+- `publish-check` asks whether the document's draft view would pass its publish rule, without writing:
+  `{ ready: true }` or `{ ready: false, issues: [{ path, message }] }`, `path` the zod issue path (an array, as in
+  a `422`'s `issues`) and `message` the host's zod message. A draft that fails its own schema answers
+  `ready: false` with those issues; with no draft, the published payload is checked. `ready` speaks for the rules only (the
+  draft schema and `publishSchema`), not for the document's state: a document with no draft, or a retired one, can
+  answer `ready: true` and still be refused by `publish` with `409 state`. It needs `canEdit` or
+  `canPublish` on the document (both denied is `403` with the `canPublish` reason). An unknown key is
+  `404 not_found`. One key per request.
+- A `publish-due` `failed` entry refused by the publish rule carries `rule: "publish"`: its schedule was cleared and it
+  is not retried ([store.md](store.md#when-a-due-document-fails)).
 - `op` is `{ kind: "insert", index, value }`, `{ kind: "move", from, to }` or `{ kind: "remove", index }`.
 - `document` is the `StoredDocument` as JSON:
   `{ id, key, type, slug, payload, isDraft, publishedAt, draftUpdatedAt, previousSlugs, retiredAt, version, scheduledAt }`.
@@ -118,7 +132,7 @@ All bodies are JSON. `{base}` is the configured base.
 
 `@yl/editor/http` exports the zod schemas for every body and query (`FieldRequestSchema`, `ArrayRequestSchema`,
 `KeyRequestSchema`, `PublishRequestSchema`, `UnpublishRequestSchema`, `DiscardRequestSchema`,
-`RestoreRevisionRequestSchema`, `PublishDueRequestSchema`, `RenameRequestSchema`, `CreateRequestSchema`,
+`RestoreRevisionRequestSchema`, `PublishDueRequestSchema`, `PublishCheckRequestSchema`, `RenameRequestSchema`, `CreateRequestSchema`,
 `DocumentsQuerySchema`, `DocumentQuerySchema`, `RevisionsQuerySchema`, and for media `MediaFieldQuerySchema`,
 `MediaJobQuerySchema`, `MediaQuerySchema`), the request types parsed from the bodies (`FieldRequest`, `ArrayRequest`,
 `KeyRequest`, `PublishRequest`, `UnpublishRequest`, `DiscardRequest`, `RestoreRevisionRequest`, `PublishDueRequest`,
@@ -127,7 +141,8 @@ All bodies are JSON. `{base}` is the configured base.
 `@yl/editor/client` exports the plain types of the wire, so a client of your own can share them without zod:
 `WireDocument`, `DocumentSummary`, `DocumentsResponse`, `DocumentResponse` (`{ document }`, the POST routes),
 `DocumentForPublishResponse` (`{ document, published }`, `GET document`), `WirePublished`, `DiscardResponse`,
-`WireRevision`, `RevisionsResponse`, `WireArrayOp`, `PublishDueResponse`, `PublishDueFailure`, `ErrorCode`,
+`WireRevision`, `RevisionsResponse`, `WireArrayOp`, `PublishDueResponse`, `PublishDueFailure`, `PublishCheckResponse`,
+`PublishCheckIssue`, `ErrorCode`,
 `ErrorEnvelope`, `WireMediaField`, `WireMedia`, `WireMediaRender`, `MediaUploadReadyResponse`,
 `MediaUploadProcessingResponse`, `MediaUploadResult`, `MediaJobResponse` and `MediaResolveResponse`, with the
 `UPLOAD_FILENAME_HEADER` and `MAX_MEDIA_IDS` constants and the `isErrorEnvelope`, `parseRetryAfter` and `mediaFilename`
@@ -351,23 +366,23 @@ Every failure has the same shape:
 { "error": { "code": "conflict", "message": "…", "issues": [], "current": {} } }
 ```
 
-| Code                 | Status | When                                                                                                |
-| -------------------- | ------ | --------------------------------------------------------------------------------------------------- |
-| `forbidden`          | 403    | Missing header, cross-site request, or a denying verdict (reason in message)                        |
-| `not_found`          | 404    | Unknown key                                                                                         |
-| `route_not_found`    | 404    | Unknown route (the media routes when the `media` option is off)                                     |
-| `job_not_found`      | 404    | `media-job` for a job the store doesn't know, or another field's                                    |
-| `too_large`          | 413    | A JSON body past `maxJsonBytes`, an upload past `maxBytes` or the store's limit; `limit` when known |
-| `unsupported`        | 415    | A file type the store doesn't take                                                                  |
-| `busy`               | 503    | The media store is busy; `Retry-After` header                                                       |
-| `conflict`           | 409    | Stale `expectedVersion`; `current` holds the document as it is now, for a caller with `canEdit`     |
-| `validation`         | 422    | The payload fails its schema, or `create` names an unknown type; `issues`                           |
-| `path`               | 400    | A path the store cannot follow                                                                      |
-| `state`              | 409    | A lifecycle step that does not apply, such as retiring a retired document                           |
-| `slug`               | 400    | A slug that is not lower-case words joined by hyphens                                               |
-| `bad_request`        | 400    | Body that is not JSON, or fails the request schema (`issues`)                                       |
-| `method_not_allowed` | 405    | A method the route does not take; `Allow` header lists the ones it does                             |
-| `internal`           | 500    | Anything else. The message is always "Internal error"                                               |
+| Code                 | Status | When                                                                                                                          |
+| -------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| `forbidden`          | 403    | Missing header, cross-site request, or a denying verdict (reason in message)                                                  |
+| `not_found`          | 404    | Unknown key                                                                                                                   |
+| `route_not_found`    | 404    | Unknown route (the media routes when the `media` option is off)                                                               |
+| `job_not_found`      | 404    | `media-job` for a job the store doesn't know, or another field's                                                              |
+| `too_large`          | 413    | A JSON body past `maxJsonBytes`, an upload past `maxBytes` or the store's limit; `limit` when known                           |
+| `unsupported`        | 415    | A file type the store doesn't take                                                                                            |
+| `busy`               | 503    | The media store is busy; `Retry-After` header                                                                                 |
+| `conflict`           | 409    | Stale `expectedVersion`; `current` holds the document as it is now, for a caller with `canEdit`                               |
+| `validation`         | 422    | The payload fails its schema, or `create` names an unknown type; `issues`; `rule: "publish"` when the publish rule refused it |
+| `path`               | 400    | A path the store cannot follow                                                                                                |
+| `state`              | 409    | A lifecycle step that does not apply, such as retiring a retired document                                                     |
+| `slug`               | 400    | A slug that is not lower-case words joined by hyphens                                                                         |
+| `bad_request`        | 400    | Body that is not JSON, or fails the request schema (`issues`)                                                                 |
+| `method_not_allowed` | 405    | A method the route does not take; `Allow` header lists the ones it does                                                       |
+| `internal`           | 500    | Anything else. The message is always "Internal error"                                                                         |
 
 A wrong method answers `405 method_not_allowed` with an `Allow` header. An unexpected error is logged with
 `console.error` and never reaches the response, so a database message cannot leak a path or a query.
@@ -496,6 +511,7 @@ try {
 | `array(key, path, op, { expectedVersion? }?)`                  | `WireDocument`                 |
 | `publish(key, { at?, expectedVersion? }?)`                     | `WireDocument`                 |
 | `publishPaths(key, entries, { expectedVersion? }?)`            | `WireDocument`                 |
+| `publishCheck(key)`                                            | `PublishCheckResponse`         |
 | `unpublish(key, { expectedVersion? }?)`                        | `WireDocument`                 |
 | `restoreRevision(key, revisionId, { expectedVersion? }?)`      | `WireDocument`                 |
 | `publishDue()`                                                 | `{ documents, failed }`        |
@@ -511,7 +527,7 @@ try {
 | `media(key, ids, { signal? }?)`                                | `Map<id, WireMediaRender>`     |
 
 The client sends `X-Requested-With: yl-editor` and `credentials: "same-origin"` on every request. Any non-2xx response
-throws a `ContentRequestError` with `status`, `code`, `message`, and `issues` or `current` when the server sent them; a
+throws a `ContentRequestError` with `status`, `code`, `message`, and `issues`, `rule` or `current` when the server sent them; a
 response that is not an error envelope (a proxy's 502 page, say) throws with code `internal`. `documents([])` returns
 `{}` without a request. `documentForPublish(key)` makes the same request as `document(key)` and also returns
 `published`, for showing what a publish would change. Every write takes `expectedVersion` the same way, in an options

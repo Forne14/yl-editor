@@ -124,6 +124,46 @@ contract's `publishPaths` cases.
 - A stored payload behind the entry's `version` is migrated before the paths are set, and the kept draft is migrated
   with it, as `writeDraft` does, since one `payload_version` covers both columns.
 
+### Publish-only rules (`publishSchema`)
+
+A draft may be incomplete; going live may need more. A registry entry can declare `publishSchema`, a zod schema that
+the whole payload must also pass to be published. The draft schema (`schema`) still decides what may be stored.
+
+```ts
+const projectSchema = z.object({ title: z.string(), cover: mediaSchema.optional() });
+
+const entry: RegistryEntry = {
+  type: "project",
+  collection: "projects",
+  schema: projectSchema,
+  // Checked only when publishing. A refine-only rule is `z.any().superRefine(...)`.
+  publishSchema: projectSchema.extend({ cover: mediaSchema }),
+};
+```
+
+- **When it is checked.** On the payload that would go live, after `migrate` and after the draft schema: `publish`,
+  `publish(key, { at })` (at schedule time), `publishDue` and `publishPaths` (on the merged live payload). A failure
+  throws `PublishRuleError`, which extends `ContentValidationError`, so existing `instanceof` checks still catch it.
+  Its `issues` are the zod issues, with their paths and the host's own messages. Nothing is written.
+- **When it is not.** Reads and draft writes (`create`, `writeField`, `arrayOp`, `restoreRevision`) never check it. A
+  live document that already fails it keeps serving and can be edited, but every publish path refuses it until the
+  draft passes. There is no "no new issues" exception: a typo fix on a live document that breaks the rule can't go
+  live until the rule is met.
+- **Scheduled documents.** A due document that fails the rule is not retried: see
+  [When a due document fails](#when-a-due-document-fails).
+- **Synchronous only.** Like `schema`, `publishSchema` is run with `safeParse`, so an async refinement throws instead
+  of refusing.
+- **Asking before publishing.** `publishIssues(entry, payload)` (from `@yl/editor`) is the pure check the store runs:
+  it returns `[]` when the payload passes (or the entry has no `publishSchema`), else `[{ path, message }]`, with
+  `path` the zod issue path (an array such as `["cover", "image"]`). The chrome asks the same question over HTTP with `POST publish-check` (see
+  [http.md](http.md#wire-contract)).
+- **Custom stores.** Call `publishIssues` (or parse `publishSchema` yourself) in `publish`, `publishDue` and
+  `publishPaths`, and throw `PublishRuleError` with the issues. The contract suite's publish-rule cases run by default,
+  so a store that skips the check fails them; the `publishDue` ones, and the case of a live document that already fails
+  the rule, need `reopen` (a store reopened under a stricter registry), since a draft write clears the schedule. The
+  rule the cases use is on `contractRegistry`'s `note` entry (a `wip` tag can't go live): if you pass your own
+  registry, merge that entry as is.
+
 ### Unpublish, restore a revision, schedule
 
 - `unpublish` takes a published document back to draft-only without retiring it. With no draft, the published payload
@@ -152,6 +192,14 @@ A due document that cannot be published (usually a draft that no longer matches 
 scheduled, gets no revision, and is retried on every later run. Repairing it is a draft write, which clears the
 schedule, so it publishes once someone schedules or publishes it again. The other due documents still publish. Each
 failure goes to `context.onFailure(key, error)`, or to `console.warn` without one.
+
+A due document that fails its [publish rule](#publish-only-rules-publishschema) is the exception: no retry can pass
+until someone writes the draft, and a draft write clears the schedule anyway. So the run clears its `scheduledAt`
+(the version bumps, no revision is written), reports the `PublishRuleError` once through `onFailure`, and does not
+see it again. The owner sees it once in `publish-due`'s `failed` list and the document as no longer scheduled.
+Known limit: the cleared schedule bumps the version, but `publish-due` notifies `onChange` only for the documents it
+published, so a host's activity log does not see the clear, and an editor holding the old version gets a `conflict` on
+its next write (the chrome's catch-up handles it). The `failed` entry, with `rule: "publish"`, is the record.
 
 Failures of the document, including a `migrate` that throws or a per-document SQLite error such as `SQLITE_CONSTRAINT*`
 or `SQLITE_TOOBIG`, do not stop the run. A database-wide failure does. In the SQLite store that is a `SqliteError` whose
@@ -212,7 +260,8 @@ runContentStoreContract(
 );
 ```
 
-The contract also covers `unvalidated` reads and `publishDue` failures. The cases that need a payload failing its schema
+The contract also covers `unvalidated` reads, `publishDue` failures and [publish-only
+rules](#publish-only-rules-publishschema) (on by default; the `publishDue` ones need `reopen`). The cases that need a payload failing its schema
 run only when you pass `reopen`. With `reopen`, also pass `forgetRevisionVersions`, which sets every stored revision's
 payload version to unknown (`NULL`, as `0005` leaves rows it cannot date); the restore of an unknown-version revision
 needs it, and fails without it:
@@ -259,6 +308,8 @@ changes shape and have `migrate` return the payload in the new shape. The store 
   served as stored (after migrate), and `onReadIssue(key, issues)` is called. The default logs `console.warn` once per
   key per process. Pass your own in the store's options: `createSqliteContentStore(db, registry, { onReadIssue })`.
 - **Editor reads (`draft: true`), draft writes and publishing** validate strictly and throw `ContentValidationError`.
+  Publishing also checks the entry's `publishSchema`, if any (see
+  [Publish-only rules](#publish-only-rules-publishschema)).
 - **Unvalidated reads (`unvalidated: true`, on `get` and `list`).** Return the requested view with no schema validation
   and nothing sent to `onReadIssue`. `migrate` still runs; if it throws, the payload comes back as stored. Use them for
   a document's identity (access checks, summaries, repairs), never for rendering. `draft` and `includeRetired` mean

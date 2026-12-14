@@ -3,6 +3,7 @@ import { z } from "zod";
 import { SLUG } from "./keys.ts";
 import { isDeepStrictEqual } from "node:util";
 import { applyArrayOp, getAt, parsePath, setAt, type Segment } from "./path.ts";
+import { publishIssues } from "./publish-rule.ts";
 import {
   ArrayOpSchema,
   ConflictError,
@@ -10,6 +11,7 @@ import {
   DocumentNotFoundError,
   DocumentStateError,
   PathError,
+  PublishRuleError,
   RevisionSchema,
   SlugError,
   type ArrayOp,
@@ -106,8 +108,10 @@ const isDatabaseFailure = (error: unknown): boolean =>
   DATABASE_FAILURE_CODE.test(error.code);
 
 const warnPublishFailure = (key: string, error: unknown): void => {
+  const outcome =
+    error instanceof PublishRuleError ? "failed its publish rule and is no longer scheduled" : "stays scheduled";
   console.warn(
-    `[yl-editor] ${key} could not be published and stays scheduled: ${error instanceof Error ? error.message : String(error)}`,
+    `[yl-editor] ${key} could not be published and ${outcome}: ${error instanceof Error ? error.message : String(error)}`,
   );
 };
 
@@ -161,6 +165,12 @@ export function createSqliteContentStore(
     const result = entryFor(type, key).schema.safeParse(payload);
     if (!result.success) throw new ContentValidationError(key, result.error.issues);
     return result.data;
+  };
+
+  /** The publish rule on the payload that would go live: refuses with `PublishRuleError`, never writes. See publish-rule.ts. */
+  const requirePublishable = (key: string, type: string, payload: unknown): void => {
+    const issues = publishIssues(entryFor(type, key), payload);
+    if (issues.length > 0) throw new PublishRuleError(key, issues);
   };
 
   const currentVersion = (type: string, key: string): number => entryFor(type, key).version ?? 1;
@@ -288,9 +298,13 @@ export function createSqliteContentStore(
   /** Validates the draft and moves it to published, clearing any schedule; writes the `publish` revision. */
   const promote = (row: Row, context: WriteContext): StoredDocument => {
     if (row.draft_payload === null) throw new DocumentStateError(`Document ${row.key} has no draft to publish`);
-    const valid = JSON.stringify(
-      validate(row.key, row.type, migrated(row, parseColumn(row.key, "draft_payload", row.draft_payload, z.unknown()))),
+    const checked = validate(
+      row.key,
+      row.type,
+      migrated(row, parseColumn(row.key, "draft_payload", row.draft_payload, z.unknown())),
     );
+    requirePublishable(row.key, row.type, checked);
+    const valid = JSON.stringify(checked);
     db.prepare(
       "UPDATE documents SET published_payload = ?, draft_payload = NULL, draft_updated_at = NULL, payload_version = ?, published_at = ?, scheduled_at = NULL, version = version + 1 WHERE id = ?",
     ).run(valid, currentVersion(row.type, row.key), now(), row.id);
@@ -336,6 +350,8 @@ export function createSqliteContentStore(
    * - `scheduled_at` is set only by `publish` with `at`, on a validated draft. Every draft write (`writeField`,
    *   `arrayOp`, `restoreRevision`, all through `writeDraft`) clears it in the same statement: a schedule approves the
    *   draft as it was, so an edit after it never goes live at fire time without a new publish decision.
+   * - A `PublishRuleError` in `publishDue` clears it too (version bump, no revision) and is reported once; the full
+   *   publish-rule policy is at the top of publish-rule.ts.
    * - `promote`, `unpublish` and `discardDraft` clear it too, so a document is scheduled only while the scheduled draft
    *   is still the one stored.
    * - `discardDraft` with no published payload deletes the row, and its revisions go with it (ON DELETE CASCADE),
@@ -486,7 +502,11 @@ export function createSqliteContentStore(
       return mutate(key, context, (row) => {
         if (row.draft_payload === null) throw new DocumentStateError(`Document ${key} has no draft to publish`);
         if (at !== undefined) {
-          validate(key, row.type, migrated(row, parseColumn(key, "draft_payload", row.draft_payload, z.unknown())));
+          requirePublishable(
+            key,
+            row.type,
+            validate(key, row.type, migrated(row, parseColumn(key, "draft_payload", row.draft_payload, z.unknown()))),
+          );
           db.prepare("UPDATE documents SET scheduled_at = ?, version = version + 1 WHERE id = ?").run(at, row.id);
           return mustDoc(key);
         }
@@ -529,6 +549,7 @@ export function createSqliteContentStore(
           if (hasValue && draftColumn !== null) nextDraft = setAt(nextDraft, segments, live);
         }
         const validPublished = validate(key, row.type, nextPublished);
+        requirePublishable(key, row.type, validPublished);
         let settledDraft: unknown;
         if (draftColumn !== null) {
           const { schema } = entryFor(row.type, key);
@@ -575,9 +596,19 @@ export function createSqliteContentStore(
             const row = db
               .prepare<[number, string], Row>(`SELECT * FROM documents WHERE id = ? AND ${DUE}`)
               .get(id, cutoff);
-            return row ? promote(row, { actor: context.actor }) : null;
+            if (!row) return null;
+            try {
+              return promote(row, { actor: context.actor });
+            } catch (error) {
+              if (!(error instanceof PublishRuleError)) throw error;
+              // promote checks before it writes, so nothing is half done. No retry can pass before a draft write, and
+              // a draft write clears the schedule anyway: clear it now, so the failure is reported once.
+              db.prepare("UPDATE documents SET scheduled_at = NULL, version = version + 1 WHERE id = ?").run(id);
+              return error;
+            }
           })();
-          if (document) published.push(document);
+          if (document instanceof PublishRuleError) report(key, document);
+          else if (document) published.push(document);
         } catch (error) {
           report(key, error);
           if (isDatabaseFailure(error)) {

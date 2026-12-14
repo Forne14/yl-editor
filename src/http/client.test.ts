@@ -166,6 +166,39 @@ describe("content client round trip", () => {
   });
 });
 
+describe("content client publish rule", () => {
+  const wip = { title: "W", tags: ["wip"] };
+
+  test("publishCheck posts the key and answers ready or the issues", async () => {
+    await client.create("note", "first", note);
+    expect(await client.publishCheck("notes/first")).toEqual({ ready: true });
+    expect(seenRequests.at(-1)).toMatchObject({
+      method: "POST",
+      url: "http://host/api/content/publish-check",
+      body: { key: "notes/first" },
+    });
+    await client.create("note", "second", wip);
+    expect(await client.publishCheck("notes/second")).toEqual({
+      ready: false,
+      issues: [{ path: ["tags"], message: "Remove the wip tag before publishing" }],
+    });
+  });
+
+  test("publishCheck of an unknown document rejects with 404 not_found", async () => {
+    await expect(client.publishCheck("notes/none")).rejects.toMatchObject({ status: 404, code: "not_found" });
+  });
+
+  test("a publish the rule refuses rejects with rule publish and the issues", async () => {
+    await client.create("note", "first", wip);
+    await expect(client.publish("notes/first")).rejects.toMatchObject({
+      status: 422,
+      code: "validation",
+      rule: "publish",
+      issues: [{ path: ["tags"] }],
+    });
+  });
+});
+
 describe("content client publishPaths", () => {
   test("posts the entries to publish-paths and returns the published view", async () => {
     await client.create("note", "first", note);
