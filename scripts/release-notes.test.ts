@@ -56,6 +56,18 @@ describe("tagMessage", () => {
     expect(message(body)).toBe("v1.2.3\n\n- plain parent\n  - **Breaking:** quoted in a sub-item");
   });
 
+  it("gives a two-space paragraph after the sub-items back to the bullet, marker included", () => {
+    const body = "### Changed\n\n- parent\n  - sub\n\n  More about the parent. **Breaking** for hosts.\n";
+    expect(message(body)).toBe(
+      "v1.2.3: breaking changes\n\n- parent More about the parent. **Breaking** for hosts.\n  - sub",
+    );
+  });
+
+  it("does not attach indented lines under a plain paragraph to the bullet before it", () => {
+    const body = "### Changed\n\n- a\n\nSome paragraph\n  **Breaking** indented code\n";
+    expect(message(body)).toBe("v1.2.3\n\n- a");
+  });
+
   it("mixes heading and inline bullets in changelog order without duplicates", () => {
     const body =
       "### Added\n\n- **Breaking:** inline first\n\n### Breaking\n\n- **Breaking:** under heading and marked\n- under heading\n\n### Fixed\n\n- x. **Breaking** inline last\n";
