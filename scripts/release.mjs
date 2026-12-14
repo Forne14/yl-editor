@@ -10,6 +10,7 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { tagMessage } from "./release-notes.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -60,38 +61,12 @@ try {
 }
 
 const changelog = readFileSync(join(root, "CHANGELOG.md"), "utf8");
-const heading = `## [${version}]`;
-const start = changelog.split("\n").findIndex((line) => line.startsWith(heading));
-if (start === -1) fail(`CHANGELOG.md has no "${heading}" heading`);
-
-// Tag message: the Breaking bullets of this version's changelog section, else its first bullets.
-function sectionLines() {
-  const lines = changelog.split("\n").slice(start + 1);
-  const end = lines.findIndex((line) => line.startsWith("## "));
-  return end === -1 ? lines : lines.slice(0, end);
+let message;
+try {
+  message = tagMessage(changelog, version, tag);
+} catch (error) {
+  fail(error.message);
 }
-function bullets(lines) {
-  const items = [];
-  for (const line of lines) {
-    if (line.startsWith("- ")) items.push(line.slice(2).trim());
-    else if (line.startsWith("  ") && items.length > 0 && line.trim() !== "")
-      items[items.length - 1] += ` ${line.trim()}`;
-  }
-  return items;
-}
-function tagMessage() {
-  const lines = sectionLines();
-  const breakingStart = lines.findIndex((line) => /^### Breaking/i.test(line));
-  if (breakingStart !== -1) {
-    const rest = lines.slice(breakingStart + 1);
-    const breakingEnd = rest.findIndex((line) => line.startsWith("### "));
-    const breaking = bullets(breakingEnd === -1 ? rest : rest.slice(0, breakingEnd));
-    if (breaking.length > 0) return `${tag}: breaking changes\n\n${breaking.map((item) => `- ${item}`).join("\n")}`;
-  }
-  const first = bullets(lines).slice(0, 5);
-  return `${tag}\n\n${first.map((item) => `- ${item}`).join("\n")}`;
-}
-const message = tagMessage();
 
 // Verify and build from clean.
 run("npm", ["run", "verify"]);
