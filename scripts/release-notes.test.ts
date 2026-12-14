@@ -39,6 +39,7 @@ describe("tagMessage", () => {
     ["mid-sentence", "- undoes the **Breaking** toast width from 1.1.0"],
     ["inside a code span", "- documents the `**Breaking:**` marker"],
     ["glued to a word", "- see **Breakingly** odd"],
+    ["as part of a hyphenated word", "- **Breaking-free** builds now ship"],
   ])("does not count a marker %s", (_name, bullet) => {
     expect(message(`### Fixed\n\n${bullet}\n`)).toBe(`v1.2.3\n\n${bullet}`);
   });
