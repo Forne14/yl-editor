@@ -539,3 +539,97 @@ test("document issue: an empty path shows the host's message only, with no Go to
   );
   expect(warn).not.toHaveBeenCalled();
 });
+
+// ---------- Review round 3 of #101 (feat(chrome): publish readiness on the Publish sheet) ----------
+
+test("stale: a ready row a save made stale draws the checking line, never 0 things to fix", async () => {
+  await openSheet();
+  handlers["POST /api/content/publish-check"] = () => new Promise<Answer>(() => {});
+  await edit("pages/harbor:summary", "Ferries, later");
+  const row = document.querySelector<HTMLElement>('.cms-sheet li[data-key="pages/harbor"]') as HTMLElement;
+  expect(row.querySelector('[aria-busy="true"]')?.textContent).toBe("Checking if pages/harbor is ready…");
+  expect(row.textContent).not.toContain("0 things");
+  expect(row.querySelector(".cms-readiness__title")).toBeNull();
+});
+
+test("badge: a marked field shows the marker badge in place of its label badge, and the label returns when it goes", async () => {
+  await openSheet();
+  (goTo("Add a desktop image") as HTMLButtonElement).click();
+  const desk = field("pages/atlas:cover.desktop");
+  const label = () => document.querySelector<HTMLElement>(".cms-root .cms-badge:not(.cms-badge--unready)");
+  // Go to field focused it: only the marker badge shows, on focus and on hover.
+  desk.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+  expect(label()?.hidden).toBe(true);
+  desk.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+  expect(label()?.hidden).toBe(true);
+  expect(document.querySelector(".cms-badge--unready")?.textContent).toBe("Add a desktop image");
+  // Saved: the marker goes, and the field's own badge behaves as before.
+  await edit("pages/atlas:cover.desktop", "Desk image");
+  desk.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+  expect(label()?.hidden).toBe(false);
+});
+
+/** Marks cover.desktop through Go to field, then starts a title save that stays on the wire until `release` is called. */
+async function markThenHoldASave(): Promise<() => void> {
+  await openSheet();
+  (goTo("Add a desktop image") as HTMLButtonElement).click();
+  let release: () => void = () => {};
+  const saved = handlers["POST /api/content/field"] as Handler;
+  handlers["POST /api/content/field"] = (body) =>
+    new Promise<Answer>((resolve) => (release = () => resolve(saved(body) as Answer)));
+  const title = field("pages/atlas:title");
+  title.click();
+  title.textContent = "Atlas, later";
+  title.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  await settle();
+  return () => release();
+}
+
+test("refresh: this session's own save landing during a refresh is not someone else's change, the markers stay", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const release = await markThenHoldASave();
+  const refreshed = handle?.api.refresh();
+  release();
+  await refreshed;
+  await settle();
+  expect(field("pages/atlas:cover.desktop").dataset.cmsState).toBe("unready");
+  expect(document.querySelector(".cms-badge--unready")?.textContent).toBe("Add a desktop image");
+});
+
+test("refresh: a version this session didn't write replaced the draft, the markers go", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  await openSheet();
+  (goTo("Add a desktop image") as HTMLButtonElement).click();
+  handlers["GET /api/content/documents"] = () => ({
+    json: {
+      documents: {
+        "pages/atlas": { ...summary("pages/atlas"), version: 20 },
+        "pages/harbor": summary("pages/harbor"),
+      },
+    },
+  });
+  await handle?.api.refresh();
+  await settle();
+  expect(document.querySelector(".cms-badge--unready")).toBeNull();
+  expect(field("pages/atlas:cover.desktop").dataset.cmsState).not.toBe("unready");
+});
+
+test("forbidden: a 403 from the check takes both rights, so the markers go and Go to field is not offered", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  await openSheet();
+  (goTo("Add a desktop image") as HTMLButtonElement).click();
+  expect(document.querySelector(".cms-badge--unready")).not.toBeNull();
+  handlers["POST /api/content/publish-check"] = (body) =>
+    body?.key === "pages/atlas"
+      ? { status: 403, json: { error: { code: "forbidden", message: "no" } } }
+      : { json: { ready: true } };
+  buttonNamed("Publish")?.click();
+  await settle();
+  expect(document.querySelector(".cms-badge--unready")).toBeNull();
+  expect(field("pages/atlas:cover.desktop").dataset.cmsState).not.toBe("unready");
+  expect(goTo("Add a desktop image")).toBeNull();
+  // Edit access went with it: the field no longer opens.
+  field("pages/atlas:title").click();
+  await settle();
+  expect(field("pages/atlas:title").hasAttribute("contenteditable")).toBe(false);
+});

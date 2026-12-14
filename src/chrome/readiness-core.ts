@@ -342,6 +342,20 @@ export function stepReadiness(previous: ReadinessState, event: ReadinessEvent): 
   return { state, effects };
 }
 
+/**
+ * What a sheet row draws for a document: nothing, the checking line, the failed line with Retry, or the issue list
+ * (muted while `stale`). A count is drawn only from a list that has issues (review round 3).
+ */
+export type RowView =
+  | { kind: "none" }
+  | { kind: "checking" }
+  | { kind: "failed" }
+  | { kind: "issues"; stale: boolean; issues: Issue[] };
+
+export function rowView(_doc: DocReadiness | undefined): RowView {
+  throw new Error("not implemented");
+}
+
 /** Documents with a running request: never more than MAX_IN_FLIGHT. */
 export function inFlight(state: ReadinessState): number {
   return Object.values(state.docs).filter((doc) => doc.request === "running").length;
