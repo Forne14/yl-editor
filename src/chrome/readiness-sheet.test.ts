@@ -629,3 +629,41 @@ test("forbidden: a 403 from the check takes both rights, so the markers go and G
   expect(field("pages/atlas:cover.desktop").dataset.cmsState).not.toBe("unready");
   expect(goTo("Add a desktop image")).toBeNull();
 });
+
+test("badge: a state the field's own badge shows (drop here) wins over the marker badge while it shows, then the marker returns", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  document.body.innerHTML = `
+    <main>
+      <h1 data-edit-field="pages/atlas:title" data-edit-type="text">Atlas</h1>
+      <div data-edit-field="pages/atlas:cover.desktop" data-edit-type="media" data-edit-label="Desktop cover" id="desk"><img src="/a.jpg" alt="A"></div>
+      <p data-edit-field="pages/harbor:summary" data-edit-type="text">Ferries</p>
+    </main>`;
+  await openSheet();
+  (goTo("Add a desktop image") as HTMLButtonElement).click();
+  const desk = field("pages/atlas:cover.desktop");
+  const label = () =>
+    document.querySelector<HTMLElement>(".cms-root .cms-badge:not(.cms-badge--unready, .cms-badge--warning)");
+  const marker = () => document.querySelector<HTMLElement>(".cms-badge--unready") as HTMLElement;
+  // A file dragged over: the field's own badge says Drop to upload, and the marker badge steps aside.
+  const files = {
+    types: ["Files"],
+    files: [new File([new Uint8Array([1])], "a.png", { type: "image/png" })],
+    items: [],
+    getData: () => "",
+    dropEffect: "none",
+  };
+  const drag = (type: string) => {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", { value: files });
+    desk.dispatchEvent(event);
+  };
+  drag("dragenter");
+  expect(label()?.hidden).toBe(false);
+  expect(label()?.textContent).toBe("Drop to upload to Desktop cover");
+  expect(marker().hidden).toBe(true);
+  // The drag leaves: the marker still stands, so its badge shows again.
+  drag("dragleave");
+  expect(label()?.hidden).toBe(true);
+  expect(marker().hidden).toBe(false);
+  expect(marker().textContent).toBe("Add a desktop image");
+});
