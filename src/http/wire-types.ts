@@ -101,6 +101,8 @@ export interface WireRevision {
   payload: unknown;
   actor: string | null;
   createdAt: string;
+  /** The registry version `payload` was written under, or null when unknown. Read-only; `payload` is as stored. */
+  payloadVersion: number | null;
 }
 
 /** Body of `GET revisions`. */

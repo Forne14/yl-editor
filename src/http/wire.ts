@@ -1,7 +1,14 @@
 import { z } from "zod";
-import { ArrayOpSchema, type ArrayOp, type MediaFieldRef, type MediaRender, type StoredDocument } from "../types.ts";
+import {
+  ArrayOpSchema,
+  type ArrayOp,
+  type MediaFieldRef,
+  type MediaRender,
+  type Revision,
+  type StoredDocument,
+} from "../types.ts";
 import { MAX_PUBLISH_PATHS } from "./limits.ts";
-import type { WireArrayOp, WireDocument, WireMediaField, WireMediaRender } from "./wire-types.ts";
+import type { WireArrayOp, WireDocument, WireMediaField, WireMediaRender, WireRevision } from "./wire-types.ts";
 
 /** Every wire type and constant, so server code can import the whole contract from one module. */
 export * from "./wire-types.ts";
@@ -109,5 +116,6 @@ const wireMatchesCore: [
   Same<WireArrayOp, ArrayOp>,
   Same<WireMediaRender, MediaRender>,
   Same<WireMediaField, MediaFieldRef>,
-] = [true, true, true, true];
+  Same<WireRevision, Revision>,
+] = [true, true, true, true, true];
 void wireMatchesCore;
