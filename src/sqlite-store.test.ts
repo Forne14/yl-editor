@@ -2,9 +2,10 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import Database from "better-sqlite3";
 import { contractRegistry, runContentStoreContract } from "./contract.ts";
 import { createSqliteContentStore } from "./sqlite-store.ts";
-import { makeTestDb } from "./test-support.ts";
+import { applyMigration, makeTestDb } from "./test-support.ts";
 import {
   ContentValidationError,
+  DocumentStateError,
   PathError,
   type ContentStore,
   type RegistryEntry,
@@ -14,6 +15,9 @@ import {
 let contractDb: Database.Database;
 runContentStoreContract("sqlite", () => createSqliteContentStore((contractDb = makeTestDb()), contractRegistry), {
   reopen: (registry, hooks) => createSqliteContentStore(contractDb, registry, hooks),
+  forgetRevisionVersions: () => {
+    contractDb.prepare("UPDATE revisions SET payload_version = NULL").run();
+  },
 });
 
 let db: Database.Database;
@@ -60,6 +64,144 @@ describe("migration 0004", () => {
   test("the revisions index survives the rebuild", () => {
     const indexes = db.prepare<[], { name: string }>("PRAGMA index_list(revisions)").all();
     expect(indexes.map((index) => index.name)).toContain("revisions_document_idx");
+  });
+});
+
+describe("migration 0005 (#86, restore migrates old revisions)", () => {
+  test("backfills 1 only on revisions of documents at payload version 1, NULL elsewhere", () => {
+    const legacy = makeTestDb("0005");
+    const insertDocument = legacy.prepare(
+      "INSERT INTO documents (key, type, slug, published_payload, created_at, payload_version) VALUES (?, 'note', ?, '{}', 'now', ?)",
+    );
+    const one = insertDocument.run("notes/one", "one", 1).lastInsertRowid;
+    const two = insertDocument.run("notes/two", "two", 2).lastInsertRowid;
+    const insertRevision = legacy.prepare(
+      "INSERT INTO revisions (document_id, action, slug, payload, created_at) VALUES (?, 'publish', 'x', '{}', 'now')",
+    );
+    insertRevision.run(one);
+    insertRevision.run(one);
+    insertRevision.run(two);
+    applyMigration(legacy, "0005");
+    const versions = legacy
+      .prepare<[], { document_id: number; payload_version: number | null }>(
+        "SELECT document_id, payload_version FROM revisions ORDER BY id",
+      )
+      .all();
+    expect(versions).toEqual([
+      { document_id: one, payload_version: 1 },
+      { document_id: one, payload_version: 1 },
+      { document_id: two, payload_version: null },
+    ]);
+  });
+});
+
+describe("revision payload versions (#86, restore migrates old revisions)", () => {
+  const note = contractRegistry.entry("note") as RegistryEntry;
+  /** Version 3 with no shape change and a `migrate` that records its calls. */
+  const migrations: Array<[number, unknown]> = [];
+  const v3: RegistryEntry = {
+    ...note,
+    version: 3,
+    migrate: (from, payload) => {
+      migrations.push([from, payload]);
+      return payload;
+    },
+  };
+  const atV3 = () => createSqliteContentStore(db, { entry: () => v3, byCollection: () => v3 }, { clock });
+  const stamped = () =>
+    db
+      .prepare<[], { action: string; payload_version: number | null }>(
+        "SELECT action, payload_version FROM revisions ORDER BY id",
+      )
+      .all()
+      .map((row) => [row.action, row.payload_version]);
+  beforeEach(() => {
+    migrations.length = 0;
+  });
+
+  test("publish, publishPaths and restore_revision stamp the registry version", async () => {
+    await store.create("note", "first", { title: "A", tags: [] });
+    await store.publish("notes/first");
+    const next = atV3();
+    await next.publishPaths("notes/first", [{ path: "title", value: "B" }]);
+    await next.restoreRevision("notes/first", (await next.revisions("notes/first"))[0]!.id);
+    await next.publish("notes/first");
+    expect(stamped()).toEqual([
+      ["publish", 1],
+      ["publish", 3],
+      ["restore_revision", 3],
+      ["publish", 3],
+    ]);
+  });
+
+  test("retire, restore, rename and unpublish stamp the document's payload version", async () => {
+    await store.create("note", "first", { title: "A", tags: [] });
+    await store.publish("notes/first");
+    const next = atV3();
+    await next.retire("notes/first");
+    await next.restore("notes/first");
+    await next.rename("notes/first", "second");
+    await next.unpublish("notes/second");
+    expect(stamped()).toEqual([
+      ["publish", 1],
+      ["retire", 1],
+      ["restore", 1],
+      ["rename", 1],
+      ["unpublish", 1],
+    ]);
+  });
+
+  test("revisions() returns each payload as stored, with its version", async () => {
+    await store.create("note", "first", { title: "A", tags: [] });
+    await store.publish("notes/first");
+    db.prepare("UPDATE revisions SET payload_version = NULL").run();
+    expect(await atV3().revisions("notes/first")).toEqual([
+      expect.objectContaining({ payload: { title: "A", tags: [] }, payloadVersion: null }),
+    ]);
+    expect(migrations).toEqual([]);
+  });
+
+  test("restoring a revision at the current version does not migrate it", async () => {
+    await store.create("note", "first", { title: "A", tags: [] });
+    const next = atV3();
+    await next.publish("notes/first");
+    const [revision] = await next.revisions("notes/first");
+    migrations.length = 0;
+    await next.restoreRevision("notes/first", revision!.id);
+    expect(migrations).toEqual([]);
+  });
+
+  test("a revision behind the version is migrated from its own version, not the document's", async () => {
+    await store.create("note", "first", { title: "A", tags: [] });
+    await store.publish("notes/first");
+    const [revision] = await store.revisions("notes/first");
+    db.prepare("UPDATE revisions SET payload_version = 2").run();
+    const next = atV3();
+    await next.restoreRevision("notes/first", revision!.id);
+    expect(migrations).toContainEqual([2, { title: "A", tags: [] }]);
+  });
+
+  test("a revision of unknown version that passes the current schema is restored as stored, never migrated", async () => {
+    const old = { title: "Old", tags: [] as string[] };
+    await store.create("note", "first", { title: "A", tags: [] });
+    await store.publish("notes/first");
+    const [revision] = await store.revisions("notes/first");
+    db.prepare("UPDATE revisions SET payload = ?, payload_version = NULL").run(JSON.stringify(old));
+    const restored = await atV3().restoreRevision("notes/first", revision!.id);
+    expect(restored).toMatchObject({ isDraft: true, payload: old });
+    expect(migrations.map(([, payload]) => payload)).not.toContainEqual(old);
+    expect(stamped().at(-1)).toEqual(["restore_revision", 3]);
+  });
+
+  test("a revision of unknown version failing the schema is a DocumentStateError and leaves the row unchanged", async () => {
+    await store.create("note", "first", { title: "A", tags: [] });
+    await store.publish("notes/first");
+    const [revision] = await store.revisions("notes/first");
+    db.prepare("UPDATE revisions SET payload = ?, payload_version = NULL").run(JSON.stringify({ title: "" }));
+    const before = db.prepare("SELECT * FROM documents").get();
+    await expect(store.restoreRevision("notes/first", revision!.id)).rejects.toThrow(DocumentStateError);
+    expect(db.prepare("SELECT * FROM documents").get()).toEqual(before);
+    expect(db.prepare("SELECT count(*) AS total FROM revisions").get()).toEqual({ total: 1 });
   });
 });
 

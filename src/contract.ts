@@ -51,6 +51,11 @@ export interface ContentStoreContractOptions {
    * evolution tests; without it they are skipped.
    */
   reopen?: ReopenStore;
+  /**
+   * Marks every revision in the store under test's storage as written under an unknown payload version (`NULL`), as
+   * rows from before the store recorded it. Required alongside `reopen`: the unknown-version restore case needs it.
+   */
+  forgetRevisionVersions?: () => MaybePromise<void>;
 }
 
 const registryOf = (entry: RegistryEntry): SchemaRegistry => ({
@@ -1234,6 +1239,44 @@ export function runContentStoreContract(
         await expect(next.get("notes/first", { draft: true })).rejects.toThrow(ContentValidationError);
       });
 
+      describe("restoreRevision and the revision's payload version (#86)", () => {
+        test("a revision written at version 1 is migrated to the entry's version 2 before it is restored", async () => {
+          await createPublished("first", { title: "One", tags: [] });
+          await store.writeField("notes/first", "title", "Two");
+          await store.publish("notes/first");
+          const [first] = await store.revisions("notes/first");
+          expect(first).toMatchObject({ payload: { title: "One", tags: [] }, payloadVersion: 1 });
+          const next = await reopen(registryOf(noteV2), { onReadIssue: noop });
+          const restored = await next.restoreRevision("notes/first", first!.id, { actor: "ada" });
+          expect(restored).toMatchObject({ isDraft: true, payload: { title: "One", tags: [], subtitle: "" } });
+          const history = await next.revisions("notes/first");
+          expect(history[0]).toEqual(first);
+          expect(history.at(-1)).toMatchObject({
+            action: "restore_revision",
+            actor: "ada",
+            payload: { title: "One", tags: [], subtitle: "" },
+            payloadVersion: 2,
+          });
+        });
+
+        test("a revision of unknown version that fails the current schema is refused, writing nothing", async () => {
+          if (!options.forgetRevisionVersions)
+            throw new Error("runContentStoreContract: pass forgetRevisionVersions alongside reopen");
+          await createPublished("first", { title: "One", tags: [] });
+          await options.forgetRevisionVersions();
+          const next = await reopen(registryOf(noteV2), { onReadIssue: noop });
+          const [first] = await next.revisions("notes/first");
+          expect(first).toMatchObject({ payload: { title: "One", tags: [] }, payloadVersion: null });
+          const before = await next.get("notes/first", { draft: true, unvalidated: true });
+          await expect(next.restoreRevision("notes/first", first!.id)).rejects.toThrow(DocumentStateError);
+          await expect(next.restoreRevision("notes/first", first!.id)).rejects.toThrow(
+            /revision predates version tracking/,
+          );
+          expect(await next.get("notes/first", { draft: true, unvalidated: true })).toEqual(before);
+          expect(await next.revisions("notes/first")).toEqual([first]);
+        });
+      });
+
       describe("a payload failing the current schema", () => {
         const invalid = { title: "A", tags: [] as string[] };
         const valid = { title: "A", tags: ["x"] };
@@ -1418,12 +1461,25 @@ export function runContentStoreContract(
         };
 
         test("restoreRevision succeeds and the published payload stays as stored", async () => {
+          const earlier = { title: "Earlier", tags: [] as string[] };
+          await createPublished("first", earlier);
+          await store.writeField("notes/first", "title", live.title);
+          await store.publish("notes/first");
+          const [revision] = await store.revisions("notes/first");
+          const next = await reopen(registryOf(refusingLive), { onReadIssue: noop });
+          const restored = await next.restoreRevision("notes/first", revision?.id as number);
+          expect(restored).toMatchObject({ isDraft: true, payload: earlier });
+          expect((await next.get("notes/first"))?.payload).toEqual(live);
+        });
+
+        test("restoreRevision of a revision behind the entry's version passes a throwing migrate's error on, writing nothing", async () => {
           await createPublished("first", live);
           const [revision] = await store.revisions("notes/first");
           const next = await reopen(registryOf(alwaysRefusing), { onReadIssue: noop });
-          const restored = await next.restoreRevision("notes/first", revision?.id as number);
-          expect(restored).toMatchObject({ isDraft: true, payload: live });
-          expect((await next.get("notes/first"))?.payload).toEqual(live);
+          const before = await next.get("notes/first", { draft: true, unvalidated: true });
+          await expect(next.restoreRevision("notes/first", revision?.id as number)).rejects.toThrow("migrate blew up");
+          expect(await next.get("notes/first", { draft: true, unvalidated: true })).toEqual(before);
+          expect(await next.revisions("notes/first")).toHaveLength(1);
         });
 
         test("writeField and arrayOp over a valid draft succeed and the published payload stays as stored", async () => {

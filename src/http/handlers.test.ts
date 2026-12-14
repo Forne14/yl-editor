@@ -241,6 +241,7 @@ describe("routes", () => {
         action: "publish",
         slug: "first",
         payload: note,
+        payloadVersion: 1,
         actor: "ada",
         createdAt: expect.any(String),
       },
