@@ -1072,7 +1072,8 @@ describe("invariants over random event sequences", () => {
         }
         // ROW VIEW: a row never draws a count of zero things to fix.
         const view = rowView(d);
-        if (view.kind === "issues") expect(view.issues.length, `${why}: ${key} draws 0 things to fix`).toBeGreaterThan(0);
+        if (view.kind === "issues")
+          expect(view.issues.length, `${why}: ${key} draws 0 things to fix`).toBeGreaterThan(0);
         // Issues are only held in not ready and stale.
         if (d.phase !== "notReady" && d.phase !== "stale") expect(d.issues, why).toEqual([]);
         // Kept only while it has something.

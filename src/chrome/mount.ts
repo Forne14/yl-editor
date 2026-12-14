@@ -70,7 +70,7 @@ import {
   readMediaValue,
   sameMediaValue,
 } from "./media-value.ts";
-import { confirmPlan, type Issue } from "./readiness-core.ts";
+import { confirmPlan, rowView, type Issue } from "./readiness-core.ts";
 import { createReadiness, marksOf, type ResolvedIssue } from "./readiness.ts";
 import { ChangesUnavailableError, Session, type Review, type SaveSlot, type SaveState } from "./session.ts";
 import { format, mergeStrings, shortcutFor, type Strings } from "./strings.ts";
@@ -3290,9 +3290,10 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         const drawReadiness = () => {
           for (const [key, row] of rows) {
             const doc = readiness.state().docs[key];
-            const listed = doc?.phase === "notReady" || doc?.phase === "stale";
-            const resolved = listed ? readiness.resolve(key, doc.issues) : [];
-            const signature = doc ? `${doc.phase}:${doc.ticket}:${JSON.stringify(resolved)}` : "none";
+            // What the row draws comes from the core: a count only from a list that has issues (review round 3).
+            const view = rowView(doc);
+            const resolved = view.kind === "issues" ? readiness.resolve(key, view.issues) : [];
+            const signature = doc ? `${view.kind}:${doc.phase}:${doc.ticket}:${JSON.stringify(resolved)}` : "none";
             if (signature === row.drawn) continue;
             row.drawn = signature;
             const focused = document.activeElement;
@@ -3302,17 +3303,17 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             const previous = row.issueItems;
             row.issueItems = new Map();
             let content: HTMLElement | null = null;
-            if (doc?.phase === "checking") {
+            if (view.kind === "checking") {
               content = element("div", { class: "cms-diff" }, [
                 element("p", { class: "cms-muted", "aria-busy": "true" }, [format(strings.readinessChecking, { key })]),
               ]);
-            } else if (doc?.phase === "failed") {
+            } else if (view.kind === "failed") {
               content = element("div", { class: "cms-diff" }, [
                 element("p", { class: "cms-error" }, [format(strings.readinessFailed, { key })]),
                 button(strings.retry, () => readiness.dispatch({ type: "retry", key }), "ghost"),
               ]);
-            } else if (doc?.phase === "notReady" || doc?.phase === "stale") {
-              const stale = doc.phase === "stale";
+            } else if (view.kind === "issues") {
+              const { stale } = view;
               const items = resolved.map((issue) => {
                 let id = `${stale}|${JSON.stringify(issue)}`;
                 // The same issue twice: each keeps its own item.

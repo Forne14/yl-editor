@@ -30,6 +30,12 @@
 //   on `edit`. Markers exist only while editing: `marks` is empty whenever `editing` is false, because `done` and
 //   `destroy` take every marker off and a `goTo` while not editing is ignored (no marks stored, no focus). The sheet
 //   may still be open outside editing (a review after a host `api.publish` conflict): its checks run as usual.
+// - ROW VIEW (review round 3). What a sheet row draws is `rowView(doc)`, never the phase read on its own: a count of
+//   things to fix is drawn only from an issue list that has some. A `stale` row with no issues (it was `ready`, then a
+//   save landed) draws like `checking`; Confirm waits for both alike (`confirmPlan`). `announce` counts only a landed
+//   or refused list with issues, so no route says "0 things to fix".
+// - ACCESS (review round 3). `accessLost` with `publish` ends the row's request and answer; with `edit` it takes the
+//   markers off. A 403 from `publish-check` is both (the route allows canEdit OR canPublish), so the shell sends both.
 // - BOUND. No timer here: the 10 s timeout is an event (`timedOut`) the shell sends once per running request, and no
 //   automatic retry exists (`retry` is the editor's press). One re-ask at most per landed draft change: a `listChange`
 //   asks again only when `written` (a write landed); a markup-only swap or arrangement never asks.
@@ -347,13 +353,22 @@ export function stepReadiness(previous: ReadinessState, event: ReadinessEvent): 
  * (muted while `stale`). A count is drawn only from a list that has issues (review round 3).
  */
 export type RowView =
-  | { kind: "none" }
-  | { kind: "checking" }
-  | { kind: "failed" }
-  | { kind: "issues"; stale: boolean; issues: Issue[] };
+  { kind: "none" } | { kind: "checking" } | { kind: "failed" } | { kind: "issues"; stale: boolean; issues: Issue[] };
 
-export function rowView(_doc: DocReadiness | undefined): RowView {
-  throw new Error("not implemented");
+export function rowView(doc: DocReadiness | undefined): RowView {
+  switch (doc?.phase) {
+    case "checking":
+      return { kind: "checking" };
+    case "failed":
+      return { kind: "failed" };
+    case "notReady":
+    case "stale":
+      // A stale row with no issues was ready before the save: there is no old list to show, only the new question.
+      if (doc.issues.length === 0) return { kind: "checking" };
+      return { kind: "issues", stale: doc.phase === "stale", issues: doc.issues };
+    default:
+      return { kind: "none" };
+  }
 }
 
 /** Documents with a running request: never more than MAX_IN_FLIGHT. */
