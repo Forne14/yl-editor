@@ -624,7 +624,8 @@ each document still lacks before anyone presses Publish.
   (ruled 2026-12-15). The row lists the host's own messages (the `publishSchema`'s zod messages: owner copy stays in the
   host's schema), each with Go to field. An issue is matched to the field at its path or the nearest one above it; failing that, to the page's
   fields under it (an issue on a missing `cover` reaches `cover.desktop` and `cover.phone`: Go to field focuses the
-  first and marks them all). An issue that reaches no field on the page reads `readinessOffPage`
+  first and marks them all). An issue with an empty path (a root-level `refine`) is about the whole document: it shows its message
+  only, with no button, note or warning. Any other issue that reaches no field on the page reads `readinessOffPage`
   and warns once per document per mount. A publisher without edit access sees the messages and `readinessLocked`
   instead of the button.
 - **Publish all skips** a not-ready document and says so: Confirm reads `publishSome` ("Publish 2 of 3"), or
@@ -635,7 +636,8 @@ each document still lacks before anyone presses Publish.
 - **A check that fails** (network, 5xx, or 10 s for the request itself, counted once the document's saves have
   finished) shows `readinessFailed` with Retry and never blocks: the server refuses
   a rule break anyway, and its `422` (`rule: "publish"`) draws the same row.
-- **Go to field** closes the sheet, scrolls the field into view and focuses it, without opening its widget, and marks
+- **Go to field** is offered only while editing (a sheet opened outside it, after a conflict, lists the messages
+  alone). It closes the sheet, scrolls the field into view and focuses it, without opening its widget, and marks
   every missing field of that document: `data-cms-state="unready"` on the field and a `cms-badge--unready` badge with
   the message, described to it. Saving a marked field drops its marker without asking the server again (a value that
   is still wrong is told at the next Publish). Done, `destroy()`, Discard, Restore, a catch-up that replaced the draft,
