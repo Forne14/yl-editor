@@ -5,6 +5,7 @@ export {
   DocumentStateError,
   MediaRefusal,
   PathError,
+  PublishRuleError,
   SlugError,
   mediaValue,
   type Access,
@@ -42,6 +43,7 @@ export {
   type EditableListAttrs,
   type EditFieldType,
 } from "./editable.ts";
+export { publishIssues } from "./publish-rule.ts";
 export { diffPayloads, type DiffEntry } from "./diff.ts";
 export { sanitizeRichText, isAllowedHref, type RichTextHeading, type RichTextOptions } from "./richtext/sanitize.ts";
 export { richText } from "./richtext/schema.ts";

@@ -75,12 +75,25 @@ export interface DocumentForPublishResponse {
   published: WirePublished;
 }
 
-/** A due document `publish-due` could not publish. It stays scheduled and is retried on the next run. */
+/**
+ * A due document `publish-due` could not publish. It stays scheduled and is retried on the next run, except with
+ * `rule: "publish"`: it failed the publish rule, its schedule is cleared and it is not retried.
+ */
 export interface PublishDueFailure {
   key: string;
   code: ErrorCode;
   message: string;
+  rule?: "publish";
 }
+
+/** One thing keeping a draft from going live, as `publish-check` reports it. `path` is the zod issue path. */
+export interface PublishCheckIssue {
+  path: (string | number)[];
+  message: string;
+}
+
+/** Response of `publish-check`: whether the draft passes the publish rule, and what it lacks when it does not. */
+export type PublishCheckResponse = { ready: true } | { ready: false; issues: PublishCheckIssue[] };
 
 /** Response of `publish-due`: every document it published, in the order they were due, and those that failed. */
 export interface PublishDueResponse {
@@ -216,6 +229,8 @@ export interface ErrorEnvelope {
     code: ErrorCode;
     message: string;
     issues?: unknown;
+    /** On `validation`: `"publish"` when the document failed the entry's publish rule rather than its schema. */
+    rule?: "publish";
     /** On `conflict`, for a caller that passes `canEdit`: the document as it is now (draft view), so the client
      * can offer "take theirs". Left out for a caller who may only publish. */
     current?: WireDocument;
