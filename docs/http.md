@@ -217,7 +217,10 @@ caller `canEdit` allows.
 A published payload that cannot be read at all (malformed JSON, or a `migrate` that throws on it) behaves like a stale
 one for `GET document` and `restore-revision`, and for `field` and `array` over a draft. It stays as stored through those
 writes. With no draft there is nothing to edit: `field` and `array` answer `422` on malformed JSON and `500 internal` when
-`migrate` throws, and `restore-revision` is the way out.
+`migrate` throws. `restore-revision` works for a revision at the current version, or one that `migrate` can carry
+forward. A revision behind the current version runs the same `migrate` (#86, restore migrates old revisions), so when
+`migrate` throws on that version's payloads, restoring it answers `500 internal` too. The fix is a `migrate` that
+handles the payload, deployed by the host.
 
 ### `publish-due` and its `authorize` option
 
