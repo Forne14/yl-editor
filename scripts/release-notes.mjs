@@ -39,7 +39,7 @@ export function bullets(lines) {
 
 // A bold Breaking marker that opens the bullet or a sentence in it, as the changelog writes them: `**Breaking:**`,
 // `**Breaking** (#n): …`, `… done. **Breaking** for host CSS: …`. A mention mid-sentence or in a sub-item is not one.
-const MARKER = /(^|[.;:]\s+)\*\*Breaking\b/;
+const MARKER = /(^|[.;:]\s+)\*\*Breaking(?=[:*\s])/;
 
 // Every Breaking bullet (under a `### Breaking` heading, or marked inline), else the first five.
 export function tagMessage(changelog, version, tag) {
