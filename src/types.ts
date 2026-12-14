@@ -63,8 +63,8 @@ export interface PublishPathEntry {
   /** A path in the `docs/paths.md` grammar, keyed item paths included. */
   path: string;
   /**
-   * The value to put live at `path`, and into the draft when there is one. Left out (not `undefined`-valued: the key
-   * is absent), the draft's value at `path` goes live, which needs a draft.
+   * The value to put live at `path`, and into the draft when there is one. With the key left out, the draft's value
+   * at `path` goes live, which needs a draft. A `value` key holding `undefined` throws `PathError`.
    */
   value?: unknown;
 }

@@ -103,7 +103,7 @@ contract's `publishPaths` cases.
   and so is `scheduledAt`: the rest of the draft is still as approved, and the published paths already match it, so the
   scheduled publish later carries the same values. This is the one write on a draft that does not clear the schedule.
 - **Refusals, all writing nothing.**
-  - `PathError`: an empty `entries` list; a malformed path; the same path twice, or one path inside another. Overlap is
+  - `PathError`: an empty `entries` list; an entry whose `value` key holds `undefined` (leave the key out to take the draft's value); a malformed path; the same path twice, or one path inside another. Overlap is
     judged on the parsed segments, and an index segment and a `_key` segment at the same depth count as the same step
     (`tags.0` and `tags[_key=a]` overlap). An item that is only in the draft cannot go live this way (use `publish`):
     its path does not resolve in the published payload. A value whose path does not resolve in an existing draft. With

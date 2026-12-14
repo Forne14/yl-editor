@@ -484,6 +484,9 @@ export function createSqliteContentStore(
 
     async publishPaths(key, entries: PublishPathEntry[], context = {}) {
       if (entries.length === 0) throw new PathError("publishPaths needs at least one entry");
+      // A value key holding undefined is a caller bug, not "take the draft's": refuse it rather than publish the draft.
+      if (entries.some((entry) => Object.hasOwn(entry, "value") && entry.value === undefined))
+        throw new PathError("publishPaths: an entry's value is undefined; leave the key out to take the draft's value");
       const parsed = entries.map((entry) => ({
         segments: parsePath(entry.path),
         value: entry.value,
