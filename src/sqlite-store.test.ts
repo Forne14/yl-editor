@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import Database from "better-sqlite3";
 import { contractRegistry, runContentStoreContract } from "./contract.ts";
 import { createSqliteContentStore } from "./sqlite-store.ts";
-import { makeTestDb } from "./test-support.ts";
+import { applyMigration, makeTestDb } from "./test-support.ts";
 import {
   ContentValidationError,
   PathError,
@@ -14,6 +14,9 @@ import {
 let contractDb: Database.Database;
 runContentStoreContract("sqlite", () => createSqliteContentStore((contractDb = makeTestDb()), contractRegistry), {
   reopen: (registry, hooks) => createSqliteContentStore(contractDb, registry, hooks),
+  forgetRevisionVersions: () => {
+    contractDb.prepare("UPDATE revisions SET payload_version = NULL").run();
+  },
 });
 
 let db: Database.Database;
@@ -60,6 +63,34 @@ describe("migration 0004", () => {
   test("the revisions index survives the rebuild", () => {
     const indexes = db.prepare<[], { name: string }>("PRAGMA index_list(revisions)").all();
     expect(indexes.map((index) => index.name)).toContain("revisions_document_idx");
+  });
+});
+
+describe("migration 0005 (#86, restore migrates old revisions)", () => {
+  test("backfills 1 only on revisions of documents at payload version 1, NULL elsewhere", () => {
+    const legacy = makeTestDb("0005");
+    const insertDocument = legacy.prepare(
+      "INSERT INTO documents (key, type, slug, published_payload, created_at, payload_version) VALUES (?, 'note', ?, '{}', 'now', ?)",
+    );
+    const one = insertDocument.run("notes/one", "one", 1).lastInsertRowid;
+    const two = insertDocument.run("notes/two", "two", 2).lastInsertRowid;
+    const insertRevision = legacy.prepare(
+      "INSERT INTO revisions (document_id, action, slug, payload, created_at) VALUES (?, 'publish', 'x', '{}', 'now')",
+    );
+    insertRevision.run(one);
+    insertRevision.run(one);
+    insertRevision.run(two);
+    applyMigration(legacy, "0005");
+    const versions = legacy
+      .prepare<[], { document_id: number; payload_version: number | null }>(
+        "SELECT document_id, payload_version FROM revisions ORDER BY id",
+      )
+      .all();
+    expect(versions).toEqual([
+      { document_id: one, payload_version: 1 },
+      { document_id: one, payload_version: 1 },
+      { document_id: two, payload_version: null },
+    ]);
   });
 });
 

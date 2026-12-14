@@ -93,7 +93,7 @@ All bodies are JSON. `{base}` is the configured base.
   needs to see what it is editing.
 - A payload that fails the current schema does not fail `documents`: summaries read no payload, so a stale published
   payload or an invalid draft is summarised like any other document and its verdicts are asked as usual.
-- A revision is `{ id, action, slug, payload, actor, createdAt }`.
+- A revision is `{ id, action, slug, payload, actor, createdAt, payloadVersion }`. `payloadVersion` is the schema version its payload was written under, or `null` when unknown (a row from before migration 0005); `payload` is returned as stored, never migrated.
 - `discard` returns `null` when nothing was published (never published, or unpublished), so discarding its draft
   removed the document and its revisions. Deleting a document that has revisions also needs `canPublish`
   (see [Gating](#gating)).
@@ -217,7 +217,10 @@ caller `canEdit` allows.
 A published payload that cannot be read at all (malformed JSON, or a `migrate` that throws on it) behaves like a stale
 one for `GET document` and `restore-revision`, and for `field` and `array` over a draft. It stays as stored through those
 writes. With no draft there is nothing to edit: `field` and `array` answer `422` on malformed JSON and `500 internal` when
-`migrate` throws, and `restore-revision` is the way out.
+`migrate` throws. `restore-revision` works for a revision at the current version, or one that `migrate` can carry
+forward. A revision behind the current version runs the same `migrate` (#86, restore migrates old revisions), so when
+`migrate` throws on that version's payloads, restoring it answers `500 internal` too. The fix is a `migrate` that
+handles the payload, deployed by the host.
 
 ### `publish-due` and its `authorize` option
 

@@ -98,9 +98,12 @@ export const RevisionSchema = z.object({
   payload: z.unknown(),
   createdAt: z.string(),
   actor: z.string().nullable(),
+  payloadVersion: z.number().int().nullable(),
 });
 /**
  * One entry of a document's history, written by publish, retire, restore, rename, restore of a revision and unpublish.
+ * `payloadVersion` is read-only: the registry version the payload was written under, or null when unknown (a revision
+ * from before the store recorded it). `payload` is as stored, never migrated.
  */
 export type Revision = z.infer<typeof RevisionSchema>;
 
@@ -179,7 +182,9 @@ export interface ContentStore {
   unpublish(key: string, context?: WriteContext): Promise<StoredDocument>;
   /**
    * Copies a revision's payload into the draft (never the published payload). A revisionId that does not exist, or
-   * belongs to another document, throws DocumentNotFoundError for `key`.
+   * belongs to another document, throws DocumentNotFoundError for `key`. A revision whose `payloadVersion` is behind
+   * the entry's version is migrated first (a `migrate` that throws passes its error on), then validated. One of
+   * unknown version (null) is validated as stored; failing, it throws DocumentStateError. A refusal writes nothing.
    */
   restoreRevision(key: string, revisionId: number, context?: WriteContext): Promise<StoredDocument>;
   /**

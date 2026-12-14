@@ -241,6 +241,7 @@ describe("routes", () => {
         action: "publish",
         slug: "first",
         payload: note,
+        payloadVersion: 1,
         actor: "ada",
         createdAt: expect.any(String),
       },
@@ -907,6 +908,9 @@ describe("document with a published payload that cannot be read", () => {
       await publishLive();
       const [revision] = await store.revisions("notes/first");
       if (damage === "malformed") corruptPublished();
+      // A revision behind the version is migrated first (#86), so this one is stamped current: only the published
+      // payload meets the throwing migrate.
+      else db.prepare("UPDATE revisions SET payload_version = 2").run();
       const over = damage === "migrate" ? migrating(blowUp) : handlers;
       const response = await over.handle(post("restore-revision", { key: "notes/first", revisionId: revision?.id }));
       expect(response.status).toBe(200);

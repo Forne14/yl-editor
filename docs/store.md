@@ -130,9 +130,10 @@ contract's `publishPaths` cases.
   becomes the draft; with a draft, the draft is kept and the published payload is dropped. It records an `unpublish`
   revision holding the previously published payload. A never-published document throws `DocumentStateError`.
 - `restoreRevision(key, revisionId)` copies that revision's payload into the draft (validated like any draft write) and
-  records a `restore_revision` revision holding the restored payload. It never touches the published payload; publish
-  afterwards to make it live. A revision id that does not exist, or belongs to another document, throws
-  `DocumentNotFoundError` for `key`.
+  records a `restore_revision` revision holding the restored payload, at the entry's current version. It never touches
+  the published payload; publish afterwards to make it live. A revision id that does not exist, or belongs to another
+  document, throws `DocumentNotFoundError` for `key`. A revision written under an older schema is migrated first: see
+  [Restoring an old revision](#restoring-an-old-revision).
 - `publish(key, { at })` with an ISO string schedules instead of publishing: the draft is validated, `scheduledAt` is
   stored (normalised to UTC ISO), the version bumps, nothing is published and no revision is written. It returns the
   draft document. Scheduling needs a draft (`DocumentStateError` otherwise) and an `at` that parses
@@ -163,6 +164,13 @@ decides what counts as a database failure for its own driver, and reports the re
 
 Revisions record publish, retire, restore, rename, restore_revision and unpublish, each with the payload that was live at the time. Draft edits are
 not revisions.
+
+`revisions(key)` returns each revision as `{ id, action, slug, payload, createdAt, actor, payloadVersion }`, oldest
+first. `payloadVersion` is read-only: the registry version the payload was written under, or `null` when it is unknown
+(a revision from before migration `0005` that could not be dated). `payload` is as stored, never migrated. `publish`,
+`publishPaths` and `restore_revision` record the entry's current version, since they write a payload they just
+validated; `retire`, `restore`, `rename` and `unpublish` copy a stored payload and record the document's own payload
+version.
 
 ## Versions and conflicts
 
@@ -205,7 +213,18 @@ runContentStoreContract(
 ```
 
 The contract also covers `unvalidated` reads and `publishDue` failures. The cases that need a payload failing its schema
-run only when you pass `reopen`. A store that ignores `unvalidated` still works behind the HTTP handlers, but a
+run only when you pass `reopen`. With `reopen`, also pass `forgetRevisionVersions`, which sets every stored revision's
+payload version to unknown (`NULL`, as `0005` leaves rows it cannot date); the restore of an unknown-version revision
+needs it, and fails without it:
+
+```ts
+runContentStoreContract("postgres", makeStore, {
+  reopen: (registry, hooks) => createPostgresContentStore(database, registry, hooks),
+  forgetRevisionVersions: () => database.query("UPDATE revisions SET payload_version = NULL"),
+});
+```
+
+A store that ignores `unvalidated` still works behind the HTTP handlers, but a
 document failing its schema then answers `422` on every route as it did before, and cannot be repaired over HTTP.
 
 Keep tests that depend on your storage (malformed rows, clock injection, migrations) in your own file next to the
@@ -263,8 +282,20 @@ and as stored when it cannot. Taking a broken page offline with `unpublish` or `
 valid. The result of `unpublish` on a stale payload is an invalid draft, which then behaves like any other: `publish` refuses
 it until a draft write or a restored revision repairs it.
 
-A revision has no recorded payload version, so `restoreRevision` validates it against the current schema without
-migrating it. A revision from before a shape change fails with `ContentValidationError`.
+### Restoring an old revision
+
+Each revision records the version its payload was written under (`payloadVersion`), so `restoreRevision` brings it up
+to date before validating it:
+
+- **Known version behind the entry's:** `migrate(payloadVersion, payload)` runs, then the result is validated against
+  the current schema. A `migrate` that throws passes its error on, and nothing is written.
+- **Known version, current:** validated as stored.
+- **Unknown version (`null`):** validated as stored, never migrated, because the store cannot tell which migration
+  would apply. If it fails the schema, the call throws `DocumentStateError` ("revision predates version tracking") and
+  nothing is written.
+
+A migrated payload that still fails the schema throws `ContentValidationError`, like any draft write. The new
+`restore_revision` revision holds the migrated payload at the current version.
 
 The draft writes depend only on their own result, never on the published payload. `restoreRevision` works whatever state
 the published column is in. `writeField` and `arrayOp` edit the draft when there is one, so they work too. With no draft
@@ -395,12 +426,13 @@ and `cancelJob` behaves as above. The package's own tests run it against a small
 
 The SQLite schema lives in `migrations/`, applied in name order:
 
-| File                         | What it does                                                                       |
-| ---------------------------- | ---------------------------------------------------------------------------------- |
-| `0001_documents.sql`         | The `documents` and `revisions` tables, with JSON checks and indexes.              |
-| `0002_version_and_actor.sql` | Adds `documents.version` (default 0) and `revisions.actor` (nullable).             |
-| `0003_payload_version.sql`   | Adds `documents.payload_version` (default 1), the registry version of the payload. |
-| `0004_lifecycle.sql`         | Adds `documents.scheduled_at`; rebuilds `revisions` to widen the `action` CHECK.   |
+| File                                | What it does                                                                               |
+| ----------------------------------- | ------------------------------------------------------------------------------------------ |
+| `0001_documents.sql`                | The `documents` and `revisions` tables, with JSON checks and indexes.                      |
+| `0002_version_and_actor.sql`        | Adds `documents.version` (default 0) and `revisions.actor` (nullable).                     |
+| `0003_payload_version.sql`          | Adds `documents.payload_version` (default 1), the registry version of the payload.         |
+| `0004_lifecycle.sql`                | Adds `documents.scheduled_at`; rebuilds `revisions` to widen the `action` CHECK.           |
+| `0005_revision_payload_version.sql` | Adds `revisions.payload_version` (nullable), the registry version of a revision's payload. |
 
 Rows written before `0002` read as version 0; their first mutation takes them to 1.
 
@@ -408,6 +440,11 @@ Existing rows read as payload version 1.
 
 `0004` rebuilds `revisions` (create, copy, drop, rename, recreate the index) because SQLite cannot alter a CHECK;
 revision ids and data are preserved. A host on another database only needs to widen its action constraint.
+
+`0005` backfills only what is certain. A revision whose document is at payload version 1 gets 1: any write at version 2
+or later moves the document to 2, so all of its revisions were written at 1. Every other existing revision stays
+`NULL` (unknown), and restoring it validates it as stored. A host on another database adds the nullable column and runs
+the same backfill.
 
 A host on another database translates these files into its own dialect (for example `TEXT` JSON columns become
 `jsonb`, `json_valid` checks become type constraints) and keeps the same columns and meanings. The contract suite is
