@@ -1490,13 +1490,14 @@ describe("conflict current needs canEdit", () => {
 });
 
 describe("publish with at", () => {
-  test("schedules the draft instead of publishing, and fires a publish change", async () => {
+  test("schedules the draft instead of publishing, and fires a schedule change with the draft, never publish", async () => {
     await store.create("note", "first", note);
     const { status, body } = await call(post("publish", { key: "notes/first", at: "2030-01-01T09:00:00+02:00" }));
     expect(status).toBe(200);
     expect(body.document).toMatchObject({ isDraft: true, publishedAt: null, scheduledAt: "2030-01-01T07:00:00.000Z" });
     expect(fake.calls.map((entry) => entry.check)).toEqual(["canPublish"]);
-    expect(events.map((event) => [event.action, event.key, event.actor])).toEqual([["publish", "notes/first", "ada"]]);
+    expect(events.map((event) => [event.action, event.key, event.actor])).toEqual([["schedule", "notes/first", "ada"]]);
+    expect(events[0]?.document).toMatchObject({ isDraft: true, scheduledAt: "2030-01-01T07:00:00.000Z" });
   });
 
   test("an at that is not an ISO datetime is 400 and nothing is scheduled", async () => {
@@ -1680,6 +1681,10 @@ describe("publish-due", () => {
     ]);
     expect(seen).toEqual([session]);
     expect(fake.calls).toEqual([]);
+    expect(events.map((event) => [event.action, event.document?.isDraft])).toEqual([
+      ["publish", false],
+      ["publish", false],
+    ]);
     expect(events.map((event) => [event.action, event.key, event.actor])).toEqual([
       ["publish", "notes/first", "ada"],
       ["publish", "notes/second", "ada"],

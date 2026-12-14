@@ -75,12 +75,17 @@ import {
 import { MAX_DOCUMENT_KEYS } from "./limits.ts";
 import { SLUG } from "../keys.ts";
 
-/** What a successful write did. `field` and `array` are draft edits, the rest are document lifecycle steps. */
+/**
+ * What a successful write did. `field` and `array` are draft edits, the rest are document lifecycle steps.
+ * `schedule` is `publish` with `at`: nothing went live, and its `document` is the scheduled draft. `publish` always
+ * means content went live, from `publish`, `publish-paths` or `publish-due`.
+ */
 export type ChangeAction =
   | "create"
   | "field"
   | "array"
   | "publish"
+  | "schedule"
   | "unpublish"
   | "discard"
   | "retire"
@@ -898,7 +903,8 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
         await gate(context, body.key, "canPublish");
         const write = context.writeContext(body.expectedVersion);
         const document = await store.publish(body.key, body.at !== undefined ? { ...write, at: body.at } : write);
-        return { body: { document }, change: { action: "publish", key: body.key, document } };
+        const action = body.at !== undefined ? "schedule" : "publish";
+        return { body: { document }, change: { action, key: body.key, document } };
       },
     },
     "publish-paths": {
