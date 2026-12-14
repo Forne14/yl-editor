@@ -632,7 +632,8 @@ each document still lacks before anyone presses Publish.
   held documents (`readinessScheduledSkipped` when a time was set), with `readinessShow` to reopen the sheet on all
   of them. When nothing is ready, Confirm is disabled and
   `readinessAllHeld` says why. A not-ready draft is never scheduled.
-- **A check that fails** (network, 5xx, 10 s) shows `readinessFailed` with Retry and never blocks: the server refuses
+- **A check that fails** (network, 5xx, or 10 s for the request itself, counted once the document's saves have
+  finished) shows `readinessFailed` with Retry and never blocks: the server refuses
   a rule break anyway, and its `422` (`rule: "publish"`) draws the same row.
 - **Go to field** closes the sheet, scrolls the field into view and focuses it, without opening its widget, and marks
   every missing field of that document: `data-cms-state="unready"` on the field and a `cms-badge--unready` badge with
