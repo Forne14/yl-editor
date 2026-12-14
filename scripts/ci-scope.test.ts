@@ -17,6 +17,10 @@ describe("scopeE2e", () => {
     expect(scopeE2e(files).e2e).toBe(false);
   });
 
+  it("skips e2e for the release scripts, which only tag and write the tag message", () => {
+    expect(scopeE2e(["scripts/release.mjs", "scripts/release-notes.mjs"]).e2e).toBe(false);
+  });
+
   it.each([
     "src/chrome/x.ts",
     "migrations/0005.sql",
