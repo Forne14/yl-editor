@@ -70,9 +70,13 @@ All bodies are JSON. `{base}` is the configured base.
   ([store.md](store.md#publish-only-rules-publishschema)) with `422 validation`, `issues`, and `rule: "publish"` in
   the error envelope, so a client can tell "not ready to go live" from "not valid to store".
 - `publish-check` asks whether the document's draft view would pass its publish rule, without writing:
-  `{ ready: true }` or `{ ready: false, issues: [{ path, message }] }`, `path` a [path](paths.md) string and
-  `message` the host's zod message. It needs `canEdit` or `canPublish` on the document. An unknown key is
+  `{ ready: true }` or `{ ready: false, issues: [{ path, message }] }`, `path` the zod issue path (an array, as in
+  a `422`'s `issues`) and `message` the host's zod message. A draft that fails its own schema answers
+  `ready: false` with those issues; with no draft, the published payload is checked. It needs `canEdit` or
+  `canPublish` on the document (both denied is `403` with the `canPublish` reason). An unknown key is
   `404 not_found`. One key per request.
+- A `publish-due` `failed` entry refused by the publish rule carries `rule: "publish"`: its schedule was cleared and it
+  is not retried ([store.md](store.md#when-a-due-document-fails)).
 - `op` is `{ kind: "insert", index, value }`, `{ kind: "move", from, to }` or `{ kind: "remove", index }`.
 - `document` is the `StoredDocument` as JSON:
   `{ id, key, type, slug, payload, isDraft, publishedAt, draftUpdatedAt, previousSlugs, retiredAt, version, scheduledAt }`.
@@ -126,7 +130,7 @@ All bodies are JSON. `{base}` is the configured base.
 
 `@yl/editor/http` exports the zod schemas for every body and query (`FieldRequestSchema`, `ArrayRequestSchema`,
 `KeyRequestSchema`, `PublishRequestSchema`, `UnpublishRequestSchema`, `DiscardRequestSchema`,
-`RestoreRevisionRequestSchema`, `PublishDueRequestSchema`, `RenameRequestSchema`, `CreateRequestSchema`,
+`RestoreRevisionRequestSchema`, `PublishDueRequestSchema`, `PublishCheckRequestSchema`, `RenameRequestSchema`, `CreateRequestSchema`,
 `DocumentsQuerySchema`, `DocumentQuerySchema`, `RevisionsQuerySchema`, and for media `MediaFieldQuerySchema`,
 `MediaJobQuerySchema`, `MediaQuerySchema`), the request types parsed from the bodies (`FieldRequest`, `ArrayRequest`,
 `KeyRequest`, `PublishRequest`, `UnpublishRequest`, `DiscardRequest`, `RestoreRevisionRequest`, `PublishDueRequest`,
@@ -135,7 +139,8 @@ All bodies are JSON. `{base}` is the configured base.
 `@yl/editor/client` exports the plain types of the wire, so a client of your own can share them without zod:
 `WireDocument`, `DocumentSummary`, `DocumentsResponse`, `DocumentResponse` (`{ document }`, the POST routes),
 `DocumentForPublishResponse` (`{ document, published }`, `GET document`), `WirePublished`, `DiscardResponse`,
-`WireRevision`, `RevisionsResponse`, `WireArrayOp`, `PublishDueResponse`, `PublishDueFailure`, `ErrorCode`,
+`WireRevision`, `RevisionsResponse`, `WireArrayOp`, `PublishDueResponse`, `PublishDueFailure`, `PublishCheckResponse`,
+`PublishCheckIssue`, `ErrorCode`,
 `ErrorEnvelope`, `WireMediaField`, `WireMedia`, `WireMediaRender`, `MediaUploadReadyResponse`,
 `MediaUploadProcessingResponse`, `MediaUploadResult`, `MediaJobResponse` and `MediaResolveResponse`, with the
 `UPLOAD_FILENAME_HEADER` and `MAX_MEDIA_IDS` constants and the `isErrorEnvelope`, `parseRetryAfter` and `mediaFilename`
@@ -520,7 +525,7 @@ try {
 | `media(key, ids, { signal? }?)`                                | `Map<id, WireMediaRender>`     |
 
 The client sends `X-Requested-With: yl-editor` and `credentials: "same-origin"` on every request. Any non-2xx response
-throws a `ContentRequestError` with `status`, `code`, `message`, and `issues` or `current` when the server sent them; a
+throws a `ContentRequestError` with `status`, `code`, `message`, and `issues`, `rule` or `current` when the server sent them; a
 response that is not an error envelope (a proxy's 502 page, say) throws with code `internal`. `documents([])` returns
 `{}` without a request. `documentForPublish(key)` makes the same request as `document(key)` and also returns
 `published`, for showing what a publish would change. Every write takes `expectedVersion` the same way, in an options

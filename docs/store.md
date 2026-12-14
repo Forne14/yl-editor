@@ -153,11 +153,14 @@ const entry: RegistryEntry = {
   [When a due document fails](#when-a-due-document-fails).
 - **Asking before publishing.** `publishIssues(entry, payload)` (from `@yl/editor`) is the pure check the store runs:
   it returns `[]` when the payload passes (or the entry has no `publishSchema`), else `[{ path, message }]`, with
-  `path` as a [path](paths.md) string. The chrome asks the same question over HTTP with `POST publish-check` (see
+  `path` the zod issue path (an array such as `["cover", "image"]`). The chrome asks the same question over HTTP with `POST publish-check` (see
   [http.md](http.md#wire-contract)).
 - **Custom stores.** Call `publishIssues` (or parse `publishSchema` yourself) in `publish`, `publishDue` and
   `publishPaths`, and throw `PublishRuleError` with the issues. The contract suite's publish-rule cases run by default,
-  so a store that skips the check fails them.
+  so a store that skips the check fails them; the `publishDue` ones, and the case of a live document that already fails
+  the rule, need `reopen` (a store reopened under a stricter registry), since a draft write clears the schedule. The
+  rule the cases use is on `contractRegistry`'s `note` entry (a `wip` tag can't go live): if you pass your own
+  registry, merge that entry as is.
 
 ### Unpublish, restore a revision, schedule
 
@@ -253,7 +256,7 @@ runContentStoreContract(
 ```
 
 The contract also covers `unvalidated` reads, `publishDue` failures and [publish-only
-rules](#publish-only-rules-publishschema) (on by default, on an entry of its own registry). The cases that need a payload failing its schema
+rules](#publish-only-rules-publishschema) (on by default; the `publishDue` ones need `reopen`). The cases that need a payload failing its schema
 run only when you pass `reopen`. With `reopen`, also pass `forgetRevisionVersions`, which sets every stored revision's
 payload version to unknown (`NULL`, as `0005` leaves rows it cannot date); the restore of an unknown-version revision
 needs it, and fails without it:

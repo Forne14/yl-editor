@@ -18,7 +18,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   new `POST publish-check { key }` (`ContentClient.publishCheck`) says whether the draft is ready and why not. The new
   `publishIssues(entry, payload)` helper is the check itself. **Custom stores** must call it (or parse
   `publishSchema`) in `publish`, `publishDue` and `publishPaths`: the contract suite's new publish-rule cases run by
-  default. See `docs/store.md` → Publish-only rules.
+  default (the `publishDue` ones need `reopen`), using a rule on `contractRegistry`'s `note` entry, so a host passing its
+  own registry must merge that entry as is. A `publish-due` `failed` entry and `ContentRequestError` carry
+  `rule: "publish"`. See `docs/store.md` → Publish-only rules.
 
 ## [2.0.0] - 2026-12-14
 
