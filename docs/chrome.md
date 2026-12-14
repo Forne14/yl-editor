@@ -644,6 +644,8 @@ each document still lacks before anyone presses Publish.
   is still wrong is told at the next Publish). Done, `destroy()`, Discard, Restore, a catch-up that replaced the draft,
   or losing access clears the markers, and a list change (move, add, remove, swap) clears those on that list, so a
   marker never stays on an index another item now holds, and the host markup comes back exactly as found.
+  While marked, the field's badge shows the marker's message in place of its label; a state badge (`ready to save`,
+  a file dragged over it) wins while it shows. A `403` from the check counts as losing both rights.
   The marker is the field's own outline, so an empty text field the host renders with no height shows only its badge:
   give empty slots a size (`p:empty { min-block-size: 1.5em }`), as clicking them already needs. Media fields mark
   their empty wrapper as they draw it today.
