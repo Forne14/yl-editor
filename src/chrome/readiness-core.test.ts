@@ -316,7 +316,7 @@ const TABLE: Row[] = [
   },
   {
     name: "Field save × not ready (marked, last marker): all markers gone, none",
-    state: { sheet: false, docs: { [A]: doc("none", { marks: [MARKS[0] as Mark] }) }, queue: [] },
+    state: { sheet: false, docs: { [A]: doc("none", { marks: [MARKS[0] as Mark] }) }, queue: [], floor: 0 },
     event: SAVED,
     expected: { phase: "gone", effects: [{ type: "unmark", key: A, paths: ["cover.desktop"] }] },
   },
