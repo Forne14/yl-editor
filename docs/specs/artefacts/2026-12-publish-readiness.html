@@ -1,0 +1,1465 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Publish readiness (#84)</title>
+    <!-- The real chrome stylesheet. Open this file straight from the repo. The additions the proposal needs are in the
+         block marked "PROPOSED CSS" below, and nothing else in the chrome changes. -->
+    <link rel="stylesheet" href="../../../src/chrome/chrome.css" />
+    <style>
+      /* ============================ PROPOSED CSS (lifted into chrome.css if approved) ============================
+         Four rules, tokens only. A marker reuses the field outline and the badge: solid warning colour for a field
+         that must be filled before Publish (the saving outline is dashed, so shape and the badge text tell them apart),
+         and a block in a Publish sheet row that lists what is missing. */
+      :where(.cms-field[data-cms-state="unready"], .cms-field[data-cms-state="unready"]:focus-visible) {
+        outline-style: solid;
+        outline-color: var(--cms-warning);
+      }
+      :where(.cms-root .cms-badge--unready) {
+        background: var(--cms-warning);
+        color: var(--cms-bg);
+      }
+      :where(.cms-root .cms-readiness) {
+        margin-block-start: var(--cms-space-2);
+        padding-inline-start: var(--cms-space-3);
+        border-inline-start: medium solid var(--cms-warning);
+        font-size: var(--cms-size-sm);
+      }
+      :where(.cms-root .cms-readiness__title) {
+        display: flex;
+        align-items: center;
+        gap: var(--cms-space-2);
+        margin: 0;
+        color: var(--cms-warning);
+        font-weight: 600;
+      }
+      :where(.cms-root .cms-readiness__list) {
+        display: grid;
+        gap: var(--cms-space-1);
+        margin: var(--cms-space-1) 0 0;
+        padding: 0;
+        list-style: none;
+      }
+      :where(.cms-root .cms-readiness__item) {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--cms-space-1) var(--cms-space-3);
+      }
+      :where(.cms-root .cms-readiness__text) {
+        flex: 1 1 10em;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+
+      /* ============================ PROTOTYPE PAGE ONLY ============================ */
+      :root {
+        --page-bg: #f3f1ec;
+        --page-fg: #1c1d21;
+        --page-muted: #5d5f68;
+        --card: #ffffff;
+        --line: #dedbd3;
+        --pick: #1f6f4f;
+      }
+      html.dark-board {
+        --page-bg: #121317;
+        --page-fg: #ecebe6;
+        --page-muted: #a3a6b1;
+        --card: #1a1c22;
+        --line: #2f323b;
+        --pick: #6fd1a3;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--page-bg);
+        color: var(--page-fg);
+        font:
+          16px/1.55 "Iowan Old Style",
+          "Palatino Linotype",
+          Palatino,
+          Georgia,
+          serif;
+      }
+      .ui {
+        font-family:
+          ui-sans-serif,
+          system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+      }
+      main {
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 40px 24px 96px;
+      }
+      main h1 {
+        margin: 0 0 8px;
+        font-size: 2.1rem;
+        line-height: 1.15;
+        letter-spacing: -0.01em;
+        max-width: 24ch;
+      }
+      main h2 {
+        margin: 72px 0 8px;
+        font-size: 1.45rem;
+        line-height: 1.25;
+        letter-spacing: -0.005em;
+      }
+      main h3 {
+        margin: 32px 0 6px;
+        font-size: 1.05rem;
+      }
+      main p,
+      main li {
+        max-width: 72ch;
+      }
+      main p.lead {
+        font-size: 1.1rem;
+        color: var(--page-muted);
+        max-width: 64ch;
+      }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.86em;
+      }
+      a {
+        color: inherit;
+        text-underline-offset: 3px;
+      }
+      .toolbar {
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        justify-content: space-between;
+        margin: 0 -24px;
+        padding: 10px 24px;
+        background: color-mix(in srgb, var(--page-bg) 92%, transparent);
+        backdrop-filter: blur(8px);
+        border-bottom: 1px solid var(--line);
+        font:
+          600 0.85rem/1 ui-sans-serif,
+          system-ui,
+          sans-serif;
+      }
+      .toolbar nav {
+        display: flex;
+        gap: 14px;
+        flex-wrap: wrap;
+      }
+      .toolbar button {
+        font: inherit;
+        padding: 8px 14px;
+        border-radius: 6px;
+        border: 1px solid var(--line);
+        background: var(--card);
+        color: var(--page-fg);
+        cursor: pointer;
+      }
+      .pick {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 4px;
+        background: var(--pick);
+        color: var(--page-bg);
+        font:
+          600 0.75rem/1.6 ui-sans-serif,
+          system-ui,
+          sans-serif;
+        vertical-align: middle;
+      }
+      .opt {
+        margin-top: 56px;
+        padding-top: 8px;
+        border-top: 1px solid var(--line);
+      }
+      main .opt h2 {
+        margin-top: 16px;
+      }
+      .pair {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 24px;
+        align-items: start;
+        margin: 20px 0;
+      }
+      figure {
+        margin: 0;
+      }
+      figcaption {
+        margin-top: 8px;
+        font:
+          0.82rem/1.4 ui-sans-serif,
+          system-ui,
+          sans-serif;
+        color: var(--page-muted);
+      }
+      .dev {
+        position: relative;
+        overflow: hidden;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--card);
+      }
+      .dev iframe {
+        position: absolute;
+        top: 0;
+        left: 0;
+        border: 0;
+        transform-origin: 0 0;
+        transform: scale(var(--s, 1));
+      }
+      .dev--desk iframe {
+        width: 1280px;
+        height: 800px;
+      }
+      .dev--phone iframe {
+        width: 390px;
+        height: 844px;
+      }
+      .today {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+        gap: 20px;
+      }
+      .today img {
+        display: block;
+        width: 100%;
+        height: auto;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+      }
+      .today .ph {
+        max-width: 240px;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font:
+          0.82rem/1.4 ui-sans-serif,
+          system-ui,
+          sans-serif;
+        background: var(--card);
+      }
+      th,
+      td {
+        border: 1px solid var(--line);
+        padding: 8px 10px;
+        text-align: left;
+        vertical-align: top;
+      }
+      th {
+        background: color-mix(in srgb, var(--page-fg) 6%, var(--card));
+      }
+      .wide {
+        overflow-x: auto;
+        margin: 16px 0;
+      }
+      .wide table {
+        min-width: 980px;
+      }
+      td.act,
+      th.act {
+        position: sticky;
+        left: 0;
+        background: var(--card);
+        font-weight: 600;
+        min-width: 150px;
+      }
+      ul.tight li {
+        margin: 4px 0;
+      }
+      .cols {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+        gap: 20px;
+      }
+      .card {
+        padding: 16px 18px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--card);
+      }
+      main .card h3 {
+        margin-top: 0;
+      }
+      dl.strings {
+        display: grid;
+        grid-template-columns: max-content 1fr;
+        gap: 6px 18px;
+        font:
+          0.86rem/1.4 ui-sans-serif,
+          system-ui,
+          sans-serif;
+      }
+      dl.strings dt {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+      dl.strings dd {
+        margin: 0;
+      }
+      pre {
+        padding: 14px;
+        overflow-x: auto;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        font-size: 0.8rem;
+      }
+      @media (max-width: 900px) {
+        .pair {
+          grid-template-columns: 1fr;
+        }
+        dl.strings {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      /* ============================ FRAME MODE: one scene fills the window ============================ */
+      html.frame body {
+        margin: 0;
+        overflow: hidden;
+        background: var(--host-bg);
+        color: var(--host-fg);
+      }
+      html.frame main,
+      html.frame .board {
+        display: none;
+      }
+      #scene {
+        display: none;
+      }
+      html.frame #scene {
+        display: block;
+        position: fixed;
+        inset: 0;
+        overflow: hidden;
+      }
+      html.frame.flow #scene {
+        position: static;
+        min-height: 100vh;
+        padding: 20px 16px 28px;
+        overflow: visible;
+      }
+      html.frame.flow body {
+        overflow: auto;
+      }
+
+      /* Scheme: the chrome picks its tokens from the OS; a frame must choose, so both sets are set here. */
+      .t-light {
+        --host-bg: #fbfaf7;
+        --host-fg: #1b1b1d;
+        --host-muted: #6a6a70;
+        --host-tint: #ebe8e0;
+        color-scheme: light;
+      }
+      .t-dark {
+        --host-bg: #14151a;
+        --host-fg: #ecebe6;
+        --host-muted: #9a9ca6;
+        --host-tint: #23252d;
+        color-scheme: dark;
+      }
+      .t-light .cms-root,
+      .t-light .cms-field {
+        --cms-bg: #ffffff;
+        --cms-fg: #16181d;
+        --cms-muted: #5b6170;
+        --cms-border: #d5d8e0;
+        --cms-input-border: #878c98;
+        --cms-accent: #2557d6;
+        --cms-accent-fg: #ffffff;
+        --cms-danger: #b42318;
+        --cms-success: #1f7a45;
+        --cms-warning: #a15c07;
+        --cms-outline: 2px dashed #2557d6;
+        --cms-shadow: 0 8px 28px rgb(15 18 30 / 18%);
+      }
+      .t-dark .cms-root,
+      .t-dark .cms-field {
+        --cms-bg: #1b1d24;
+        --cms-fg: #f3f4f8;
+        --cms-muted: #aab0bf;
+        --cms-border: #3a3e4a;
+        --cms-input-border: #6e7383;
+        --cms-accent: #6b9bff;
+        --cms-accent-fg: #0b1020;
+        --cms-danger: #ff8a7a;
+        --cms-success: #5fd394;
+        --cms-warning: #f0b429;
+        --cms-outline: 2px dashed #6b9bff;
+        --cms-shadow: 0 10px 30px rgb(0 0 0 / 45%);
+      }
+      /* The Ink bar: an ink-black bar with a paper primary button, on either scheme. Tokens on the bar only, so the
+         sheet and the field outlines keep the scheme's own. */
+      .ink .cms-bar {
+        --cms-bg: #15161a;
+        --cms-fg: #f4f2ec;
+        --cms-muted: #aeb0b9;
+        --cms-border: #3b3e47;
+        --cms-input-border: #6e7383;
+        --cms-accent: #f4f2ec;
+        --cms-accent-fg: #15161a;
+        --cms-danger: #ff9486;
+        border: 1px solid #2c2e36;
+        color: var(--cms-fg);
+      }
+      .ink .cms-bar .cms-btn--ghost {
+        background: transparent;
+      }
+
+      /* The host page in the frames: a portfolio project page. */
+      .host {
+        position: absolute;
+        inset: 0;
+        padding: 56px 24px 0;
+        font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+        color: var(--host-fg);
+        background: var(--host-bg);
+        overflow: hidden;
+      }
+      .host__col {
+        max-width: 640px;
+        margin: 0 auto;
+      }
+      .host h1 {
+        margin: 0 0 10px;
+        padding: 2px 8px;
+        font-size: 2.4rem;
+        line-height: 1.1;
+        max-width: none;
+      }
+      .host .lede {
+        margin: 0 0 24px;
+        padding: 4px 8px;
+        color: var(--host-fg);
+        font-size: 1.05rem;
+        max-width: none;
+      }
+      .host .covers {
+        display: grid;
+        grid-template-columns: 1fr 120px;
+        gap: 24px;
+        align-items: end;
+        margin: 36px 0 20px;
+      }
+      .host .cover {
+        background: var(--host-tint);
+        border-radius: 4px;
+      }
+      .host .cover--desk {
+        aspect-ratio: 16 / 9;
+      }
+      .host .cover--phone {
+        aspect-ratio: 9 / 16;
+      }
+      .host .tags {
+        margin: 0;
+        padding: 4px 8px;
+        color: var(--host-muted);
+        font-size: 0.9rem;
+        max-width: none;
+      }
+      @media (max-width: 40em) {
+        .host {
+          padding-top: 60px;
+        }
+        .host h1 {
+          font-size: 1.9rem;
+        }
+        .host .covers {
+          grid-template-columns: 1fr 72px;
+          gap: 16px;
+          margin-top: 30px;
+        }
+      }
+      .cms-root .cms-list li b {
+        font-weight: 700;
+      }
+      .cms-root .note {
+        margin: 0;
+        color: var(--cms-muted);
+        font-size: var(--cms-size-sm);
+      }
+      .cms-root .reason {
+        margin: 0;
+        font-size: var(--cms-size-sm);
+        color: var(--cms-muted);
+      }
+      .cms-root .ico {
+        flex: none;
+        inline-size: 16px;
+        block-size: 16px;
+      }
+      .cms-root .cms-sheet {
+        /* In a frame the bar is the full-width one the Ink theme draws; keep the sheet above it, as the chrome does. */
+        bottom: calc(var(--cms-control-h) * 2 + var(--cms-space-5));
+      }
+      @media (max-width: 40em) {
+        .cms-root .cms-sheet {
+          bottom: 0;
+        }
+      }
+      /* Gallery of row states, as plain cards. */
+      .gallery {
+        display: grid;
+        gap: 14px;
+        max-width: 1100px;
+        margin: 0 auto;
+        grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      }
+      .gallery .cms-root {
+        padding: var(--cms-space-4);
+        border-radius: var(--cms-radius);
+        background: var(--cms-bg);
+        box-shadow: var(--cms-shadow);
+      }
+      .gallery h4 {
+        margin: 0 0 8px;
+        font:
+          600 0.78rem/1.2 ui-sans-serif,
+          system-ui,
+          sans-serif;
+        color: var(--cms-muted);
+      }
+      .flowhead {
+        margin: 0 auto 14px;
+        max-width: 1100px;
+        font:
+          600 0.95rem/1.3 ui-sans-serif,
+          system-ui,
+          sans-serif;
+        color: var(--host-fg);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="scene" class="ui"></div>
+
+    <main class="board ui">
+      <div class="toolbar">
+        <nav>
+          <a href="#today">Today</a><a href="#options">Options</a><a href="#policy">Policies</a
+          ><a href="#states">Row states</a><a href="#contract">Host contract</a><a href="#lifecycle">Lifecycle</a
+          ><a href="#strings">Strings</a><a href="#refs">References</a>
+        </nav>
+        <button type="button" id="scheme" aria-pressed="false">Show dark</button>
+      </div>
+
+      <h1 style="font-family: &quot;Iowan Old Style&quot;, Palatino, Georgia, serif">
+        Show what is missing before Publish, and take me there
+      </h1>
+      <p class="lead" style="font-family: &quot;Iowan Old Style&quot;, Palatino, Georgia, serif">
+        The editor’s sentence:
+        <em>“I’m about to publish this project; tell me what’s still missing and take me there.”</em> A draft may be
+        incomplete, so nothing nags while editing. The moment the editor asks to publish, the sheet says what is missing
+        in the host’s own words and each line takes them to the field. This board draws four ways to do it, the policy
+        questions around them, and the lifecycle of a check whose answer can arrive late.
+      </p>
+      <p style="font-family: &quot;Iowan Old Style&quot;, Palatino, Georgia, serif">
+        <span class="pick">Recommended</span> <strong>A, then C</strong>: the sheet row lists the issues with a “Go to
+        field” each (A); pressing it closes the sheet, scrolls to the field and marks every missing field (C). Publish
+        all publishes what is ready and says what it left out. Nothing is shown outside that flow: no standing count, no
+        always-on markers. The scheme switch above flips every frame; each phone frame is a real 390×844 window, so the
+        chrome’s own bottom-sheet rules apply.
+      </p>
+      <p class="ui" style="font-size: 0.85rem; color: var(--page-muted)">
+        Assumption to confirm: “the Ink bar theme” is drawn as an ink-black bar with a paper primary button, on light
+        and dark pages (no earlier file in this repo defines it). Sheets and fields use the chrome’s own light and dark
+        tokens. Chrome tests run in happy-dom; every picture here is a real Chromium render of the real
+        <code>chrome.css</code>, not of the shipped chrome code (nothing is built yet).
+      </p>
+
+      <h2 id="today">Today</h2>
+      <p>
+        Nothing checks before Publish. A draft that breaks its schema shows the raw message after the fact: the sheet
+        lists the document, Publish sends it, then a toast counts “2 of 3 done” and the row carries “Couldn’t load the
+        changes: Document pages/about does not match its schema: title: Invalid input: expected string, received
+        undefined”. With <code>publishSchema</code> the same would happen for a missing cover, one document at a time,
+        and the editor would learn it only by pressing Publish.
+      </p>
+      <div class="today">
+        <figure>
+          <img
+            src="2026-12-publish-readiness-before-desk-light-sheet3.png"
+            alt="Publish sheet with three documents, 1280 by 800, light"
+          />
+          <figcaption>Publish sheet, three documents (1280×800, light). Rows say only what changes.</figcaption>
+        </figure>
+        <figure>
+          <img
+            src="2026-12-publish-readiness-before-desk-light-error.png"
+            alt="Publish sheet after a refused publish, light"
+          />
+          <figcaption>Today’s validation error after pressing Publish (1280×800, light).</figcaption>
+        </figure>
+        <figure class="ph">
+          <img
+            src="2026-12-publish-readiness-before-phone-light-sheet1.png"
+            alt="Publish sheet, one document, phone, light"
+          />
+          <figcaption>One document (390×844, light).</figcaption>
+        </figure>
+        <figure class="ph">
+          <img src="2026-12-publish-readiness-before-phone-dark-error.png" alt="Validation error on the phone, dark" />
+          <figcaption>Validation error (390×844, dark).</figcaption>
+        </figure>
+      </div>
+      <p style="font-size: 0.9rem; color: var(--page-muted)">
+        Also captured, in the same folder: <code>…-before-{desk,phone}-{light,dark}-{bar,sheet1,sheet3,error}.png</code>
+        (16 files).
+      </p>
+
+      <h2 id="options">Where “not ready” shows</h2>
+      <p>
+        The same case in every option: <code>pages/atlas</code> (a project) has a title change and no cover images yet;
+        its host schema says “Add a desktop image” at <code>cover.desktop</code> and “Add a phone image” at
+        <code>cover.phone</code>. <code>pages/harbor</code> and <code>settings/site</code> are ready.
+      </p>
+
+      <div id="options-host"></div>
+
+      <h2 id="policy">What Publish all does, and the cases around it</h2>
+      <div id="policy-host"></div>
+
+      <h2 id="states">Row states</h2>
+      <p>
+        The row is one component with six looks. A ready row looks exactly like today’s: no badge, no tick. “Ready” is
+        the absence of a problem.
+      </p>
+      <div id="states-host"></div>
+
+      <h2 id="recommend">Recommendation</h2>
+      <div class="cols">
+        <div class="card">
+          <h3>Do</h3>
+          <ul class="tight">
+            <li>
+              <strong>A, then C.</strong> The sheet row lists the issues, each with Go to field. Go to field closes the
+              sheet, scrolls the field in, focuses it and marks every missing field of that document.
+            </li>
+            <li>
+              <strong>Publish all skips and says so.</strong> The button reads “Publish 2 of 3”, the held-back row stays
+              in the sheet with its issues, and a toast says what stayed a draft. One bad document never blocks the
+              other two, as today’s “One document failing doesn’t stop the others”.
+            </li>
+            <li>
+              <strong>Publish at uses the same rule</strong>, with “Schedule 2 of 3”. A not-ready draft is never
+              scheduled.
+            </li>
+            <li>
+              <strong>An issue with no field on the page</strong> shows its message and “Not on this page”, without a
+              button. The editor learns what is missing and that this page can’t fix it.
+            </li>
+            <li>
+              <strong>A failed check never blocks.</strong> The server refuses a rule break anyway, and its refusal
+              draws the same row.
+            </li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Why not the others</h3>
+          <ul class="tight">
+            <li>
+              <strong>B (disabled row, one reason)</strong> hides the list behind a fold, so the editor must open it to
+              learn what to fix. One extra tap on a phone for every check.
+            </li>
+            <li>
+              <strong>C alone</strong> (markers, no list) tells a screen reader user and a phone user nothing in the
+              sheet, and sends them hunting on a long page.
+            </li>
+            <li>
+              <strong>D (standing bar count and markers)</strong> contradicts the ruling that a draft may be incomplete:
+              a new project would nag from its first keystroke. It also needs a background check after every save.
+            </li>
+            <li>
+              <strong>Stopping Publish all</strong> makes one unfinished document hold up two finished ones, with no way
+              in the sheet to take it out.
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      <h2 id="contract">Host contract (for the recommendation, A then C)</h2>
+      <div id="contract-host"></div>
+
+      <h2 id="lifecycle">Lifecycle of a check</h2>
+      <p>
+        <strong
+          >The check answer can arrive after a save, a catch-up, a schedule, Done, or with the sheet closed.</strong
+        >
+        The rule that keeps this small: <em>the Publish sheet row owns the request.</em> It starts when the sheet opens,
+        and it ends when the sheet closes, whatever closes it. Nothing asks in the background. The only thing that
+        outlives the sheet is a snapshot of the issues, taken when the editor presses Go to field, which draws the
+        markers. Each cell names what happens; “→” is the next state. Events are rows and states are columns, the
+        transpose of the brief’s layout, so thirteen events fit at 1280 without a scroll bar inside a cell.
+      </p>
+      <div id="lifecycle-host"></div>
+
+      <h3>Ownership of the check request</h3>
+      <div id="ownership-host"></div>
+
+      <h2 id="strings">Proposed <code>defaultStrings</code> keys</h2>
+      <p>
+        Sentence case, active voice. The messages in the issues are never in this list: they are the host’s, from its
+        zod schema (owner copy stays in the host).
+      </p>
+      <div id="strings-host"></div>
+
+      <h2>Proposed CSS</h2>
+      <p>
+        Four rules at the top of this file’s style block, tokens only, scoped to <code>.cms-root</code> or to a state
+        attribute, so a host element with the same class never matches. The marker reuses <code>.cms-field</code>’s
+        outline and the existing <code>.cms-badge</code>, as the “ready to save” upload state does
+        (<code>data-cms-state="ready"</code>, <code>.cms-badge--ready</code>).
+      </p>
+
+      <h2 id="questions">Questions for Yassine</h2>
+      <ol id="questions-host"></ol>
+
+      <h2 id="refs">References</h2>
+      <div id="refs-host"></div>
+    </main>
+
+    <script>
+      "use strict";
+      // ====================================================== copy ==========================================
+      // Every string the proposal adds, once. `key` names the proposed defaultStrings key.
+      const STR = {
+        readinessChecking: "Checking if {key} is ready…",
+        readinessOne: "1 thing to fix before this can go live",
+        readinessMany: "{count} things to fix before this can go live",
+        readinessGoTo: "Go to field",
+        readinessGoToFor: "Go to field: {message}",
+        readinessOffPage: "Not on this page",
+        readinessLocked: "Needs someone with edit access",
+        readinessFailed: "Couldn’t check whether {key} is ready. Publish checks it again.",
+        readinessStale: "Checking again…",
+        readinessSkipNote: "{held} of {total} won’t be published until fixed. It stays a draft.",
+        readinessStopNote: "{key} isn’t ready, so nothing is published until it is fixed.",
+        readinessAllHeld: "Nothing here is ready to publish yet. Fix the items above first.",
+        readinessSkipped: "Published {done} of {total}. {keys} stayed a draft: not ready.",
+        publishSome: "Publish {ready} of {total}",
+        scheduleSome: "Schedule {ready} of {total}",
+        readinessBarMany: "{count} things to fix before {key} can go live",
+        readinessBarShow: "Show me",
+        readinessOptionB: "{count} things missing",
+        readinessOptionBFix: "Fix first",
+        readinessOptionBWhat: "What’s missing",
+      };
+      const fmt = (t, v) => t.replace(/\{(\w+)\}/g, (_, k) => v[k]);
+
+      // ============================================ scene building blocks (frames) =========================
+      const WARN =
+        '<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 4.3v4.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.4" r="1" fill="currentColor"/></svg>';
+      const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      const btn = (label, cls = "", extra = "") =>
+        `<button type="button" class="cms-btn ${cls}" ${extra}>${esc(label)}</button>`;
+
+      const ISSUES = {
+        atlas: [
+          { m: "Add a desktop image", f: "cover.desktop" },
+          { m: "Add a phone image", f: "cover.phone" },
+        ],
+        off: [
+          { m: "Pick a category", f: "category", off: true },
+          { m: "Add a desktop image", f: "cover.desktop" },
+        ],
+        locked: [{ m: "Add a desktop image", f: "cover.desktop", locked: true }],
+      };
+
+      function issueList(issues, { muted = false } = {}) {
+        const items = issues
+          .map((i) => {
+            const action = i.off
+              ? `<span class="cms-muted">${STR.readinessOffPage}</span>`
+              : i.locked
+                ? `<span class="cms-muted">${STR.readinessLocked}</span>`
+                : muted
+                  ? ""
+                  : btn(
+                      STR.readinessGoTo,
+                      "cms-btn--ghost",
+                      `aria-label="${esc(fmt(STR.readinessGoToFor, { message: i.m }))}"`,
+                    );
+            return `<li class="cms-readiness__item"><span class="cms-readiness__text">${esc(i.m)}</span>${action}</li>`;
+          })
+          .join("");
+        return `<ul class="cms-readiness__list">${items}</ul>`;
+      }
+      const title = (n) => (n === 1 ? STR.readinessOne : fmt(STR.readinessMany, { count: n }));
+      const notReady = (issues, extra = "") =>
+        `<div class="cms-readiness" role="group" aria-label="${esc(title(issues.length))}"><p class="cms-readiness__title">${WARN}${title(issues.length)}</p>${issueList(issues)}${extra}</div>`;
+      const checking = (key) =>
+        `<div class="cms-diff"><p class="cms-muted" aria-busy="true">${esc(fmt(STR.readinessChecking, { key }))}</p></div>`;
+      const failed = (key) =>
+        `<div class="cms-diff"><p class="cms-error">${esc(fmt(STR.readinessFailed, { key }))}</p>${btn("Retry", "cms-btn--ghost")}</div>`;
+      const stale = (issues) =>
+        `<div class="cms-readiness" aria-busy="true"><p class="cms-readiness__title cms-muted">${title(issues.length)}</p>${issueList(issues, { muted: true })}<p class="cms-muted note">${STR.readinessStale}</p></div>`;
+      const diff = (path, a, b) => `<div class="cms-diff"><p><code>${path}</code> "${esc(a)}" → "${esc(b)}"</p></div>`;
+
+      function row(key, count, readiness, diffs = "") {
+        return `<li data-key="${key}"><b>${key}</b> · ${count}${readiness}${diffs}</li>`;
+      }
+      const ATLAS_DIFF = diff("title", "Atlas", "Atlas, a wayfinding app");
+      const HARBOR = row("pages/harbor", 1, "", diff("summary", "A ferry timetable", "A ferry timetable, live"));
+      const SITE = row("settings/site", 1, "", diff("footer", "Demo Bakery Ltd", "Demo Studio Ltd"));
+
+      function sheet({
+        rows,
+        notes = "",
+        at = "",
+        confirm = "Publish",
+        disabled = false,
+        heading = "Publish these documents?",
+      }) {
+        return `<div class="cms-sheet" role="dialog" aria-label="${heading}">
+          <div class="cms-sheet__header"><h2 class="cms-sheet__title">${heading}</h2>${btn("Close")}</div>
+          <div class="cms-sheet__body">
+            <ul class="cms-list">${rows}</ul>
+            ${notes}
+            ${at ? `<label class="cms-field-label">Publish at (optional)<input class="cms-input" type="text" value="${at}" readonly /></label>` : `<label class="cms-field-label">Publish at (optional)<input class="cms-input" type="text" placeholder="dd/mm/yyyy, --:--" readonly /></label>`}
+            <div class="cms-sheet__actions">${btn("Cancel", "cms-btn--ghost")}${btn(confirm, "cms-btn--primary", disabled ? "disabled" : "")}</div>
+          </div></div>`;
+      }
+      function bar({ state, changes }) {
+        return `<div class="cms-bar" role="region" aria-label="Editor"><div class="cms-bar__state"><strong>${state}</strong><span class="cms-bar__changes">${changes}</span></div><div class="cms-bar__actions">${btn("Revisions")}${btn("Done")}${btn("Discard", "cms-btn--danger")}${btn("Publish", "cms-btn--primary")}</div></div>`;
+      }
+      const CH = "3 changes across 3 documents · published version unchanged until you press Publish";
+      const defaultBar = () => bar({ state: "Editing as Editor · drafts save as you go", changes: CH });
+
+      function hostPage(marks = {}, focus) {
+        const f = (id, extra = "") => {
+          const m = marks[id];
+          return `class="cms-field ${extra}${focus === id ? " cms-field--focus" : ""}" ${m ? 'data-cms-state="unready"' : ""} data-f="${id}" ${m ? `data-mark="${esc(m)}"` : ""} tabindex="0"`;
+        };
+        return `<div class="host"><div class="host__col">
+          <h1 ${f("title")}>Atlas</h1>
+          <p ${f("summary", "lede")}>A wayfinding app for the old town, drawn by hand and walked twice.</p>
+          <div class="covers"><div ${f("cover.desktop", "cover cover--desk")} role="img" aria-label="Desktop cover, empty"></div><div ${f("cover.phone", "cover cover--phone")} role="img" aria-label="Phone cover, empty"></div></div>
+          <p ${f("tags", "tags")}>wayfinding, ios, mapping</p>
+        </div></div>`;
+      }
+
+      // Each scene: { page, chrome, flow }.
+      const SCENES = {
+        // A: the sheet row lists issues, each with Go to field. Publish all skips the held-back row.
+        a: () => ({
+          page: hostPage(),
+          chrome:
+            defaultBar() +
+            sheet({
+              rows: row("pages/atlas", 3, notReady(ISSUES.atlas), ATLAS_DIFF) + HARBOR + SITE,
+              notes: `<p class="note">${fmt(STR.readinessSkipNote, { held: 1, total: 3 })}</p>`,
+              confirm: fmt(STR.publishSome, { ready: 2, total: 3 }),
+            }),
+        }),
+        // B: a disabled row, one reason, the list folded away.
+        b: () => ({
+          page: hostPage(),
+          chrome:
+            defaultBar() +
+            sheet({
+              rows:
+                `<li data-key="pages/atlas"><b class="cms-muted">pages/atlas</b> <span class="cms-muted">· not ready</span>
+                  <div class="cms-readiness"><p class="cms-readiness__title">${WARN}${fmt(STR.readinessOptionB, { count: 2 })}</p>
+                  <details class="cms-diff"><summary>${STR.readinessOptionBWhat}</summary><ul class="cms-readiness__list"><li class="cms-readiness__item"><span class="cms-readiness__text">Add a desktop image</span></li><li class="cms-readiness__item"><span class="cms-readiness__text">Add a phone image</span></li></ul></details>
+                  <p style="margin:6px 0 0">${btn(STR.readinessOptionBFix, "cms-btn--ghost")}</p></div></li>` +
+                HARBOR +
+                SITE,
+              confirm: fmt(STR.publishSome, { ready: 2, total: 3 }),
+            }),
+        }),
+        // C: the page after Go to field: the sheet is closed, every missing field is marked, the first is focused.
+        c: () => ({
+          page: hostPage(
+            { "cover.desktop": "Add a desktop image", "cover.phone": "Add a phone image" },
+            "cover.desktop",
+          ),
+          chrome: defaultBar(),
+          markers: true,
+        }),
+        // D: a standing count in the bar and standing markers, from the first keystroke.
+        d: () => ({
+          page: hostPage({ "cover.desktop": "Add a desktop image", "cover.phone": "Add a phone image" }),
+          chrome: `<div class="cms-bar" role="region" aria-label="Editor"><div class="cms-bar__state"><strong>${fmt(STR.readinessBarMany, { count: 2, key: "pages/atlas" })}</strong><span class="cms-bar__changes">Drafts can stay incomplete · published version unchanged until you press Publish</span></div><div class="cms-bar__actions">${btn(STR.readinessBarShow)}${btn("Done")}${btn("Publish", "cms-btn--primary")}</div></div>`,
+          markers: true,
+        }),
+        // Stop policy: one not-ready row blocks the whole run.
+        stop: () => ({
+          page: hostPage(),
+          chrome:
+            defaultBar() +
+            sheet({
+              rows: row("pages/atlas", 3, notReady(ISSUES.atlas), ATLAS_DIFF) + HARBOR + SITE,
+              notes: `<p class="note">${fmt(STR.readinessStopNote, { key: "pages/atlas" })}</p>`,
+              confirm: "Publish",
+              disabled: true,
+            }),
+        }),
+        // Publish at: one not-ready row is held back, the others are scheduled.
+        at: () => ({
+          page: hostPage(),
+          chrome:
+            defaultBar() +
+            sheet({
+              rows: row("pages/atlas", 3, notReady(ISSUES.atlas), ATLAS_DIFF) + HARBOR + SITE,
+              notes: `<p class="note">${fmt(STR.readinessSkipNote, { held: 1, total: 3 })}</p>`,
+              at: "18/12/2026, 09:00",
+              confirm: fmt(STR.scheduleSome, { ready: 2, total: 3 }),
+            }),
+        }),
+        // One document, not ready: Publish is disabled with the reason on the row.
+        one: () => ({
+          page: hostPage(),
+          chrome:
+            defaultBar() +
+            sheet({
+              rows: row("pages/atlas", 3, notReady(ISSUES.atlas), ATLAS_DIFF),
+              notes: `<p class="note">${STR.readinessAllHeld}</p>`,
+              confirm: "Publish",
+              disabled: true,
+            }),
+        }),
+        // An issue whose path has no field on this page.
+        off: () => ({
+          page: hostPage(),
+          chrome:
+            defaultBar() +
+            sheet({
+              rows: row("pages/atlas", 3, notReady(ISSUES.off), ATLAS_DIFF) + HARBOR + SITE,
+              notes: `<p class="note">${fmt(STR.readinessSkipNote, { held: 1, total: 3 })}</p>`,
+              confirm: fmt(STR.publishSome, { ready: 2, total: 3 }),
+            }),
+        }),
+        // After a Publish all that held one back.
+        done: () => ({
+          page: hostPage(),
+          chrome:
+            `<div class="cms-toast" data-kind="info" role="status"><p class="cms-toast__message">${fmt(STR.readinessSkipped, { done: 2, total: 3, keys: "pages/atlas" })}</p><div class="cms-toast__actions">${btn("Show what’s missing", "cms-btn--ghost")}${btn("Close", "cms-btn--ghost")}</div></div>` +
+            bar({
+              state: "Editing as Editor · drafts save as you go",
+              changes: "1 change on this page · published version unchanged until you press Publish",
+            }),
+        }),
+        states: () => ({
+          flow: true,
+          page: "",
+          chrome: `<div class="gallery">${[
+            ["Checking", row("pages/atlas", 3, checking("pages/atlas"), ATLAS_DIFF)],
+            [
+              "Ready (unchanged from today)",
+              row("pages/harbor", 1, "", diff("summary", "A ferry timetable", "A ferry timetable, live")),
+            ],
+            ["Not ready", row("pages/atlas", 3, notReady(ISSUES.atlas), ATLAS_DIFF)],
+            ["Not ready, one issue off this page", row("pages/atlas", 3, notReady(ISSUES.off), ATLAS_DIFF)],
+            ["Not ready, the editor can’t edit it", row("pages/atlas", 3, notReady(ISSUES.locked), ATLAS_DIFF)],
+            ["Check failed (network, server, timeout)", row("pages/atlas", 3, failed("pages/atlas"), ATLAS_DIFF)],
+            ["Re-asking after a save (stale)", row("pages/atlas", 3, stale(ISSUES.atlas), ATLAS_DIFF)],
+          ]
+            .map(([h, r]) => `<div class="cms-root"><h4>${h}</h4><ul class="cms-list">${r}</ul></div>`)
+            .join("")}</div>`,
+        }),
+      };
+
+      function renderFrame(params) {
+        const scene = SCENES[params.get("scene")]();
+        const scheme = params.get("scheme") === "dark" ? "t-dark" : "t-light";
+        const root = document.documentElement;
+        root.classList.add("frame");
+        root.classList.toggle("flow", !!scene.flow);
+        const host = document.getElementById("scene");
+        host.className = `${scheme} ink ui`;
+        host.innerHTML = `${scene.page}<div class="cms-root">${scene.chrome}</div>`;
+        // The badge sits where the field is: geometry read from the rendered box, as the chrome does.
+        for (const field of host.querySelectorAll("[data-mark]")) {
+          const r = field.getBoundingClientRect();
+          const b = document.createElement("span");
+          b.className = "cms-badge cms-badge--unready";
+          b.textContent = field.dataset.mark;
+          host.querySelector(".cms-root").append(b);
+          // Held inside the window: the badge is as wide as the host’s message, and a phone cover sits at the edge.
+          const left = Math.max(8, Math.min(r.left, innerWidth - b.offsetWidth - 8));
+          b.style.setProperty("--cms-badge-top", `${r.top}px`);
+          b.style.setProperty("--cms-badge-left", `${left}px`);
+        }
+        // Still picture of the focus ring on the field Go to field landed on.
+        const f = host.querySelector(".cms-field--focus");
+        if (f) f.style.outline = "medium solid var(--cms-warning)";
+        if (f) f.style.outlineOffset = "var(--cms-space-1)";
+        document.body.style.background = scheme === "t-dark" ? "#14151a" : "#fbfaf7";
+      }
+
+      // ====================================================== board ========================================
+      const IS_FRAME = location.hash.startsWith("#frame");
+      if (IS_FRAME) {
+        const go = () => renderFrame(new URLSearchParams(location.hash.slice(7)));
+        go();
+        addEventListener("hashchange", go);
+      }
+
+      const dark = () => document.documentElement.classList.contains("dark-board");
+      function frame(scene, size, caption) {
+        const w = size === "desk" ? 1280 : 390;
+        const h = size === "desk" ? 800 : 844;
+        const fig = document.createElement("figure");
+        fig.innerHTML = `<div class="dev dev--${size}" data-w="${w}" data-h="${h}"><iframe loading="lazy" title="${caption}" data-scene="${scene}" data-size="${size}"></iframe></div><figcaption>${caption}</figcaption>`;
+        return fig;
+      }
+      function pair(scene, text) {
+        const wrap = document.createElement("div");
+        wrap.className = "pair";
+        wrap.append(frame(scene, "desk", `${text} · 1280×800`), frame(scene, "phone", `${text} · 390×844`));
+        return wrap;
+      }
+      function section(host, id, heading, pickText, body, scene, caption) {
+        const sec = document.createElement("section");
+        sec.className = "opt";
+        sec.innerHTML = `<h2>${heading} ${pickText ? `<span class="pick">${pickText}</span>` : ""}</h2>${body}`;
+        sec.append(pair(scene, caption));
+        host.append(sec);
+      }
+      const O = document.getElementById("options-host");
+      section(
+        O,
+        "a",
+        "A. The sheet row lists what is missing",
+        "Recommended, with C",
+        `<p>Each not-ready row in the Publish sheet gets a block: how many things to fix, then each message in the host’s words with <strong>Go to field</strong>. Ready rows look as today. Confirm says how many will go out.</p>`,
+        "a",
+        "Publish sheet, one row not ready",
+      );
+      section(
+        O,
+        "b",
+        "B. A held row with one reason",
+        "",
+        `<p>The row is muted and says “2 things missing”; the list is folded into a disclosure and one button, “Fix first”, goes to the first field. Quieter, but the editor must open the fold to learn what to fix, and the button can only guess which of several to take them to.</p>`,
+        "b",
+        "Publish sheet, held row",
+      );
+      section(
+        O,
+        "c",
+        "C. A marker on the field itself",
+        "Recommended, after A",
+        `<p>What Go to field leaves behind: the sheet is closed, every missing field of that document wears a solid warning outline and a badge with the host’s message, and the one the editor chose has focus. The marker is not shown until the editor asks to publish, and goes when the field is saved, on Done and on <code>destroy()</code>. Used alone (no list in the sheet) it fails the phone and screen reader users: it needs A to say where to look.</p>`,
+        "c",
+        "The page after “Go to field”",
+      );
+      section(
+        O,
+        "d",
+        "D. A standing count in the bar",
+        "",
+        `<p>The bar counts what is missing, and the fields are marked, all the time. It answers “am I done?” at a glance, and is wrong for this ruling: a draft may be incomplete, so a new project shows “2 things to fix” from its first keystroke, the bar loses its calm, and the count needs a background check after every save (a request per keystroke burst, with its own staleness).</p>`,
+        "d",
+        "Bar count and standing markers",
+      );
+
+      const P = document.getElementById("policy-host");
+      const policy = (heading, pick, text, scene, caption) => section(P, scene, heading, pick, text, scene, caption);
+      policy(
+        "Publish all with one document not ready: skip it and say so",
+        "Recommended",
+        `<p>This is A again, with the policy drawn: the button counts what will go (“Publish 2 of 3”), a line names what won’t, and the held row stays so the editor can fix it. After the run a toast says what stayed a draft, with a “Show what’s missing” button that reopens the sheet.</p>`,
+        "done",
+        "After the run: the toast names what stayed a draft",
+      );
+      policy(
+        "…or stop: one not-ready document blocks the whole run",
+        "",
+        `<p>Publish is disabled until every row is ready. Simple to explain; but the sheet has no way to take a row out, so one unfinished project holds up two finished ones, and the editor must leave, fix, and come back. Rejected.</p>`,
+        "stop",
+        "Stop: Publish disabled with every row held",
+      );
+      policy(
+        "Publish at with a not-ready draft",
+        "",
+        `<p>The same rule, in the same words. The time is about when, the check is about the draft, so typing a time asks nothing. A not-ready draft is never scheduled: the sheet leaves it out (“Schedule 2 of 3”), and the server refuses it too, so no host can bypass it.</p>`,
+        "at",
+        "Publish at set, one document held back",
+      );
+      policy(
+        "A single document, not ready",
+        "",
+        `<p>When nothing in the sheet can go out, Confirm is disabled and the reason is on the page, not only in a tooltip: “Nothing here is ready to publish yet. Fix the items above first.” Cancel stays; Go to field is the way forward.</p>`,
+        "one",
+        "One document, Publish disabled",
+      );
+      policy(
+        "An issue whose path has no field on the page",
+        "",
+        `<p>A host’s rule can name a field this page doesn’t render (the category lives in the admin form). The row still says what is missing, plain text with “Not on this page” where the button would be. It is held back like any other. The path is matched to markup (exact, else the nearest field above it, else off the page), never to layout.</p>`,
+        "off",
+        "Issue with no field here",
+      );
+      const ST = document.getElementById("states-host");
+      ST.append(
+        frame("states", "desk", "Every state of one row · 1280×800"),
+        frame("states", "phone", "Every state of one row · 390×844"),
+      );
+      ST.style.cssText = "display:grid;gap:20px;grid-template-columns:minmax(0,1fr) auto;align-items:start";
+
+      // ---------------------------------------- host contract ------------------------------------------
+      const CONTRACT = [
+        [
+          "1. What decides which field gets a marker",
+          "Markup, never layout. The check’s issue paths are matched to the page’s <code>data-edit-field</code> paths at scan, attach, swap and refresh: the exact path first (<code>cover.desktop</code>), else the nearest field above it (an issue at <code>cover.desktop</code> reaches a field that edits <code>cover</code>), else off the page. Two issues on one field give one marker with both messages. A field in a <code>hidden</code> or <code>inert</code> subtree counts as off the page. Whether a field is visible, scrolled out, or clipped decides nothing: Go to field scrolls it into view.",
+        ],
+        [
+          "2. What the chrome adds to host markup, and how it comes back",
+          'A marker adds <code>data-cms-state="unready"</code> and the existing outline class on the field (both the chrome already writes for “ready”), and the badge’s id in the field’s <code>aria-describedby</code>; the badge itself is a node in <code>.cms-root</code>, outside host markup, positioned with custom properties through <code>style.setProperty</code> (CSP-safe). Done and <code>destroy()</code> remove the attribute, the class (and the <code>class</code> attribute itself when the host had none), restore <code>aria-describedby</code> exactly, and drop the badge, whichever lets go first. While not editing, nothing is written. No node is added to host elements, so no <code>:first-child</code> / <code>:last-child</code> effect.',
+        ],
+        [
+          "3. Interactions: lists, groups, media, locked fields",
+          "<strong>Lists</strong>: an issue inside an item (<code>team[ana].photo</code>) marks that item’s field; a list swap re-matches by path, a removed item takes its marker with its nodes, a reorder keeps the key. <strong>Groups</strong>: a marker on a grouped field is the field’s own; the group frame is unchanged. <strong>Media</strong>: a media field with an empty value is marked on its wrapper (the dressed element), and “ready to save” (success colour) wins over “unready” while an upload waits. <strong>Locked</strong>: an issue on a field the editor may not edit shows “Needs someone with edit access” in the sheet and no marker, and Go to field is not offered. <strong>Open widget</strong>: Go to field commits an open edit first, as opening any sheet does, and does not open the widget it lands on: Enter or a click does.",
+        ],
+        [
+          "4. Host CSS the chrome can’t support",
+          "A host that sets <code>outline: none !important</code> on its fields loses the outline but keeps the badge and the accessible description. A host that clips the field with <code>overflow: hidden</code> clips the badge’s anchor, which is the chrome’s existing badge rule, unchanged. A field with no rendered box (<code>display: none</code> without <code>hidden</code>) is marked and Go to field has nothing to scroll to.",
+        ],
+        [
+          "5. Lifecycle events",
+          "All of them are in the lifecycle table below, every cell filled. In short: the sheet row owns the request, the sheet closing ends it, only a snapshot of issues outlives the sheet as markers, and Done, <code>destroy()</code>, Discard, Restore and catch-up clear them.",
+        ],
+        [
+          "6. Console warnings",
+          'None expected in normal use. One new warning, once per document and path, when an issue’s path matches no field on the page <em>and</em> the host has declared the document on the page (a typo-shaped mismatch is worth telling the developer about; a real “not on this page” is normal): <code>[@yl/editor] publish check names "category" for pages/atlas, but no editable field on this page matches it.</code> Open question 7 asks whether to warn at all.',
+        ],
+        [
+          "7. Known limits",
+          "The check answers for the draft the server holds when it is asked: a save that lands later makes the answer stale (the row re-asks; a marker is not re-checked in the background). Saving a marked field removes its marker without asking, so a value that is still invalid is told again at the next Publish. A document is asked about once per sheet opening, one request per listed document, at most four at a time. The chrome shows the host’s messages as written: it can’t reword, translate or shorten them, and a very long one wraps. The issues of a document with no field on the page (an admin-only rule) can be seen but not fixed from here. Chrome work is proven in happy-dom plus e2e; this board is Chromium only.",
+        ],
+      ];
+      document.getElementById("contract-host").innerHTML =
+        `<div class="cols">${CONTRACT.map(([h, t]) => `<div class="card"><h3>${h}</h3><p style="font-size:.92rem">${t}</p></div>`).join("")}</div>`;
+
+      // ------------------------------------ lifecycle table ---------------------------------------------
+      const STATES = ["none", "checking", "ready", "not ready", "check failed", "stale"];
+      const NONE = "Stays none.";
+      const CANT = "Can’t exist: Done cleared it.";
+      const LIFE = [
+        [
+          "Edit (enter edit mode)",
+          ["Stays none. Nothing is asked on entering: a draft may be incomplete.", CANT, CANT, CANT, CANT, CANT],
+        ],
+        [
+          "Done",
+          [
+            NONE,
+            "Aborted, answer dropped by its ticket → none. The sheet closes with Done.",
+            "→ none.",
+            "→ none. Every marker off, host markup restored.",
+            "→ none.",
+            "Aborted → none.",
+          ],
+        ],
+        [
+          "destroy()",
+          [
+            NONE,
+            "Aborted → none. No toast, no announcement.",
+            "→ none.",
+            "→ none. Markers and badges removed first, then listeners.",
+            "→ none.",
+            "Aborted → none.",
+          ],
+        ],
+        [
+          "Discard (success, incl. never-published)",
+          [
+            NONE,
+            "The Discard sheet replaced the Publish sheet, which aborted it → none.",
+            "→ none.",
+            "→ none for that document, its markers go. Never published: the document is deleted, state and markers go with it and its fields stop being editable. A refused or cancelled Discard changes nothing.",
+            "→ none.",
+            "Aborted → none.",
+          ],
+        ],
+        [
+          "Restore",
+          [
+            NONE,
+            "Can’t be open: the revisions drawer closed the sheet first → none.",
+            "Same: → none.",
+            "Marked: the draft was replaced, the answer is about content that is gone → none, markers off, the page repaints from the restored draft.",
+            "Same as checking → none.",
+            "Same as checking → none.",
+          ],
+        ],
+        [
+          "Publish (Confirm)",
+          [
+            "Can’t be pressed: opening the sheet already asked.",
+            "Confirm waits for the answer (up to 10 s, then → check failed), then acts on it.",
+            "Sends the publish. The row leaves on success → none.",
+            "That row is held back and not sent, the others go, Confirm says how many. If every row is held, Confirm is disabled. A 422 <code>rule: publish</code> from the server lands here too.",
+            "Sent anyway: the server refuses a rule break. A 422 → not ready, issues taken from the error, no second request.",
+            "Waits like checking.",
+          ],
+        ],
+        [
+          "Publish at (Confirm with a time)",
+          [
+            "Can’t be pressed: opening the sheet already asked.",
+            "As Publish: waits. Typing or clearing the time asks nothing.",
+            "As Publish, button reads “Schedule”. Row leaves on success → none.",
+            "As Publish: held back, never scheduled (the server refuses it at schedule time too).",
+            "As Publish: sent, a 422 → not ready.",
+            "Waits like checking.",
+          ],
+        ],
+        [
+          "A field save lands (path p)",
+          [
+            NONE,
+            "Superseded: new ticket, asked again → checking.",
+            "→ stale, asked again.",
+            "Sheet open → stale. Sheet closed (marked): the marker on p goes, the others stay, no request. All markers gone → none.",
+            "Asked again (acts as Retry) → checking.",
+            "Superseded, asked again → stale (new ticket).",
+          ],
+        ],
+        [
+          "A list change (add, remove, move, duplicate)",
+          [
+            NONE,
+            "As a field save → checking.",
+            "→ stale, asked again.",
+            "Sheet open → stale. Marked: a removed item’s markers go with its nodes, the others re-match by path after the swap.",
+            "Asked again → checking.",
+            "Asked again → stale.",
+          ],
+        ],
+        [
+          "Catch-up (conflict catch-up, Take theirs)",
+          [
+            NONE,
+            "Aborted, asked again on the new version → checking.",
+            "→ stale, asked again.",
+            "Sheet open → stale. Marked: another editor’s copy replaced the draft under it → none, markers off.",
+            "Asked again → checking.",
+            "Asked again → stale.",
+          ],
+        ],
+        [
+          "Refresh (<code>api.refresh</code>)",
+          [
+            NONE,
+            "Version unchanged: nothing. Moved: as Catch-up.",
+            "Version unchanged: nothing. Moved: as Catch-up.",
+            "Version unchanged: nothing, markers stay. Moved: as Catch-up.",
+            "Unchanged: nothing. Moved: as Catch-up.",
+            "Unchanged: nothing. Moved: as Catch-up.",
+          ],
+        ],
+        [
+          "Access lost",
+          [
+            NONE,
+            "<code>access.publish</code> gone: the row leaves the sheet, request aborted → none. A 403 from the check counts as this.",
+            "Same → none.",
+            "Publish lost: row leaves → none. Edit lost, publish kept: Go to field becomes “Needs someone with edit access”, markers off.",
+            "Publish lost → none, else unchanged.",
+            "As checking.",
+          ],
+        ],
+        [
+          "Answer lands, sheet open",
+          [
+            "Can’t: nothing asked.",
+            "→ ready, not ready or check failed. Focus is never moved. One polite announcement per landing. Only the newest ticket renders.",
+            "An older ticket’s answer: dropped.",
+            "An older ticket’s answer: dropped.",
+            "An older ticket’s answer: dropped.",
+            "→ ready, not ready or check failed, as checking. Confirm pressed meanwhile waited for it.",
+          ],
+        ],
+        [
+          "Answer lands, a popover open (or the sheet closed)",
+          [
+            "Can’t: nothing asked.",
+            "Dropped. A popover opens only after the sheet closed, and closing the sheet aborted the request → none. The popover’s edit is untouched.",
+            "Dropped, same reason → none.",
+            "No request exists; markers don’t change while a popover is open.",
+            "Dropped → none.",
+            "Dropped → none.",
+          ],
+        ],
+      ];
+      document.getElementById("lifecycle-host").innerHTML =
+        `<div class="wide"><table><thead><tr><th class="act">Event</th>${STATES.map((s) => `<th>${s}</th>`).join("")}</tr></thead><tbody>${LIFE.map(([e, cells]) => `<tr><td class="act">${e}</td>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+        <p style="font-size:.9rem"><strong>States.</strong> <em>none</em>: not asked, or cleared. <em>checking</em>: a request is in flight, owned by a sheet row. <em>ready</em>: answered <code>{ ready: true }</code>. <em>not ready</em>: answered with issues, shown in the sheet or, after Go to field, as markers with the sheet closed. <em>check failed</em>: network, 5xx or 10 s timeout, not retried automatically. <em>stale</em>: a saved change landed after the answer; the old answer shows muted while it is asked again.</p>`;
+
+      const OWN = [
+        [
+          "Starts it",
+          "The Publish sheet row, one per listed document, when the sheet opens and after that document’s pending writes settle, beside its diff fetch. Again on Retry, and again when a save, list change, catch-up or version-moving refresh lands while the sheet is open. Never on Edit, never on a field save while the sheet is closed, never on a timer.",
+        ],
+        [
+          "Identifies it",
+          "One ticket per row, the same rule as the diff: only the newest ticket’s answer renders or counts. An <code>AbortController</code> goes with each request.",
+        ],
+        [
+          "Cancels it",
+          "The row (a new ticket supersedes the old), the sheet closing by any route (Cancel, Close, Esc, another panel opening, Done, <code>destroy()</code>), a Discard or Restore succeeding for its document, and <code>access.publish</code> lost. Cancelling aborts the fetch and invalidates the ticket, so even an answer already on the wire is dropped.",
+        ],
+        [
+          "Reads the result",
+          "The row render (the issue list, the count, Confirm’s label and whether it is disabled); the live region (one polite announcement per landing: “pages/atlas: 2 things to fix before this can go live”); and the marker layer, which takes a snapshot of the issues when the editor presses Go to field. Nobody else: the host gets no event and no new API (question 6).",
+        ],
+        [
+          "Owns the markers",
+          "The readiness core, per document, from Go to field until Done, <code>destroy()</code>, Discard or Restore of that document, a catch-up that replaced the draft, access lost, or the last marker being saved away. The core is a pure <code>(state, event) → { state, effects }</code>; effects are: ask, abort, mark, unmark, announce, focus.",
+        ],
+        [
+          "Bounds",
+          "One request in flight per document. At most four documents at once. 10 s timeout, then check failed. No automatic retry. At most one re-ask per landed draft change. No timer, no polling, no background request while the sheet is closed. The sheet lists the same documents it lists today, so the count of requests is the count of rows.",
+        ],
+      ];
+      document.getElementById("ownership-host").innerHTML =
+        `<div class="wide"><table style="min-width:0"><thead><tr><th class="act" style="position:static">Question</th><th>Answer</th></tr></thead><tbody>${OWN.map(([q, a]) => `<tr><td class="act" style="position:static">${q}</td><td>${a}</td></tr>`).join("")}</tbody></table></div>`;
+
+      // -------------------------------------------- strings ---------------------------------------------
+      const NOTES = {
+        readinessChecking: "Row, while the answer is on its way. Also the row’s <code>aria-busy</code> text.",
+        readinessOne:
+          "Row title and live announcement, one issue. Plural pair like <code>oneChange</code> / <code>changes</code>.",
+        readinessMany: "Row title and live announcement, {count} issues.",
+        readinessGoTo: "Button on each issue that has a field on the page.",
+        readinessGoToFor: "That button’s accessible name, so a screen reader list says what each goes to.",
+        readinessOffPage: "Where the button would be, for an issue with no field on this page.",
+        readinessLocked: "Where the button would be, when the editor can’t edit that field.",
+        readinessFailed: "Row, when the check could not be read. Publish stays available: the server is the gate.",
+        readinessStale: "Muted line under the old list while it is asked again.",
+        readinessSkipNote: "Line under the rows when some are held back and some will go.",
+        readinessAllHeld: "Line under the rows when none can go; Confirm is disabled.",
+        readinessSkipped: "Info toast after a run that held rows back. Its keys are the held ones.",
+        publishSome: "Confirm label when some rows are held. Replaces “Publish” only then.",
+        scheduleSome: "Same, with a time set.",
+      };
+      const SKEYS = Object.keys(NOTES);
+      document.getElementById("strings-host").innerHTML =
+        `<dl class="strings">${SKEYS.map((k) => `<dt>${k}</dt><dd>“${esc(STR[k])}”<br /><span style="color:var(--page-muted)">${NOTES[k]}</span></dd>`).join("")}</dl>
+        <p style="font-size:.9rem"><strong>Also reused, unchanged:</strong> <code>publish</code>, <code>schedule</code>, <code>cancel</code>, <code>close</code>, <code>retry</code>, <code>publishConflict</code>. A button “Show what’s missing” on the toast is a reuse of one new key below.</p>
+        <dl class="strings"><dt>readinessShow</dt><dd>“Show what’s missing”<br /><span style="color:var(--page-muted)">Toast button after a run that held rows back; reopens the sheet on that document.</span></dd></dl>
+        <p style="font-size:.9rem"><strong>Only if “stop” were chosen, not proposed:</strong> <code>readinessStopNote</code> “${STR.readinessStopNote}”. <strong>Only if D were chosen, not proposed:</strong> <code>readinessBarMany</code> “${STR.readinessBarMany}”, <code>readinessBarShow</code> “${STR.readinessBarShow}”. <strong>Only if B:</strong> “${STR.readinessOptionB}”, “${STR.readinessOptionBFix}”, “${STR.readinessOptionBWhat}”.</p>`;
+
+      // ------------------------------------------- questions --------------------------------------------
+      const Q = [
+        "<strong>Publish all: skip or stop?</strong> Recommended skip (“Publish 2 of 3”). It is one line of ruling either way; the stop variant is drawn.",
+        "<strong>Markers on arrival only, or standing?</strong> Recommended: only after Go to field, so a draft stays calm. D draws the standing alternative, which needs a background check after every save.",
+        "<strong>Check failed: fail open?</strong> Recommended: yes, Publish stays available, because the server refuses a rule break anyway and its 422 draws the same row.",
+        "<strong>Saving a marked field removes its marker without asking again.</strong> The cost: a value that is still invalid is told at the next Publish. The alternative is one background request per save of a marked field, with its own ticket. OK to go without?",
+        "<strong>Go to field focuses and scrolls but doesn’t open the widget</strong> (a media field would open a file picker unprompted). OK, or open it?",
+        "<strong>Does the host get the readiness?</strong> Recommended: no event and no new API in 2.1.0; a host panel can call <code>ContentClient.publishCheck</code> itself. A <code>cms:readiness</code> event would be a new public surface.",
+        "<strong>One warning when an issue’s path matches no field,</strong> only for documents declared on the page? Or never warn, since “not on this page” is a normal case?",
+        "<strong>One request per listed document</strong> (R5 ruled a single <code>key</code>), at most four at once. A sheet of twenty documents asks twenty. Is that acceptable, or should the check take <code>keys[]</code>? That would change the ruled wire shape.",
+        "<strong>A publisher without edit access</strong> sees the issues but no Go to field (“Needs someone with edit access”). OK?",
+        "<strong>The Ink bar</strong> is drawn as an ink-black bar with a paper primary button, because no earlier file defines it. Correct me if the theme is something else.",
+        "<strong>Out of scope but adjacent:</strong> a scheduled publish that comes due failing the rule loses its schedule (R4). The bar’s “scheduled for” line then disappears with no word, which is #79 (tell the editor when the store’s lifecycle rules apply). Fold it in, or leave it?",
+      ];
+      document.getElementById("questions-host").innerHTML = Q.map((q) => `<li style="margin:8px 0">${q}</li>`).join("");
+
+      // ------------------------------------------- references -------------------------------------------
+      const REFS = [
+        [
+          "Apple Human Interface Guidelines: Alerts, Sheets, Entering data",
+          "https://developer.apple.com/design/human-interface-guidelines/alerts",
+          "<strong>The pages did not load</strong> (the Apple site returns only its page title to a fetch tool; it needs JavaScript). What follows is from memory of the guidelines, not read today: an alert is for what needs a decision now, so a not-ready draft is not an alert (it would block); a sheet is for a focused task with a clear way out and a primary action that says what it does (“Publish 2 of 3”); validate where the input is, say how to fix it, and don’t disable a primary action without saying why (which is why a disabled Confirm here carries a line on the page).",
+        ],
+        [
+          "W3C WAI: Form notifications",
+          "https://www.w3.org/WAI/tutorials/forms/notifications/",
+          "Read today. An error summary listing each problem with a link to its field, and the field’s error tied with <code>aria-describedby</code>: that is A (list with Go to field) and C (the badge described to the field). Move focus to the first field with an error: Go to field does, once, on the editor’s press, never on an answer landing.",
+        ],
+        [
+          "Ghost: Publishing options",
+          "https://ghost.org/help/publishing-options/",
+          "Read today. The docs say nothing of pre-publish validation, and the page’s content was thin. The publish step is a confirm after a final review (one forum thread describes Publish, Continue, then a final publish action), which supports checking at the moment of Publish and not while writing.",
+        ],
+        [
+          "WordPress pre-publish checklist plugins",
+          "https://wordpress.org/plugins/pre-publish-checklist/",
+          "Found by search today, not opened in full. The spread is the same as our B/D question: some plugins only warn, some block until the list is done. We take the lesson that a checklist visible all the time (D) is the one editors learn to ignore.",
+        ],
+        [
+          "Shopify admin product page and Polaris banners",
+          "https://help.shopify.com/en/manual/products/details",
+          "<strong>Polaris pages redirected to a generic API page and the help page didn’t say how missing fields are shown, so nothing was verified.</strong> From use of the product admin: a product can be saved as a draft with little, and the status control (Draft / Active) is where completeness is asked for; problems appear as a banner with the fields underlined. We took: draft is permissive, the gate is at the status change.",
+        ],
+        [
+          "Webflow publish dialog",
+          "https://help.webflow.com/hc/en-us/articles/33961378697107-Publish-your-site",
+          "<strong>Did not load</strong> (403 to a fetch tool). From use of the Designer: the publish panel lists the domains and what will go out in one dialog, with errors in the same panel. We took: one place, the publish sheet, that names what will and won’t go out.",
+        ],
+        [
+          "Notion, Substack, Linear",
+          "",
+          "<strong>Not read: a search returned nothing usable for their pre-publish steps</strong> and no page was fetched, so none is claimed. Linear’s “cannot be moved to Done” inline requirements and Substack’s publish checklist stay from memory and are not relied on.",
+        ],
+        [
+          "Apple Design Award and Awwwards winners",
+          "https://developer.apple.com/design/awards/",
+          "<strong>Not read.</strong> The taste taken instead from earlier boards in this folder: one memorable element (the marker), everything else quiet, the host’s words unaltered.",
+        ],
+      ];
+      document.getElementById("refs-host").innerHTML =
+        `<ul>${REFS.map(([t, u, n]) => `<li style="margin:10px 0">${u ? `<a href="${u}">${t}</a>` : `<strong>${t}</strong>`}. ${n}</li>`).join("")}</ul>
+        <p style="font-size:.9rem;color:var(--page-muted)">GOV.UK is not used as a reference.</p>`;
+
+      // ------------------------------------------ wiring the frames --------------------------------------
+      function setFrames() {
+        const scheme = dark() ? "dark" : "light";
+        for (const f of document.querySelectorAll("iframe[data-scene]")) {
+          const hash = `#frame&scene=${f.dataset.scene}&size=${f.dataset.size}&scheme=${scheme}`;
+          if (!f.src) f.src = location.pathname.split("/").pop() + hash;
+          else f.contentWindow.location.hash = hash;
+        }
+      }
+      function fit() {
+        for (const dev of document.querySelectorAll(".dev")) {
+          const w = +dev.dataset.w;
+          const h = +dev.dataset.h;
+          const row = dev.closest(".pair, #states-host");
+          const narrow = window.innerWidth <= 900;
+          const phoneW = Math.min(310, window.innerWidth - 48);
+          const avail = dev.classList.contains("dev--desk")
+            ? narrow
+              ? row.clientWidth
+              : row.clientWidth - phoneW - 24
+            : phoneW;
+          const s = Math.min(1, avail / w);
+          dev.style.setProperty("--s", s);
+          dev.style.width = `${w * s}px`;
+          dev.style.height = `${h * s}px`;
+          dev.querySelector("iframe").style.setProperty("--s", s);
+        }
+      }
+      if (!IS_FRAME) {
+        document.getElementById("scheme").addEventListener("click", (e) => {
+          document.documentElement.classList.toggle("dark-board");
+          e.currentTarget.textContent = dark() ? "Show light" : "Show dark";
+          e.currentTarget.setAttribute("aria-pressed", String(dark()));
+          setFrames();
+        });
+        // Iframes load straight away (not lazily) so a print or a screenshot of the board shows them.
+        document.querySelectorAll("iframe").forEach((f) => f.removeAttribute("loading"));
+        setFrames();
+        fit();
+        addEventListener("resize", fit);
+        addEventListener("load", fit);
+        document.fonts?.ready.then(fit);
+      }
+    </script>
+  </body>
+</html>
