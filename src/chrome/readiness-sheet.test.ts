@@ -1,0 +1,291 @@
+// @vitest-environment happy-dom
+// The Publish sheet's readiness (#84), one test per kind of effect the shell carries out: ask, render, hold back,
+// fail open, refusal, Go to field and its markers, abort, timeout. The rules themselves (every lifecycle cell) are in
+// readiness-core.test.ts; happy-dom proves wiring, not browser behaviour (focus rings, scrolling and the badge's place
+// are for the e2e spec).
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { mountEditor } from "./index.ts";
+import type { EditorHandle, WireDocument } from "./types.ts";
+
+type Answer = { status?: number; json: unknown };
+type Handler = (body: Record<string, unknown> | undefined) => Answer | Promise<Answer>;
+let calls: { route: string; body: Record<string, unknown> | undefined }[] = [];
+let handlers: Record<string, Handler> = {};
+let handle: EditorHandle | undefined;
+
+const PAGE = `
+  <main>
+    <h1 data-edit-field="pages/atlas:title" data-edit-type="text">Atlas</h1>
+    <div data-edit-field="pages/atlas:cover.desktop" data-edit-type="text" id="desk" class="host-cover">Desk</div>
+    <div data-edit-field="pages/atlas:cover.phone" data-edit-type="text" id="phone">Phone</div>
+    <p data-edit-field="pages/harbor:summary" data-edit-type="text">Ferries</p>
+  </main>`;
+
+const doc = (key: string, version: number): WireDocument => ({
+  id: 1,
+  key,
+  type: "page",
+  slug: key.split("/")[1] ?? key,
+  payload: {},
+  isDraft: true,
+  publishedAt: null,
+  draftUpdatedAt: null,
+  previousSlugs: [],
+  retiredAt: null,
+  version,
+  scheduledAt: null,
+});
+const summary = (key: string, edit = true, publish = true) => ({
+  key,
+  type: "page",
+  version: 3,
+  isDraft: true,
+  draftUpdatedAt: null,
+  publishedAt: null,
+  access: { edit, publish },
+});
+const MISSING = [
+  { path: ["cover", "desktop"], message: "Add a desktop image" },
+  { path: ["category"], message: "Pick a category" },
+];
+const notReady = (): Answer => ({ json: { ready: false, issues: MISSING } });
+
+function installFetch(): void {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input, "http://localhost");
+      const route = `${init.method ?? "GET"} ${url.pathname}`;
+      const body = typeof init.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
+      calls.push({ route, body });
+      const handler = handlers[route];
+      if (!handler)
+        return new Response(JSON.stringify({ error: { code: "not_found", message: "none" } }), { status: 404 });
+      const result = await handler(body);
+      return new Response(JSON.stringify(result.json), { status: result.status ?? 200 });
+    }),
+  );
+}
+
+const settle = async () => {
+  for (let round = 0; round < 8; round += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+};
+const field = (address: string) => document.querySelector<HTMLElement>(`[data-edit-field="${address}"]`) as HTMLElement;
+const buttonNamed = (label: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+    (b) => b.textContent === label && !b.closest("[hidden]"),
+  );
+const sheetButton = (label: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>(".cms-sheet button")].find((b) => b.textContent === label);
+const goTo = (message: string) =>
+  document.querySelector<HTMLButtonElement>(`.cms-sheet button[aria-label="Go to field: ${message}"]`);
+const checks = () => calls.filter((call) => call.route === "POST /api/content/publish-check");
+
+async function edit(address: string, text: string): Promise<void> {
+  const target = field(address);
+  target.click();
+  target.textContent = text;
+  target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  await settle();
+}
+
+async function openSheet(): Promise<void> {
+  handle = mountEditor({});
+  await handle.ready;
+  await edit("pages/atlas:title", "Atlas, a wayfinding app");
+  await edit("pages/harbor:summary", "Ferries, live");
+  buttonNamed("Publish")?.click();
+  await settle();
+}
+
+beforeEach(() => {
+  calls = [];
+  sessionStorage.clear();
+  document.body.innerHTML = PAGE;
+  handlers = {
+    "GET /api/content/documents": () => ({
+      json: { documents: { "pages/atlas": summary("pages/atlas"), "pages/harbor": summary("pages/harbor") } },
+    }),
+    "POST /api/content/field": (body) => ({
+      json: { document: doc(String(body?.key), Number(body?.expectedVersion ?? 0) + 1) },
+    }),
+    "GET /api/content/document": () => ({ json: { document: doc("pages/atlas", 4), published: { state: "none" } } }),
+    "POST /api/content/publish-check": (body) => (body?.key === "pages/atlas" ? notReady() : { json: { ready: true } }),
+    "POST /api/content/publish": (body) => ({ json: { document: { ...doc(String(body?.key), 9), isDraft: false } } }),
+  };
+  installFetch();
+});
+
+afterEach(async () => {
+  handle?.destroy();
+  handle = undefined;
+  vi.useRealTimers();
+  await settle();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+test("ask: opening the sheet asks publish-check once per listed document, after its writes settled", async () => {
+  await openSheet();
+  expect(checks().map((call) => call.body)).toEqual([{ key: "pages/atlas" }, { key: "pages/harbor" }]);
+  const routes = calls.map((call) => call.route);
+  expect(routes.lastIndexOf("POST /api/content/field")).toBeLessThan(routes.indexOf("POST /api/content/publish-check"));
+});
+
+test("nothing asks in the background: no check on Edit, on a save with the sheet closed, or later", async () => {
+  handle = mountEditor({});
+  await handle.ready;
+  await edit("pages/atlas:title", "Atlas, a wayfinding app");
+  await settle();
+  expect(checks()).toHaveLength(0);
+});
+
+test("render: a not ready row lists the host's messages, Go to field for each on the page and Not on this page for the rest", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  await openSheet();
+  const row = document.querySelector<HTMLElement>('.cms-sheet li[data-key="pages/atlas"]') as HTMLElement;
+  expect(row.querySelector(".cms-readiness__title")?.textContent).toBe("2 things to fix before this can go live");
+  expect(goTo("Add a desktop image")?.textContent).toBe("Go to field");
+  expect(row.textContent).toContain("Not on this page");
+  expect(row.querySelectorAll("button.cms-btn--ghost")).toHaveLength(1);
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(String(warn.mock.calls[0]?.[0])).toContain('publish check names "category" for pages/atlas');
+});
+
+test("hold back: Publish all skips the not ready row, says so, and a toast reopens the sheet on it", async () => {
+  await openSheet();
+  expect(sheetButton("Publish 1 of 2")).toBeDefined();
+  expect(document.querySelector(".cms-sheet")?.textContent).toContain("1 of 2 won’t be published until fixed.");
+  (sheetButton("Publish 1 of 2") as HTMLButtonElement).click();
+  await settle();
+  expect(calls.filter((call) => call.route === "POST /api/content/publish").map((call) => call.body?.key)).toEqual([
+    "pages/harbor",
+  ]);
+  const toast = document.querySelector(".cms-toast") as HTMLElement;
+  expect(toast.textContent).toContain("Published 1 of 2. pages/atlas stayed a draft: not ready.");
+  (buttonNamed("Show what’s missing") as HTMLButtonElement).click();
+  await settle();
+  expect(document.querySelector('.cms-sheet li[data-key="pages/atlas"] .cms-readiness')).not.toBeNull();
+  expect(document.querySelector(".cms-sheet")?.textContent).not.toContain("changed while");
+});
+
+test("hold back: when every row is held Confirm is disabled and the sheet says why", async () => {
+  handlers["POST /api/content/publish-check"] = () => notReady();
+  await openSheet();
+  expect((sheetButton("Publish") as HTMLButtonElement).disabled).toBe(true);
+  expect(document.querySelector(".cms-sheet")?.textContent).toContain("Nothing here is ready to publish yet.");
+});
+
+test("fail open: a check that fails says so with Retry, and Publish still sends", async () => {
+  handlers["POST /api/content/publish-check"] = () => ({
+    status: 500,
+    json: { error: { code: "internal", message: "x" } },
+  });
+  await openSheet();
+  expect(document.querySelector(".cms-sheet")?.textContent).toContain("Couldn’t check whether pages/atlas is ready.");
+  expect((sheetButton("Publish") as HTMLButtonElement).disabled).toBe(false);
+  handlers["POST /api/content/publish-check"] = () => ({ json: { ready: true } });
+  for (const retry of [...document.querySelectorAll<HTMLButtonElement>(".cms-sheet button")].filter(
+    (b) => b.textContent === "Retry",
+  ))
+    retry.click();
+  await settle();
+  expect(document.querySelector(".cms-sheet")?.textContent).not.toContain("Couldn’t check");
+  expect(checks()).toHaveLength(4);
+});
+
+test("refusal: a server 422 with rule publish draws the same row", async () => {
+  handlers["POST /api/content/publish-check"] = () => ({ json: { ready: true } });
+  handlers["POST /api/content/publish"] = () => ({
+    status: 422,
+    json: { error: { code: "validation", message: "no", rule: "publish", issues: MISSING } },
+  });
+  await openSheet();
+  (sheetButton("Publish") as HTMLButtonElement).click();
+  await settle();
+  expect(document.querySelector('.cms-sheet li[data-key="pages/atlas"] .cms-readiness')?.textContent).toContain(
+    "Add a desktop image",
+  );
+  expect(checks()).toHaveLength(2);
+});
+
+test("Go to field: closes the sheet, focuses the field without opening it, marks it, and Done gives the markup back", async () => {
+  const before = document.body.querySelector("main")?.outerHTML;
+  handle = mountEditor({});
+  await handle.ready;
+  await edit("pages/atlas:title", "Atlas, a wayfinding app");
+  buttonNamed("Publish")?.click();
+  await settle();
+  (goTo("Add a desktop image") as HTMLButtonElement).click();
+  const desk = field("pages/atlas:cover.desktop");
+  expect(document.querySelector(".cms-sheet")?.hasAttribute("hidden")).toBe(true);
+  expect(document.activeElement).toBe(desk);
+  expect(desk.hasAttribute("contenteditable")).toBe(false);
+  expect(desk.dataset.cmsState).toBe("unready");
+  const badge = document.querySelector<HTMLElement>(".cms-badge--unready") as HTMLElement;
+  expect(badge.textContent).toBe("Add a desktop image");
+  expect(desk.getAttribute("aria-describedby")).toContain(badge.id);
+  expect(field("pages/atlas:cover.phone").dataset.cmsState).toBe("idle");
+  // Done: every attribute, class and node the markers added is gone with the dressing.
+  buttonNamed("Done")?.click();
+  await settle();
+  expect(document.querySelector(".cms-badge--unready")).toBeNull();
+  expect(document.body.querySelector("main")?.outerHTML.replace(/ data-edit-value="[^"]*"/g, "")).toBe(
+    before?.replace(/ data-edit-value="[^"]*"/g, "").replace("Atlas</h1>", "Atlas, a wayfinding app</h1>"),
+  );
+});
+
+test("Go to field: saving the marked field clears its marker, without asking the server again", async () => {
+  await openSheet();
+  (goTo("Add a desktop image") as HTMLButtonElement).click();
+  const asked = checks().length;
+  const desk = field("pages/atlas:cover.desktop");
+  await edit("pages/atlas:cover.desktop", "Desk image");
+  expect(document.querySelector(".cms-badge--unready")).toBeNull();
+  expect(desk.getAttribute("aria-describedby")).not.toContain("cms-unready");
+  expect(desk.dataset.cmsState).not.toBe("unready");
+  expect(checks()).toHaveLength(asked);
+});
+
+test("abort: closing the sheet before the answer drops the answer, and Go to field is never offered from it", async () => {
+  let release: (answer: Answer) => void = () => {};
+  handlers["POST /api/content/publish-check"] = () => new Promise<Answer>((resolve) => (release = resolve));
+  await openSheet();
+  expect(document.querySelector(".cms-sheet")?.textContent).toContain("Checking if pages/atlas is ready…");
+  (sheetButton("Cancel") as HTMLButtonElement).click();
+  release(notReady());
+  await settle();
+  expect(document.querySelector(".cms-badge--unready")).toBeNull();
+  expect(document.querySelector(".cms-toast")?.textContent ?? "").not.toContain("things to fix");
+});
+
+test("timeout: a check unanswered after 10 s is a failed check, and Publish stays available", async () => {
+  handlers["POST /api/content/publish-check"] = () => new Promise<Answer>(() => {});
+  handle = mountEditor({});
+  await handle.ready;
+  await edit("pages/atlas:title", "Atlas, a wayfinding app");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  buttonNamed("Publish")?.click();
+  await vi.advanceTimersByTimeAsync(10_001);
+  expect(document.querySelector(".cms-sheet")?.textContent).toContain("Couldn’t check whether pages/atlas is ready.");
+  expect((sheetButton("Publish") as HTMLButtonElement).disabled).toBe(false);
+});
+
+test("at most four requests in flight: a fifth row waits for a place", async () => {
+  const keys = ["a", "b", "c", "d", "e"].map((name) => `pages/${name}`);
+  document.body.innerHTML = `<main>${keys.map((key) => `<p data-edit-field="${key}:t" data-edit-type="text">x</p>`).join("")}</main>`;
+  handlers["GET /api/content/documents"] = () => ({
+    json: { documents: Object.fromEntries(keys.map((key) => [key, summary(key)])) },
+  });
+  const waiting: ((answer: Answer) => void)[] = [];
+  handlers["POST /api/content/publish-check"] = () => new Promise<Answer>((resolve) => waiting.push(resolve));
+  handle = mountEditor({});
+  await handle.ready;
+  for (const key of keys) await edit(`${key}:t`, "y");
+  buttonNamed("Publish")?.click();
+  await settle();
+  expect(checks()).toHaveLength(4);
+  waiting[0]?.({ json: { ready: true } });
+  await settle();
+  expect(checks()).toHaveLength(5);
+});
