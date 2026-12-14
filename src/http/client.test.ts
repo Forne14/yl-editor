@@ -184,6 +184,19 @@ describe("content client publish rule", () => {
     });
   });
 
+  test("publishCheck passes its signal to fetch, so the chrome can cancel a stale check", async () => {
+    let seen: AbortSignal | null | undefined;
+    const spy = createContentClient({
+      fetch: async (_input, init) => {
+        seen = init?.signal;
+        return Response.json({ ready: true });
+      },
+    });
+    const controller = new AbortController();
+    await spy.publishCheck("notes/first", { signal: controller.signal });
+    expect(seen).toBe(controller.signal);
+  });
+
   test("publishCheck of an unknown document rejects with 404 not_found", async () => {
     await expect(client.publishCheck("notes/none")).rejects.toMatchObject({ status: 404, code: "not_found" });
   });

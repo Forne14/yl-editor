@@ -511,7 +511,7 @@ try {
 | `array(key, path, op, { expectedVersion? }?)`                  | `WireDocument`                 |
 | `publish(key, { at?, expectedVersion? }?)`                     | `WireDocument`                 |
 | `publishPaths(key, entries, { expectedVersion? }?)`            | `WireDocument`                 |
-| `publishCheck(key)`                                            | `PublishCheckResponse`         |
+| `publishCheck(key, { signal? }?)`                              | `PublishCheckResponse`         |
 | `unpublish(key, { expectedVersion? }?)`                        | `WireDocument`                 |
 | `restoreRevision(key, revisionId, { expectedVersion? }?)`      | `WireDocument`                 |
 | `publishDue()`                                                 | `{ documents, failed }`        |

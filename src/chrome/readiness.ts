@@ -296,9 +296,9 @@ export function createReadiness(host: ReadinessHost): Readiness {
     void (async () => {
       try {
         await Promise.race([host.settled(key), rejectOnAbort(controller.signal)]);
-        // The client's request can't be cancelled from here: an aborted one is simply never listened to.
+        // Aborting cancels the request itself; the race still drops an answer that was already on its way.
         const result: PublishCheckResponse = await Promise.race([
-          host.client.publishCheck(key),
+          host.client.publishCheck(key, { signal: controller.signal }),
           rejectOnAbort(controller.signal),
         ]);
         finish(key, run);
