@@ -91,7 +91,7 @@ describe("tagMessage on the real CHANGELOG.md", () => {
     expect(bullets).toHaveLength(13);
     expect(bullets.every((line) => line.includes("**Breaking"))).toBe(true);
     expect(new Set(bullets).size).toBe(13);
-    // The #31 batch keeps its eight sub-items as their own lines.
-    expect(lines.filter((line) => line.startsWith("  - "))).toHaveLength(8);
+    // The #31 batch keeps its seven sub-items as their own lines.
+    expect(lines.filter((line) => line.startsWith("  - "))).toHaveLength(7);
   });
 });
