@@ -11,20 +11,28 @@ export function sectionLines(changelog, version) {
   return end === -1 ? rest : rest.slice(0, end);
 }
 
-// Bullets in document order. An indented `- ` line is a sub-item of the bullet above, kept on its own line; any other
-// indented line continues the last sub-item, else the bullet. `underBreaking` is true for a bullet below a
-// `### Breaking` heading, until the next `### ` heading.
+// Bullets in document order. An indented `- ` line is a sub-item of the bullet above, kept on its own line. A line
+// indented deeper than two spaces continues the last sub-item; a two-space line continues the bullet itself. A
+// heading or an unindented line that is not a bullet ends the bullet, so nothing indented after it joins it.
+// `underBreaking` is true for a bullet below a `### Breaking` heading, until the next `### ` heading.
 export function bullets(lines) {
   const items = [];
   let underBreaking = false;
+  let current;
   for (const line of lines) {
-    const last = items[items.length - 1];
-    if (line.startsWith("### ")) underBreaking = /^### Breaking/i.test(line);
-    else if (line.startsWith("- ")) items.push({ text: line.slice(2).trim(), subs: [], underBreaking });
-    else if (last === undefined || !line.startsWith("  ") || line.trim() === "") continue;
-    else if (/^\s+- /.test(line)) last.subs.push(line.trim().slice(2).trim());
-    else if (last.subs.length > 0) last.subs[last.subs.length - 1] += ` ${line.trim()}`;
-    else last.text += ` ${line.trim()}`;
+    const indent = line.length - line.trimStart().length;
+    if (line.trim() === "") continue;
+    if (line.startsWith("### ")) {
+      underBreaking = /^### Breaking/i.test(line);
+      current = undefined;
+    } else if (line.startsWith("- ")) {
+      current = { text: line.slice(2).trim(), subs: [], underBreaking };
+      items.push(current);
+    } else if (indent === 0) current = undefined;
+    else if (current === undefined) continue;
+    else if (/^\s+- /.test(line)) current.subs.push(line.trim().slice(2).trim());
+    else if (indent > 2 && current.subs.length > 0) current.subs[current.subs.length - 1] += ` ${line.trim()}`;
+    else current.text += ` ${line.trim()}`;
   }
   return items;
 }
