@@ -21,6 +21,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   default (the `publishDue` ones need `reopen`), using a rule on `contractRegistry`'s `note` entry, so a host passing its
   own registry must merge that entry as is. A `publish-due` `failed` entry and `ContentRequestError` carry
   `rule: "publish"`. See `docs/store.md` → Publish-only rules.
+- The Publish sheet shows what a document still lacks before Publish (#84): each row asks `publish-check`, lists the
+  host's messages with Go to field, and Publish all skips a document that isn't ready ("Publish 2 of 3"). Go to field
+  marks the missing fields until they are saved or editing ends. New `defaultStrings` keys: `readinessChecking`,
+  `readinessOne`, `readinessMany`, `readinessGoTo`, `readinessGoToFor`, `readinessOffPage`, `readinessLocked`,
+  `readinessFailed`, `readinessStale`, `readinessSkipNote`, `readinessAllHeld`, `readinessSkipped`, `readinessShow`,
+  `publishSome`, `scheduleSome`. See `docs/chrome.md` → Publish readiness.
 
 ## [2.0.0] - 2026-12-14
 

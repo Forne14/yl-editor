@@ -608,6 +608,37 @@ focus leaves the input while it is still half-typed (every date is half-typed wh
 `aria-invalid="true"` and is described by the line, which is announced once when it appears. The line clears on the
 keystroke that finishes or empties the date.
 
+### Publish readiness
+
+When a registry entry has a [`publishSchema`](store.md#publish-only-rules-publishschema), the Publish sheet says what
+each document still lacks before anyone presses Publish.
+
+- **When it asks.** Each sheet row asks `POST publish-check` when the sheet opens, after that document's pending writes
+  finish, beside its diff fetch. It asks again on Retry, and when a save, list change, catch-up or version-moving
+  refresh of that document lands while the sheet is open (the old answer shows muted, `readinessStale`, until the new
+  one lands). Closing the sheet by any route, Discard, Restore or losing publish access aborts it. Nothing asks in the
+  background, on Edit or on a timer. At most four checks are in flight, one per document; only the newest answer of a
+  row renders.
+- **Not ready.** The row lists the host's own messages (the `publishSchema`'s zod messages: owner copy stays in the
+  host's schema), each with Go to field. An issue whose path matches no field on the page reads `readinessOffPage`
+  and warns once per document per mount. A publisher without edit access sees the messages and `readinessLocked`
+  instead of the button.
+- **Publish all skips** a not-ready document and says so: Confirm reads `publishSome` ("Publish 2 of 3"), or
+  `scheduleSome` with a time set, a line under the rows says what stays a draft, and a toast after the run names the
+  held documents, with `readinessShow` to reopen the sheet on them. When nothing is ready, Confirm is disabled and
+  `readinessAllHeld` says why. A not-ready draft is never scheduled.
+- **A check that fails** (network, 5xx, 10 s) shows `readinessFailed` with Retry and never blocks: the server refuses
+  a rule break anyway, and its `422` (`rule: "publish"`) draws the same row.
+- **Go to field** closes the sheet, scrolls the field into view and focuses it, without opening its widget, and marks
+  every missing field of that document: `data-cms-state="unready"` on the field and a `cms-badge--unready` badge with
+  the message, described to it. Saving a marked field drops its marker without asking the server again (a value that
+  is still wrong is told at the next Publish). Done, `destroy()`, Discard, Restore, a catch-up that replaced the draft,
+  or losing access clears the markers, and the host markup comes back exactly as found.
+- **No host event.** There is no `cms:readiness` event in this release; a host panel can call
+  `ContentClient.publishCheck` itself.
+- **Known limit.** A scheduled publish that fails the rule when it comes due loses its schedule (see
+  [store.md](store.md#when-a-due-document-fails)); the chrome doesn't say so yet (#79).
+
 ### Media fields
 
 The design is `docs/specs/artefacts/2026-11-media-widget.html` (§6 and §8). The default media widget (below) is
@@ -1469,7 +1500,7 @@ Every other class is internal. They carry the chrome's own look and state, and t
 geometry does, with no changelog entry: don't style or query them from a host. A host that needs one more hook should
 open an issue so it can be promoted here.
 
-Internal: `cms-badge`, `cms-bar`, `cms-bar__actions`, `cms-bar__actor`, `cms-bar__changes`, `cms-bar__schedule`, `cms-bar__scheduled`, `cms-bar__state`, `cms-btn`, `cms-chip`, `cms-chip__cell`, `cms-chip__label`, `cms-chip__remove`, `cms-chips`, `cms-diff`, `cms-enter`, `cms-error`, `cms-field-label`, `cms-input`, `cms-item`, `cms-item__chip`, `cms-item__grip`, `cms-item__remove`, `cms-item__tools`, `cms-list__add-button`, `cms-list__empty`, `cms-list__reason`, `cms-list__tag`, `cms-list__tag-label`, `cms-list__undo`, `cms-media`, `cms-media-veil`, `cms-media-veil__text`, `cms-media__drop`, `cms-media__drop-hint`, `cms-media__file`, `cms-media__meta`, `cms-media__name`, `cms-media__preview`, `cms-media__status`, `cms-media__thumb`, `cms-muted`, `cms-panel`, `cms-popover__actions`, `cms-popover__title`, `cms-progress`, `cms-revisions`, `cms-richtext`, `cms-sheet`, `cms-sheet__actions`, `cms-sheet__body`, `cms-sheet__header`, `cms-sheet__title`, `cms-switch`, `cms-tags`, `cms-toast`, `cms-toast__actions`, `cms-toast__message`, `cms-toggle`, `cms-toolbar__actions`, `cms-toolbar__btn`, `cms-toolbar__group`, `cms-toolbar__italic`, `cms-toolbar__link`, `cms-toolbar__link-row`, `cms-toolbar__paste`, `cms-toolbar__sep`, `cms-tooltip`, `cms-badge--locked`, `cms-badge--ready`, `cms-badge--warning`, `cms-btn--danger`, `cms-btn--ghost`, `cms-btn--primary`, `cms-field--drop`, `cms-field--editing`, `cms-field--failed`, `cms-field--locked`, `cms-field--saved`, `cms-field--saving`, `cms-group--locked`, `cms-item--dragging`, `cms-media__status--warn`, `cms-popover--note`.
+Internal: `cms-badge`, `cms-bar`, `cms-bar__actions`, `cms-bar__actor`, `cms-bar__changes`, `cms-bar__schedule`, `cms-bar__scheduled`, `cms-bar__state`, `cms-btn`, `cms-chip`, `cms-chip__cell`, `cms-chip__label`, `cms-chip__remove`, `cms-chips`, `cms-diff`, `cms-enter`, `cms-error`, `cms-field-label`, `cms-input`, `cms-item`, `cms-item__chip`, `cms-item__grip`, `cms-item__remove`, `cms-item__tools`, `cms-list__add-button`, `cms-list__empty`, `cms-list__reason`, `cms-list__tag`, `cms-list__tag-label`, `cms-list__undo`, `cms-media`, `cms-media-veil`, `cms-media-veil__text`, `cms-media__drop`, `cms-media__drop-hint`, `cms-media__file`, `cms-media__meta`, `cms-media__name`, `cms-media__preview`, `cms-media__status`, `cms-media__thumb`, `cms-muted`, `cms-panel`, `cms-popover__actions`, `cms-popover__title`, `cms-progress`, `cms-readiness`, `cms-readiness__item`, `cms-readiness__list`, `cms-readiness__text`, `cms-readiness__title`, `cms-revisions`, `cms-richtext`, `cms-sheet`, `cms-sheet__actions`, `cms-sheet__body`, `cms-sheet__header`, `cms-sheet__title`, `cms-switch`, `cms-tags`, `cms-toast`, `cms-toast__actions`, `cms-toast__message`, `cms-toggle`, `cms-toolbar__actions`, `cms-toolbar__btn`, `cms-toolbar__group`, `cms-toolbar__italic`, `cms-toolbar__link`, `cms-toolbar__link-row`, `cms-toolbar__paste`, `cms-toolbar__sep`, `cms-tooltip`, `cms-badge--locked`, `cms-badge--ready`, `cms-badge--unready`, `cms-badge--warning`, `cms-btn--danger`, `cms-btn--ghost`, `cms-btn--primary`, `cms-field--drop`, `cms-field--editing`, `cms-field--failed`, `cms-field--locked`, `cms-field--saved`, `cms-field--saving`, `cms-group--locked`, `cms-item--dragging`, `cms-media__status--warn`, `cms-popover--note`.
 
 Layout helpers are internal too, listed as patterns: `cms-item__band*` (the hover band behind a list item),
 `cms-item__sep*` and `cms-group__sep*` (the lines between items and between fields), `cms-item__chip-open` and
