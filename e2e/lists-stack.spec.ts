@@ -45,6 +45,19 @@ async function expectWhole(page: Page): Promise<void> {
     const bar = document.querySelector(".cms-bar")?.getBoundingClientRect();
     if (!hero || !stripNode || !frame || !tag || !bar) return undefined;
     const box = stripNode.getBoundingClientRect();
+    // Every button the strip shows now lies inside it (T1: the open tools and Close actions fit the strip, never spill
+    // past it into the host's clip, where a tap or a focus would scroll the clip). Chips scroll in their own row (R5).
+    const spilled = [...stripNode.querySelectorAll("button")]
+      .filter((node) => !node.closest(".cms-list__chips"))
+      .map((node) => ({
+        name: node.getAttribute("aria-label") ?? node.textContent ?? "",
+        r: node.getBoundingClientRect(),
+      }))
+      .filter(({ r }) => r.width > 0 && r.height > 0)
+      .filter(
+        ({ r }) => r.left < box.left - 1 || r.right > box.right + 1 || r.top < box.top - 1 || r.bottom > box.bottom + 1,
+      )
+      .map(({ name }) => name);
     // Inset past the rounded corners: a corner pixel isn't part of the box a pointer hits.
     const inset = 8;
     const points = [
@@ -55,6 +68,7 @@ async function expectWhole(page: Page): Promise<void> {
       [(box.left + box.right) / 2, (box.top + box.bottom) / 2],
     ] as const;
     return {
+      spilled,
       hits: points.map(([x, y]) => stripNode.contains(document.elementFromPoint(x, y))),
       strip: { l: box.left, t: box.top, r: box.right, b: box.bottom },
       frame: { l: frame.left, t: frame.top, r: frame.right, b: frame.bottom },
@@ -68,6 +82,7 @@ async function expectWhole(page: Page): Promise<void> {
   expect(found, "frame, tag, strip and bar are all on the page").toBeDefined();
   if (!found) return;
   const slack = 1;
+  expect(found.spilled, "no button of the strip spills past it").toEqual([]);
   expect(found.hits, "every corner and the centre of the strip hits the strip").toEqual([true, true, true, true, true]);
   // The frame is inside the window and the hero's clip, and above the bar.
   expect(found.frame.l).toBeGreaterThanOrEqual(Math.max(0, found.hero.l) - slack);

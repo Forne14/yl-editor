@@ -476,6 +476,18 @@ describe("the phone's strip: tools replace the chips (Q3, T1)", () => {
     expect(strip().hasAttribute("data-tools-open")).toBe(false);
   });
 
+  test("with the tools open, Close actions is at the start: Home reaches it, End the last tool (T1, Q11)", async () => {
+    await mount();
+    strip().querySelector<HTMLButtonElement>(".cms-list__more")?.click();
+    const close = strip().querySelector<HTMLButtonElement>(".cms-list__close") as HTMLButtonElement;
+    press(tool("down"), "Home");
+    expect(document.activeElement).toBe(close);
+    press(close, "ArrowRight");
+    expect(document.activeElement).toBe(tool("up"));
+    press(tool("up"), "End");
+    expect(document.activeElement).toBe(tool("remove"));
+  });
+
   test("the tools stay open through the re-dress a write causes, and focus returns to the tool (F3)", async () => {
     await mount();
     strip().querySelector<HTMLButtonElement>(".cms-list__more")?.click();
