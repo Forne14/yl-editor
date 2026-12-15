@@ -39,13 +39,16 @@
 // - BOUND. No timer here: the 10 s timeout is an event (`timedOut`) the shell sends once per running request, and no
 //   automatic retry exists (`retry` is the editor's press). One re-ask at most per landed draft change: a `listChange`
 //   asks again only when `written` (a write landed); a markup-only swap or arrangement never asks.
-import type { PublishCheckIssue, PublishCheckResponse } from "../http/wire-types.ts";
+import type { PublishCheckIssue } from "../http/wire-types.ts";
 
 /** At most this many documents are asked about at once; the rest wait their turn. */
 export const MAX_IN_FLIGHT = 4;
 
-/** One missing thing, as the host's rule worded it: the wire shape of `publish-check`. */
-export type Issue = PublishCheckIssue;
+/**
+ * One missing thing, as the host's rule worded it: the wire shape of `publish-check`. `field` may be absent: a server
+ * from before it, or a refusal body without it, falls back to matching `path` (review round 4).
+ */
+export type Issue = Omit<PublishCheckIssue, "field"> & { field?: string };
 
 /** A field the markers dress: its own path (`FieldRecord.info.path`) and the host's messages for it. */
 export interface Mark {
@@ -83,7 +86,12 @@ export type ReadinessEvent =
   | { type: "sheetOpened"; keys: string[] }
   | { type: "sheetClosed" }
   /** `result` null is a request that failed: the network, a 5xx. */
-  | { type: "answered"; key: string; ticket: number; result: PublishCheckResponse | null }
+  | {
+      type: "answered";
+      key: string;
+      ticket: number;
+      result: { ready: true } | { ready: false; issues: Issue[] } | null;
+    }
   | { type: "timedOut"; key: string; ticket: number }
   | { type: "retry"; key: string }
   /** A publish answered 422 `rule: "publish"`: its issues replace whatever the row showed. */

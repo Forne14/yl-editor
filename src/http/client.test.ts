@@ -180,7 +180,7 @@ describe("content client publish rule", () => {
     await client.create("note", "second", wip);
     expect(await client.publishCheck("notes/second")).toEqual({
       ready: false,
-      issues: [{ path: ["tags"], message: "Remove the wip tag before publishing" }],
+      issues: [{ path: ["tags"], field: "tags", message: "Remove the wip tag before publishing" }],
     });
   });
 

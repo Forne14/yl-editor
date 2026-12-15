@@ -2995,10 +2995,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   function issuesOfRefusal(error: unknown): Issue[] {
     if (!(error instanceof ContentRequestError) || error.rule !== "publish" || !Array.isArray(error.issues)) return [];
     return (error.issues as unknown[]).flatMap((entry) => {
-      const issue = entry as { path?: unknown; message?: unknown };
-      return Array.isArray(issue.path) && typeof issue.message === "string"
-        ? [{ path: issue.path as (string | number)[], message: issue.message }]
-        : [];
+      const issue = entry as { path?: unknown; field?: unknown; message?: unknown };
+      if (!Array.isArray(issue.path) || typeof issue.message !== "string") return [];
+      // The server names the field as the page writes it (review round 4); without it the path is matched instead.
+      const field = typeof issue.field === "string" ? { field: issue.field } : {};
+      return [{ path: issue.path as (string | number)[], ...field, message: issue.message }];
     });
   }
 
@@ -3019,6 +3020,15 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    *   dropped row ends its check (`accessLost`). It may be open outside editing (a review after a host `api.publish`
    *   conflict): then each issue shows its message only, and the held toast offers Show what's missing only while
    *   editing (Done hides it), because Go to field and markers exist only while editing.
+   * - FOCUS (review round 4). Focus never drops to the body while the sheet is open: when Confirm turns disabled while
+   *   it has focus (`syncConfirm`), when a run hands focus back with Confirm disabled (`resume`), or when a node that
+   *   had focus leaves (a row dropped, a row's check redrawn, the last row gone), focus moves to the first Go to field
+   *   in the sheet, else to the sheet (its first button), through `rescueFocus` only. A redrawn check first keeps
+   *   focus on the item it was on, then the row's first button.
+   * - HELD TOAST (review round 4). Every run that held documents back names them once in its closing toast: the held
+   *   toast when everything sent went, else `readinessHeldAlso` after the partial or stopped sentence, whose counts
+   *   stay over the sent documents. Either offers Show what's missing (every held document) only while editing, and
+   *   either is the `heldToastToken` toast that Done hides.
    * Bounds: one `settling` wait per document; one readiness subscription per sheet, ended at teardown.
    */
   function openBulk(kind: "publish" | "discard", opener: HTMLElement, only?: readonly string[], quiet = false): void {
@@ -3134,13 +3144,23 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         const leave = (key: string) => {
           if (kind === "publish") readiness.dispatch({ type: "accessLost", key, publish: true, edit: false });
         };
+        /**
+         * Focus that can't stay where it is (a disabled Confirm, a node taken out): the first Go to field in the sheet,
+         * else the sheet itself, as its first button (review round 4). Never the body.
+         */
+        const rescueFocus = () => {
+          const goTo = body.querySelector<HTMLElement>(".cms-readiness__item button");
+          (goTo ?? sheet.node.querySelector<HTMLElement>("button"))?.focus();
+        };
         /** Takes a row off the sheet: its node, its diff read and review, its upload lines. */
         const drop = (key: string, row: SheetRow) => {
+          const hadFocus = row.item.contains(document.activeElement);
           row.item.remove();
           row.ticket += 1;
           if (row.review) session.endReview(key, row.review);
           rows.delete(key);
           uploadRows.delete(key);
+          if (hadFocus) rescueFocus();
         };
         /** Publish: a row whose publisher access went (a 403, a refresh) can't be published from here. */
         const accessGone = (key: string) => kind === "publish" && session.documents.get(key)?.access.publish !== true;
@@ -3184,7 +3204,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           confirm.disabled = true;
           const focusWasInside = body.contains(document.activeElement);
           body.replaceChildren(nothing(), uploadsApart, leftOutNote, othersNote);
-          if (focusWasInside) sheet.node.querySelector("button")?.focus();
+          if (focusWasInside) rescueFocus();
         };
         const showNotice = (row: SheetRow, text: string) => {
           row.notice?.remove();
@@ -3372,7 +3392,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             if (!focusWasInside) continue;
             // Moving a node drops its focus: the kept one takes it back; else the row's first button, else the sheet's.
             if (focused instanceof HTMLElement && row.readiness.contains(focused)) focused.focus();
-            else (row.readiness.querySelector("button") ?? sheet.node.querySelector("button"))?.focus();
+            else {
+              const first = row.readiness.querySelector<HTMLElement>("button");
+              if (first) first.focus();
+              else rescueFocus();
+            }
           }
         };
         const unsubscribeReadiness =
@@ -3399,8 +3423,14 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           const when = at();
           return when !== undefined && new Date(when).getTime() <= Date.now();
         };
+        /** Confirm's state from the rows and the date; focus it had moves on if it turns disabled (review round 4). */
         const syncConfirm = () => {
           if (running) return;
+          const hadFocus = document.activeElement === confirm;
+          applyConfirm();
+          if (hadFocus && confirm.disabled) rescueFocus();
+        };
+        const applyConfirm = () => {
           const plan = kind === "publish" ? confirmPlan(readiness.state(), [...rows.keys()]) : undefined;
           const sending = plan ? plan.go.length + plan.wait.length : rows.size;
           const allHeld = plan !== undefined && rows.size > 0 && sending === 0;
@@ -3455,7 +3485,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           if (rows.size === 0) return;
           if (publishAt) publishAt.disabled = false;
           syncConfirm();
-          confirm.focus();
+          // A disabled Confirm can't take focus: it goes where a disabled Confirm sends it.
+          if (confirm.disabled) rescueFocus();
+          else confirm.focus();
         };
         const confirm: HTMLButtonElement = button(
           kind === "publish" ? strings.publish : strings.discard,
@@ -3535,44 +3567,51 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             }
             const total = keys.length;
             const notDone = keys.filter((key) => rows.has(key));
+            // Only while editing: Done hides a toast that offers it, and a sheet opened outside editing has no Go to field.
+            const showHeld =
+              editing && held.length > 0
+                ? [
+                    {
+                      label: strings.readinessShow,
+                      // Every held document, not only the first.
+                      onClick: () => openBulk("publish", publishButton, held, true),
+                      variant: "primary" as const,
+                    },
+                  ]
+                : [];
+            const closeToast = { label: strings.close, onClick: () => toast.hide(), variant: "ghost" as const };
             if (notDone.length === 0) {
               if (held.length > 0) {
                 const skipped = when !== undefined ? strings.readinessScheduledSkipped : strings.readinessSkipped;
                 heldToastToken = toast.show(
                   format(skipped, { done: total, total: total + held.length, keys: held.join(", ") }),
                   "info",
-                  [
-                    // Only while editing: Done hides this toast, and a sheet opened outside editing has no Go to field.
-                    ...(editing
-                      ? [
-                          {
-                            label: strings.readinessShow,
-                            // Every held document, not only the first.
-                            onClick: () => openBulk("publish", publishButton, held, true),
-                            variant: "primary" as const,
-                          },
-                        ]
-                      : []),
-                    { label: strings.close, onClick: () => toast.hide(), variant: "ghost" as const },
-                  ],
+                  [...showHeld, closeToast],
                 );
               } else if (total > 1) toast.show(format(strings.bulkDone, { action, total }), "saved");
               if (isOpen) sheet.close();
               return;
             }
             const stopped = notDone.length > failed.length;
-            const message = format(stopped ? strings.bulkStopped : strings.bulkPartial, {
-              action,
-              total,
-              done: total - notDone.length,
-              keys: notDone.join(", "),
-            });
+            // The counts are over the documents sent; the held ones follow in a sentence of their own (review round 4).
+            const message = [
+              format(stopped ? strings.bulkStopped : strings.bulkPartial, {
+                action,
+                total,
+                done: total - notDone.length,
+                keys: notDone.join(", "),
+              }),
+              ...(held.length > 0 ? [format(strings.readinessHeldAlso, { keys: held.join(", ") })] : []),
+            ].join(" ");
+            let shown: number | undefined;
             if (stopped && failed.length === 0) {
               // Nothing went wrong, but it names what didn't go out, so it mustn't hide itself.
-              toast.show(message, "info", [{ label: strings.close, onClick: () => toast.hide(), variant: "ghost" }]);
-            } else if (total > 1) {
-              toast.show(message, "error");
+              shown = toast.show(message, "info", [...showHeld, closeToast]);
+            } else if (total > 1 || held.length > 0) {
+              // An error toast has its own Close. A single failure alone is said by `lifecycle` and the row.
+              shown = toast.show(message, "error", showHeld);
             }
+            if (showHeld.length > 0) heldToastToken = shown;
             if (!isOpen) return;
             syncDeleteWarnings();
             await Promise.all(

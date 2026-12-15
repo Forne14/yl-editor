@@ -667,3 +667,137 @@ test("badge: a state the field's own badge shows (drop here) wins over the marke
   expect(marker().hidden).toBe(false);
   expect(marker().textContent).toBe("Add a desktop image");
 });
+
+// ---------- Review round 4 of #101 (feat(chrome): publish readiness on the Publish sheet) ----------
+
+test("focus: Confirm turning disabled while it has focus sends focus to the first Go to field, never the body", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const waiting: ((answer: Answer) => void)[] = [];
+  handlers["POST /api/content/publish-check"] = () => new Promise<Answer>((resolve) => waiting.push(resolve));
+  await openSheet();
+  const confirm = sheetButton("Publish") as HTMLButtonElement;
+  confirm.focus();
+  expect(document.activeElement).toBe(confirm);
+  for (const answer of waiting) answer(notReady());
+  await settle();
+  expect(confirm.disabled).toBe(true);
+  expect(document.activeElement).toBe(goTo("Add a desktop image"));
+});
+
+test("focus: a run that finds every row held gives focus to the first Go to field, not the disabled Confirm", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const waiting: ((answer: Answer) => void)[] = [];
+  handlers["POST /api/content/publish-check"] = () => new Promise<Answer>((resolve) => waiting.push(resolve));
+  await openSheet();
+  const confirm = sheetButton("Publish") as HTMLButtonElement;
+  confirm.click();
+  await settle();
+  // The run waits for the answers; both say not ready, so nothing goes.
+  for (const answer of waiting) answer(notReady());
+  await settle();
+  expect(calls.some((call) => call.route === "POST /api/content/publish")).toBe(false);
+  expect(confirm.disabled).toBe(true);
+  expect(document.activeElement).toBe(goTo("Add a desktop image"));
+});
+
+test("focus: with no Go to field to offer, focus goes to the sheet", async () => {
+  handlers["POST /api/content/publish-check"] = (body) => ({
+    json: { ready: false, issues: [{ path: [], field: "", message: `Fill in ${String(body?.key)}` }] },
+  });
+  const waiting: (() => void)[] = [];
+  const answer = handlers["POST /api/content/publish-check"] as Handler;
+  handlers["POST /api/content/publish-check"] = (body) =>
+    new Promise<Answer>((resolve) => waiting.push(() => resolve(answer(body) as Answer)));
+  await openSheet();
+  const confirm = sheetButton("Publish") as HTMLButtonElement;
+  confirm.focus();
+  for (const release of waiting) release();
+  await settle();
+  expect(confirm.disabled).toBe(true);
+  expect(document.activeElement).toBe(sheetButton("Close"));
+});
+
+test("mixed run: a failure toast also names the held documents and offers Show what's missing", async () => {
+  document.body.innerHTML = `${PAGE}<p data-edit-field="pages/coast:summary" data-edit-type="text">Coast</p>`;
+  handlers["GET /api/content/documents"] = () => ({
+    json: {
+      documents: {
+        "pages/atlas": summary("pages/atlas"),
+        "pages/harbor": summary("pages/harbor"),
+        "pages/coast": summary("pages/coast"),
+      },
+    },
+  });
+  const published = handlers["POST /api/content/publish"] as Handler;
+  handlers["POST /api/content/publish"] = (body) =>
+    body?.key === "pages/harbor"
+      ? { status: 500, json: { error: { code: "internal", message: "down" } } }
+      : published(body);
+  handle = mountEditor({});
+  await handle.ready;
+  await edit("pages/atlas:title", "Atlas, a wayfinding app");
+  await edit("pages/harbor:summary", "Ferries, live");
+  await edit("pages/coast:summary", "Coast, live");
+  buttonNamed("Publish")?.click();
+  await settle();
+  (sheetButton("Publish 2 of 3") as HTMLButtonElement).click();
+  await settle();
+  const toast = document.querySelector(".cms-toast") as HTMLElement;
+  // The counts stay over the documents sent; the held one is named after them.
+  expect(toast.textContent).toContain(
+    "Publish: 1 of 2 done. Not done: pages/harbor. pages/atlas stayed a draft: not ready.",
+  );
+  (buttonNamed("Show what’s missing") as HTMLButtonElement).click();
+  await settle();
+  const listed = [...document.querySelectorAll<HTMLElement>(".cms-sheet li[data-key]")].map((li) => li.dataset.key);
+  expect(listed).toEqual(["pages/atlas"]);
+});
+
+test("keyed field: an issue the server names by key reaches its list item's field with no cached payload", async () => {
+  document.body.innerHTML = `
+    <main>
+      <h1 data-edit-field="pages/atlas:title" data-edit-type="text">Atlas</h1>
+      <p data-edit-field="pages/atlas:team[_key=a].name" data-edit-type="text">Ana</p>
+      <p data-edit-field="pages/atlas:team[_key=b].name" data-edit-type="text">Bo</p>
+    </main>`;
+  handlers["GET /api/content/documents"] = () => ({ json: { documents: { "pages/atlas": summary("pages/atlas") } } });
+  const issues = [{ path: ["team", 1, "name"], field: "team[_key=b].name", message: "Name Bo properly" }];
+  handlers["POST /api/content/publish-check"] = () => ({ json: { ready: false, issues } });
+  handle = mountEditor({});
+  await handle.ready;
+  // The session's payload has no team at all (the save answered `{}`): only `field` can place the issue.
+  await edit("pages/atlas:title", "Atlas, a wayfinding app");
+  buttonNamed("Publish")?.click();
+  await settle();
+  (goTo("Name Bo properly") as HTMLButtonElement).click();
+  expect(document.activeElement).toBe(field("pages/atlas:team[_key=b].name"));
+});
+
+test("keyed field: a publish refusal's issues keep their field, so the row reaches the keyed item too", async () => {
+  document.body.innerHTML = `
+    <main>
+      <h1 data-edit-field="pages/atlas:title" data-edit-type="text">Atlas</h1>
+      <p data-edit-field="pages/atlas:team[_key=b].name" data-edit-type="text">Bo</p>
+    </main>`;
+  handlers["GET /api/content/documents"] = () => ({ json: { documents: { "pages/atlas": summary("pages/atlas") } } });
+  handlers["POST /api/content/publish-check"] = () => ({ json: { ready: true } });
+  handlers["POST /api/content/publish"] = () => ({
+    status: 422,
+    json: {
+      error: {
+        code: "validation",
+        message: "no",
+        rule: "publish",
+        issues: [{ code: "custom", path: ["team", 0, "name"], field: "team[_key=b].name", message: "Name Bo" }],
+      },
+    },
+  });
+  handle = mountEditor({});
+  await handle.ready;
+  await edit("pages/atlas:title", "Atlas, a wayfinding app");
+  buttonNamed("Publish")?.click();
+  await settle();
+  (sheetButton("Publish") as HTMLButtonElement).click();
+  await settle();
+  expect(goTo("Name Bo")).not.toBeNull();
+});
