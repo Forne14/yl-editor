@@ -1536,7 +1536,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         if (held) held.scroll = offset;
       },
       switchTo: (id) => stackDispatch(list, { type: "switch", id }),
-      openTools: () => stackDispatch(list, { type: "openTools" }),
+      openTools: () => stackDispatch(list, { type: "openTools", canAct: handlers.actions }),
       closeTools: () => stackDispatch(list, { type: "closeTools" }),
       focusFirstField: (item) => fields.find((record) => item.element.contains(record.element))?.element.focus(),
       bar: barBox,

@@ -57,7 +57,8 @@ export type StackEvent =
   | { type: "removed"; ids: readonly string[]; id: string }
   | { type: "moved"; ids: readonly string[] }
   | { type: "refused"; ids: readonly string[] }
-  | { type: "openTools" }
+  /** `canAct`: the list's items can be acted on (keyed, `actions`); without it there are no tools to open (S4). */
+  | { type: "openTools"; canAct: boolean }
   | { type: "closeTools" }
   | { type: "done" };
 
