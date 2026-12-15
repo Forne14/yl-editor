@@ -310,6 +310,47 @@ test.describe("a stacked hero at 1280 x 800", () => {
   });
 });
 
+test.describe("a stacked list that clips with its own radius at 1280 x 800", () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  test("code review round 3 finding 1, P13: the frame is inset by 0.3 of the list's own radius", async ({
+    page,
+    demo,
+  }) => {
+    await demo.openEditor({ extra: "&stack=1" });
+    await expect(strip(page)).toBeVisible();
+    await page.locator(".stack-hero").scrollIntoViewIfNeeded();
+    // `ul { overflow: hidden; border-radius: 80px }`, set through the CSSOM (CSP allows it), then a paint.
+    await page.evaluate(() => {
+      const host = document.querySelector<HTMLElement>("#hero-list");
+      host?.style.setProperty("overflow", "hidden");
+      host?.style.setProperty("border-radius", "80px");
+      window.dispatchEvent(new Event("resize"));
+    });
+    await page.evaluate(
+      () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+    );
+    const found = await page.evaluate(() => {
+      const host = document.querySelector<HTMLElement>("#hero-list");
+      const frame = host?.querySelector(":scope > .cms-list__frame")?.getBoundingClientRect();
+      const box = host?.getBoundingClientRect();
+      if (!host || !frame || !box) return undefined;
+      const l = box.left + host.clientLeft;
+      const t = box.top + host.clientTop;
+      return {
+        left: frame.left - l,
+        top: frame.top - t,
+        right: l + host.clientWidth - frame.right,
+        bottom: t + host.clientHeight - frame.bottom,
+      };
+    });
+    expect(found).toBeDefined();
+    // 0.3 x 80 = 24 on every edge the list's own clip bounds (the window and the bar may cut it further).
+    for (const edge of [found?.left, found?.top, found?.right, found?.bottom])
+      expect(edge ?? 0).toBeGreaterThanOrEqual(24 - 1);
+  });
+});
+
 test.describe("a stacked hero at 390 x 844", () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 
