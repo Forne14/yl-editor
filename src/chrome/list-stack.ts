@@ -13,10 +13,12 @@
 // - Geometry is read from rendered boxes only: padding boxes through `clientLeft`/`clientWidth`, scale divided out
 //   (`scaleOf`), lengths a custom property would leave unresolved (the pad, the gap, the safe area) from a probe element
 //   whose real properties the browser resolves. A box with no area draws nothing (`data-undrawn`), read again next paint.
-// - One paint per animation frame (`schedule`). Bounds, per list: one ResizeObserver (the list and its clipping
-//   ancestors), one capture scroll listener on the document, one window resize listener, one subscription to the bar's
+// - One paint per animation frame (`schedule`). Bounds, per list: one ResizeObserver (the list, the strip and the
+//   list's clipping ancestors), one capture scroll listener on the document, one window resize listener, one subscription to the bar's
 //   box (the mount owns the bar and reads it once, F8). `detach` releases all four, the frame request, a chip drag and
 //   every node and class, and runs at most once per attach.
+// - Every button the strip shows lies inside it: a row that doesn't fit scrolls in itself (the chips, the phone's open
+//   tools), never past the strip, where a tap or a focus would scroll the host's clip and the frame with it (T1).
 // - Keyboard (Q11): the strip is one toolbar and one Tab stop (roving tabindex over the buttons that are reachable now);
 //   arrows move (mirrored in RTL), Home and End go to the ends; Enter or Space on a chip shows its item, Enter on the
 //   current chip focuses its first field. A chip drag (mouse and pen only, Q5) moves chips, and calls `drop` on release.
@@ -267,7 +269,8 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
       "aria-label": format(strings.stackStrip, { label: info.label }),
       "data-undrawn": "",
     },
-    [chipsNode, add, undo, toolsNode, close, tagCopy, reason],
+    // Close before the tools: it sits at the start of the open row (T1), first in Tab and arrow order.
+    [chipsNode, add, undo, close, toolsNode, tagCopy, reason],
   );
   if (host.toolsOpen && currentId !== undefined && canAct) strip.setAttribute("data-tools-open", "");
   list.append(frame, strip);
@@ -279,7 +282,8 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
     if (node.closest("[hidden]")) return false;
     const compact = strip.hasAttribute("data-compact");
     const open = strip.hasAttribute("data-tools-open");
-    if (node === more) return compact;
+    // The more button lives in the chip row, which the open tools replace.
+    if (node === more) return compact && !open;
     if (node === close) return compact && open;
     if (node.classList.contains("cms-list__tool")) return !compact || open;
     return !(compact && open);
@@ -525,6 +529,10 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
   };
   const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(schedule);
   observer?.observe(list);
+  // The strip's own width changes with its contents (the tools open or closed, Undo shown, a name): it is centred
+  // again. A paint writes no length the strip's size depends on (only where it sits, and a max-width read from the
+  // frame), so this settles after one extra paint.
+  observer?.observe(strip);
   for (const node of clippingAncestors(list)) observer?.observe(node);
   // Any scroll in the document moves the window's view of the list (P14); the chips' own scroll is one of them.
   document.addEventListener("scroll", schedule, { capture: true, passive: true });
