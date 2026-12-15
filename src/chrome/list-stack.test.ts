@@ -549,6 +549,28 @@ describe("what the shell owns, and gives back (bounds)", () => {
     ).toBe(true);
   });
 
+  test("the list's one observer watches the strip too: a strip that changes width (tools closed, Undo shown) is centred again (R2)", async () => {
+    const observers: Element[][] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        seen: Element[] = [];
+        constructor() {
+          observers.push(this.seen);
+        }
+        observe(node: Element) {
+          this.seen.push(node);
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    await mount();
+    const mine = observers.filter((seen) => seen.includes(list()));
+    expect(mine).toHaveLength(1);
+    expect(mine[0]).toContain(strip());
+  });
+
   test("the bar is watched once for every stack list: one observer on the bar, not one per list", async () => {
     document.body.innerHTML = `<main id="page">${render()}${render()}</main>`;
     const observers: Element[][] = [];
