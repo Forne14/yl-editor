@@ -7,7 +7,7 @@ import {
   type Revision,
   type StoredDocument,
 } from "../types.ts";
-import { MAX_PUBLISH_PATHS } from "./limits.ts";
+import { MAX_PUBLISH_PATHS, MAX_WRITE_PATHS } from "./limits.ts";
 import type { WireArrayOp, WireDocument, WireMediaField, WireMediaRender, WireRevision } from "./wire-types.ts";
 
 /** Every wire type and constant, so server code can import the whole contract from one module. */
@@ -20,6 +20,12 @@ const expectedVersion = z.number().int().nonnegative().optional();
 export const FieldRequestSchema = z.object({ key, path: z.string(), value: z.unknown(), expectedVersion });
 /** Body of `field`, as parsed. */
 export type FieldRequest = z.infer<typeof FieldRequestSchema>;
+
+/** Body of `fields`: one to `MAX_WRITE_PATHS` entries written at once, validated once. */
+export const FieldsRequestSchema = z.object({ key });
+/** Body of `fields`, as parsed. */
+export type FieldsRequest = z.infer<typeof FieldsRequestSchema>;
+void MAX_WRITE_PATHS;
 
 /** Body of `array`: one `ArrayOp` on the array at `path` of the draft. */
 export const ArrayRequestSchema = z.object({ key, path: z.string(), op: ArrayOpSchema, expectedVersion });

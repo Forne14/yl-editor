@@ -21,6 +21,7 @@ import {
   type WireMediaField,
   type WireMediaRender,
   type WirePublishPathEntry,
+  type WireWriteEntry,
   type WireRevision,
 } from "./wire-types.ts";
 import { MAX_DOCUMENT_KEYS } from "./limits.ts";
@@ -116,6 +117,13 @@ export interface ContentClient {
   /** The same read with the payload published now beside it as `published`, for comparing before a publish. */
   documentForPublish(key: string): Promise<DocumentForPublishResponse>;
   field(key: string, path: string, value: unknown, options?: WriteOptions): Promise<WireDocument>;
+  /**
+   * Writes every entry into the draft in one request: all or nothing, validated once, one version bump. One to 100
+   * entries; the server enforces the limit and the client never splits a request. An entry whose `value` is `undefined`
+   * rejects with a `TypeError` before any request. Against a store without `writeFields` it rejects with
+   * `route_not_found`; it never falls back to several `field` calls.
+   */
+  writeFields(key: string, entries: WireWriteEntry[], options?: WriteOptions): Promise<WireDocument>;
   array(key: string, path: string, op: WireArrayOp, options?: WriteOptions): Promise<WireDocument>;
   /** Publishes now, or with `at` (an ISO datetime) schedules the draft for `publishDue`. */
   publish(key: string, options?: PublishOptions): Promise<WireDocument>;
@@ -487,6 +495,12 @@ export function createContentClient(options: ContentClientOptions = {}): Content
     field: async (key, path, value, options) => {
       const { expectedVersion } = optionsOf("field", options);
       return post("field", { key, path, value, expectedVersion });
+    },
+    writeFields: async (key, entries, options) => {
+      void key;
+      void entries;
+      void options;
+      throw new Error("not implemented");
     },
     array: async (key, path, op, options) => {
       const { expectedVersion } = optionsOf("array", options);

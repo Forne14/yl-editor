@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import Database from "better-sqlite3";
+import { z } from "zod";
 import { contractRegistry, runContentStoreContract } from "./contract.ts";
 import { createSqliteContentStore } from "./sqlite-store.ts";
 import { applyMigration, makeTestDb } from "./test-support.ts";
@@ -602,5 +603,32 @@ describe("malformed JSON columns", () => {
     const row = db.prepare<[], { key: string; version: number }>("SELECT key, version FROM documents").get();
     expect(row).toEqual({ key: "notes/first", version: 2 });
     expect(db.prepare("SELECT count(*) AS total FROM revisions").get()).toEqual({ total: 1 });
+  });
+});
+
+describe("writeField and undefined (#87 Q1)", () => {
+  const optional: RegistryEntry = {
+    type: "note",
+    collection: "notes",
+    schema: z.strictObject({ title: z.string(), subtitle: z.string().optional() }),
+  };
+  const registry: SchemaRegistry = {
+    entry: (type) => (type === "note" ? optional : undefined),
+    byCollection: (collection) => (collection === "notes" ? optional : undefined),
+  };
+
+  test("writeField(undefined) still removes an optional key; only writeFields and applyWrites refuse it", async () => {
+    const own = createSqliteContentStore(makeTestDb(), registry);
+    await own.create("note", "first", { title: "A", subtitle: "S" });
+    const removed = await own.writeField("notes/first", "subtitle", undefined);
+    expect(removed.payload).toEqual({ title: "A" });
+    expect(Object.hasOwn(removed.payload as object, "subtitle")).toBe(false);
+    await own.writeField("notes/first", "subtitle", "again");
+    await expect(
+      (own.writeFields as NonNullable<ContentStore["writeFields"]>)("notes/first", [
+        { path: "subtitle", value: undefined },
+      ]),
+    ).rejects.toThrow(PathError);
+    expect((await own.get("notes/first", { draft: true }))?.payload).toEqual({ title: "A", subtitle: "again" });
   });
 });

@@ -258,6 +258,80 @@ describe("content client publishPaths", () => {
   });
 });
 
+describe("content client writeFields", () => {
+  const entries = [
+    { path: "title", value: "B" },
+    { path: "tags", value: ["y"] },
+  ];
+
+  test("C1: posts every entry in one request to fields and returns the draft view", async () => {
+    await client.create("note", "first", note);
+    const sent = seenRequests.length;
+    const doc = await client.writeFields("notes/first", entries);
+    expect(seenRequests.slice(sent)).toHaveLength(1);
+    expect(seenRequests.at(-1)).toMatchObject({
+      method: "POST",
+      url: "http://host/api/content/fields",
+      body: { key: "notes/first", entries },
+    });
+    expect(doc).toMatchObject({ isDraft: true, payload: { title: "B", tags: ["y"] }, version: 2 });
+  });
+
+  test("C1: more than 100 entries are one request, and the server refuses it with 400", async () => {
+    await client.create("note", "first", note);
+    const many = Array.from({ length: 101 }, (_, index) => ({ path: `tags.${index}`, value: "x" }));
+    const sent = seenRequests.length;
+    await expect(client.writeFields("notes/first", many)).rejects.toMatchObject({ status: 400, code: "bad_request" });
+    expect(seenRequests.length).toBe(sent + 1);
+  });
+
+  test("C1: expectedVersion makes a stale write a conflict that writes nothing", async () => {
+    await client.create("note", "first", note);
+    await expect(client.writeFields("notes/first", entries, { expectedVersion: 5 })).rejects.toMatchObject({
+      status: 409,
+      code: "conflict",
+    });
+    expect((await store.get("notes/first", { draft: true }))?.payload).toEqual(note);
+  });
+
+  test("C1: a value of undefined rejects with a TypeError before any request", async () => {
+    const sent = seenRequests.length;
+    await expect(client.writeFields("notes/first", [{ path: "title", value: undefined }])).rejects.toThrow(TypeError);
+    await expect(client.writeFields("notes/first", [{ path: "title" } as never])).rejects.toThrow(TypeError);
+    expect(seenRequests.length).toBe(sent);
+  });
+
+  test("C1: a null value is sent", async () => {
+    await client.create("note", "first", note);
+    await expect(client.writeFields("notes/first", [{ path: "title", value: null }])).rejects.toMatchObject({
+      status: 422,
+    });
+  });
+
+  test("C1: against a store without writeFields it rejects with route_not_found and never calls field", async () => {
+    const seen: string[] = [];
+    const handlers = createContentHandlers({
+      store: { ...store, writeFields: undefined },
+      registry: contractRegistry,
+      access: { canEdit: () => editVerdict, canPublish: () => publishVerdict },
+      locals: () => ({}),
+    });
+    const bare = createContentClient({
+      base: "http://host/api/content/",
+      fetch: (input, init) => {
+        const request = new Request(input, init);
+        seen.push(new URL(request.url).pathname);
+        return handlers.handle(request);
+      },
+    });
+    await expect(bare.writeFields("notes/first", entries)).rejects.toMatchObject({
+      status: 404,
+      code: "route_not_found",
+    });
+    expect(seen).toEqual(["/api/content/fields"]);
+  });
+});
+
 describe("content client lifecycle verbs", () => {
   test("document reads one document, draft view, and 404s on an unknown key", async () => {
     await client.create("note", "first", note);

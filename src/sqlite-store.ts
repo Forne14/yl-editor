@@ -487,6 +487,13 @@ export function createSqliteContentStore(
       });
     },
 
+    async writeFields(key, entries, context = {}) {
+      void key;
+      void entries;
+      void context;
+      throw new Error("not implemented");
+    },
+
     async arrayOp(key, path, rawOp: ArrayOp, context = {}) {
       const parsed = ArrayOpSchema.safeParse(rawOp);
       if (!parsed.success) throw new PathError(`Invalid array operation: ${parsed.error.message}`);

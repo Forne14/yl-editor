@@ -1,4 +1,4 @@
-import { PathError, type ArrayOp, type PathSegment } from "./types.ts";
+import { PathError, type ArrayOp, type PathSegment, type WriteEntry } from "./types.ts";
 
 const FORBIDDEN = new Set(["__proto__", "prototype", "constructor"]);
 
@@ -200,4 +200,30 @@ export function applyArrayOp<T>(root: T, path: Segment[], op: ArrayOp): T {
       break;
   }
   return clone;
+}
+
+/*
+ * `applyWrites` invariants (#87, policy A1 to A4 in docs/specs/2026-12-87-write-fields-policy.md):
+ * - Pure: the input payload is never mutated. The payload is cloned once; every entry is written into that clone. Values
+ *   are assigned as given (by reference), as `setAt` does. No zod, no I/O, no clock.
+ * - Refuse before writing: an `entries` that is not a non-empty array, an entry that is not an object, a path that is
+ *   not a string or does not parse, a `value` of `undefined` (present or missing), and two paths that repeat or contain
+ *   one another (`pathsOverlap`) all throw `PathError` before anything is written.
+ * - Resolve first: every path is resolved against the input payload as it was before the call (`_key` steps become
+ *   indices, parents must exist and be the right kind, an index must be in range, the last step follows `setAt`).
+ *   All entries resolve before any is written, so entry order cannot change the result, and an entry that rewrites a
+ *   `_key` cannot redirect another entry's path.
+ * - Disjoint: resolved positions of disjoint paths never contain one another, so the writes commute.
+ * - Bounds: no upper limit on entries here (the wire caps at `MAX_WRITE_PATHS`); work is linear in entries times path
+ *   length plus one structured clone. No retry, cache or timer.
+ */
+
+/**
+ * A copy of `payload` with every entry's value written at its path, all or nothing. See the invariants above and
+ * docs/paths.md. Throws `PathError`.
+ */
+export function applyWrites<T>(payload: T, entries: readonly WriteEntry[]): T {
+  void payload;
+  void entries;
+  throw new Error("not implemented");
 }
