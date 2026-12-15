@@ -711,3 +711,155 @@ test("keyed field: a publish refusal's issues keep their field, so the row reach
   await settle();
   expect(goTo("Name Bo")).not.toBeNull();
 });
+
+// ---------- Review round 6 of #101 (feat(chrome): publish readiness on the Publish sheet) ----------
+// G1. A row not in the sheet owns no ticket: whatever takes it off (a document deleted, gone from the summaries, or
+// its publish access lost to a catch-up), no check goes out or lands for it, and nothing is announced.
+
+test("row leaves (G1): a host Discard that deletes a never-published listed document asks nothing for it", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  handlers["POST /api/content/discard"] = () => ({ json: { document: null } });
+  await openSheet();
+  const asked = () => checks().filter((call) => call.body?.key === "pages/atlas").length;
+  expect(asked()).toBe(1);
+  await handle?.api.discard("pages/atlas");
+  await settle();
+  expect(document.querySelector('.cms-sheet li[data-key="pages/atlas"]')).toBeNull();
+  expect(asked()).toBe(1);
+});
+
+test("row leaves (G1): a refresh whose summaries omit a listed document ends its check; its answer announces nothing", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  let release: (answer: Answer) => void = () => {};
+  handlers["POST /api/content/publish-check"] = (body) =>
+    body?.key === "pages/atlas" ? new Promise<Answer>((resolve) => (release = resolve)) : { json: { ready: true } };
+  await openSheet();
+  handlers["GET /api/content/documents"] = () => ({
+    json: { documents: { "pages/harbor": summary("pages/harbor") } },
+  });
+  await handle?.api.refresh();
+  await settle();
+  expect(document.querySelector('.cms-sheet li[data-key="pages/atlas"]')).toBeNull();
+  const live = document.querySelector(".cms-live") as HTMLElement;
+  live.textContent = "";
+  release(notReady());
+  await settle();
+  expect(live.textContent).not.toContain("pages/atlas");
+});
+
+test("row leaves (G1): publish access lost to a conflict's catch-up ends the row's check, so a later refresh asks nothing", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  handlers["POST /api/content/publish-check"] = () => ({ json: { ready: true } });
+  const published = handlers["POST /api/content/publish"] as Handler;
+  handlers["POST /api/content/publish"] = (body) =>
+    body?.key === "pages/atlas"
+      ? { status: 409, json: { error: { code: "conflict", message: "Stale" } } }
+      : published(body);
+  await openSheet();
+  // The conflict's summary read: another editor moved it, and this caller may neither edit nor publish it now.
+  handlers["GET /api/content/documents"] = () => ({
+    json: {
+      documents: {
+        "pages/atlas": { ...summary("pages/atlas", false, false), version: 7 },
+        "pages/harbor": summary("pages/harbor"),
+      },
+    },
+  });
+  (sheetButton("Publish") as HTMLButtonElement).click();
+  await settle();
+  expect(document.querySelector('.cms-sheet li[data-key="pages/atlas"]')).toBeNull();
+  const asked = () => checks().filter((call) => call.body?.key === "pages/atlas").length;
+  const before = asked();
+  handlers["GET /api/content/documents"] = () => ({
+    json: {
+      documents: {
+        "pages/atlas": { ...summary("pages/atlas", false, false), version: 20 },
+        "pages/harbor": summary("pages/harbor"),
+      },
+    },
+  });
+  await handle?.api.refresh();
+  await settle();
+  expect(asked()).toBe(before);
+});
+
+// G2. A press on the sheet's actions is never lost to a text swap or a moved button: readiness-driven changes to
+// Confirm's label and the held note wait until the press is over, like the blur path. happy-dom proves the deferral
+// only; that WebKit loses the click otherwise is an e2e fact.
+
+test("press (G2): an answer landing during a press on the actions changes Confirm and the held note only after it", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const waiting: ((answer: Answer) => void)[] = [];
+  handlers["POST /api/content/publish-check"] = (body) =>
+    body?.key === "pages/atlas" ? new Promise<Answer>((resolve) => waiting.push(resolve)) : { json: { ready: true } };
+  await openSheet();
+  const confirm = sheetButton("Publish") as HTMLButtonElement;
+  const sheet = document.querySelector(".cms-sheet") as HTMLElement;
+  confirm.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  for (const answer of waiting) answer(notReady());
+  await settle();
+  expect(confirm.textContent).toBe("Publish");
+  expect(sheet.textContent).not.toContain("won’t be published until fixed");
+  window.dispatchEvent(new Event("pointerup"));
+  await settle();
+  expect(confirm.textContent).toBe("Publish 1 of 2");
+  expect(sheet.textContent).toContain("1 of 2 won’t be published until fixed.");
+});
+
+test("press (G2): an answer landing during a press redraws the row only after it, so Confirm doesn't move", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const waiting: ((answer: Answer) => void)[] = [];
+  handlers["POST /api/content/publish-check"] = (body) =>
+    body?.key === "pages/atlas" ? new Promise<Answer>((resolve) => waiting.push(resolve)) : { json: { ready: true } };
+  await openSheet();
+  const row = document.querySelector<HTMLElement>('.cms-sheet li[data-key="pages/atlas"]') as HTMLElement;
+  (sheetButton("Publish") as HTMLButtonElement).dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  for (const answer of waiting) answer(notReady());
+  await settle();
+  expect(row.textContent).toContain("Checking if pages/atlas is ready…");
+  expect(row.querySelector(".cms-readiness")).toBeNull();
+  window.dispatchEvent(new Event("pointerup"));
+  await settle();
+  expect(row.querySelector(".cms-readiness")?.textContent).toContain("Add a desktop image");
+});
+
+test("press (G2): a row a 403 takes off during a press leaves only after it", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const waiting: ((answer: Answer) => void)[] = [];
+  handlers["POST /api/content/publish-check"] = (body) =>
+    body?.key === "pages/atlas" ? new Promise<Answer>((resolve) => waiting.push(resolve)) : { json: { ready: true } };
+  await openSheet();
+  (sheetButton("Publish") as HTMLButtonElement).dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  for (const answer of waiting) answer({ status: 403, json: { error: { code: "forbidden", message: "no" } } });
+  await settle();
+  expect(document.querySelector('.cms-sheet li[data-key="pages/atlas"]')).not.toBeNull();
+  window.dispatchEvent(new Event("pointerup"));
+  await settle();
+  expect(document.querySelector('.cms-sheet li[data-key="pages/atlas"]')).toBeNull();
+});
+
+test("catch-up: a conflict's summary read that finds a new version, publish access kept, asks the row again", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  handlers["POST /api/content/publish-check"] = () => ({ json: { ready: true } });
+  const published = handlers["POST /api/content/publish"] as Handler;
+  handlers["POST /api/content/publish"] = (body) =>
+    body?.key === "pages/atlas"
+      ? { status: 409, json: { error: { code: "conflict", message: "Stale" } } }
+      : published(body);
+  await openSheet();
+  const asked = () => checks().filter((call) => call.body?.key === "pages/atlas").length;
+  expect(asked()).toBe(1);
+  // Another editor moved it; this caller may publish but no longer edit it.
+  handlers["GET /api/content/documents"] = () => ({
+    json: {
+      documents: {
+        "pages/atlas": { ...summary("pages/atlas", false, true), version: 7 },
+        "pages/harbor": summary("pages/harbor"),
+      },
+    },
+  });
+  (sheetButton("Publish") as HTMLButtonElement).click();
+  await settle();
+  expect(document.querySelector('.cms-sheet li[data-key="pages/atlas"]')).not.toBeNull();
+  expect(asked()).toBe(2);
+});
