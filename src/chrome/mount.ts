@@ -2995,10 +2995,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   function issuesOfRefusal(error: unknown): Issue[] {
     if (!(error instanceof ContentRequestError) || error.rule !== "publish" || !Array.isArray(error.issues)) return [];
     return (error.issues as unknown[]).flatMap((entry) => {
-      const issue = entry as { path?: unknown; message?: unknown };
-      return Array.isArray(issue.path) && typeof issue.message === "string"
-        ? [{ path: issue.path as (string | number)[], message: issue.message }]
-        : [];
+      const issue = entry as { path?: unknown; field?: unknown; message?: unknown };
+      if (!Array.isArray(issue.path) || typeof issue.message !== "string") return [];
+      // The server names the field as the page writes it (review round 4); without it the path is matched instead.
+      const field = typeof issue.field === "string" ? { field: issue.field } : {};
+      return [{ path: issue.path as (string | number)[], ...field, message: issue.message }];
     });
   }
 

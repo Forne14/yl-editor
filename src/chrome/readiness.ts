@@ -25,6 +25,11 @@
 //   First, in this order (review round 2): an empty path is the whole document's (`document`), and while not editing
 //   no issue reaches a field (`notEditing`); both show the host's message only, with no Go to field, no note and no
 //   console warning. Only an `off` issue warns, once per document per mount.
+// - FIELD (review round 4). An issue is matched on the server's `field` first (the path as the page writes it, keyed
+//   on keyed items), by the same rule: the field itself, the nearest above, else every field under it. The index form
+//   from the issue's own `path` is tried beside it at each level, so a page that writes a keyed item by index is still
+//   reached. No payload is read for such an issue: the session's cached draft decides only for an issue without
+//   `field` (a server from before it), the old matching kept as the fallback.
 // - REDRAW. `sync()` from the outside (a scan, a swap, a dressing, a refresh) notifies the subscribers, so a sheet row
 //   that shows Go to field, Not on this page or Needs edit access redraws when the fields, payload or edit access it
 //   was drawn from change.
@@ -71,14 +76,33 @@ export interface ResolvedIssue {
 }
 
 const KEYED = (key: string) => `[_key=${key}]`;
+const KEY_MARKER = "[_key=";
+
+/** A field path's steps, one per issue path step: `team[_key=a].photo` is `team`, `[_key=a]`, `photo`. */
+const fieldSteps = (field: string) => (field === "" ? [] : field.split(/\.|(?=\[_key=)/));
+
+const joinSteps = (steps: readonly string[]) =>
+  steps.reduce((out, step) => (out === "" || step.startsWith(KEY_MARKER) ? out + step : `${out}.${step}`), "");
 
 /**
- * The paths a zod issue path may be written as in `data-edit-field`, longest first: each prefix of the issue path,
- * in the keyed form (`team[_key=ana].photo`) and the index form (`team.0.photo`). The nearest field above an issue
- * is the first one that matches.
+ * The paths an issue may be written as in `data-edit-field`, longest first: each prefix of the issue, in the keyed
+ * form (`team[_key=ana].photo`) and the index form (`team.0.photo`). The nearest field above an issue is the first one
+ * that matches. With the server's `field` (review round 4), the keyed form is its own, and the index form comes from
+ * the issue's path when the two have as many steps; no payload is read. Without it, the keyed form is mapped from
+ * `payload`, the session's draft as it knows it.
  */
-export function candidatePaths(path: readonly (string | number)[], payload: unknown): string[][] {
+export function candidatePaths(path: readonly (string | number)[], payload: unknown, field?: string): string[][] {
   const out: string[][] = [];
+  if (field !== undefined) {
+    const steps = fieldSteps(field);
+    const aligned = steps.length === path.length;
+    for (let length = steps.length; length >= 1; length -= 1) {
+      const keyed = joinSteps(steps.slice(0, length));
+      const indexed = aligned ? path.slice(0, length).join(".") : keyed;
+      out.push(keyed === indexed ? [keyed] : [keyed, indexed]);
+    }
+    return out;
+  }
   for (let length = path.length; length >= 1; length -= 1) {
     let indexed = "";
     let keyed = "";
@@ -129,11 +153,11 @@ export function resolveIssues(
   const mine = fields.filter((record) => record.info.key === key && !inHiddenSubtree(record.element)).sort(byPageOrder);
   return issues.map((issue) => {
     // A root-level rule names no field: the message is all there is (ruled in review round 2).
-    if (issue.path.length === 0) return { message: issue.message, status: "document" };
+    if (issue.path.length === 0 || issue.field === "") return { message: issue.message, status: "document" };
     // Fields are dressed, and Go to field means something, only while editing.
     if (!editing) return { message: issue.message, status: "notEditing" };
     if (!canEdit) return { message: issue.message, status: "locked" };
-    const candidates = candidatePaths(issue.path, payload);
+    const candidates = candidatePaths(issue.path, payload, issue.field);
     for (const forms of candidates) {
       const hit = mine.find((record) => forms.includes(record.info.path));
       if (hit) return { message: issue.message, status: "field", path: hit.info.path, paths: [hit.info.path] };
@@ -175,7 +199,10 @@ export interface ReadinessHost {
   /** Where marker badges live: the chrome root. */
   container: HTMLElement;
   fields(): readonly FieldRecord[];
-  /** The document's draft payload as the session knows it, for index-to-key path matching. */
+  /**
+   * The document's draft payload as the session knows it, for index-to-key path matching of an issue that carries no
+   * `field` (a server from before it). An issue with `field` never reads it.
+   */
   payload(key: string): unknown;
   canEdit(key: string): boolean;
   /** Resolves once none of the document's writes is queued or on the wire. */
@@ -423,7 +450,8 @@ export function createReadiness(host: ReadinessHost): Readiness {
       const declared = host.fields().some((record) => record.info.key === key);
       if (off && declared && !warned.has(key)) {
         warned.add(key);
-        const named = issues[resolved.indexOf(off)]?.path.join(".") ?? "";
+        const issue = issues[resolved.indexOf(off)];
+        const named = issue?.field ?? issue?.path.join(".") ?? "";
         console.warn(
           `[@yl/editor] publish check names "${named}" for ${key}, but no editable field on this page matches it.`,
         );
