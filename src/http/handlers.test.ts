@@ -444,6 +444,34 @@ describe("issue field", () => {
     });
   });
 
+  // Review round 8 of #101 (feat(chrome): publish readiness on the Publish sheet), J3: the route's gate read and the
+  // store's validated read are two reads. When a write lands between them, `field` is named from the read whose
+  // payload the issues came from, so it never names another item than the issue's path.
+  test("publish-check names field from the checked draft when it moved after the route's own read", async () => {
+    const teamStore = createSqliteContentStore(db, registryOf(teamEntry(false)));
+    await teamStore.create("team", "crew", {
+      team: [
+        { _key: "a", name: "Ana" },
+        { _key: "b", name: "Bo", photo: "p" },
+      ],
+    });
+    // The gate's read saw the version before: the same items, the other way round.
+    const moved: ContentStore = {
+      ...teamStore,
+      get: async (key, options) => {
+        const document = await teamStore.get(key, options);
+        if (!document || options?.unvalidated !== true) return document;
+        const team = (document.payload as { team: unknown[] }).team;
+        return { ...document, version: document.version - 1, payload: { team: [...team].reverse() } };
+      },
+    };
+    const { body } = await send(handlersOver(moved, false), post("publish-check", { key: "teams/crew" }));
+    expect(body.issues).toEqual([
+      { path: ["team", 0, "photo"], field: "team[_key=a].photo", message: "Add a photo" },
+      { path: [], field: "", message: "Three people at least" },
+    ]);
+  });
+
   test("a draft that fails its own schema still gets keyed fields, from the payload as stored", async () => {
     const loose = createSqliteContentStore(db, registryOf(teamEntry(false)));
     await loose.create("team", "crew", { team: [{ _key: "a", name: "", photo: "p.jpg" }] });

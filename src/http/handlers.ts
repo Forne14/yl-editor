@@ -810,7 +810,10 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
   /**
    * What `publish` would find in the draft view of `key`, without writing: a draft that fails its schema is not ready
    * either, with the schema's issues. One draft read and one parse, no more. `stored` is the route's own unvalidated
-   * read: each issue's `field` is named from it, as a publish refusal's is.
+   * read: each issue's `field` is named from it, as a publish refusal's is, when it is the version the issues came
+   * from. A write between the two reads (review round 8) names `field` from the checked draft's own payload instead,
+   * so it never names another item than the issue's path. A draft that fails its schema gives no version to compare:
+   * `stored` names it, as before.
    */
   const publishCheck = async (
     key: string,
@@ -818,9 +821,11 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
     stored: StoredDocument,
   ): Promise<PublishCheckResponse> => {
     let issues: z.core.$ZodIssue[];
+    let named: unknown = stored.payload;
     try {
       const document = await store.get(key, DRAFT_VIEW);
       if (!document) throw new HttpError("not_found", `No document ${key}`);
+      if (document.version !== stored.version) named = document.payload;
       issues = publishIssues(entry, document.payload);
     } catch (error) {
       if (!(error instanceof ContentValidationError)) throw error;
@@ -833,7 +838,7 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
         path: issue.path.map((step) => (typeof step === "number" ? step : String(step))),
         // Named from the stored draft read unvalidated (migrated), as a publish refusal is (review round 5): a schema
         // that strips `_key` from its items would otherwise name `team.0` where the page and the refusal say `team[_key=a]`.
-        field: issueField(issue.path, stored.payload),
+        field: issueField(issue.path, named),
         message: issue.message,
       })),
     };

@@ -29,7 +29,11 @@
 //   lostpointercapture or the window's blur, which runs what waited once; teardown ends it too, running nothing.
 // - DRESSED (review round 7). A row's Go to field reaches a dressed field only (readiness.ts). Between a refresh's
 //   `scan()` and its `dress()` nothing is dressed, so the sheet's rows keep their drawing (`undressed`) until
-//   `dress()`'s `sync()` redraws them; Confirm still follows the core meanwhile.
+//   `dress()`'s `sync()` redraws them; Confirm still follows the core meanwhile. `syncRows` checks this when it runs,
+//   so a redraw that waited on a press is skipped in the gap too, and Edit sends `edit` only after the dressing
+//   (review round 8): no row is drawn from undressed fields.
+// - SENT (review round 8). A run sends every row its plan doesn't hold: one asked again after the wait for answers
+//   goes too, fail open (the server is the gate), so every listed row is sent, held or reported.
 // - BOUNDS. At most one request per listed document (four running), no retry but the editor's; at most
 //   three callbacks wait on a press, each run once.
 import { diffPayloads, type DiffEntry } from "../diff.ts";
@@ -1250,11 +1254,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     bar.hidden = !next;
     enterButton.hidden = next;
     if (next) {
-      // Before the dressing: a sheet row redrawn from it may offer Go to field again.
-      readiness.dispatch({ type: "edit" });
       for (const record of fields) attachRecord(record);
       for (const list of lists) attachListRecord(list);
       attachGroups();
+      // After the dressing (review round 8): the rows it redraws resolve against dressed fields, so a sheet open
+      // outside editing never shows a false Not on this page or spends the off-page warning.
+      readiness.dispatch({ type: "edit" });
       enterButton.blur();
       syncMediaChrome();
     } else {
@@ -3412,6 +3417,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         };
         /** The rows as the readiness check now has them: a row that lost access leaves, the rest draw their check. */
         const syncRows = () => {
+          // Checked when it runs, not only when scheduled (review round 8): a redraw that waited on a press and runs
+          // in a refresh's undressed gap is skipped, and dress()'s sync redraws the rows afterwards.
+          if (undressed) return;
           // A row whose publisher access went (a 403, a refresh) leaves, as it does when its save never changed it;
           // during a run it stays until the run ends (`resume` rechecks), so the run's count stays true.
           if (!running && [...rows.keys()].some(accessGone)) recheckRows(false);
@@ -3421,7 +3429,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           kind === "publish"
             ? readiness.subscribe(() => {
                 // Between a refresh's scan and its dress no field is dressed: the rows redraw on dress()'s sync.
-                if (!undressed) unlessPressing(syncRows);
+                unlessPressing(syncRows);
                 unlessPressing(syncConfirm);
               })
             : () => {};
@@ -3535,7 +3543,10 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             recheckRows();
             if (rows.size === 0) return;
             const plan = kind === "publish" ? confirmPlan(readiness.state(), [...rows.keys()]) : undefined;
-            if (plan && plan.go.length === 0) {
+            // A row asked again after the wait ended (a Retry, a write) goes with the ready ones, fail open: the server
+            // is the gate, and every listed row is sent, held or reported (review round 8).
+            const sendable = plan ? [...plan.go, ...plan.wait] : [...rows.keys()];
+            if (plan && sendable.length === 0) {
               // Every row is held back: nothing goes, and the sheet says why (Confirm is disabled).
               resume();
               return;
@@ -3551,7 +3562,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             const when = at();
             const action =
               kind === "discard" ? strings.discard : when !== undefined ? strings.schedule : strings.publish;
-            const keys = plan ? plan.go : [...rows.keys()];
+            const keys = sendable;
             for (const [key, row] of rows) {
               row.notice?.remove();
               row.notice = undefined;
