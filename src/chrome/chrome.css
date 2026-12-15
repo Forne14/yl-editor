@@ -181,13 +181,6 @@
   outline-color: var(--cms-success);
 }
 
-/* A field the publish rule found missing, marked after Go to field (#84): solid, in the warning colour, also while
-   focused, until it is saved, or Done, destroy(), Discard, Restore or a catch-up clears the markers. */
-:where(.cms-field[data-cms-state="unready"], .cms-field[data-cms-state="unready"]:focus-visible) {
-  outline-style: solid;
-  outline-color: var(--cms-warning);
-}
-
 :where(.cms-input) {
   min-height: var(--cms-control-h);
   width: 100%;
@@ -304,12 +297,6 @@
 /* "{label} · ready to save": a background upload waiting for the editor's word. */
 :where(.cms-root .cms-badge--ready) {
   background: var(--cms-success);
-  color: var(--cms-bg);
-}
-
-/* The marker's badge: the host's message for a field the publish rule found missing (#84). */
-:where(.cms-root .cms-badge--unready) {
-  background: var(--cms-warning);
   color: var(--cms-bg);
 }
 
@@ -1113,11 +1100,6 @@
   outline-offset: calc(-1 * var(--cms-space-1) / 2);
 }
 
-:where(.cms-item .cms-field[data-cms-state="unready"], .cms-item .cms-field[data-cms-state="unready"]:focus-visible) {
-  outline: medium solid var(--cms-warning);
-  outline-offset: calc(-1 * var(--cms-space-1) / 2);
-}
-
 /* A group (#44): the list frame's look for plain fields inside a [data-edit-group] wrapper. One dashed outline, the
  * wrapper's box plus --cms-list-pad; thin dashed lines between the fields, set by the chrome from the fields' boxes. Its
  * members ([data-cms-member], set by the chrome while the group is drawn) lose their own outline; their states are solid
@@ -1209,14 +1191,6 @@
   .cms-field[data-cms-state="ready"][data-cms-member]:focus-visible
 ) {
   outline: medium solid var(--cms-success);
-  outline-offset: calc(-1 * var(--cms-space-1) / 2);
-}
-
-:where(
-  .cms-field[data-cms-state="unready"][data-cms-member],
-  .cms-field[data-cms-state="unready"][data-cms-member]:focus-visible
-) {
-  outline: medium solid var(--cms-warning);
   outline-offset: calc(-1 * var(--cms-space-1) / 2);
 }
 
