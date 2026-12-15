@@ -8,7 +8,9 @@
 // - OWNERSHIP. The open Publish sheet owns every request. A document has a request (`queued` or `running`) only while
 //   the sheet is open, and only in phase `checking` or `stale`. Nothing asks on Edit, on a field save with the sheet
 //   closed, on a timer, or in the background: an `ask` effect is only ever an answer to `sheetOpened`, `retry`, or a
-//   save, list change, catch-up or version-moving refresh while the sheet is open.
+//   save, list change, catch-up, version-moving refresh, Discard or Restore while the sheet is open. Every one of
+//   those that replaces the draft re-asks a listed row (review round 5): no row is left at `none` while the sheet is
+//   open, so Confirm never sends a row unchecked.
 // - SHEET CLOSED. Closing the sheet (by any route, `done` and `destroy` included) aborts every running request and
 //   leaves every phase `none` with no issues. What outlives it is the markers (`marks`), a snapshot taken by `goTo`.
 // - TICKETS. One ticket per document, only ever increasing (a document that leaves and comes back starts above its
@@ -326,9 +328,10 @@ export function stepReadiness(previous: ReadinessState, event: ReadinessEvent): 
     }
     case "discard":
     case "restore":
-      release(state, event.key, effects);
       unmarkAll(state, event.key, effects);
-      if (doc) clearAnswer(doc);
+      // The draft was replaced: a row the open sheet still lists asks again, as on a catch-up, so it never sits at
+      // none for Confirm to send unchecked (review round 5). With the sheet closed there is no row and nothing to ask.
+      draftMoved(state, event.key, effects);
       break;
     case "accessLost":
       if (event.publish) {
