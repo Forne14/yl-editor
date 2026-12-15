@@ -176,7 +176,7 @@ export function renderPage(documents: PageDocuments, options: RenderOptions): st
     .map((slide, index) => {
       const record = typeof slide === "object" && slide !== null ? (slide as Record<string, unknown>) : {};
       const slideField = stackField.itemFields("stack", slide, index);
-      return `<li class="hero__slide"${attributes(stackField.item("stack", slide, index))}><h2 class="hero__title"${attributes(slideField("title", "text", { label: "Title" }))}>${escapeHtml(text(record["title"]))}</h2><p class="hero__caption"${attributes(slideField("caption", "text", { label: "Caption" }))}>${escapeHtml(text(record["caption"]))}</p></li>`;
+      return `<li class="stack-hero__slide"${attributes(stackField.item("stack", slide, index))}><h2 class="stack-hero__title"${attributes(slideField("title", "text", { label: "Title" }))}>${escapeHtml(text(record["title"]))}</h2><p class="stack-hero__caption"${attributes(slideField("caption", "text", { label: "Caption" }))}>${escapeHtml(text(record["caption"]))}</p></li>`;
     })
     .join("");
   const slideList = stackField.list("stack", {
@@ -326,8 +326,8 @@ export function renderPage(documents: PageDocuments, options: RenderOptions): st
       }${
         options.stack
           ? `
-      <section class="hero" aria-label="Slides">
-        <ul class="hero__slides" id="hero-list"${attributes(slideList)}>${slideItems}</ul>
+      <section class="stack-hero" aria-label="Slides">
+        <ul class="stack-hero__slides" id="hero-list"${attributes(slideList)}>${slideItems}</ul>
       </section>`
           : ""
       }${

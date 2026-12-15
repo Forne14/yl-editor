@@ -16,7 +16,7 @@ const SLIDES = ["Salt flats", "Harbour", "Kiln room", "Market", "Lisbon"];
 const list = (page: Page) => page.locator("#hero-list");
 const strip = (page: Page) => list(page).locator(":scope > .cms-list__index");
 const chips = (page: Page) => strip(page).locator(".cms-list__chip");
-const slides = (page: Page) => list(page).locator(".hero__slide");
+const slides = (page: Page) => list(page).locator(".stack-hero__slide");
 const tool = (page: Page, name: string) => strip(page).getByRole("button", { name, exact: true });
 
 async function titles(demo: Demo): Promise<string[] | undefined> {
@@ -37,7 +37,7 @@ async function expectWhole(page: Page): Promise<void> {
     () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
   );
   const found = await page.evaluate(() => {
-    const hero = document.querySelector(".hero")?.getBoundingClientRect();
+    const hero = document.querySelector(".stack-hero")?.getBoundingClientRect();
     const host = document.querySelector("#hero-list");
     const stripNode = host?.querySelector(":scope > .cms-list__index");
     const frame = host?.querySelector(":scope > .cms-list__frame")?.getBoundingClientRect();
@@ -134,7 +134,7 @@ async function story(page: Page, demo: Demo, phone: boolean): Promise<void> {
   await demo.openEditor({ extra: "&stack=1" });
   await expect(strip(page)).toBeVisible();
   await expect(chips(page)).toHaveCount(5);
-  await page.locator(".hero").scrollIntoViewIfNeeded();
+  await page.locator(".stack-hero").scrollIntoViewIfNeeded();
   if (phone) await expect(strip(page)).toHaveAttribute("data-compact", "");
   else await expect(strip(page)).not.toHaveAttribute("data-compact", "");
   await expectShowing(page, 0, SLIDES[0] ?? "");
@@ -151,7 +151,7 @@ async function story(page: Page, demo: Demo, phone: boolean): Promise<void> {
   }
   // Its fields are right there to edit: the title of the third slide edits in place.
   await press(chips(page).nth(2), phone);
-  const title = slides(page).nth(2).locator(".hero__title");
+  const title = slides(page).nth(2).locator(".stack-hero__title");
   await expect(title).toBeVisible();
 
   // Reorder, by the tools: the third slide goes to first in two taps (the sentence of the board).
@@ -230,7 +230,7 @@ async function story(page: Page, demo: Demo, phone: boolean): Promise<void> {
   await chips(page).nth(1).focus();
   // Enter on the current chip takes the editor to the slide's first field.
   await page.keyboard.press("Enter");
-  await expect(page.locator(":focus")).toHaveClass(/hero__title/);
+  await expect(page.locator(":focus")).toHaveClass(/stack-hero__title/);
   await chips(page).nth(1).focus();
   await page.keyboard.press("Tab");
   await expect(strip(page).locator(":focus")).toHaveCount(0);

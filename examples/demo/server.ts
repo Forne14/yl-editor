@@ -236,6 +236,7 @@ async function renderHome(request: Request, tenant: Tenant): Promise<Response> {
   const read = (key: string) => tenant.store.get(key, { draft: editing, unvalidated: true, includeRetired: editing });
   const lists = url.searchParams.get("lists") === "1";
   const rowlist = url.searchParams.get("rowlist") === "1";
+  const stack = url.searchParams.get("stack") === "1";
   const valuelist = url.searchParams.get("valuelist") === "1";
   const nolead = url.searchParams.get("nolead") === "1";
   const groups = url.searchParams.get("groups") === "1";
@@ -243,12 +244,13 @@ async function renderHome(request: Request, tenant: Tenant): Promise<Response> {
   const publishrule = url.searchParams.get("publishrule") === "1";
   // The only accepted value; it picks a stylesheet from a fixed list and is never put into the page as given.
   const theme = url.searchParams.get("theme") === "editorial" ? ("editorial" as const) : undefined;
-  const [home, about, settings, team, crew, gallery, projects, story, ...projectCards] = await Promise.all([
+  const [home, about, settings, team, crew, stackDoc, gallery, projects, story, ...projectCards] = await Promise.all([
     read("pages/home"),
     read("pages/about"),
     read("settings/site"),
     lists ? read("pages/team") : null,
     rowlist ? read("pages/crew") : null,
+    stack ? read("pages/stack") : null,
     media ? read("pages/gallery") : null,
     valuelist ? read(PROJECTS_DOC) : null,
     publishrule ? read(STORY_DOC) : null,
@@ -272,7 +274,7 @@ async function renderHome(request: Request, tenant: Tenant): Promise<Response> {
   const heroMaxBytes = Number(url.searchParams.get("heroMaxBytes"));
   return html(
     renderPage(
-      { home, about, settings, team, crew, gallery, projects, cards, story },
+      { home, about, settings, team, crew, stack: stackDoc, gallery, projects, cards, story },
       {
         session,
         editing,
@@ -280,6 +282,7 @@ async function renderHome(request: Request, tenant: Tenant): Promise<Response> {
         richtextFallback,
         lists,
         rowlist,
+        stack,
         valuelist,
         nolead,
         groups,
