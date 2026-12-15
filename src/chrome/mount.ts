@@ -98,7 +98,7 @@ import {
   sameMediaValue,
 } from "./media-value.ts";
 import { confirmPlan, rowView, type Issue } from "./readiness-core.ts";
-import { createReadiness, type ResolvedIssue } from "./readiness.ts";
+import { createReadiness, focusTarget, type ResolvedIssue } from "./readiness.ts";
 import { ChangesUnavailableError, Session, type Review, type SaveSlot, type SaveState } from "./session.ts";
 import { format, mergeStrings, shortcutFor, type Strings } from "./strings.ts";
 import type {
@@ -3528,13 +3528,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
                 // The sheet closes first (its teardown ends the check), then the field scrolls in and takes focus.
                 sheet.close(false);
                 // A field in a stacked list's hidden item: its item shows first, so the field can take focus (P17).
-                const target = fields.find(
-                  (record) =>
-                    record.info.key === key &&
-                    (record.info.path === path ||
-                      record.info.path.startsWith(`${path}.`) ||
-                      record.info.path.startsWith(`${path}[`)),
-                );
+                // The record is the one the `focus` effect below takes, by readiness's own resolution, so the item
+                // shown and the field focused are the same in every copy.
+                const target = focusTarget(fields, key, path);
                 if (target) revealStacked(target.element);
                 readiness.dispatch({ type: "goTo", key, path });
               },
