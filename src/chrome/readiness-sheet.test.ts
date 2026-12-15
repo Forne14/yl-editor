@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 // The Publish sheet's readiness (#84), one test per kind of effect the shell carries out: ask, render, hold back,
-// fail open, refusal, Go to field and its markers, abort, timeout. The rules themselves (every lifecycle cell) are in
-// readiness-core.test.ts; happy-dom proves wiring, not browser behaviour (focus rings, scrolling and the badge's place
-// are for the e2e spec).
+// fail open, refusal, Go to field, abort, timeout. The rules themselves (every lifecycle cell) are in
+// readiness-core.test.ts; happy-dom proves wiring, not browser behaviour (focus rings and scrolling are for the e2e
+// spec). The field markers moved to #102 (Chrome: field markers for publish readiness).
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { editable, itemPath } from "../editable.ts";
 import { mountEditor } from "./index.ts";
@@ -210,7 +210,7 @@ test("refusal: a server 422 with rule publish draws the same row", async () => {
   expect(checks()).toHaveLength(2);
 });
 
-test("Go to field: closes the sheet, focuses the field without opening it, marks it, and Done gives the markup back", async () => {
+test("Go to field: closes the sheet, focuses the field without opening it, writes nothing to host markup", async () => {
   const before = document.body.querySelector("main")?.outerHTML;
   handle = mountEditor({});
   await handle.ready;
@@ -222,30 +222,14 @@ test("Go to field: closes the sheet, focuses the field without opening it, marks
   expect(document.querySelector(".cms-sheet")?.hasAttribute("hidden")).toBe(true);
   expect(document.activeElement).toBe(desk);
   expect(desk.hasAttribute("contenteditable")).toBe(false);
-  expect(desk.dataset.cmsState).toBe("unready");
-  const badge = document.querySelector<HTMLElement>(".cms-badge--unready") as HTMLElement;
-  expect(badge.textContent).toBe("Add a desktop image");
-  expect(desk.getAttribute("aria-describedby")).toContain(badge.id);
-  expect(field("pages/atlas:cover.phone").dataset.cmsState).toBe("idle");
-  // Done: every attribute, class and node the markers added is gone with the dressing.
+  expect(desk.dataset.cmsState).toBe("idle");
+  expect(document.querySelector('.cms-badge--unready, [data-cms-state="unready"]')).toBeNull();
+  // Done: the page comes back exactly as found.
   buttonNamed("Done")?.click();
   await settle();
-  expect(document.querySelector(".cms-badge--unready")).toBeNull();
   expect(document.body.querySelector("main")?.outerHTML.replace(/ data-edit-value="[^"]*"/g, "")).toBe(
     before?.replace(/ data-edit-value="[^"]*"/g, "").replace("Atlas</h1>", "Atlas, a wayfinding app</h1>"),
   );
-});
-
-test("Go to field: saving the marked field clears its marker, without asking the server again", async () => {
-  await openSheet();
-  (goTo("Add a desktop image") as HTMLButtonElement).click();
-  const asked = checks().length;
-  const desk = field("pages/atlas:cover.desktop");
-  await edit("pages/atlas:cover.desktop", "Desk image");
-  expect(document.querySelector(".cms-badge--unready")).toBeNull();
-  expect(desk.getAttribute("aria-describedby")).not.toContain("cms-unready");
-  expect(desk.dataset.cmsState).not.toBe("unready");
-  expect(checks()).toHaveLength(asked);
 });
 
 test("abort: closing the sheet before the answer drops the answer, and Go to field is never offered from it", async () => {
@@ -256,7 +240,7 @@ test("abort: closing the sheet before the answer drops the answer, and Go to fie
   (sheetButton("Cancel") as HTMLButtonElement).click();
   release(notReady());
   await settle();
-  expect(document.querySelector(".cms-badge--unready")).toBeNull();
+  expect(goTo("Add a desktop image")).toBeNull();
   expect(document.querySelector(".cms-toast")?.textContent ?? "").not.toContain("things to fix");
 });
 
@@ -368,7 +352,7 @@ test("timeout: the 10 s cover the check itself, not the wait for the document's 
   expect(document.querySelector(".cms-sheet")?.textContent).not.toContain("Couldn’t check whether pages/harbor");
 });
 
-test("Go to field: an issue above the page's fields focuses the first under it and marks every one of them", async () => {
+test("Go to field: an issue above the page's fields focuses the first under it", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   handlers["POST /api/content/publish-check"] = (body) =>
     body?.key === "pages/atlas"
@@ -379,10 +363,6 @@ test("Go to field: an issue above the page's fields focuses the first under it a
   expect(row.textContent).not.toContain("Not on this page");
   (goTo("Add a cover") as HTMLButtonElement).click();
   expect(document.activeElement).toBe(field("pages/atlas:cover.desktop"));
-  for (const address of ["pages/atlas:cover.desktop", "pages/atlas:cover.phone"])
-    expect(field(address).dataset.cmsState).toBe("unready");
-  const badges = [...document.querySelectorAll<HTMLElement>(".cms-badge--unready")].map((badge) => badge.textContent);
-  expect(badges).toEqual(["Add a cover", "Add a cover"]);
   expect(warn).not.toHaveBeenCalled();
 });
 
@@ -416,7 +396,7 @@ test("redraw: a field that comes onto the page gets Go to field, and focus stays
   expect(document.activeElement).toBe(desk);
 });
 
-test("list change: moving an item of a marked list takes the markers off that list's fields", async () => {
+test("list write: moving an item while the sheet is open asks the row again", async () => {
   const edit_ = editable("pages/atlas");
   const attrs = (record: Record<string, string>) =>
     Object.entries(record)
@@ -445,14 +425,13 @@ test("list change: moving an item of a marked list takes the markers off that li
   await edit("pages/atlas:title", "Atlas, a wayfinding app");
   buttonNamed("Publish")?.click();
   await settle();
-  (goTo("Name everyone") as HTMLButtonElement).click();
-  expect(document.querySelectorAll(".cms-badge--unready")).toHaveLength(2);
+  expect(checks()).toHaveLength(1);
+  // The sheet is a non-modal drawer: the list's tools stay reachable while it is open.
   const down = document.querySelector<HTMLButtonElement>('.cms-item__tools [data-action="down"]') as HTMLButtonElement;
   down.click();
   await settle();
   expect(calls.some((call) => call.route === "POST /api/content/array")).toBe(true);
-  expect(document.querySelectorAll(".cms-badge--unready")).toHaveLength(0);
-  expect(document.querySelector('[data-cms-state="unready"]')).toBeNull();
+  expect(checks()).toHaveLength(2);
 });
 
 // ---------- Review round 2 of #101 (feat(chrome): publish readiness on the Publish sheet) ----------
@@ -552,54 +531,14 @@ test("stale: a ready row a save made stale draws the checking line, never 0 thin
   expect(row.querySelector(".cms-readiness__title")).toBeNull();
 });
 
-test("badge: a marked field shows the marker badge in place of its label badge, and the label returns when it goes", async () => {
-  await openSheet();
-  (goTo("Add a desktop image") as HTMLButtonElement).click();
-  const desk = field("pages/atlas:cover.desktop");
-  const label = () => document.querySelector<HTMLElement>(".cms-root .cms-badge:not(.cms-badge--unready)");
-  // Go to field focused it: only the marker badge shows, on focus and on hover.
-  desk.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
-  expect(label()?.hidden).toBe(true);
-  desk.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-  expect(label()?.hidden).toBe(true);
-  expect(document.querySelector(".cms-badge--unready")?.textContent).toBe("Add a desktop image");
-  // Saved: the marker goes, and the field's own badge behaves as before.
-  await edit("pages/atlas:cover.desktop", "Desk image");
-  desk.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-  expect(label()?.hidden).toBe(false);
-});
-
-/** Marks cover.desktop through Go to field, then starts a title save that stays on the wire until `release` is called. */
-async function markThenHoldASave(): Promise<() => void> {
-  await openSheet();
-  (goTo("Add a desktop image") as HTMLButtonElement).click();
-  let release: () => void = () => {};
-  const saved = handlers["POST /api/content/field"] as Handler;
-  handlers["POST /api/content/field"] = (body) =>
-    new Promise<Answer>((resolve) => (release = () => resolve(saved(body) as Answer)));
-  const title = field("pages/atlas:title");
-  title.click();
-  title.textContent = "Atlas, later";
-  title.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-  await settle();
-  return () => release();
-}
-
-test("refresh: this session's own save landing during a refresh is not someone else's change, the markers stay", async () => {
-  vi.spyOn(console, "warn").mockImplementation(() => {});
-  const release = await markThenHoldASave();
-  const refreshed = handle?.api.refresh();
-  release();
-  await refreshed;
-  await settle();
-  expect(field("pages/atlas:cover.desktop").dataset.cmsState).toBe("unready");
-  expect(document.querySelector(".cms-badge--unready")?.textContent).toBe("Add a desktop image");
-});
-
-test("refresh: a version this session didn't write replaced the draft, the markers go", async () => {
+test("refresh: a version moved under the open sheet asks the row again; an unchanged one asks nothing", async () => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
   await openSheet();
-  (goTo("Add a desktop image") as HTMLButtonElement).click();
+  const asked = () => checks().filter((call) => call.body?.key === "pages/atlas").length;
+  expect(asked()).toBe(1);
+  await handle?.api.refresh();
+  await settle();
+  expect(asked()).toBe(1);
   handlers["GET /api/content/documents"] = () => ({
     json: {
       documents: {
@@ -610,62 +549,33 @@ test("refresh: a version this session didn't write replaced the draft, the marke
   });
   await handle?.api.refresh();
   await settle();
-  expect(document.querySelector(".cms-badge--unready")).toBeNull();
-  expect(field("pages/atlas:cover.desktop").dataset.cmsState).not.toBe("unready");
+  expect(asked()).toBe(2);
 });
 
-test("forbidden: a 403 from the check takes both rights, so the markers go and Go to field is not offered", async () => {
+test("discard: a host Discard of a listed document while the sheet is open asks its row again", async () => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
+  handlers["POST /api/content/discard"] = () => ({ json: { document: doc("pages/atlas", 12) } });
   await openSheet();
-  (goTo("Add a desktop image") as HTMLButtonElement).click();
-  expect(document.querySelector(".cms-badge--unready")).not.toBeNull();
+  const asked = () => checks().filter((call) => call.body?.key === "pages/atlas").length;
+  expect(asked()).toBe(1);
+  await handle?.api.discard("pages/atlas");
+  await settle();
+  expect(asked()).toBe(2);
+  expect(document.querySelector('.cms-sheet li[data-key="pages/atlas"] .cms-readiness')?.textContent).toContain(
+    "Add a desktop image",
+  );
+});
+
+test("forbidden: a 403 from the check takes both rights: the row leaves and Go to field is not offered", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
   handlers["POST /api/content/publish-check"] = (body) =>
     body?.key === "pages/atlas"
       ? { status: 403, json: { error: { code: "forbidden", message: "no" } } }
       : { json: { ready: true } };
-  buttonNamed("Publish")?.click();
-  await settle();
-  expect(document.querySelector(".cms-badge--unready")).toBeNull();
-  expect(field("pages/atlas:cover.desktop").dataset.cmsState).not.toBe("unready");
-  expect(goTo("Add a desktop image")).toBeNull();
-});
-
-test("badge: a state the field's own badge shows (drop here) wins over the marker badge while it shows, then the marker returns", async () => {
-  vi.spyOn(console, "warn").mockImplementation(() => {});
-  document.body.innerHTML = `
-    <main>
-      <h1 data-edit-field="pages/atlas:title" data-edit-type="text">Atlas</h1>
-      <div data-edit-field="pages/atlas:cover.desktop" data-edit-type="media" data-edit-label="Desktop cover" id="desk"><img src="/a.jpg" alt="A"></div>
-      <p data-edit-field="pages/harbor:summary" data-edit-type="text">Ferries</p>
-    </main>`;
   await openSheet();
-  (goTo("Add a desktop image") as HTMLButtonElement).click();
-  const desk = field("pages/atlas:cover.desktop");
-  const label = () =>
-    document.querySelector<HTMLElement>(".cms-root .cms-badge:not(.cms-badge--unready, .cms-badge--warning)");
-  const marker = () => document.querySelector<HTMLElement>(".cms-badge--unready") as HTMLElement;
-  // A file dragged over: the field's own badge says Drop to upload, and the marker badge steps aside.
-  const files = {
-    types: ["Files"],
-    files: [new File([new Uint8Array([1])], "a.png", { type: "image/png" })],
-    items: [],
-    getData: () => "",
-    dropEffect: "none",
-  };
-  const drag = (type: string) => {
-    const event = new Event(type, { bubbles: true, cancelable: true });
-    Object.defineProperty(event, "dataTransfer", { value: files });
-    desk.dispatchEvent(event);
-  };
-  drag("dragenter");
-  expect(label()?.hidden).toBe(false);
-  expect(label()?.textContent).toBe("Drop to upload to Desktop cover");
-  expect(marker().hidden).toBe(true);
-  // The drag leaves: the marker still stands, so its badge shows again.
-  drag("dragleave");
-  expect(label()?.hidden).toBe(true);
-  expect(marker().hidden).toBe(false);
-  expect(marker().textContent).toBe("Add a desktop image");
+  expect(document.querySelector('.cms-sheet li[data-key="pages/atlas"]')).toBeNull();
+  expect(document.querySelector('.cms-sheet li[data-key="pages/harbor"]')).not.toBeNull();
+  expect(goTo("Add a desktop image")).toBeNull();
 });
 
 // ---------- Review round 4 of #101 (feat(chrome): publish readiness on the Publish sheet) ----------
