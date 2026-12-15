@@ -2,6 +2,7 @@
 // the placement math with numbers, then a property test of random event sequences against the invariants. Pure.
 import { describe, expect, test } from "vitest";
 import {
+  chipCues,
   chooseDock,
   clipInset,
   frameArea,
@@ -398,6 +399,34 @@ describe("placement math", () => {
     expect(scrollDelta(rect(300, 0, 400, 40), rect(10, 0, 380, 56), 46, false)).toBe(244);
     expect(scrollDelta(rect(10, 0, 100, 40), rect(10, 0, 380, 56), 46, false)).toBe(-46);
     expect(scrollDelta(rect(10, 0, 100, 40), rect(10, 0, 380, 56), 46, true)).toBe(-234);
+  });
+
+  // Q7, code review round 2 finding 2: in RTL `scrollLeft` runs 0..-max, so the start is scrolled to the right edge and
+  // what is hidden lies to the left. A row 1000 wide in a 400 box: max 600.
+  test.each([
+    { dir: "LTR", at: "start", scrollLeft: 0, left: false, right: true },
+    { dir: "LTR", at: "middle", scrollLeft: 300, left: true, right: true },
+    { dir: "LTR", at: "end", scrollLeft: 600, left: true, right: false },
+    { dir: "RTL", at: "start", scrollLeft: 0, left: true, right: false },
+    { dir: "RTL", at: "middle", scrollLeft: -300, left: true, right: true },
+    { dir: "RTL", at: "end", scrollLeft: -600, left: false, right: true },
+  ])("the chips' fade, $dir at the $at: left $left, right $right (Q7)", ({ dir, scrollLeft, left, right }) => {
+    expect(chipCues({ scrollLeft, scrollWidth: 1000, clientWidth: 400, rtl: dir === "RTL", threshold: 1 })).toEqual({
+      left,
+      right,
+    });
+  });
+
+  test("a row that fits shows no fade, and a sub-pixel scroll is under the threshold (Q7)", () => {
+    for (const rtl of [false, true]) {
+      expect(chipCues({ scrollLeft: 0, scrollWidth: 400, clientWidth: 400, rtl, threshold: 1 })).toEqual({
+        left: false,
+        right: false,
+      });
+      expect(
+        chipCues({ scrollLeft: rtl ? -0.5 : 0.5, scrollWidth: 400.5, clientWidth: 400, rtl, threshold: 1 }),
+      ).toEqual({ left: false, right: false });
+    }
   });
 });
 

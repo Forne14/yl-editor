@@ -23,6 +23,8 @@
 //   (`scaleOf`). The frame is the list ∩ every clipping ancestor, each inset by `clipInset`; the visible area also
 //   ∩ the window less its margins ∩ the side of the bar the window's centre is not on. A box with no area draws
 //   nothing and is read again next paint (F7).
+// - The chips' fade (`chipCues`): an edge shows its cue only while more than the threshold of the row is scrolled out
+//   past it, counted from the row's start in either direction; a row that fits shows none.
 
 export interface Rect {
   l: number;
@@ -240,6 +242,28 @@ export function chooseDock(bottom: Rect, top: Rect, fields: readonly Rect[]): Do
 /** The strip is compact (the phone's: chips, then tools in their place) on touch or when its full row doesn't fit. */
 export function isCompact(areaWidth: number, wideWidth: number, touch: boolean): boolean {
   return touch || areaWidth < wideWidth;
+}
+
+/**
+ * Which physical edges of the chips' row have chips scrolled out past them (Q7's fade), more than `threshold` px. The
+ * shell hands the scroller's numbers as read; `scrollLeft` runs 0..max in LTR and 0..-max in RTL, where 0 is the
+ * start (the right edge) and the chips run out to the left.
+ */
+export function chipCues(input: {
+  scrollLeft: number;
+  scrollWidth: number;
+  clientWidth: number;
+  rtl: boolean;
+  threshold: number;
+}): { left: boolean; right: boolean } {
+  const max = Math.max(input.scrollWidth - input.clientWidth, 0);
+  // How far the row is scrolled from its start, 0..max in either direction.
+  const scrolled = Math.min(Math.max(input.rtl ? -input.scrollLeft : input.scrollLeft, 0), max);
+  const pastStart = scrolled;
+  const pastEnd = max - scrolled;
+  const left = input.rtl ? pastEnd : pastStart;
+  const right = input.rtl ? pastStart : pastEnd;
+  return { left: left > input.threshold, right: right > input.threshold };
 }
 
 /** How far the chips scroll to put the current chip `peek` in from the leading edge, the previous one showing (Q7). */
