@@ -68,9 +68,10 @@ All bodies are JSON. `{base}` is the configured base.
   sending: on the wire it would read as "take the draft's value".
 - `publish`, `publish-paths` and `publish-due` refuse a payload that fails the entry's `publishSchema`
   ([store.md](store.md#publish-only-rules-publishschema)) with `422 validation`, `issues`, and `rule: "publish"` in
-  the error envelope, so a client can tell "not ready to go live" from "not valid to store". On `publish`, each issue
-  also carries `field`, as in `publish-check` (not on `publish-paths`, whose payload mixes draft and published
-  content).
+  the error envelope, so a client can tell "not ready to go live" from "not valid to store". On `publish` with an
+  `expectedVersion` matching the stored draft, each issue also carries `field`, as in `publish-check`; without one the
+  draft may have moved before the store read it, so issues carry `path` only. `publish-paths` never names `field` (its
+  payload mixes draft and published content).
 - `publish-check` asks whether the document's draft view would pass its publish rule, without writing:
   `{ ready: true }` or `{ ready: false, issues: [{ path, field, message }] }`, `path` the zod issue path (an array, as in
   a `422`'s `issues`), `field` the same path as a [path](paths.md) string in keyed form wherever a step lands on an
