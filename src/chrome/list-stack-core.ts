@@ -20,7 +20,8 @@
 // - Bounds. One state per dressed copy of a list (the shell keys it by list id and copy). Every event is O(items); no
 //   effect repeats: `show` only when current changed (Edit always says where it landed), `release` only on Done.
 // - Placement is pure arithmetic over boxes the shell read: all in client coordinates, scale divided out by the shell
-//   (`scaleOf`). The frame is the list ∩ every clipping ancestor, each inset by `clipInset`; the visible area also
+//   (`scaleOf`). The frame is the list ∩ every clip, each inset by `clipInset`: every clipping ancestor, and the list
+//   itself when it clips its own content (`own`, its own radius: P13, review round 3); the visible area also
 //   ∩ the window less its margins ∩ the side of the bar the window's centre is not on. A box with no area draws
 //   nothing and is read again next paint (F7).
 // - The chips' fade (`chipCues`): an edge shows its cue only while more than the threshold of the row is scrolled out
@@ -183,7 +184,8 @@ export function frameArea(input: {
 }): { area: Rect; home: Rect } | undefined {
   let home = input.list;
   if (empty(home)) return undefined;
-  for (const clip of input.clips) {
+  const own: Clip[] = input.own ? [{ box: input.list, ...input.own }] : [];
+  for (const clip of [...own, ...input.clips]) {
     const by = clipInset(clip.pad, clip.radius);
     home = meet(home, { l: clip.box.l + by, t: clip.box.t + by, r: clip.box.r - by, b: clip.box.b - by });
     if (empty(home)) return undefined;

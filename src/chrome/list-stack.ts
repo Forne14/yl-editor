@@ -14,7 +14,9 @@
 //   (`scaleOf`), lengths a custom property would leave unresolved (the pad, the gap, the safe area) from a probe element
 //   whose real properties the browser resolves. A box with no area draws nothing (`data-undrawn`), read again next paint.
 // - Clips are the list's ancestors that cut off at their own padding box (`clipsContent`): never html, and never body
-//   while its overflow is the viewport's (html's is `visible`). The viewport is cut to once, in `frameArea`.
+//   while its overflow is the viewport's (html's is `visible`). The list itself is one when it clips (`own`, with its
+//   own radius, P13): the frame and its halo are drawn inside it like inside any clip. The viewport is cut to once, in
+//   `frameArea`. All are read again each paint: nothing about a clip is cached.
 // - Paint order: the frame, its halo and its tag above every item whatever the host's z-index, the strip above them
 //   (chrome.css, stacked lists). Neither takes a host element's place in hit testing: the frame takes no pointer.
 // - The chips' fade (Q7) is `chipCues` over the scroller's numbers as read, in either direction (RTL's scrollLeft runs
@@ -516,6 +518,8 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
     const bar = host.bar.box();
     const placed = frameArea({
       list: origin.box,
+      // A list that clips (`overflow: hidden; border-radius` on the `ul`) cuts the frame's halo like an ancestor would.
+      own: clipsContent(list) ? { pad, radius: radiusOf(list, origin.box) * k } : undefined,
       clips,
       viewport: { l: 0, t: 0, r: window.innerWidth, b: window.innerHeight },
       margin: { l: side("left"), t: side("top"), r: side("right"), b: side("bottom") },
