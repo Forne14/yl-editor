@@ -135,6 +135,7 @@ beforeEach(() => {
       },
     }),
     "POST /api/content/field": echoField,
+    "POST /api/content/publish-check": () => ({ json: { ready: true } }),
     "POST /api/content/publish": (body) => ({
       json: { document: { ...wireDocument(String(body?.key), 9), isDraft: false } },
     }),
@@ -1246,7 +1247,9 @@ test("the sheet waits for the document's queued writes before it reads", async (
   press(title, "Enter");
   buttonNamed("Publish").click();
   await settle();
-  const routes = calls.map((call) => call.route).filter((route) => !route.startsWith("GET /api/content/documents"));
+  const routes = calls
+    .map((call) => call.route)
+    .filter((route) => !route.startsWith("GET /api/content/documents") && !route.includes("publish-check"));
   expect(routes.at(-2)).toBe("POST /api/content/field");
   expect(routes.at(-1)).toBe("GET /api/content/document?key=pages%2Fhome");
 });
@@ -3244,7 +3247,9 @@ describe("scheduling", () => {
     test("a press on Cancel that blurs it shows nothing until the press is over, so the button stays put", async () => {
       const { sheet, input } = await openHalfTyped();
       const cancel = buttonNamed("Cancel", sheet);
-      cancel.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      cancel.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, button: 0, isPrimary: true, pointerType: "mouse" }),
+      );
       await leave(input);
       expect(sheet.textContent).not.toContain(INCOMPLETE);
       window.dispatchEvent(new Event("pointerup"));
@@ -3257,7 +3262,9 @@ describe("scheduling", () => {
       const live = document.querySelector(".cms-live") as HTMLElement;
       live.textContent = "";
       const cancel = buttonNamed("Cancel", sheet);
-      cancel.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      cancel.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, button: 0, isPrimary: true, pointerType: "mouse" }),
+      );
       input.dispatchEvent(new FocusEvent("blur"));
       window.dispatchEvent(new Event("pointerup"));
       cancel.click();

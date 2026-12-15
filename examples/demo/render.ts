@@ -1,7 +1,15 @@
 // Server-side rendering of the demo page. Visitors get the published view and no editor markup; editors get the
 // draft view, `editable()` attributes on every field and the island.
 import { editable, type MediaRender, type StoredDocument } from "@yl/editor";
-import { INERT_PROJECT, PROJECT_CARDS, PROJECTS_DOC, ROLE_LABELS, STATUS_OPTIONS, type Session } from "./content.ts";
+import {
+  INERT_PROJECT,
+  PROJECT_CARDS,
+  PROJECTS_DOC,
+  ROLE_LABELS,
+  STATUS_OPTIONS,
+  STORY_DOC,
+  type Session,
+} from "./content.ts";
 
 export const escapeHtml = (value: string): string =>
   value.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
@@ -44,6 +52,8 @@ export interface PageDocuments {
   cards?: Readonly<Record<string, StoredDocument | null>>;
   /** Rendered only with `media`. */
   gallery?: StoredDocument | null;
+  /** Rendered only with `publishrule`. */
+  story?: StoredDocument | null;
   settings: StoredDocument | null;
 }
 
@@ -68,6 +78,8 @@ export interface RenderOptions {
   theme?: "editorial";
   /** Render the `pages/gallery` media fields and the footer logo (`?media=1`). */
   media?: boolean;
+  /** Render the `stories/atlas` cover fields, whose publish rule needs them and a category the page doesn't show (`?publishrule=1`). */
+  publishrule?: boolean;
   /** The renders of the media ids on the page, resolved by the store at page render. */
   renders?: ReadonlyMap<string, MediaRender>;
   /** `mountEditor({ media: { jobTimeoutMs } })` (`?mediaJobTimeout=`), so a spec can reach the give-up. */
@@ -177,6 +189,10 @@ export function renderPage(documents: PageDocuments, options: RenderOptions): st
   ].join("");
   const projectList = projectsField.list("project_order", { label: "Projects", noun: "project", keyBy: "value" });
 
+  const storyField = editable(editing ? STORY_DOC : undefined);
+  const story = payloadOf(documents.story ?? null);
+  const cover =
+    typeof story["cover"] === "object" && story["cover"] !== null ? (story["cover"] as Record<string, unknown>) : {};
   const galleryField = editable(editing ? "pages/gallery" : undefined);
   const gallery = payloadOf(documents.gallery ?? null);
   const hero = mediaOf(gallery["hero"], options.renders);
@@ -293,6 +309,15 @@ export function renderPage(documents: PageDocuments, options: RenderOptions): st
         ${heroHtml}
         ${cardHtml}
         ${hostToolsHtml}
+      </section>`
+          : ""
+      }${
+        options.publishrule
+          ? `
+      <section class="story" aria-labelledby="story-title">
+        <h2 id="story-title"${attributes(storyField("title", "text", { label: "Story heading" }))}>${escapeHtml(text(story["title"]))}</h2>
+        <p id="story-desktop"${attributes(storyField("cover.desktop", "text", { label: "Desktop image" }))}>${escapeHtml(text(cover["desktop"]))}</p>
+        <p id="story-phone"${attributes(storyField("cover.phone", "text", { label: "Phone image" }))}>${escapeHtml(text(cover["phone"]))}</p>
       </section>`
           : ""
       }

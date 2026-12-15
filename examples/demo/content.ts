@@ -47,8 +47,27 @@ export const settingsSchema = z.object({
   logo: mediaValue().nullable().optional(),
 });
 
+/**
+ * `stories/atlas` of `?publishrule=1`: a draft may leave the cover and the category empty, publishing may not. The
+ * cover is on the page; the category is not (an admin-only rule: "Not on this page"). Nothing is seeded: a spec seeds it.
+ */
+export const storySchema = z.object({
+  title: z.string(),
+  cover: z.object({ desktop: z.string().optional(), phone: z.string().optional() }).optional(),
+  category: z.string().optional(),
+});
+export const storyPublishSchema = z.object({
+  cover: z.object({
+    desktop: z.string({ error: "Add a desktop image" }).min(1, "Add a desktop image"),
+    phone: z.string({ error: "Add a phone image" }).min(1, "Add a phone image"),
+  }),
+  category: z.string({ error: "Pick a category" }).min(1, "Pick a category"),
+});
+export const STORY_DOC = "stories/atlas";
+
 const entries: RegistryEntry[] = [
   { type: "page", collection: "pages", schema: pageSchema },
+  { type: "story", collection: "stories", schema: storySchema, publishSchema: storyPublishSchema },
   { type: "settings", collection: "settings", schema: settingsSchema },
 ];
 
@@ -179,6 +198,7 @@ export const access = documentAccess({
   atomsOf: (locals) => (locals as Session | null)?.atoms ?? null,
   map: {
     page: { edit: "pages.edit", publish: "pages.publish" },
+    story: { edit: "pages.edit", publish: "pages.publish" },
     settings: { edit: "settings.manage", publish: "settings.manage" },
   },
 });

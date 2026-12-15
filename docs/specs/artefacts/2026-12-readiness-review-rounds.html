@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Publish readiness: what four review rounds keep finding (#84)</title>
+    <style>
+      body {
+        font:
+          16px/1.5 system-ui,
+          sans-serif;
+        max-width: 60rem;
+        margin: 2rem auto;
+        padding: 0 1rem;
+        color: #1c1d21;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        margin: 1rem 0;
+      }
+      th,
+      td {
+        border: 1px solid #dedbd3;
+        padding: 0.4rem 0.6rem;
+        text-align: left;
+        vertical-align: top;
+      }
+      .rec {
+        border-left: 4px solid #1f6f4f;
+        padding-left: 0.8rem;
+      }
+      code {
+        font-size: 0.9em;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Publish readiness: what four review rounds keep finding</h1>
+    <p>
+      #84 (Store: publish-only rules), PR #101 (feat(chrome): publish readiness on the Publish sheet). The store part
+      (PR #100) is merged. The chrome part has had four review rounds, with 0 false positives:
+    </p>
+    <table>
+      <tr>
+        <th>Round</th>
+        <th>Important</th>
+        <th>Where</th>
+      </tr>
+      <tr>
+        <td>1</td>
+        <td>7</td>
+        <td>Reopen on held docs, schedule toast, timeout, parent paths, redraw, list markers, CSS</td>
+      </tr>
+      <tr>
+        <td>2</td>
+        <td>3</td>
+        <td>Markers outside editing, a row removed mid-run, root issues</td>
+      </tr>
+      <tr>
+        <td>3</td>
+        <td>4</td>
+        <td>A stale row showing 0 issues, badge overlap, refresh counting own writes, 403</td>
+      </tr>
+      <tr>
+        <td>4</td>
+        <td>3</td>
+        <td>
+          Focus on a disabled Confirm, held docs missing from a partial-failure toast, keyed paths without a payload
+        </td>
+      </tr>
+    </table>
+    <p>
+      <strong>The pattern.</strong> The readiness core itself holds (a table-driven pure core with a property test). The
+      findings come from where it meets the existing bulk sheet. That sheet already runs a sequence of publishes with
+      partial failure, stop and resume. Readiness adds a third outcome, <em>held</em>, which each existing exit (done,
+      partial, stopped, focus after a run) must now handle. The shell also resolves issue paths from a cached payload,
+      which is missing in exactly the case now held back: a draft that fails its own schema.
+    </p>
+
+    <h2>Today (round 4)</h2>
+    <ul>
+      <li>
+        <strong>Toast after a mixed run.</strong> Three rows: A publishes, B fails with a 500, C is held. The toast
+        reads "Publish: 1 of 2 done. Not done: B" and C is not named.
+      </li>
+      <li>
+        <strong>Keyed list items.</strong> The check answers <code>["team", 0, "photo"]</code>, but the page names that
+        field <code>team[_key=a].photo</code>. The chrome maps index to key from its cached draft. A draft that fails
+        its schema has no cached payload (<code>GET document</code> answers 422), so the issue reads "Not on this page".
+      </li>
+      <li>
+        <strong>Focus.</strong> When Confirm becomes disabled while it has focus, focus drops to the body. This is a
+        bug, and it is being fixed now: focus moves to the first Go to field, or else to the sheet.
+      </li>
+    </ul>
+
+    <h2>Decision 1: what the toast says after a mixed run</h2>
+    <table>
+      <tr>
+        <th>Option</th>
+        <th>Editor sees</th>
+        <th>Site developer</th>
+      </tr>
+      <tr>
+        <td class="rec"><strong>A (recommended).</strong> One extra sentence on the existing toast</td>
+        <td>"Publish: 1 of 2 done. Not done: B. C stayed a draft: not ready." with "Show what's missing"</td>
+        <td>New key <code>readinessHeldAlso</code>: "{keys} stayed a draft: not ready."</td>
+      </tr>
+      <tr>
+        <td>B. Two toasts in a row</td>
+        <td>The failure toast, then the held toast after it is closed</td>
+        <td>No new key, but a toast queue, which is a new mechanism</td>
+      </tr>
+    </table>
+
+    <h2>Decision 2: how an issue finds a field inside a keyed list</h2>
+    <table>
+      <tr>
+        <th>Option</th>
+        <th>What changes</th>
+        <th>Cost</th>
+      </tr>
+      <tr>
+        <td class="rec">
+          <strong>A (recommended).</strong> The server names the field. <code>publish-check</code> issues gain
+          <code>field</code>, the path string in keyed form wherever the step lands on a keyed item
+          (<code>team[_key=a].photo</code>). The server has the payload, so the chrome matches on <code>field</code>
+          and needs no cache.
+        </td>
+        <td>
+          An additive wire field (a minor release). A whole class of bugs goes: resolution no longer depends on what the
+          chrome has cached.
+        </td>
+        <td>Small: <code>handlers.ts</code>, <code>wire-types.ts</code>, the client and the shell's matching</td>
+      </tr>
+      <tr>
+        <td>B. The chrome reads the draft unvalidated to map index to key</td>
+        <td>One more request per not-ready row, and a mechanism that is shared and finishes later</td>
+        <td>Medium, and another request to own and cancel</td>
+      </tr>
+      <tr>
+        <td>C. Accept it as a limit</td>
+        <td>A keyed item in an invalid draft reads "Not on this page"</td>
+        <td>None, but it is wrong on screen</td>
+      </tr>
+    </table>
+    <p>
+      <strong>Recommendation:</strong> 1A and 2A. Then one more review round. If it still finds bugs in the run/held
+      interplay, the next step is to cut scope: ship the sheet rows (A) and move markers (C) to a follow-up ticket.
+    </p>
+  </body>
+</html>

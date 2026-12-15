@@ -134,7 +134,8 @@ export interface ContentClient {
    * Whether the draft passes the entry's publish rule right now, and the issues when it does not. Gated by `canEdit`
    * or `canPublish`. Asks the server; the check is not repeated by `publish`, which still refuses a failing draft.
    */
-  publishCheck(key: string): Promise<PublishCheckResponse>;
+  /** Whether the draft would pass its publish rules. `signal` aborts the request (the chrome cancels a stale check). */
+  publishCheck(key: string, options?: { signal?: AbortSignal }): Promise<PublishCheckResponse>;
   discard(key: string, options?: WriteOptions): Promise<WireDocument | null>;
   retire(key: string, options?: WriteOptions): Promise<WireDocument>;
   restore(key: string, options?: WriteOptions): Promise<WireDocument>;
@@ -513,7 +514,8 @@ export function createContentClient(options: ContentClientOptions = {}): Content
       return post("restore-revision", { key, revisionId, expectedVersion });
     },
     publishDue: () => send<PublishDueResponse>("POST", "publish-due", {}),
-    publishCheck: (key) => send<PublishCheckResponse>("POST", "publish-check", { key }),
+    publishCheck: async (key, { signal } = {}) =>
+      (await (await request("POST", "publish-check", { key }, signal)).json()) as PublishCheckResponse,
     discard: async (key, options) => {
       const { expectedVersion } = optionsOf("discard", options);
       return (await send<{ document: WireDocument | null }>("POST", "discard", { key, expectedVersion })).document;

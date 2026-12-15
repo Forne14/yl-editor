@@ -1,5 +1,6 @@
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { z } from "zod";
 import { contractRegistry } from "../contract.ts";
 import { createSqliteContentStore } from "../sqlite-store.ts";
 import { makeTestDb } from "../test-support.ts";
@@ -372,7 +373,7 @@ describe("publish rule on the wire", () => {
       expect(status).toBe(200);
       expect(body).toEqual({
         ready: false,
-        issues: [{ path: ["tags"], message: "Remove the wip tag before publishing" }],
+        issues: [{ path: ["tags"], field: "tags", message: "Remove the wip tag before publishing" }],
       });
       expect((await store.get("notes/first", { draft: true }))?.version).toBe(created.version);
       expect(events).toEqual([]);
@@ -391,6 +392,153 @@ describe("publish rule on the wire", () => {
       const missing = await call(post("publish-check", { key: "notes/none" }));
       expect([missing.status, missing.body.error.code]).toEqual([404, "not_found"]);
     });
+  });
+});
+
+// Review round 4 of #101 (feat(chrome): publish readiness on the Publish sheet), ruling 2A: the server names the
+// field, in the paths.md grammar, keyed wherever a step lands on an item carrying `_key` in the payload it checked.
+describe("issue field", () => {
+  const member = z.object({ _key: z.string().optional(), name: z.string(), photo: z.string().optional() });
+  const teamEntry = (strict: boolean): RegistryEntry => ({
+    type: "team",
+    collection: "teams",
+    schema: z.object({ team: z.array(strict ? member.extend({ name: z.string().min(1) }) : member) }),
+    publishSchema: z.any().superRefine((payload, context) => {
+      const team = (payload as { team: { photo?: string }[] }).team;
+      team.forEach((item, index) => {
+        if (!item.photo) context.addIssue({ code: "custom", path: ["team", index, "photo"], message: "Add a photo" });
+      });
+      if (team.length < 3) context.addIssue({ code: "custom", path: [], message: "Three people at least" });
+    }),
+  });
+  const registryOf = (entry: RegistryEntry) => ({
+    entry: (type: string) => (type === entry.type ? entry : undefined),
+    byCollection: (collection: string) => (collection === entry.collection ? entry : undefined),
+  });
+  const crew = { team: [{ _key: "a", name: "Ana" }, { name: "Bo" }] };
+  const handlersOver = (teamStore: ContentStore, strict: boolean) =>
+    createContentHandlers({
+      store: teamStore,
+      registry: registryOf(teamEntry(strict)),
+      access: fake.access,
+      locals: () => session,
+      actor: () => "ada",
+    });
+  const send = async (over: ContentHandlers, request: Request) => {
+    const response = await over.handle(request);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return { status: response.status, body: (await response.json()) as Record<string, any> };
+  };
+
+  test("publish-check names each issue's field: keyed on a keyed item, indexed on another, empty at the root", async () => {
+    const teamStore = createSqliteContentStore(db, registryOf(teamEntry(false)));
+    await teamStore.create("team", "crew", crew);
+    const { body } = await send(handlersOver(teamStore, false), post("publish-check", { key: "teams/crew" }));
+    expect(body).toEqual({
+      ready: false,
+      issues: [
+        { path: ["team", 0, "photo"], field: "team[_key=a].photo", message: "Add a photo" },
+        { path: ["team", 1, "photo"], field: "team.1.photo", message: "Add a photo" },
+        { path: [], field: "", message: "Three people at least" },
+      ],
+    });
+  });
+
+  // Review round 8 of #101 (feat(chrome): publish readiness on the Publish sheet), J3: the route's gate read and the
+  // store's validated read are two reads. When a write lands between them, `field` is named from the read whose
+  // payload the issues came from, so it never names another item than the issue's path.
+  test("publish-check names field from the checked draft when it moved after the route's own read", async () => {
+    const teamStore = createSqliteContentStore(db, registryOf(teamEntry(false)));
+    await teamStore.create("team", "crew", {
+      team: [
+        { _key: "a", name: "Ana" },
+        { _key: "b", name: "Bo", photo: "p" },
+      ],
+    });
+    // The gate's read saw the version before: the same items, the other way round.
+    const moved: ContentStore = {
+      ...teamStore,
+      get: async (key, options) => {
+        const document = await teamStore.get(key, options);
+        if (!document || options?.unvalidated !== true) return document;
+        const team = (document.payload as { team: unknown[] }).team;
+        return { ...document, version: document.version - 1, payload: { team: [...team].reverse() } };
+      },
+    };
+    const { body } = await send(handlersOver(moved, false), post("publish-check", { key: "teams/crew" }));
+    expect(body.issues).toEqual([
+      { path: ["team", 0, "photo"], field: "team[_key=a].photo", message: "Add a photo" },
+      { path: [], field: "", message: "Three people at least" },
+    ]);
+  });
+
+  test("a draft that fails its own schema still gets keyed fields, from the payload as stored", async () => {
+    const loose = createSqliteContentStore(db, registryOf(teamEntry(false)));
+    await loose.create("team", "crew", { team: [{ _key: "a", name: "", photo: "p.jpg" }] });
+    const strict = createSqliteContentStore(db, registryOf(teamEntry(true)), { onReadIssue: () => {} });
+    const { body } = await send(handlersOver(strict, true), post("publish-check", { key: "teams/crew" }));
+    expect(body.ready).toBe(false);
+    expect(body.issues).toEqual([expect.objectContaining({ path: ["team", 0, "name"], field: "team[_key=a].name" })]);
+  });
+
+  // Review round 5: both routes name `field` from the same payload, the stored draft read unvalidated (migrated), which
+  // keeps the `_key`s the page's markup is written with even when the schema's item object strips them.
+  test("publish-check and a publish refusal name the same keyed field when the schema strips _key", async () => {
+    const stripping: RegistryEntry = {
+      ...teamEntry(false),
+      schema: z.object({ team: z.array(z.object({ name: z.string(), photo: z.string().optional() })) }),
+    };
+    const loose = createSqliteContentStore(db, registryOf(teamEntry(false)));
+    const created = await loose.create("team", "crew", {
+      team: [
+        { _key: "a", name: "Ana" },
+        { _key: "b", name: "Bo", photo: "p" },
+      ],
+    });
+    const strippingStore = createSqliteContentStore(db, registryOf(stripping));
+    const over = createContentHandlers({
+      store: strippingStore,
+      registry: registryOf(stripping),
+      access: fake.access,
+      locals: () => session,
+      actor: () => "ada",
+    });
+    const checked = await send(over, post("publish-check", { key: "teams/crew" }));
+    const refused = await send(over, post("publish", { key: "teams/crew", expectedVersion: created.version }));
+    expect([refused.status, refused.body.error.rule]).toEqual([422, "publish"]);
+    const fields = (issues: { field?: string }[]) => issues.map((issue) => issue.field);
+    expect(fields(checked.body.issues)).toEqual(["team[_key=a].photo", ""]);
+    expect(fields(refused.body.error.issues)).toEqual(fields(checked.body.issues));
+  });
+
+  test("a publish refused by the rule answers the same fields in its 422 issues", async () => {
+    const teamStore = createSqliteContentStore(db, registryOf(teamEntry(false)));
+    const created = await teamStore.create("team", "crew", crew);
+    const { status, body } = await send(
+      handlersOver(teamStore, false),
+      post("publish", { key: "teams/crew", expectedVersion: created.version }),
+    );
+    expect([status, body.error.rule]).toEqual([422, "publish"]);
+    expect(body.error.issues.map((issue: { field?: string }) => issue.field)).toEqual([
+      "team[_key=a].photo",
+      "team.1.photo",
+      "",
+    ]);
+  });
+
+  // Review round 7 of #101, H3: only `expectedVersion` ties the gate's read to the draft the store refused (the same
+  // version, or a 409). Without it the draft may have moved in between, so a refusal names no field: `path` only, and
+  // the chrome falls back to matching it.
+  test("a publish refused without expectedVersion names no field: its issues carry path only", async () => {
+    const teamStore = createSqliteContentStore(db, registryOf(teamEntry(false)));
+    await teamStore.create("team", "crew", crew);
+    const { status, body } = await send(handlersOver(teamStore, false), post("publish", { key: "teams/crew" }));
+    expect([status, body.error.rule]).toEqual([422, "publish"]);
+    expect(body.error.issues).toEqual([
+      { code: "custom", path: ["team", 0, "photo"], message: "Add a photo" },
+      { code: "custom", path: ["team", 1, "photo"], message: "Add a photo" },
+      { code: "custom", path: [], message: "Three people at least" },
+    ]);
   });
 });
 

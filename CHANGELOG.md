@@ -15,12 +15,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   extends `ContentValidationError`); reads and draft writes never check it, so a live document that fails it keeps
   serving and can be edited. `publishDue` clears the schedule of a document that fails the rule and reports it once,
   without retrying. Over HTTP the publish routes answer the existing `422 validation` with `rule: "publish"`, and the
-  new `POST publish-check { key }` (`ContentClient.publishCheck`) says whether the draft is ready and why not. The new
+  new `POST publish-check { key }` (`ContentClient.publishCheck`) says whether the draft is ready and why not, each
+  issue naming its field as a keyed path string (`field`). The new
   `publishIssues(entry, payload)` helper is the check itself. **Custom stores** must call it (or parse
   `publishSchema`) in `publish`, `publishDue` and `publishPaths`: the contract suite's new publish-rule cases run by
   default (the `publishDue` ones need `reopen`), using a rule on `contractRegistry`'s `note` entry, so a host passing its
   own registry must merge that entry as is. A `publish-due` `failed` entry and `ContentRequestError` carry
   `rule: "publish"`. See `docs/store.md` → Publish-only rules.
+- The Publish sheet shows what a document still lacks before Publish (#84): each row asks `publish-check`, lists the
+  host's messages with Go to field (it focuses the field), and Publish all skips a document that isn't ready
+  ("Publish 2 of 3"). New `defaultStrings` keys: `readinessChecking`,
+  `readinessOne`, `readinessMany`, `readinessGoTo`, `readinessGoToFor`, `readinessOffPage`, `readinessLocked`,
+  `readinessFailed`, `readinessStale`, `readinessSkipNote`, `readinessAllHeld`, `readinessSkipped`,
+  `readinessScheduledSkipped`, `readinessHeldAlso`, `readinessShow`,
+  `publishSome`, `scheduleSome`. See `docs/chrome.md` → Publish readiness.
+
+### Changed
+
+- A draft that fails its own schema is now held back by the Publish sheet as not ready, with the schema's messages and
+  Go to field, instead of being sent and refused with a `422` (#84). This applies on every host, with or without
+  `publishSchema`; the server still refuses it as before.
 
 ## [2.0.0] - 2026-12-14
 

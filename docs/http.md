@@ -68,10 +68,15 @@ All bodies are JSON. `{base}` is the configured base.
   sending: on the wire it would read as "take the draft's value".
 - `publish`, `publish-paths` and `publish-due` refuse a payload that fails the entry's `publishSchema`
   ([store.md](store.md#publish-only-rules-publishschema)) with `422 validation`, `issues`, and `rule: "publish"` in
-  the error envelope, so a client can tell "not ready to go live" from "not valid to store".
+  the error envelope, so a client can tell "not ready to go live" from "not valid to store". On `publish` with an
+  `expectedVersion` matching the stored draft, each issue also carries `field`, as in `publish-check`; without one the
+  draft may have moved before the store read it, so issues carry `path` only. `publish-paths` never names `field` (its
+  payload mixes draft and published content).
 - `publish-check` asks whether the document's draft view would pass its publish rule, without writing:
-  `{ ready: true }` or `{ ready: false, issues: [{ path, message }] }`, `path` the zod issue path (an array, as in
-  a `422`'s `issues`) and `message` the host's zod message. A draft that fails its own schema answers
+  `{ ready: true }` or `{ ready: false, issues: [{ path, field, message }] }`, `path` the zod issue path (an array, as in
+  a `422`'s `issues`), `field` the same path as a [path](paths.md) string in keyed form wherever a step lands on an
+  item with a `_key` (`team[_key=a].photo`), so a client can find the field without the payload, and `message` the
+  host's zod message. A draft that fails its own schema answers
   `ready: false` with those issues; with no draft, the published payload is checked. `ready` speaks for the rules only (the
   draft schema and `publishSchema`), not for the document's state: a document with no draft, or a retired one, can
   answer `ready: true` and still be refused by `publish` with `409 state`. It needs `canEdit` or
@@ -511,7 +516,7 @@ try {
 | `array(key, path, op, { expectedVersion? }?)`                  | `WireDocument`                 |
 | `publish(key, { at?, expectedVersion? }?)`                     | `WireDocument`                 |
 | `publishPaths(key, entries, { expectedVersion? }?)`            | `WireDocument`                 |
-| `publishCheck(key)`                                            | `PublishCheckResponse`         |
+| `publishCheck(key, { signal? }?)`                              | `PublishCheckResponse`         |
 | `unpublish(key, { expectedVersion? }?)`                        | `WireDocument`                 |
 | `restoreRevision(key, revisionId, { expectedVersion? }?)`      | `WireDocument`                 |
 | `publishDue()`                                                 | `{ documents, failed }`        |
