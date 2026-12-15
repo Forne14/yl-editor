@@ -1,4 +1,4 @@
-# #83 stacked lists: build policy (draft, before plan review)
+# #83 stacked lists: build policy (ruled 2026-12-16)
 
 Ticket: #83 (Chrome: keyed lists on stacked, clipped or full-bleed hosts). Approved board:
 `docs/specs/artefacts/2026-12-stacked-lists.html`, option **A1** with B's placement, picks recorded on the issue
@@ -178,13 +178,34 @@ supersede the lines they name.
 - **F11 (P9)** The check for a host that hides the current item reads computed `visibility`, `opacity`,
   `pointer-events`, and `inert`/`aria-hidden` on the item and its ancestors, at each switch, once per kind.
 
-## Open questions for Yassine
+## Rulings on the open questions (Yassine, 2026-12-16)
 
-- **Q1** The host's part in showing the current item (P8, P9). The portfolio hero hides inactive slides with
-  `opacity: 0` and `inert` from its script, so R3 alone shows a blank, unreachable slide there.
-- **Q2** Which item is current on Edit (P20): the first, or the one the host was showing?
-- **Q3** Where the phone tools and the frame's tag go so they never cover the item's fields (R9, P15), and what the strip
-  does when it covers a field at rest. Needs a rendered addendum to the board.
-- **Q4** The strip following the viewport while the hero is scrolled (P14).
-- **Q5** Dropping the "items don't overlap" warning (P4).
-- **Q6** Where Tab goes after the strip.
+Addendum: `docs/specs/artefacts/2026-12-stacked-lists-addendum.html` (https://claude.ai/artifact/NHmWxQiyWZoQcuBKZsictC).
+These supersede P8, P9, P14, P15, P20, P23, P26, P27 and P4 where they differ.
+
+- **Q1 Static editor markup.** The documented host contract: when the server renders for an editor, the host renders
+  every item paintable and not `inert`/`aria-hidden` (no `display: none`, `opacity: 0`, `visibility: hidden` or
+  `pointer-events: none` on inactive items), puts the first item on top with its own CSS, and runs no autoplay and no
+  slide navigation of its own. The chrome hides the inactive items while editing. This survives a list swap, because
+  the swapped-in server HTML is the same editor markup. P9/F11's warning stays for a host that breaks it.
+- **Q2 Current on Edit:** the item holding a focused field, else the first.
+- **Q3 Phone tools: T1.** The tools replace the chip row inside the strip; a × (accessible name "Close actions",
+  approved copy) returns to the chips. The strip keeps its height; nothing moves.
+- **Q4 Strip over a low field: D3.** When the strip at the bottom would cover a field of any item, the strip docks at
+  the top of the frame instead. Decided once per list per paint from the fields' rendered boxes, not per item, so it
+  never jumps between items. (Placement only: it never changes what is dressed.)
+- **Q5 Touch:** no chip drag on touch (`pointerType` touch); reorder by Earlier/Later. Mouse and pen drag a chip, with a
+  movement threshold so a click still shows the item; the drag moves chips only and calls `drop` on release.
+- **Q6 Scroll:** the strip is pinned to the viewport's bottom (or top under D3) inside the visible part of the list
+  (P14); when that part is shorter than the strip, it sits at the list's edge and scrolls away with it.
+- **Q7 Fade cue:** subtle, 20 px, with the current chip scrolled in so the previous one peeks out (about 46 px).
+- **Q8 Tag:** inside the frame at its top inline end. A field in that corner sits under it: known limit.
+- **Q9 Discard of a never-published document:** undressed, as Done (today's code). P23's "frame and Add" is dropped.
+- **Q10 Undo:** an Undo button sits in the strip after Add while a removal can be undone. A stack variant of
+  `itemRemoved` says where it is: "{item} removed. {count} left. Undo: press {shortcut}, or find the Undo button in the
+  strip." (new key `itemRemovedStack`).
+- **Q11 Tab:** the strip is one Tab stop (chips, Add, Undo and tools in one toolbar, roving tabindex, arrows move
+  inside, Home/End to the ends); Enter or Space on a chip shows its item; Enter on the current chip focuses its first
+  field.
+- **Q12** The "items don't overlap" warning is dropped (P4). **Q13** A value list or an unknown layout value ignores the
+  layout with the existing once-per-list warning (P1).
