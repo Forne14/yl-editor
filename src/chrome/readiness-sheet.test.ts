@@ -805,3 +805,61 @@ test("press (G2): an answer landing during a press on the actions changes Confir
   expect(confirm.textContent).toBe("Publish 1 of 2");
   expect(sheet.textContent).toContain("1 of 2 won’t be published until fixed.");
 });
+
+test("press (G2): an answer landing during a press redraws the row only after it, so Confirm doesn't move", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const waiting: ((answer: Answer) => void)[] = [];
+  handlers["POST /api/content/publish-check"] = (body) =>
+    body?.key === "pages/atlas" ? new Promise<Answer>((resolve) => waiting.push(resolve)) : { json: { ready: true } };
+  await openSheet();
+  const row = document.querySelector<HTMLElement>('.cms-sheet li[data-key="pages/atlas"]') as HTMLElement;
+  (sheetButton("Publish") as HTMLButtonElement).dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  for (const answer of waiting) answer(notReady());
+  await settle();
+  expect(row.textContent).toContain("Checking if pages/atlas is ready…");
+  expect(row.querySelector(".cms-readiness")).toBeNull();
+  window.dispatchEvent(new Event("pointerup"));
+  await settle();
+  expect(row.querySelector(".cms-readiness")?.textContent).toContain("Add a desktop image");
+});
+
+test("press (G2): a row a 403 takes off during a press leaves only after it", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const waiting: ((answer: Answer) => void)[] = [];
+  handlers["POST /api/content/publish-check"] = (body) =>
+    body?.key === "pages/atlas" ? new Promise<Answer>((resolve) => waiting.push(resolve)) : { json: { ready: true } };
+  await openSheet();
+  (sheetButton("Publish") as HTMLButtonElement).dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  for (const answer of waiting) answer({ status: 403, json: { error: { code: "forbidden", message: "no" } } });
+  await settle();
+  expect(document.querySelector('.cms-sheet li[data-key="pages/atlas"]')).not.toBeNull();
+  window.dispatchEvent(new Event("pointerup"));
+  await settle();
+  expect(document.querySelector('.cms-sheet li[data-key="pages/atlas"]')).toBeNull();
+});
+
+test("catch-up: a conflict's summary read that finds a new version, publish access kept, asks the row again", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  handlers["POST /api/content/publish-check"] = () => ({ json: { ready: true } });
+  const published = handlers["POST /api/content/publish"] as Handler;
+  handlers["POST /api/content/publish"] = (body) =>
+    body?.key === "pages/atlas"
+      ? { status: 409, json: { error: { code: "conflict", message: "Stale" } } }
+      : published(body);
+  await openSheet();
+  const asked = () => checks().filter((call) => call.body?.key === "pages/atlas").length;
+  expect(asked()).toBe(1);
+  // Another editor moved it; this caller may publish but no longer edit it.
+  handlers["GET /api/content/documents"] = () => ({
+    json: {
+      documents: {
+        "pages/atlas": { ...summary("pages/atlas", false, true), version: 7 },
+        "pages/harbor": summary("pages/harbor"),
+      },
+    },
+  });
+  (sheetButton("Publish") as HTMLButtonElement).click();
+  await settle();
+  expect(document.querySelector('.cms-sheet li[data-key="pages/atlas"]')).not.toBeNull();
+  expect(asked()).toBe(2);
+});
