@@ -45,6 +45,7 @@ import {
   DocumentsQuerySchema,
   ERROR_STATUS,
   FieldRequestSchema,
+  FieldsRequestSchema,
   KeyRequestSchema,
   MAX_MEDIA_IDS,
   MediaFieldQuerySchema,
@@ -199,6 +200,9 @@ const DEFAULT_BUSY_RETRY_MS = 5000;
 
 /** The route names that exist only with the `media` option. */
 const MEDIA_ROUTES = new Set(["media", "media-job"]);
+
+/** The route that exists only when the store has `writeFields`. */
+const FIELDS_ROUTE = "fields";
 
 const json = (status: number, body: unknown, headers: Record<string, string> = {}): Response =>
   new Response(JSON.stringify(body), {
@@ -981,6 +985,24 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
         return { body: { document }, change: { action: "field", key: body.key, document } };
       },
     },
+    // Mounted only when the store has `writeFields` at construction (#87 W2); see the spread below.
+    ...(typeof store.writeFields === "function"
+      ? {
+          fields: {
+            POST: async (context: RequestContext) => {
+              const body = await parseBody(context.request, FieldsRequestSchema);
+              await gate(context, body.key, "canEdit");
+              // Called on the store, never through a captured reference: a class-based store keeps its `this`.
+              const document = await (store.writeFields as NonNullable<ContentStore["writeFields"]>)(
+                body.key,
+                body.entries,
+                context.writeContext(body.expectedVersion),
+              );
+              return { body: { document }, change: { action: "field" as const, key: body.key, document } };
+            },
+          },
+        }
+      : {}),
     array: {
       POST: async (context) => {
         const body = await parseBody(context.request, ArrayRequestSchema);
@@ -1147,6 +1169,7 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
   );
 
   let warnedMediaOff = false;
+  let warnedFieldsOff = false;
 
   /**
    * The draft view a conflict carries as `current`, or null. It is what `GET document` serves, so it goes only to a
@@ -1202,6 +1225,13 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
           console.warn(
             `[@yl/editor/http] ${request.method} ${name} answered 404: the media routes are off. ` +
               "Pass createContentHandlers({ media: { store, maxBytes } }) to turn them on.",
+          );
+        }
+        if (name === FIELDS_ROUTE && !warnedFieldsOff) {
+          warnedFieldsOff = true;
+          console.warn(
+            `[@yl/editor/http] ${request.method} ${name} answered 404: the store has no writeFields. ` +
+              "Implement ContentStore.writeFields (see docs/store.md) to turn the route on.",
           );
         }
         return errorResponse("route_not_found", "Unknown route");

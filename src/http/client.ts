@@ -497,10 +497,11 @@ export function createContentClient(options: ContentClientOptions = {}): Content
       return post("field", { key, path, value, expectedVersion });
     },
     writeFields: async (key, entries, options) => {
-      void key;
-      void entries;
-      void options;
-      throw new Error("not implemented");
+      const { expectedVersion } = optionsOf("writeFields", options);
+      // JSON drops an undefined value, which the schema would then read as a missing one: refuse it here, as the store does.
+      if (entries.some((entry) => entry.value === undefined))
+        throw new TypeError("writeFields: an entry's value is undefined; null is a legal value");
+      return post("fields", { key, entries, expectedVersion });
     },
     array: async (key, path, op, options) => {
       const { expectedVersion } = optionsOf("array", options);

@@ -6,9 +6,17 @@ import {
   type MediaRender,
   type Revision,
   type StoredDocument,
+  type WriteEntry,
 } from "../types.ts";
 import { MAX_PUBLISH_PATHS, MAX_WRITE_PATHS } from "./limits.ts";
-import type { WireArrayOp, WireDocument, WireMediaField, WireMediaRender, WireRevision } from "./wire-types.ts";
+import type {
+  WireArrayOp,
+  WireDocument,
+  WireMediaField,
+  WireMediaRender,
+  WireRevision,
+  WireWriteEntry,
+} from "./wire-types.ts";
 
 /** Every wire type and constant, so server code can import the whole contract from one module. */
 export * from "./wire-types.ts";
@@ -22,10 +30,22 @@ export const FieldRequestSchema = z.object({ key, path: z.string(), value: z.unk
 export type FieldRequest = z.infer<typeof FieldRequestSchema>;
 
 /** Body of `fields`: one to `MAX_WRITE_PATHS` entries written at once, validated once. */
-export const FieldsRequestSchema = z.object({ key });
+export const FieldsRequestSchema = z.object({
+  key,
+  entries: z
+    .array(
+      z.object({
+        path: z.string(),
+        // `z.unknown()` accepts a missing key in some zod versions, so `undefined` is refused explicitly; `null` is legal.
+        value: z.unknown().refine((value) => value !== undefined, "value is required"),
+      }),
+    )
+    .min(1)
+    .max(MAX_WRITE_PATHS),
+  expectedVersion,
+});
 /** Body of `fields`, as parsed. */
 export type FieldsRequest = z.infer<typeof FieldsRequestSchema>;
-void MAX_WRITE_PATHS;
 
 /** Body of `array`: one `ArrayOp` on the array at `path` of the draft. */
 export const ArrayRequestSchema = z.object({ key, path: z.string(), op: ArrayOpSchema, expectedVersion });
@@ -128,5 +148,6 @@ const wireMatchesCore: [
   Same<WireMediaRender, MediaRender>,
   Same<WireMediaField, MediaFieldRef>,
   Same<WireRevision, Revision>,
-] = [true, true, true, true, true];
+  Same<WireWriteEntry, WriteEntry>,
+] = [true, true, true, true, true, true];
 void wireMatchesCore;

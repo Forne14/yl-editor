@@ -202,6 +202,60 @@ export function applyArrayOp<T>(root: T, path: Segment[], op: ArrayOp): T {
   return clone;
 }
 
+/** Whether two parsed paths address the same value or one lies inside the other. An index and a key at one depth count as the same step. Conservative: internal, not exported from the package. */
+export function pathsOverlap(left: readonly Segment[], right: readonly Segment[]): boolean {
+  const sameStep = (a: Segment, b: Segment): boolean => {
+    const keyA = typeof a === "object" ? a.key : undefined;
+    const keyB = typeof b === "object" ? b.key : undefined;
+    if (keyA !== undefined && keyB !== undefined) return keyA === keyB;
+    if (keyA !== undefined || keyB !== undefined) return typeof a === "number" || typeof b === "number";
+    return a === b;
+  };
+  const shared = Math.min(left.length, right.length);
+  for (let i = 0; i < shared; i++) if (!sameStep(left[i] as Segment, right[i] as Segment)) return false;
+  return true;
+}
+
+/**
+ * Resolves `path` against `root` without writing: every `_key` step becomes the index it has in `root`. Throws
+ * `PathError` for exactly the paths `setAt` refuses, with `setAt`'s texts. Internal: `applyWrites` and `publishPaths`.
+ */
+export function resolveSegments(root: unknown, path: readonly Segment[]): PathSegment[] {
+  if (path.length === 0) throw new PathError("Empty path");
+  path.forEach(checkSegment);
+  const resolved: PathSegment[] = [];
+  let node: unknown = root;
+  path.forEach((seg, i) => {
+    if (i < path.length - 1) {
+      requireKeyed(node, seg);
+      const next = childOf(node, seg);
+      if (next === undefined || next === null || typeof next !== "object")
+        throw new PathError(`No container at ${label(seg)}`);
+      resolved.push(isKeySegment(seg) ? keyedIndex(node, seg.key) : seg);
+      node = next;
+    } else if (isKeySegment(seg)) {
+      if (!Array.isArray(node)) throw new PathError("Key into a non-array");
+      requireKeyed(node, seg);
+      resolved.push(keyedIndex(node, seg.key));
+    } else if (typeof seg === "number") {
+      if (!Array.isArray(node)) throw new PathError("Index into a non-array");
+      if (seg >= node.length) throw new PathError(`Index ${seg} out of range`);
+      resolved.push(seg);
+    } else {
+      if (!isRecord(node)) throw new PathError("Key into a non-object");
+      resolved.push(seg);
+    }
+  });
+  return resolved;
+}
+
+/** Writes `value` at a path `resolveSegments` returned for this very tree, in place. Internal. */
+export function assignResolved(tree: unknown, path: readonly PathSegment[], value: unknown): void {
+  let node = tree as Record<PathSegment, unknown>;
+  for (const seg of path.slice(0, -1)) node = node[seg] as Record<PathSegment, unknown>;
+  node[path[path.length - 1] as PathSegment] = value;
+}
+
 /*
  * `applyWrites` invariants (#87, policy A1 to A4 in docs/specs/2026-12-87-write-fields-policy.md):
  * - Pure: the input payload is never mutated. The payload is cloned once; every entry is written into that clone. Values
@@ -220,10 +274,36 @@ export function applyArrayOp<T>(root: T, path: Segment[], op: ArrayOp): T {
 
 /**
  * A copy of `payload` with every entry's value written at its path, all or nothing. See the invariants above and
- * docs/paths.md. Throws `PathError`.
+ * docs/paths.md. The result holds the values by reference. Throws `PathError`.
  */
 export function applyWrites<T>(payload: T, entries: readonly WriteEntry[]): T {
-  void payload;
-  void entries;
-  throw new Error("not implemented");
+  if (!Array.isArray(entries) || entries.length === 0) throw new PathError("applyWrites needs at least one entry");
+  const parsed = entries.map((entry: unknown, index) => {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry))
+      throw new PathError(`Entry ${index} is not an object`);
+    const { path, value } = entry as { path?: unknown; value?: unknown };
+    if (typeof path !== "string") throw new PathError(`Entry ${index} has no string path`);
+    const segments = parsePath(path);
+    if (value === undefined) throw new PathError(`${JSON.stringify(path)}: the value is undefined`);
+    return { path, segments, value };
+  });
+  parsed.forEach((entry, index) =>
+    parsed.slice(index + 1).forEach((other) => {
+      if (pathsOverlap(entry.segments, other.segments))
+        throw new PathError(
+          `Paths must not repeat or contain one another: ${JSON.stringify(entry.path)} and ${JSON.stringify(other.path)}`,
+        );
+    }),
+  );
+  const resolved = parsed.map((entry) => {
+    try {
+      return resolveSegments(payload, entry.segments);
+    } catch (error) {
+      if (error instanceof PathError) throw new PathError(`${JSON.stringify(entry.path)}: ${error.message}`);
+      throw error;
+    }
+  });
+  const next = structuredClone(payload);
+  resolved.forEach((at, index) => assignResolved(next, at, (parsed[index] as { value: unknown }).value));
+  return next;
 }
