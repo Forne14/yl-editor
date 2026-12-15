@@ -221,7 +221,7 @@ strip's state gets one policy, and the shell is reworked against it.
   tool's `aria-disabled` and label, `hidden` on parts not offered, and the roving `tabindex`. Nothing else writes them.
   `render()` runs after every input that changes the state: attach, a switch, tools open or closed, and a paint that
   flips `compact`.
-- **S2 Reachable is derived.** Chips: unless compact with the tools open. Add and Undo: when offered. `···`: only when
+- **S2 Reachable is derived.** Chips: unless compact with the tools open. Add and Undo: when offered, and not compact with the tools open (T1 replaces that row). `···`: only when
   compact, the tools are closed, there is a current item and `canAct`. Tools: only when there is a current item, `canAct`,
   and (not compact, or the tools are open). Close: only when compact and the tools are open.
 - **S3 Exactly one Tab stop.** After each `render()`, if the roving button isn't reachable, the stop moves to the current
