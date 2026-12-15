@@ -76,6 +76,13 @@ export interface PublishPathEntry {
   value?: unknown;
 }
 
+/** One entry of `ContentStore.writeFields`: a path and the value written there. `value` is required: `undefined` is refused. */
+export interface WriteEntry {
+  /** A path in the `docs/paths.md` grammar, keyed item paths included. */
+  path: string;
+  value: unknown;
+}
+
 /** A document as a store keeps it: its identity, payload, publish state and version. `WireDocument` mirrors it. */
 export interface StoredDocument {
   id: number;
@@ -92,7 +99,7 @@ export interface StoredDocument {
   version: number;
   /**
    * ISO time the draft is scheduled to publish at, or null. Cleared by publish, discardDraft, unpublish and every draft
-   * write (writeField, arrayOp, restoreRevision).
+   * write (writeField, writeFields, arrayOp, restoreRevision).
    */
   scheduledAt: string | null;
 }
@@ -151,6 +158,16 @@ export interface ContentStore {
   get(key: string, opts?: ReadOptions): Promise<StoredDocument | null>;
   list(type: string, opts?: ReadOptions): Promise<StoredDocument[]>;
   writeField(key: string, path: string, value: unknown, context?: WriteContext): Promise<StoredDocument>;
+  /**
+   * Writes every entry into the draft in one atomic step: all or nothing, validated once as a whole, one version bump,
+   * the schedule cleared, no revision. Returns the draft view, as `writeField` does. Each path is resolved against the
+   * payload as it was before the call, so entry order never changes the result. Throws `PathError` for an empty list,
+   * a repeated or nested path, a path the payload cannot take, or an entry whose `value` is `undefined`;
+   * `ContentValidationError` when the result fails the schema; `ConflictError` on a stale `expectedVersion`. A refusal
+   * writes nothing. Optional until 3.0, when it becomes required. A custom store builds it from `applyWrites`.
+   * @see docs/store.md → writeFields
+   */
+  writeFields?(key: string, entries: WriteEntry[], context?: WriteContext): Promise<StoredDocument>;
   arrayOp(key: string, path: string, op: ArrayOp, context?: WriteContext): Promise<StoredDocument>;
   /**
    * Promotes the draft. With `at` (ISO string) nothing is published yet: the time is stored, the version bumps, no

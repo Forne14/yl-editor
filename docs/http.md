@@ -44,6 +44,7 @@ All bodies are JSON. `{base}` is the configured base.
 | GET    | `{base}/document?key=k`     | none                                     | `200 { document, published }`                      |
 | GET    | `{base}/revisions?key=k`    | none                                     | `200 { revisions: [revision] }`                    |
 | POST   | `{base}/field`              | `{ key, path, value, expectedVersion? }` | `200 { document }`                                 |
+| POST   | `{base}/fields`             | `{ key, entries, expectedVersion? }`     | `200 { document }`                                 |
 | POST   | `{base}/array`              | `{ key, path, op, expectedVersion? }`    | `200 { document }`                                 |
 | POST   | `{base}/publish`            | `{ key, at?, expectedVersion? }`         | `200 { document }`                                 |
 | POST   | `{base}/publish-paths`      | `{ key, entries, expectedVersion? }`     | `200 { document }`                                 |
@@ -57,6 +58,15 @@ All bodies are JSON. `{base}` is the configured base.
 | POST   | `{base}/rename`             | `{ key, slug, expectedVersion? }`        | `200 { document }`                                 |
 | POST   | `{base}/create`             | `{ type, slug, payload }`                | `201 { document }`                                 |
 
+- `fields` writes several paths into the draft in one step, validated once (`store.writeFields`, see
+  [store.md](store.md#writefields)). It is mounted only when the store has `writeFields`, which is optional until 3.0.
+  Without it, `POST fields` is `404 route_not_found`, with one `console.warn` per handler. `entries` is 1 to 100 items
+  (none or more is `400 bad_request`), each `{ path, value }`. `value` is required: a missing one is `400 bad_request`
+  and `null` is a value. As with `field`, the store checks the paths (`400 path`). The route checks `canEdit` once, for
+  the document, and notifies `onChange` once with `action: "field"`. `ContentClient.writeFields` sends one request,
+  never splits it, and rejects an entry whose `value` is `undefined` with a `TypeError` before sending.
+- Upgrading with the SQLite store mounts `fields` with no opt-in. A host that wraps `writeField` on its store (to
+  sanitise, audit or check paths) must wrap `writeFields` too, or leave it out of the store it passes.
 - `publish-paths` puts some values live without publishing the rest of the draft (`store.publishPaths`, see
   [store.md](store.md#publishpaths)). `entries` is 1 to 100 items (`MAX_PUBLISH_PATHS`; none or more is `400 bad_request`),
   each `{ path, value? }`: with `value` that value goes live (and into the draft), without it the draft's value at `path`
@@ -131,7 +141,7 @@ All bodies are JSON. `{base}` is the configured base.
   logged and reads `internal`, "Internal error". The status is `200` whatever `failed` holds, so a scheduler should
   read it. A database-wide failure stops the run: the document it hit and every document not reached appear as
   `internal` entries and stay scheduled, so `failed` lists everything due that did not publish.
-- Pass `expectedVersion` on `field`, `array`, `publish`, `unpublish`, `restore-revision`, `discard`, `retire`,
+- Pass `expectedVersion` on `field`, `fields`, `array`, `publish`, `unpublish`, `restore-revision`, `discard`, `retire`,
   `restore` and `rename` to get optimistic concurrency: a stale version is a `conflict`, and nothing is written.
 - Every body schema drops fields it does not name instead of refusing them.
 
@@ -162,18 +172,18 @@ build if they drift apart.
 
 ## Gating
 
-| Route                                       | Verdict                                                                               | Document the verdict is about                                   |
-| ------------------------------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `documents`                                 | `canEdit` or `canPublish`                                                             | Each listed document; `access.edit` and `access.publish` report |
-| `document`, `revisions`                     | `canEdit`                                                                             | The stored row                                                  |
-| `field`, `array`, `restore-revision`        | `canEdit`                                                                             | The stored row                                                  |
-| `discard`                                   | `canEdit`; also `canPublish` when it would delete a document with history (see below) | The stored row                                                  |
-| `publish`, `unpublish`, `retire`, `restore` | `canPublish`                                                                          | The stored row                                                  |
-| `publish-paths`                             | `canPublish`; also `canEdit` when any entry carries a `value`                         | The stored row                                                  |
-| `rename`                                    | `canPublish`                                                                          | The stored row of the source key only                           |
-| `create`                                    | `canEdit`                                                                             | `{ type, key: "<collection>/<slug>" }` from the body            |
-| `publish-due`                               | `publishDue.authorize`                                                                | None: it acts on whatever is due                                |
-| `media`, `media-job` (every method)         | `canEdit`                                                                             | The stored row of the query's `key`                             |
+| Route                                          | Verdict                                                                               | Document the verdict is about                                   |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `documents`                                    | `canEdit` or `canPublish`                                                             | Each listed document; `access.edit` and `access.publish` report |
+| `document`, `revisions`                        | `canEdit`                                                                             | The stored row                                                  |
+| `field`, `fields`, `array`, `restore-revision` | `canEdit`                                                                             | The stored row                                                  |
+| `discard`                                      | `canEdit`; also `canPublish` when it would delete a document with history (see below) | The stored row                                                  |
+| `publish`, `unpublish`, `retire`, `restore`    | `canPublish`                                                                          | The stored row                                                  |
+| `publish-paths`                                | `canPublish`; also `canEdit` when any entry carries a `value`                         | The stored row                                                  |
+| `rename`                                       | `canPublish`                                                                          | The stored row of the source key only                           |
+| `create`                                       | `canEdit`                                                                             | `{ type, key: "<collection>/<slug>" }` from the body            |
+| `publish-due`                                  | `publishDue.authorize`                                                                | None: it acts on whatever is due                                |
+| `media`, `media-job` (every method)            | `canEdit`                                                                             | The stored row of the query's `key`                             |
 
 The stored row is read with `{ draft: true, includeRetired: true, unvalidated: true }`, so its `type` comes from the
 database rather than from the request, and neither the verdict nor the `403` depends on whether its payload is valid. A
@@ -223,7 +233,7 @@ callers get a plain `403` either way, with no payload or issues.
 | -------------------------------- | ------------------------------------------------- | ---------------------------------------------------- |
 | `GET documents`, `GET revisions` | `200`                                             | `200`                                                |
 | `GET document`                   | `200`, served as stored                           | `422 validation`                                     |
-| `field`, `array`                 | `200` if the result is valid, else `422` + issues | `200` if the result is valid, else `422` + issues    |
+| `field`, `fields`, `array`       | `200` if the result is valid, else `422` + issues | `200` if the result is valid, else `422` + issues    |
 | `restore-revision`               | `200` if the revision is valid, else `422`        | `200` if the revision is valid, else `422`           |
 | `discard`                        | `200`; the payload stays as stored                | `200`; the published document, or `null` if none     |
 | `unpublish`                      | `200`; the payload becomes an invalid draft       | `200`, keeping the draft; `409 state` if unpublished |
@@ -235,8 +245,8 @@ fails its schema. docs/store.md explains why. A `conflict` on such a document st
 caller `canEdit` allows.
 
 A published payload that cannot be read at all (malformed JSON, or a `migrate` that throws on it) behaves like a stale
-one for `GET document` and `restore-revision`, and for `field` and `array` over a draft. It stays as stored through those
-writes. With no draft there is nothing to edit: `field` and `array` answer `422` on malformed JSON and `500 internal` when
+one for `GET document` and `restore-revision`, and for `field`, `fields` and `array` over a draft. It stays as stored through those
+writes. With no draft there is nothing to edit: `field`, `fields` and `array` answer `422` on malformed JSON and `500 internal` when
 `migrate` throws. `restore-revision` works for a revision at the current version, or one that `migrate` can carry
 forward. A revision behind the current version runs the same `migrate` (#86, restore migrates old revisions), so when
 `migrate` throws on that version's payloads, restoring it answers `500 internal` too. The fix is a `migrate` that
@@ -410,7 +420,7 @@ After every successful write the handlers call `onChange` with:
 ```
 
 `key` is the key the request named (for `rename`, the old key; `document.key` is the new one). `publish` with `at`
-fires `schedule` with the scheduled draft (nothing went live, so it never fires `publish`), `publish-paths` fires `publish` with the published document, and `publish-due` fires one `publish` per document it
+fires `schedule` with the scheduled draft (nothing went live, so it never fires `publish`), `fields` fires one `field`, `publish-paths` fires `publish` with the published document, and `publish-due` fires one `publish` per document it
 published. Reads never fire it,
 and neither do refused or failed writes. It runs after the response is built and is not awaited on the response path; its errors are logged with
 `console.error`, not returned. The write's response is unchanged: the change has already happened, and a broken activity log must not tell the editor it
@@ -438,7 +448,7 @@ attacks these checks assume are closed.
   `publishDue.authorize` (or `locals`) compare it with a constant-time comparison, such as Node's
   `crypto.timingSafeEqual` over equal-length buffers, never `===`. Keep the secret out of URLs and logs.
 - **What a schedule publishes.** A scheduled document publishes its draft as it is when `publish-due` runs, not as it
-  was when someone scheduled it. Any draft edit (`field`, `array`, `restore-revision`) clears the schedule, so an edit
+  was when someone scheduled it. Any draft edit (`field`, `fields`, `array`, `restore-revision`) clears the schedule, so an edit
   made after scheduling never goes live without someone with publish rights scheduling or publishing again. Tell your
   editors, and run `publish-due` often enough for the times they pick.
 - **Sanitise rich text when you render it.** A public read serves the stored payload even when it fails the current
@@ -513,6 +523,7 @@ try {
 | `document(key)`                                                | `WireDocument`                 |
 | `documentForPublish(key)`                                      | `DocumentForPublishResponse`   |
 | `field(key, path, value, { expectedVersion? }?)`               | `WireDocument`                 |
+| `writeFields(key, entries, { expectedVersion? }?)`             | `WireDocument`                 |
 | `array(key, path, op, { expectedVersion? }?)`                  | `WireDocument`                 |
 | `publish(key, { at?, expectedVersion? }?)`                     | `WireDocument`                 |
 | `publishPaths(key, entries, { expectedVersion? }?)`            | `WireDocument`                 |

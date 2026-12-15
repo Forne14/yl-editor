@@ -44,4 +44,5 @@ export {
   type WirePublished,
   type WirePublishPathEntry,
   type WireRevision,
+  type WireWriteEntry,
 } from "./http/wire-types.ts";
