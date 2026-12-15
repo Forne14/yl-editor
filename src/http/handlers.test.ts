@@ -453,6 +453,36 @@ describe("issue field", () => {
     expect(body.issues).toEqual([expect.objectContaining({ path: ["team", 0, "name"], field: "team[_key=a].name" })]);
   });
 
+  // Review round 5: both routes name `field` from the same payload, the stored draft read unvalidated (migrated), which
+  // keeps the `_key`s the page's markup is written with even when the schema's item object strips them.
+  test("publish-check and a publish refusal name the same keyed field when the schema strips _key", async () => {
+    const stripping: RegistryEntry = {
+      ...teamEntry(false),
+      schema: z.object({ team: z.array(z.object({ name: z.string(), photo: z.string().optional() })) }),
+    };
+    const loose = createSqliteContentStore(db, registryOf(teamEntry(false)));
+    await loose.create("team", "crew", {
+      team: [
+        { _key: "a", name: "Ana" },
+        { _key: "b", name: "Bo", photo: "p" },
+      ],
+    });
+    const strippingStore = createSqliteContentStore(db, registryOf(stripping));
+    const over = createContentHandlers({
+      store: strippingStore,
+      registry: registryOf(stripping),
+      access: fake.access,
+      locals: () => session,
+      actor: () => "ada",
+    });
+    const checked = await send(over, post("publish-check", { key: "teams/crew" }));
+    const refused = await send(over, post("publish", { key: "teams/crew" }));
+    expect([refused.status, refused.body.error.rule]).toEqual([422, "publish"]);
+    const fields = (issues: { field?: string }[]) => issues.map((issue) => issue.field);
+    expect(fields(checked.body.issues)).toEqual(["team[_key=a].photo", ""]);
+    expect(fields(refused.body.error.issues)).toEqual(fields(checked.body.issues));
+  });
+
   test("a publish refused by the rule answers the same fields in its 422 issues", async () => {
     const teamStore = createSqliteContentStore(db, registryOf(teamEntry(false)));
     await teamStore.create("team", "crew", crew);

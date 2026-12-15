@@ -236,22 +236,10 @@ const TABLE: Row[] = [
     expected: { phase: "gone", sheet: false, effects: [abort(1)] },
   },
   {
-    name: "Discard × ready: none",
-    state: open("ready"),
-    event: { type: "discard", key: A },
-    expected: { phase: "gone" },
-  },
-  {
     name: "Discard × not ready (marked): none for that document, its markers go",
     state: marked(),
     event: { type: "discard", key: A },
     expected: { phase: "gone", effects: [unmarkAll()] },
-  },
-  {
-    name: "Discard × check failed: none",
-    state: open("failed"),
-    event: { type: "discard", key: A },
-    expected: { phase: "gone" },
   },
   {
     name: "Discard × stale: the Discard sheet aborted the request, none",
@@ -297,6 +285,45 @@ const TABLE: Row[] = [
     event: { type: "sheetClosed" },
     expected: { phase: "gone", sheet: false, effects: [abort(1)] },
   },
+
+  // ---- Discard or Restore of a listed document while the Publish sheet stays open (a host `api.discard` or
+  // `api.restoreRevision`; review round 5): the draft was replaced, so the row asks again, as on a catch-up. It never
+  // stays at none, which Confirm would send unchecked. ----
+  ...(["discard", "restore"] as const).flatMap((type): Row[] => {
+    const name = type === "discard" ? "Discard" : "Restore";
+    return [
+      {
+        name: `${name} (Publish sheet open, row listed) × checking: aborted, asked again on the new draft, checking`,
+        state: open("checking"),
+        event: { type, key: A },
+        expected: { phase: "checking", request: "running", ticket: 2, effects: [abort(1), ask(2)] },
+      },
+      {
+        name: `${name} (Publish sheet open, row listed) × ready: stale, asked again`,
+        state: open("ready"),
+        event: { type, key: A },
+        expected: { phase: "stale", request: "running", ticket: 2, effects: [ask(2)] },
+      },
+      {
+        name: `${name} (Publish sheet open, row listed) × not ready: stale, asked again`,
+        state: open("notReady"),
+        event: { type, key: A },
+        expected: { phase: "stale", request: "running", ticket: 2, effects: [ask(2)] },
+      },
+      {
+        name: `${name} (Publish sheet open, row listed) × check failed: asked again, checking`,
+        state: open("failed"),
+        event: { type, key: A },
+        expected: { phase: "checking", request: "running", ticket: 2, effects: [ask(2)] },
+      },
+      {
+        name: `${name} (Publish sheet open, row listed) × stale: superseded, asked again, stale`,
+        state: open("stale"),
+        event: { type, key: A },
+        expected: { phase: "stale", request: "running", ticket: 2, effects: [abort(1), ask(2)] },
+      },
+    ];
+  }),
 
   // ---- Publish (Confirm) and Publish at: the plan Confirm acts on; a 422 lands as `refused` ----
   ...(["Publish", "Publish at"] as const).flatMap((action): Row[] => [
@@ -779,6 +806,10 @@ describe("Confirm's plan (Publish and Publish at)", () => {
   });
   test("Publish at × none: a row never asked goes (nothing to hold it)", () => {
     expect(plan(none())).toEqual({ wait: [], held: [], go: [A] });
+  });
+  test("Publish × a ready row whose draft a Discard replaced: Confirm waits for the new answer, never sends it unchecked", () => {
+    const discarded = stepReadiness(open("ready"), { type: "discard", key: A }).state;
+    expect(plan(discarded)).toEqual({ wait: [A], held: [], go: [] });
   });
   test("Publish all with one not ready of three: the others go, the held row is named", () => {
     const state: ReadinessState = {
