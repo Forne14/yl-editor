@@ -70,8 +70,10 @@ All bodies are JSON. `{base}` is the configured base.
   ([store.md](store.md#publish-only-rules-publishschema)) with `422 validation`, `issues`, and `rule: "publish"` in
   the error envelope, so a client can tell "not ready to go live" from "not valid to store".
 - `publish-check` asks whether the document's draft view would pass its publish rule, without writing:
-  `{ ready: true }` or `{ ready: false, issues: [{ path, message }] }`, `path` the zod issue path (an array, as in
-  a `422`'s `issues`) and `message` the host's zod message. A draft that fails its own schema answers
+  `{ ready: true }` or `{ ready: false, issues: [{ path, field, message }] }`, `path` the zod issue path (an array, as in
+  a `422`'s `issues`), `field` the same path as a [path](paths.md) string in keyed form wherever a step lands on an
+  item with a `_key` (`team[_key=a].photo`), so a client can find the field without the payload, and `message` the
+  host's zod message. A draft that fails its own schema answers
   `ready: false` with those issues; with no draft, the published payload is checked. `ready` speaks for the rules only (the
   draft schema and `publishSchema`), not for the document's state: a document with no draft, or a retired one, can
   answer `ready: true` and still be refused by `publish` with `409 state`. It needs `canEdit` or

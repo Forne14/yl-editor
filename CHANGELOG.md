@@ -15,7 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   extends `ContentValidationError`); reads and draft writes never check it, so a live document that fails it keeps
   serving and can be edited. `publishDue` clears the schedule of a document that fails the rule and reports it once,
   without retrying. Over HTTP the publish routes answer the existing `422 validation` with `rule: "publish"`, and the
-  new `POST publish-check { key }` (`ContentClient.publishCheck`) says whether the draft is ready and why not. The new
+  new `POST publish-check { key }` (`ContentClient.publishCheck`) says whether the draft is ready and why not, each
+  issue naming its field as a keyed path string (`field`). The new
   `publishIssues(entry, payload)` helper is the check itself. **Custom stores** must call it (or parse
   `publishSchema`) in `publish`, `publishDue` and `publishPaths`: the contract suite's new publish-rule cases run by
   default (the `publishDue` ones need `reopen`), using a rule on `contractRegistry`'s `note` entry, so a host passing its
