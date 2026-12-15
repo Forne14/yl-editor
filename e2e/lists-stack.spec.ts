@@ -198,7 +198,11 @@ async function story(page: Page, demo: Demo, phone: boolean): Promise<void> {
     await expect.poll(() => titles(demo)).toEqual(["Lisbon", "Kiln room", "Salt flats", "Harbour", "Market"]);
     // And back, by the tools.
     await press(chips(page).nth(0), phone);
-    for (let step = 0; step < 4; step += 1) await press(tool(page, "Move later"), phone);
+    // Each move lands (and the strip is dressed again) before the next press: a press while the list is busy is refused.
+    for (let step = 0; step < 4; step += 1) {
+      await press(tool(page, "Move later"), phone);
+      await expect(chips(page).nth(step + 1)).toHaveAttribute("aria-current", "true");
+    }
     await expect.poll(() => titles(demo)).toEqual(["Kiln room", "Salt flats", "Harbour", "Market", "Lisbon"]);
   }
 
@@ -257,6 +261,14 @@ test.describe("a stacked hero at 1280 x 800", () => {
 
   test("every slide, reorder, add, remove, the frame whole, the keyboard", async ({ page, demo }) => {
     await story(page, demo, false);
+    // S3: the Tab stop on a tool the strip hides when it turns compact (the window narrows) moves to a button it shows.
+    await tool(page, "Move later").focus();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(strip(page)).toHaveAttribute("data-compact", "");
+    const stop = strip(page).locator('button[tabindex="0"]');
+    await expect(stop).toHaveCount(1);
+    await expect(stop).toBeVisible();
+    await expect(strip(page).locator(".cms-list__more")).toHaveAttribute("aria-expanded", "false");
   });
 });
 
