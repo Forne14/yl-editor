@@ -16,16 +16,17 @@
 // Publish readiness invariants (#84; the rules are in readiness-core.ts, the requests in readiness.ts, the sheet's own
 // at `openBulk`). Review round 6 of #101 (feat(chrome): publish readiness on the Publish sheet):
 // - CLAIMS. Only the open Publish sheet claims checks: `sheetOpened` for its rows. A write (`save`), a catch-up
-//   (`took`), a version-moving refresh, a Discard that keeps the document and a Restore re-ask a listed row.
+//   (`took`, or a conflict's summary read that finds a new version), a version-moving refresh, a Discard that keeps the document and a Restore re-ask a listed row.
 // - RELEASES. A row not in the sheet owns no ticket. Every way a row leaves goes through the sheet's `drop`, which sends
 //   `accessLost`; the sources that make a row leave send it themselves too, before any re-ask: a Discard that deletes
 //   the document (never `discard`), a refresh whose summaries omit the key or take publish access, a conflict's
 //   summary read (`catchUpWithoutCurrent`) that takes publish access, and a 403 from the check (`forbidden`). The
 //   sheet's teardown sends `sheetClosed`, and Done and `destroy()` end the rest.
 // - PRESS. A press on the sheet's actions is never lost to a text swap or a moved button: the half-typed date line
-//   (blur) and a readiness answer's Confirm label and held note wait until the press is over (`unlessPressing`).
-// - BOUNDS. At most one request per listed document (four running), no retry but the editor's; at most two callbacks
-//   wait on a press, each run once.
+//   (blur) and a readiness answer's row redraws, Confirm label and held note wait until the press is over
+//   (`unlessPressing`).
+// - BOUNDS. At most one request per listed document (four running), no retry but the editor's; at most
+//   three callbacks wait on a press, each run once.
 import { diffPayloads, type DiffEntry } from "../diff.ts";
 import { renderRichText } from "../richtext/render.ts";
 import { ContentRequestError, createContentClient } from "../http/client.ts";
@@ -3008,9 +3009,10 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    *   stay over the sent documents. Either offers Show what's missing (every held document) only while editing, and
    *   either is the `heldToastToken` toast that Done hides.
    * - PRESS (review round 6). From a `pointerdown` on the actions to its `pointerup` or `pointercancel`, nothing swaps
-   *   Confirm's text or moves it: the blur's date line and the readiness subscriber's `syncConfirm` wait in
-   *   `afterPress` and run once after the click, if the sheet is still open. Teardown drops them and the listeners.
-   * Bounds: one `settling` wait per document; one readiness subscription per sheet, ended at teardown; at most two
+   *   Confirm's text or moves it: the blur's date line, and the readiness subscriber's `syncRows` (a row dropped, a
+   *   check redrawn, with their focus handling) and `syncConfirm`, wait in `afterPress` and run once after the click,
+   *   if the sheet is still open. Teardown drops them and the listeners.
+   * Bounds: one `settling` wait per document; one readiness subscription per sheet, ended at teardown; at most three
    * callbacks waiting on a press.
    */
   function openBulk(kind: "publish" | "discard", opener: HTMLElement, only?: readonly string[], quiet = false): void {
@@ -3383,8 +3385,10 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         /**
          * A press on the actions (Cancel, Confirm) is under way: from its `pointerdown` to its `pointerup` or
          * `pointercancel`. What would swap Confirm's text or move it under the pointer waits until the press is over, so
-         * the click is not lost (WebKit): the blur's half-typed date line, and a readiness answer's Confirm label and
-         * held note (review round 6). Bound: at most these two callbacks wait, each run once, after the click.
+         * the click is not lost (WebKit): the blur's half-typed date line, and a readiness answer's row redraws (a row
+         * dropped, a check drawn, with their focus handling), Confirm label and held note (review round 6). The sheet's
+         * body is not a scroll area of its own, so a row growing moves Confirm. Bound: at most these three callbacks
+         * wait, each run once, after the click, only if the sheet is still open.
          */
         let pressing = false;
         const afterPress = new Set<() => void>();
@@ -3392,13 +3396,17 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           if (pressing) afterPress.add(run);
           else run();
         };
+        /** The rows as the readiness check now has them: a row that lost access leaves, the rest draw their check. */
+        const syncRows = () => {
+          // A row whose publisher access went (a 403, a refresh) leaves, as it does when its save never changed it;
+          // during a run it stays until the run ends (`resume` rechecks), so the run's count stays true.
+          if (!running && [...rows.keys()].some(accessGone)) recheckRows(false);
+          drawReadiness();
+        };
         const unsubscribeReadiness =
           kind === "publish"
             ? readiness.subscribe(() => {
-                // A row whose publisher access went (a 403, a refresh) leaves, as it does when its save never changed
-                // it; during a run it stays until the run ends (`resume` rechecks), so the run's count stays true.
-                if (!running && [...rows.keys()].some(accessGone)) recheckRows(false);
-                drawReadiness();
+                unlessPressing(syncRows);
                 unlessPressing(syncConfirm);
               })
             : () => {};
@@ -4122,12 +4130,15 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    */
   async function catchUpWithoutCurrent(key: string): Promise<void> {
     if (destroyed) return;
-    const couldPublish = session.documents.get(key)?.access.publish === true;
+    const before = session.documents.get(key);
+    const couldPublish = before?.access.publish === true;
+    const version = before?.version;
     if (!(await session.catchUpWithoutCurrent(key)) || destroyed) return;
-    // The summary may take publish access away: an open sheet's check of it ends (review round 6).
-    if (couldPublish && session.documents.get(key)?.access.publish !== true) {
-      readiness.dispatch({ type: "accessLost", key });
-    }
+    const now = session.documents.get(key);
+    // The summary may take publish access away: an open sheet's check of it ends. Else a new version is a draft
+    // change, and a listed row asks again (review round 6).
+    if (couldPublish && now?.access.publish !== true) readiness.dispatch({ type: "accessLost", key });
+    else if (now && now.version !== version) readiness.dispatch({ type: "catchUp", key });
     updateBar();
   }
 
