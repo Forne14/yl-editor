@@ -15,7 +15,8 @@
 //     list that had none and now has items starts on its first.
 //   * Current is keyed by `_key`, or the item path in an unkeyed list (F5): the shell hands ids, never positions.
 // - Claims and releases. `epoch` is claimed by Edit and Switch and only Done gives it back (the state resets). The
-//   phone's tools are open only for a current item; a switch, an empty list and Done close them.
+//   phone's tools are open only for a current item on a list that can act (S4, S5): `openTools` is refused otherwise,
+//   and a switch, an empty list and Done close them.
 // - Bounds. One state per dressed copy of a list (the shell keys it by list id and copy). Every event is O(items); no
 //   effect repeats: `show` only when current changed (Edit always says where it landed), `release` only on Done.
 // - Placement is pure arithmetic over boxes the shell read: all in client coordinates, scale divided out by the shell
@@ -103,7 +104,9 @@ export function stackStep(state: StackState, event: StackEvent): { state: StackS
     case "done":
       return { state: initialStack, effects: [{ type: "release" }] };
     case "openTools":
-      return result(state, { ...state, toolsOpen: state.current !== undefined });
+      // S4: tools need something to act on. Refused, nothing changes: the shell offers no more button either.
+      if (!event.canAct || state.current === undefined) return { state, effects: [] };
+      return result(state, { ...state, toolsOpen: true });
     case "closeTools":
       return result(state, { ...state, toolsOpen: false });
     case "switch": {

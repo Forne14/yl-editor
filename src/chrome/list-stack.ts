@@ -19,11 +19,28 @@
 //   every node and class, and runs at most once per attach.
 // - Every button the strip shows lies inside it: a row that doesn't fit scrolls in itself (the chips, the phone's open
 //   tools), never past the strip, where a tap or a focus would scroll the host's clip and the frame with it (T1).
-// - Keyboard (Q11): the strip is one toolbar and one Tab stop (roving tabindex over the buttons that are reachable now);
-//   arrows move (mirrored in RTL), Home and End go to the ends; Enter or Space on a chip shows its item, Enter on the
-//   current chip focuses its first field. A chip drag (mouse and pen only, Q5) moves chips, and calls `drop` on release.
+// - The strip's state (policy S1 to S7). Its view state is `{ compact, toolsOpen, currentId, canAct }`, plus `roving`,
+//   the button last focused. `render()` is its one writer: `data-compact`, `data-tools-open`, `data-empty`,
+//   `aria-expanded` on the more button, each tool's `aria-disabled` and label, `hidden` on the parts not offered, and
+//   every button's `tabindex`. It runs after each input that changes the state: attach, a switch (`show`), the tools
+//   opened or closed (`setToolsOpen`), a focus in the strip, Undo offered or withdrawn (`refreshNames`), and every paint
+//   (which may flip `compact`). It writes an attribute only when its value changes.
+//   * Open is derived, never stored apart: the tools are open only when the core says so, there is a current item and
+//     the list can act (S4, S5). The more button's `aria-expanded` is that same value.
+//   * Reachable is derived from the state alone (S2), never from layout. Chips, Add and Undo: unless compact with the
+//     tools open (Add and Undo also only when offered). More: compact, closed, a current item and `canAct`. Tools: a
+//     current item, `canAct`, and wide or open. Close: compact and open.
+//   * Exactly one Tab stop (S3): after each render, a `roving` button that is gone or unreachable gives way to the
+//     current chip when reachable, else the first reachable button. A strip with no button at all (an empty list that
+//     can't act) has none.
+// - Keyboard (Q11): the strip is one toolbar and one Tab stop; arrows move over the reachable buttons (mirrored in RTL),
+//   Home and End go to the ends; Enter or Space on a chip shows its item, Enter on the current chip focuses its first
+//   field. A chip drag (mouse and pen only, Q5) moves chips, and calls `drop` on release.
 // - One drag per strip: `endDrag` is set exactly while one runs and clears itself first; its document listeners are
 //   removed whichever way it ends (up, cancel, Escape, detach).
+// - Click after a drag (S6): `swallow` names the chip a drag released on with a pointerup. Only that chip's next pointer
+//   click (`detail > 0`) is swallowed; a keyboard activation (`detail === 0`) never is. It is cleared by that click, any
+//   other chip click, any keydown in the strip and the next press on the chips. No timer.
 import { addHostClass, element, removeHostClass, uniqueId } from "./dom.ts";
 import { clipsContent } from "./groups.ts";
 import {
@@ -139,7 +156,13 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
   const full = info.max !== undefined && total >= info.max;
   const atMin = total <= info.min;
   const fullReason = format(strings.listFull, { max: info.max ?? 0, plural: info.plural });
+  const touch = () => typeof matchMedia === "function" && matchMedia("(hover: none)").matches;
+  // The strip's view state (S1). `compact` is a guess until the first paint, which runs before attach returns.
   let currentId = host.current !== undefined && ids.includes(host.current) ? host.current : undefined;
+  let toolsOpen = host.toolsOpen;
+  let compact = touch();
+  let roving: HTMLButtonElement | undefined;
+  let swallow: string | undefined;
   const dressed: HTMLElement[] = [];
   const added: Element[] = [];
   const itemOf = (id: string | undefined) => items.find((item) => stackId(item) === id);
@@ -185,12 +208,10 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
       element("span", { class: "cms-list__chip-n" }, [String(index + 1)]),
       element("span", { class: "cms-list__chip-name" }, [itemName(record, item, strings)]),
     ]);
-    chip.addEventListener("click", () => {
-      if (suppressClick) {
-        suppressClick = false;
-        return;
-      }
-      host.switchTo(id);
+    chip.addEventListener("click", (event) => {
+      const swallowed = swallow === id && event.detail !== 0;
+      swallow = undefined;
+      if (!swallowed) host.switchTo(id);
     });
     const set = element("span", { class: "cms-list__chipset", "data-id": id }, [chip]);
     chipsets.set(id, set);
@@ -272,33 +293,35 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
     // Close before the tools: it sits at the start of the open row (T1), first in Tab and arrow order.
     [chipsNode, add, undo, close, toolsNode, tagCopy, reason],
   );
-  if (host.toolsOpen && currentId !== undefined && canAct) strip.setAttribute("data-tools-open", "");
   list.append(frame, strip);
   added.push(frame, strip);
 
-  // A button a Tab stop or an arrow key may reach now. Decided from the strip's own state, never from layout: the phone
-  // hides the tools until the more button opens them, and shows the more button only there.
-  const reachable = (node: HTMLElement): boolean => {
-    if (node.closest("[hidden]")) return false;
-    const compact = strip.hasAttribute("data-compact");
-    const open = strip.hasAttribute("data-tools-open");
-    // The more button lives in the chip row, which the open tools replace.
-    if (node === more) return compact && !open;
+  // ---------- The strip's state, derived (S2, S4, S5) ----------
+  const hasItem = () => canAct && currentId !== undefined;
+  const isOpen = () => toolsOpen && hasItem();
+  // A button a Tab stop or an arrow key may reach now, from the state alone, never from layout: the phone hides the tools
+  // until the more button opens them, and shows the more button only there. Undo's `hidden` is the mount's (offered).
+  const reachable = (node: HTMLButtonElement): boolean => {
+    if (!strip.contains(node)) return false;
+    const open = isOpen();
+    if (node === more) return compact && !open && hasItem();
     if (node === close) return compact && open;
-    if (node.classList.contains("cms-list__tool")) return !compact || open;
+    if (tools.includes(node)) return hasItem() && (!compact || open);
+    if (node.hidden) return false;
+    // The chips, Add and Undo: the chip row, which the open tools replace.
     return !(compact && open);
   };
-
-  // Which button is the strip's one Tab stop: the one last focused, else the current chip.
   const buttons = () => [...strip.querySelectorAll<HTMLButtonElement>("button")];
-  const setRoving = (target: HTMLElement | undefined) => {
-    for (const node of buttons()) node.tabIndex = node === target ? 0 : -1;
-  };
-  const tabStop = () => (currentId === undefined ? undefined : chipOf(currentId)) ?? buttons().find(reachable);
-  setRoving(tabStop() ?? undefined);
   strip.addEventListener("focusin", (event) => {
-    if (event.target instanceof HTMLButtonElement) setRoving(event.target);
+    if (!(event.target instanceof HTMLButtonElement)) return;
+    roving = event.target;
+    render();
   });
+
+  function focusChip(): void {
+    const chip = currentId === undefined ? null : chipOf(currentId);
+    (chip && reachable(chip) ? chip : buttons().find(reachable))?.focus();
+  }
 
   function focusTool(preferred: ItemAction | undefined): void {
     const enabled = [...toolsNode.querySelectorAll<HTMLButtonElement>("button[data-action]")].filter(
@@ -308,16 +331,17 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
     const target =
       enabled.find((node) => node.dataset.action === preferred) ??
       enabled.find((node) => node.dataset.action === opposite) ??
-      enabled[0] ??
-      (currentId === undefined ? null : chipOf(currentId)) ??
-      buttons().find(reachable);
-    target?.focus();
+      enabled[0];
+    if (target) target.focus();
+    else focusChip();
   }
 
   strip.addEventListener("keydown", (event) => {
+    // S6: a key pressed in the strip means the next click is the keyboard's, never a drag's.
+    swallow = undefined;
     const target = event.target;
     if (!(target instanceof HTMLButtonElement)) return;
-    if (event.key === "Escape" && strip.hasAttribute("data-tools-open")) {
+    if (event.key === "Escape" && isOpen()) {
       event.preventDefault();
       event.stopPropagation();
       host.closeTools();
@@ -352,40 +376,43 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
     reach[to]?.focus();
   });
 
-  // ---------- What the tools and chips say about the current item ----------
-  const refreshChips = () => {
+  // ---------- render(): the strip's one writer (S1) ----------
+  const write = (node: Element, name: string, value: string | undefined) => {
+    if (value === undefined) {
+      if (node.hasAttribute(name)) node.removeAttribute(name);
+    } else if (node.getAttribute(name) !== value) node.setAttribute(name, value);
+  };
+  const flag = (node: Element, name: string, on: boolean) => write(node, name, on ? "" : undefined);
+  const renderChips = () => {
     items.forEach((item, index) => {
       const id = stackId(item);
       const chip = chipOf(id);
+      if (!chip) return;
       const name = itemName(record, item, strings);
-      const nameNode = chip?.querySelector(".cms-list__chip-name");
+      const nameNode = chip.querySelector(".cms-list__chip-name");
       if (nameNode && nameNode.textContent !== name) nameNode.textContent = name;
-      chip?.querySelector(".cms-list__chip-n")?.replaceChildren(String(index + 1));
-      if (id === currentId) chip?.setAttribute("aria-current", "true");
-      else chip?.removeAttribute("aria-current");
+      const number = chip.querySelector(".cms-list__chip-n");
+      if (number && number.textContent !== String(index + 1)) number.textContent = String(index + 1);
+      write(chip, "aria-current", id === currentId ? "true" : undefined);
     });
+    // The more button sits by the current chip; with none current it leaves the strip.
     const set = currentId === undefined ? undefined : chipsets.get(currentId);
     if (set && more.parentElement !== set) set.append(more);
-    if (!set) more.remove();
+    if (!set && more.isConnected) more.remove();
   };
-  const refreshTools = () => {
+  const renderTools = () => {
     const item = itemOf(currentId);
     if (!item) return;
     const index = items.indexOf(item);
     const name = itemName(record, item, strings);
     const placement = { item: name, position: index + 1, count: total };
-    toolsNode.setAttribute("aria-label", format(strings.itemToolbar, placement));
-    more.setAttribute("aria-label", format(strings.itemActions, placement));
+    write(toolsNode, "aria-label", format(strings.itemToolbar, placement));
+    write(more, "aria-label", format(strings.itemActions, placement));
     const set = (node: HTMLButtonElement | undefined, label: string, inert: boolean, why?: string) => {
       if (!node) return;
-      node.setAttribute("aria-label", label);
-      if (inert) {
-        node.setAttribute("aria-disabled", "true");
-        node.dataset.reason = why ?? "";
-      } else {
-        node.removeAttribute("aria-disabled");
-        delete node.dataset.reason;
-      }
+      write(node, "aria-label", label);
+      write(node, "aria-disabled", inert ? "true" : undefined);
+      write(node, "data-reason", inert ? (why ?? "") : undefined);
     };
     const tool = (action: ItemAction) => tools.find((node) => node.dataset.action === action);
     set(tool("up"), strings.stackMoveEarlier, index === 0, format(strings.itemIsFirst, placement));
@@ -398,6 +425,25 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
       format(strings.listAtMin, { min: info.min, noun: info.noun }),
     );
   };
+  function render(): void {
+    const open = isOpen();
+    flag(strip, "data-compact", compact);
+    flag(strip, "data-tools-open", open);
+    flag(strip, "data-empty", currentId === undefined);
+    write(more, "aria-expanded", String(open));
+    // Parts not offered (S4, S5): no more button, tools or Close without a current item on a list that can act.
+    flag(more, "hidden", !hasItem());
+    flag(toolsNode, "hidden", !hasItem());
+    flag(close, "hidden", !hasItem());
+    renderChips();
+    renderTools();
+    // S3: exactly one Tab stop, on a button reachable now.
+    if (roving === undefined || !reachable(roving)) {
+      const chip = currentId === undefined ? null : chipOf(currentId);
+      roving = (chip && reachable(chip) ? chip : undefined) ?? buttons().find(reachable);
+    }
+    for (const node of buttons()) write(node, "tabindex", node === roving ? "0" : "-1");
+  }
 
   // ---------- Showing an item ----------
   const hostHides = (item: ItemRecord) => {
@@ -432,11 +478,7 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
       if (stackId(item) === currentId) addHostClass(item.element, "cms-item--current");
       else removeHostClass(item.element, "cms-item--current");
     }
-    refreshChips();
-    refreshTools();
-    if (currentId === undefined) strip.removeAttribute("data-tools-open");
-    const roving = buttons().find((node) => node.tabIndex === 0);
-    if (!roving || !reachable(roving)) setRoving(tabStop() ?? undefined);
+    render();
     revealChip(false);
     const item = itemOf(currentId);
     if (item) hostHides(item);
@@ -451,10 +493,8 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
       .filter((box) => box.width > 0 && box.height > 0)
       .map((box) => ({ l: box.left, t: box.top, r: box.right, b: box.bottom }));
   const px = (value: number) => `${Math.round(value * 100) / 100}px`;
-  const touch = () => typeof matchMedia === "function" && matchMedia("(hover: none)").matches;
+  // Every paint ends in `render()` (names re-read, F9; `compact` may have flipped, S1), before the strip's size is read.
   const paint = () => {
-    refreshChips();
-    refreshTools();
     const origin = paddingRect(list);
     const k = origin.scale;
     const style = getComputedStyle(probe);
@@ -475,7 +515,8 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
       bar,
     });
     if (!placed) {
-      strip.toggleAttribute("data-compact", touch());
+      compact = touch();
+      render();
       frame.setAttribute("data-undrawn", "");
       strip.setAttribute("data-undrawn", "");
       return;
@@ -489,9 +530,8 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
     frame.style.setProperty("--cms-stack-width", px((area.r - area.l) / k));
     frame.style.setProperty("--cms-stack-height", px((area.b - area.t) / k));
     const wide = computedPixels(style, "min-width", WIDE_FALLBACK) * k;
-    const compact = isCompact(area.r - area.l, wide, touch());
-    if (compact) strip.setAttribute("data-compact", "");
-    else strip.removeAttribute("data-compact");
+    compact = isCompact(area.r - area.l, wide, touch());
+    render();
     strip.style.setProperty("--cms-strip-max", px(Math.max(area.r - area.l - 2 * gap, 0) / k));
     const size = strip.getBoundingClientRect();
     const tagHeight = tag.getBoundingClientRect().height;
@@ -541,7 +581,6 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
 
   // ---------- Dragging a chip (mouse and pen, Q5) ----------
   let endDrag: ((outcome: "drop" | "cancel") => void) | undefined;
-  let suppressClick = false;
   const orderChips = () => {
     for (const item of items) {
       const set = chipsets.get(stackId(item));
@@ -550,7 +589,7 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
   };
   if (canAct && info.order === "manual") {
     chipsNode.addEventListener("pointerdown", (event) => {
-      suppressClick = false;
+      swallow = undefined;
       const chip = (event.target as Element).closest<HTMLElement>(".cms-list__chipset");
       if (!chip || event.pointerType === "touch" || event.button !== 0 || endDrag) return;
       const item = itemOf(chip.dataset.id);
@@ -604,8 +643,9 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
         document.removeEventListener("keydown", onKey, true);
         chip.removeAttribute("data-dragging");
         if (!dragging) return;
-        // The click that follows the release is the drag's, not a choice.
-        suppressClick = true;
+        // S6: the pointer click that follows this release on the chip is the drag's, not a choice. Escape and a
+        // pointercancel end the drag with no release of it, so they swallow nothing.
+        if (outcome === "drop") swallow = stackId(item);
         const order = [...chipsNode.children].map((node) => (node as HTMLElement).dataset.id ?? "");
         const to = order.indexOf(stackId(item));
         const was = ids.indexOf(stackId(item));
@@ -634,17 +674,17 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
   record.stack = {
     show,
     setToolsOpen: (open) => {
-      if (open && currentId !== undefined && canAct) strip.setAttribute("data-tools-open", "");
-      else strip.removeAttribute("data-tools-open");
-      more.setAttribute("aria-expanded", String(strip.hasAttribute("data-tools-open")));
-      const roving = buttons().find((node) => node.tabIndex === 0);
-      if (!roving || !reachable(roving)) setRoving(tabStop() ?? undefined);
+      toolsOpen = open;
+      render();
     },
-    refreshNames: () => {
-      refreshChips();
-      refreshTools();
+    // Names, and what the strip offers (the mount shows or hides Undo), are read again.
+    refreshNames: render,
+    // `preferred`'s tool, the opposite at an end, else (and with no preference) the current chip, else the first
+    // reachable button (StackLive, F3, S7).
+    focusStrip: (preferred) => {
+      if (preferred !== undefined) focusTool(preferred);
+      else focusChip();
     },
-    focusStrip: (preferred) => focusTool(preferred),
   };
 
   show(currentId);
