@@ -13,6 +13,7 @@ interface ContentStore {
   get(key, opts?): Promise<StoredDocument | null>;
   list(type, opts?): Promise<StoredDocument[]>;
   writeField(key, path, value, context?): Promise<StoredDocument>;
+  writeFields?(key, entries, context?): Promise<StoredDocument>; // optional until 3.0
   arrayOp(key, path, op, context?): Promise<StoredDocument>;
   publish(key, context?: WriteContext & { at?: string }): Promise<StoredDocument>;
   publishPaths(key, entries: PublishPathEntry[], context?): Promise<StoredDocument>;
@@ -55,7 +56,7 @@ that drifts from its schema fails loudly with the document's key rather than ren
 A document has at most two payloads: the published one, which visitors see, and a draft, which editors see.
 
 - `create` stores a draft only. Published reads do not see the document until it is published.
-- `writeField` and `arrayOp` edit the draft. When there is no draft yet, they start one from the published payload. The
+- `writeField`, `writeFields` and `arrayOp` edit the draft. When there is no draft yet, they start one from the published payload. The
   published payload is never touched.
 - `get(key, { draft: true })` returns the draft when one exists and the published payload otherwise (the editor's
   view). Without `draft`, reads return published payloads only.
@@ -70,6 +71,69 @@ A document has at most two payloads: the published one, which visitors see, and 
 - `rename` moves the key, records the old slug in `previousSlugs` (unique, never the current slug) and writes a
   revision. `findByPreviousSlug` lets a host redirect an old URL; retired documents are not found.
 
+### `writeFields`
+
+`writeFields(key, entries, context?)` writes several paths into the draft in one step, validated once on the result.
+Use it when fields must change together to stay valid: a union's discriminator and its payload, a start and end date, a
+currency and an amount. Two `writeField` calls refuse both orders, because each leaves an invalid draft in between.
+Each entry is `{ path: string; value: unknown }` (`WriteEntry`).
+
+- **All or nothing.** The base is the draft, or the published payload when there is none (a draft is started from it),
+  migrated. Every entry is applied, the result is validated as a whole, and it is stored with one version bump,
+  `draftUpdatedAt` set and `scheduledAt` cleared, like every draft write. No revision is written, and `publishSchema` is
+  not checked. A value equal to the current one still counts as a write. The draft view is returned.
+- **Paths resolve first.** Each path is resolved against the payload as it was before the call, and only then are the
+  values written. A `[_key=…]` step names the item that held that key before the call, so entry order never changes
+  the result: an entry that rewrites an item or its `_key` can't redirect another entry's path.
+- **Refusals, all writing nothing**, in this order: `DocumentNotFoundError` for an unknown key, `ConflictError` for a
+  stale `expectedVersion`, then `PathError`, then `ContentValidationError` when the result fails the schema. `PathError`
+  covers an empty list, an entry whose `value` is `undefined` (or missing), a malformed path, the same path twice or one
+  inside another (judged as in `publishPaths`: `tags.0` and `tags[_key=a]` overlap), and a path the base can't take. Its
+  message starts with the entry's path. A retired document can be written, as with `writeField`.
+- **Repairs.** A draft that already fails its schema is validated like any result, so one call can fix it in two places
+  where each alone would be refused.
+- **No removal.** `writeFields` writes values; it can't delete a key. Under `z.object` a stale key from another union
+  variant is stripped when the result is parsed. Under `z.strictObject` it is refused, so switch variants by writing
+  the parent whole (`cover`, not `cover.format` and `cover.screens`). A direct `writeField(key, path, undefined)` on the
+  SQLite store still removes an optional key, as before.
+- **Optional until 3.0.** A store without the method keeps working: the `fields` route is not mounted and the
+  contract's `writeFields` cases are skipped. It becomes required in 3.0.
+
+A custom store builds it from its own `writeField`, with the exported pure `applyWrites(payload, entries)` where
+`setAt` was. `applyWrites` does every rule that isn't storage: the list checks, overlap, resolve-first and the writes,
+returning a new payload or throwing `PathError`. What stays is read, apply, validate, save, in one transaction:
+
+```ts
+import {
+  applyWrites,
+  ConflictError,
+  ContentValidationError,
+  DocumentNotFoundError,
+  type ContentStore,
+  type WriteEntry,
+  type WriteContext,
+} from "@yl/editor";
+
+const store: ContentStore = {
+  // ...your other methods
+  async writeFields(key: string, entries: WriteEntry[], context: WriteContext = {}) {
+    return db.transaction(async (tx) => {
+      const row = await tx.documentForUpdate(key); // your own read, locking the row
+      if (!row) throw new DocumentNotFoundError(key);
+      if (context.expectedVersion !== undefined && context.expectedVersion !== row.version)
+        throw new ConflictError(key, context.expectedVersion, row.version);
+      const base = migrate(row, row.draft ?? row.published);
+      const result = schemaFor(row.type).safeParse(applyWrites(base, entries));
+      if (!result.success) throw new ContentValidationError(key, result.error.issues);
+      return tx.saveDraft(row, result.data, { clearSchedule: true }); // version + 1, draftUpdatedAt, payload version
+    });
+  },
+};
+```
+
+Validate the result once, after `applyWrites`, never after each entry: validating per entry refuses exactly the writes
+this method exists for. The contract only proves that with `reopen`, so keep to the recipe.
+
 ### `publishPaths`
 
 `publishPaths(key, entries, context?)` puts some values live and leaves the rest of the draft unpublished: the kill
@@ -80,7 +144,8 @@ contract's `publishPaths` cases.
 - **What goes live.** The published payload with each entry's path set, validated against the schema as a whole
   (`ContentValidationError`, nothing written). With `value`, that value; without it, the draft's value at `path`. Paths
   use the [paths](paths.md) grammar, keyed item paths included, and are resolved separately against the published
-  payload and the draft. A path missing from the published payload behaves as `writeField` does on it.
+  payload and the draft, each as it was before the call, so entry order never changes what an entry names. A path
+  missing from the published payload behaves as `writeField` does on it.
 - **Index paths need keyed items when there is a draft.** With a draft, every index step of every entry, with or
   without `value`, must land on items that carry the same `_key` in the published payload and the draft. An index
   alone can't tell that an item moved, was removed or was inserted, so it could name one item live and another in the
@@ -145,7 +210,7 @@ const entry: RegistryEntry = {
   `publish(key, { at })` (at schedule time), `publishDue` and `publishPaths` (on the merged live payload). A failure
   throws `PublishRuleError`, which extends `ContentValidationError`, so existing `instanceof` checks still catch it.
   Its `issues` are the zod issues, with their paths and the host's own messages. Nothing is written.
-- **When it is not.** Reads and draft writes (`create`, `writeField`, `arrayOp`, `restoreRevision`) never check it. A
+- **When it is not.** Reads and draft writes (`create`, `writeField`, `writeFields`, `arrayOp`, `restoreRevision`) never check it. A
   live document that already fails it keeps serving and can be edited, but every publish path refuses it until the
   draft passes. There is no "no new issues" exception: a typo fix on a live document that breaks the rule can't go
   live until the rule is met.
@@ -182,8 +247,8 @@ const entry: RegistryEntry = {
   non-retired document whose `scheduledAt` is at or before `now` (default: the store clock), clearing `scheduledAt`,
   and returns the published documents. It ignores `expectedVersion`. The host calls it from a timer or cron. Each
   document is promoted in its own transaction, after re-checking that it is still due. See below for failures.
-- A plain `publish`, `discardDraft`, `unpublish` and every draft write (`writeField`, `arrayOp`, `restoreRevision`)
-  clear `scheduledAt`. `publishPaths` keeps it unless it drops the draft. A schedule approves the draft as it was then, so a draft edited after it never goes live at the
+- A plain `publish`, `discardDraft`, `unpublish` and every draft write (`writeField`, `writeFields`, `arrayOp`,
+  `restoreRevision`) clear `scheduledAt`. `publishPaths` keeps it unless it drops the draft. A schedule approves the draft as it was then, so a draft edited after it never goes live at the
   scheduled time: whoever may publish schedules it again.
 
 #### When a due document fails
@@ -236,7 +301,7 @@ Omitting `expectedVersion` means last write wins.
 The store records `actor` on revisions when the host passes it; the host writes its own activity log around the call
 for anything richer. `actor` is an opaque string the host chooses (a user id, an email address, a role); the package
 never learns the host's user shape. It is stored on the publish, retire, restore and rename revisions and is `null`
-when absent. `create`, `writeField`, `arrayOp` and `discardDraft` accept it too, for symmetry, but write no revision.
+when absent. `create`, `writeField`, `writeFields`, `arrayOp` and `discardDraft` accept it too, for symmetry, but write no revision.
 
 ## Running the contract against your own store
 
@@ -294,7 +359,7 @@ createSqliteContentStore(db, registry, { clock?, onReadIssue? });
 
 A registry entry may declare `version` (default 1) and `migrate(fromVersion, payload)`. Bump `version` when the schema
 changes shape and have `migrate` return the payload in the new shape. The store records the entry's version in
-`payload_version` on create, `writeField`, `arrayOp` and `publish`.
+`payload_version` on create, `writeField`, `writeFields`, `arrayOp` and `publish`.
 
 - **Reads.** When a row's stored version is behind the entry's and `migrate` exists, it runs before validation. Reads
   never write: the migrated payload is persisted by the next draft write, which migrates first and stamps the new
@@ -319,14 +384,14 @@ changes shape and have `migrate` return the payload in the new shape. The store 
 
 A document whose published payload or draft fails the current schema stays repairable. These writes apply:
 
-| Write                         | Validates              | With a stale published payload, no draft   | With an invalid draft                                            |
-| ----------------------------- | ---------------------- | ------------------------------------------ | ---------------------------------------------------------------- |
-| `writeField`, `arrayOp`       | The resulting draft    | Works if the result is valid               | Works if the result is valid                                     |
-| `restoreRevision`             | The revision's payload | Works if the revision is valid             | Works if the revision is valid                                   |
-| `publish`, `publish({ at })`  | The draft              | `DocumentStateError`: no draft             | `ContentValidationError`: invalid content never goes live        |
-| `discardDraft`                | Nothing                | Works; the payload stays as stored         | Drops the draft, or deletes the document if nothing is published |
-| `unpublish`                   | Nothing                | Works; the stale payload becomes the draft | Works if published, keeping the draft; else `DocumentStateError` |
-| `retire`, `restore`, `rename` | Nothing                | Works                                      | Works                                                            |
+| Write                                  | Validates              | With a stale published payload, no draft   | With an invalid draft                                            |
+| -------------------------------------- | ---------------------- | ------------------------------------------ | ---------------------------------------------------------------- |
+| `writeField`, `writeFields`, `arrayOp` | The resulting draft    | Works if the result is valid               | Works if the result is valid                                     |
+| `restoreRevision`                      | The revision's payload | Works if the revision is valid             | Works if the revision is valid                                   |
+| `publish`, `publish({ at })`           | The draft              | `DocumentStateError`: no draft             | `ContentValidationError`: invalid content never goes live        |
+| `discardDraft`                         | Nothing                | Works; the payload stays as stored         | Drops the draft, or deletes the document if nothing is published |
+| `unpublish`                            | Nothing                | Works; the stale payload becomes the draft | Works if published, keeping the draft; else `DocumentStateError` |
+| `retire`, `restore`, `rename`          | Nothing                | Works                                      | Works                                                            |
 
 The writes that validate nothing only move stored payloads around, so they return the document validated when it can be
 and as stored when it cannot. Taking a broken page offline with `unpublish` or `retire` must not depend on it being
@@ -349,7 +414,7 @@ A migrated payload that still fails the schema throws `ContentValidationError`, 
 `restore_revision` revision holds the migrated payload at the current version.
 
 The draft writes depend only on their own result, never on the published payload. `restoreRevision` works whatever state
-the published column is in. `writeField` and `arrayOp` edit the draft when there is one, so they work too. With no draft
+the published column is in. `writeField`, `writeFields` and `arrayOp` edit the draft when there is one, so they work too. With no draft
 they edit the published payload, so they cannot start from one that cannot be read: malformed JSON throws
 `ContentValidationError`, and a `migrate` that throws on it propagates that error.
 

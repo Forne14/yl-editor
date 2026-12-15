@@ -30,11 +30,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `readinessScheduledSkipped`, `readinessHeldAlso`, `readinessShow`,
   `publishSome`, `scheduleSome`. See `docs/chrome.md` → Publish readiness.
 
+- `writeFields`, an atomic multi-path draft write (#87, store: write several paths in one draft write). For fields that
+  must change together to stay valid, such as a union's discriminator and its payload, or a start and end date. Every
+  entry applies or none does, the result is validated once, and there is one version bump, the schedule cleared and no
+  revision. `ContentStore.writeFields?(key, entries, context)` is **optional** and becomes required in 3.0. The SQLite
+  store implements it. Also new:
+  - `POST {base}/fields { key, entries, expectedVersion? }`, mounted only when the store has the method. It checks
+    `canEdit` once and fires one `field` change.
+  - `ContentClient.writeFields`.
+  - `WriteEntry` and `WireWriteEntry`, and `FieldsRequestSchema` from `@yl/editor/http`.
+  - The pure `applyWrites(payload, entries)` from `@yl/editor`. A custom store builds its `writeFields` from it (recipe
+    in `docs/store.md` → writeFields).
+
+  Paths are resolved against the payload as it was before the call, so entry order never changes the result. The
+  contract suite's `writeFields` cases run when the store has the method. **Hosts on the SQLite store:** upgrading
+  mounts `POST fields` with no opt-in. If you wrap `writeField` to sanitise, audit or check paths, wrap `writeFields`
+  too, or leave it out of the store you pass to the handlers.
+
 ### Changed
 
 - A draft that fails its own schema is now held back by the Publish sheet as not ready, with the schema's messages and
   Go to field, instead of being sent and refused with a `422` (#84). This applies on every host, with or without
   `publishSchema`; the server still refuses it as before.
+
+### Fixed
+
+- `publishPaths` now resolves every path against the payloads as they were before the call (#87). Before this fix, an
+  entry that replaced a keyed item or rewrote its `_key` could redirect a later entry's `[_key=…]` path, so the result
+  depended on entry order.
 
 ## [2.0.0] - 2026-12-14
 

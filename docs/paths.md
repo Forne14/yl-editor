@@ -6,6 +6,7 @@ function formatPath(segments: readonly Segment[]): string;
 function getAt(root: unknown, path: Segment[]): unknown;
 function setAt<T>(root: T, path: Segment[], value: unknown): T;
 function applyArrayOp<T>(root: T, path: Segment[], op: ArrayOp): T;
+function applyWrites<T>(payload: T, entries: readonly WriteEntry[]): T; // WriteEntry = { path: string; value: unknown }
 function itemPath(base: string, item: unknown, index: number): string; // src/editable.ts
 
 type Segment = string | number | { key: string };
@@ -52,6 +53,24 @@ When rendering list items, build paths with `itemPath`, which picks the keyed fo
 ```
 
 `itemPath` returns `base[_key=<id>]` when `item` is an object with an own string `_key` that is a valid id and not a forbidden name, otherwise `base.<index>`.
+
+## Several writes at once
+
+`applyWrites(payload, entries)` returns a copy of `payload` with every entry's value written at its path, all or
+nothing. It is what `ContentStore.writeFields` uses, and what a custom store calls in place of `setAt` (see
+[store.md](store.md#writefields)). It is pure: the input is never mutated, and the result holds the values as given,
+by reference.
+
+- **Refused before anything is written** (`PathError`): an empty list, an entry that isn't an object, a path that isn't
+  a string or doesn't parse, a `value` that is `undefined` or missing, and two paths that repeat or contain one another.
+  Overlap is judged on the parsed segments, and an index and a `_key` at the same depth count as the same step
+  (`tags.0` and `tags[_key=a]` overlap, even when they name different items).
+- **Resolved first.** Every path is resolved against `payload` as it was before the call: each key segment becomes the
+  index its item had then, and every parent must exist, as `setAt` requires. Only then are the values written. Entry
+  order never changes the result, and an entry that replaces an item or rewrites its `_key` can't redirect another
+  entry's key path. A path that doesn't fit throws `PathError`, its message starting with that entry's path,
+  JSON-quoted, followed by `setAt`'s text.
+- No upper limit on entries; the `fields` route caps a request at 100.
 
 ## Index paths stay valid
 
