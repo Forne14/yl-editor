@@ -12,6 +12,20 @@
 //   nothing, and the 409 is what the action rejects with, under its usual toast.
 // - A field save without `current` is a plain failure (Retry), never a blind take: taking a version there would make
 //   the next Retry overwrite another editor's change unseen. Its route is edit-gated, so the caller is owed `current`.
+//
+// Publish readiness invariants (#84; the rules are in readiness-core.ts, the requests in readiness.ts, the sheet's own
+// at `openBulk`). Review round 6 of #101 (feat(chrome): publish readiness on the Publish sheet):
+// - CLAIMS. Only the open Publish sheet claims checks: `sheetOpened` for its rows. A write (`save`), a catch-up
+//   (`took`), a version-moving refresh, a Discard that keeps the document and a Restore re-ask a listed row.
+// - RELEASES. A row not in the sheet owns no ticket. Every way a row leaves goes through the sheet's `drop`, which sends
+//   `accessLost`; the sources that make a row leave send it themselves too, before any re-ask: a Discard that deletes
+//   the document (never `discard`), a refresh whose summaries omit the key or take publish access, a conflict's
+//   summary read (`catchUpWithoutCurrent`) that takes publish access, and a 403 from the check (`forbidden`). The
+//   sheet's teardown sends `sheetClosed`, and Done and `destroy()` end the rest.
+// - PRESS. A press on the sheet's actions is never lost to a text swap or a moved button: the half-typed date line
+//   (blur) and a readiness answer's Confirm label and held note wait until the press is over (`unlessPressing`).
+// - BOUNDS. At most one request per listed document (four running), no retry but the editor's; at most two callbacks
+//   wait on a press, each run once.
 import { diffPayloads, type DiffEntry } from "../diff.ts";
 import { renderRichText } from "../richtext/render.ts";
 import { ContentRequestError, createContentClient } from "../http/client.ts";
@@ -2972,16 +2986,17 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    * as not ready (Show what's missing).
    *
    * Invariants of the sheet (review round 2 of #101, feat(chrome): publish readiness on the Publish sheet):
-   * - ROWS. A row leaves by `drop` only: through `recheckRows` (access lost, or a save that never changed it) or a
-   *   run's own success. While `running`, from Confirm's press to `resume` or the sheet's close, `recheckRows` runs only
-   *   before the run's plan is made; once made, no row leaves except by being sent, so every planned key is either
+   * - ROWS. A row leaves by `drop` only: through `recheckRows` (access lost, its document gone, or a save that never
+   *   changed it) or a run's own success. `drop` ends the row's check (`accessLost`), so a row not in the sheet owns no
+   *   ticket (review round 6). While `running`, from Confirm's press to `resume` or the sheet's close, `recheckRows`
+   *   runs only before the run's plan is made; once made, no row leaves except by being sent, so every planned key is either
    *   done (its row gone) or not done (its row still there). A key whose publisher access went during the run is not
    *   sent and counts as not done; `resume` then takes its row off.
    * - EMPTY. When the last row leaves, the body says there is nothing to do and Confirm leaves with the rows (disabled,
    *   and `syncConfirm` keeps it disabled with no rows): an empty sheet never has an enabled Confirm.
    * - CHECKS (publish). The sheet owns the readiness requests: `sheetOpened` at open, `sheetClosed` at teardown, and a
-   *   dropped row ends its check (`accessLost`). It may be open outside editing (a review after a host `api.publish`
-   *   conflict): then each issue shows its message only, and the held toast offers Show what's missing only while
+   *   dropped row ends its check (`accessLost`, sent by `drop`). It may be open outside editing (a review after a host
+   *   `api.publish` conflict): then each issue shows its message only, and the held toast offers Show what's missing only while
    *   editing (Done hides it), because Go to field exists only while editing.
    * - FOCUS (review round 4). Focus never drops to the body while the sheet is open: when Confirm turns disabled while
    *   it has focus (`syncConfirm`), when a run hands focus back with Confirm disabled (`resume`), or when a node that
@@ -2992,7 +3007,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    *   toast when everything sent went, else `readinessHeldAlso` after the partial or stopped sentence, whose counts
    *   stay over the sent documents. Either offers Show what's missing (every held document) only while editing, and
    *   either is the `heldToastToken` toast that Done hides.
-   * Bounds: one `settling` wait per document; one readiness subscription per sheet, ended at teardown.
+   * - PRESS (review round 6). From a `pointerdown` on the actions to its `pointerup` or `pointercancel`, nothing swaps
+   *   Confirm's text or moves it: the blur's date line and the readiness subscriber's `syncConfirm` wait in
+   *   `afterPress` and run once after the click, if the sheet is still open. Teardown drops them and the listeners.
+   * Bounds: one `settling` wait per document; one readiness subscription per sheet, ended at teardown; at most two
+   * callbacks waiting on a press.
    */
   function openBulk(kind: "publish" | "discard", opener: HTMLElement, only?: readonly string[], quiet = false): void {
     const title = kind === "publish" ? strings.publishTitle : strings.discardTitle;
@@ -3361,6 +3380,18 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             }
           }
         };
+        /**
+         * A press on the actions (Cancel, Confirm) is under way: from its `pointerdown` to its `pointerup` or
+         * `pointercancel`. What would swap Confirm's text or move it under the pointer waits until the press is over, so
+         * the click is not lost (WebKit): the blur's half-typed date line, and a readiness answer's Confirm label and
+         * held note (review round 6). Bound: at most these two callbacks wait, each run once, after the click.
+         */
+        let pressing = false;
+        const afterPress = new Set<() => void>();
+        const unlessPressing = (run: () => void) => {
+          if (pressing) afterPress.add(run);
+          else run();
+        };
         const unsubscribeReadiness =
           kind === "publish"
             ? readiness.subscribe(() => {
@@ -3368,7 +3399,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
                 // it; during a run it stays until the run ends (`resume` rechecks), so the run's count stays true.
                 if (!running && [...rows.keys()].some(accessGone)) recheckRows(false);
                 drawReadiness();
-                syncConfirm();
+                unlessPressing(syncConfirm);
               })
             : () => {};
 
@@ -3597,6 +3628,25 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         );
         const cancel = button(strings.cancel, () => sheet.close(), "ghost");
         const actions = element("div", { class: "cms-sheet__actions" }, [cancel, confirm]);
+        const endPress = () => {
+          window.removeEventListener("pointerup", endPress, true);
+          window.removeEventListener("pointercancel", endPress, true);
+          pressing = false;
+          const waiting = [...afterPress];
+          afterPress.clear();
+          // After the click that this release dispatches. Escape, Cancel or Close may have ended the sheet meanwhile.
+          if (waiting.length > 0) {
+            setTimeout(() => {
+              if (isOpen) for (const run of waiting) run();
+            }, 0);
+          }
+        };
+        actions.addEventListener("pointerdown", () => {
+          if (pressing) return;
+          pressing = true;
+          window.addEventListener("pointerup", endPress, true);
+          window.addEventListener("pointercancel", endPress, true);
+        });
         if (publishAt) {
           publishAt.min = localInputValue(new Date());
           publishAt.addEventListener("input", syncConfirm);
@@ -3611,25 +3661,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           };
           // A press on Cancel or Publish blurs the input before its click. The line would push the buttons down under
           // the pointer and lose that click, so it waits until the press is over.
-          let pressing = false;
-          let afterPress: (() => void) | undefined;
-          const release = () => {
-            window.removeEventListener("pointerup", release, true);
-            window.removeEventListener("pointercancel", release, true);
-            pressing = false;
-            const run = afterPress;
-            afterPress = undefined;
-            // After the click that this release dispatches.
-            if (run) setTimeout(run, 0);
-          };
-          actions.addEventListener("pointerdown", () => {
-            if (pressing) return;
-            pressing = true;
-            window.addEventListener("pointerup", release, true);
-            window.addEventListener("pointercancel", release, true);
-          });
           publishAt.addEventListener("blur", () => {
-            if (pressing) afterPress = settleLeft;
+            if (pressing) afterPress.add(settleLeft);
             else setTimeout(settleLeft, 0);
           });
           body.append(element("label", { class: "cms-field-label" }, [strings.publishAt, publishAt]), pastNote);
@@ -3642,6 +3675,10 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         }
         return () => {
           isOpen = false;
+          // A press still under way has nothing left to change.
+          window.removeEventListener("pointerup", endPress, true);
+          window.removeEventListener("pointercancel", endPress, true);
+          afterPress.clear();
           unsubscribeReadiness();
           if (kind === "publish") readiness.dispatch({ type: "sheetClosed" });
           unwatchUploads();
