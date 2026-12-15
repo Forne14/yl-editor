@@ -147,6 +147,7 @@ export function editable(docKey: string | undefined): Editable {
     if (attrs.duplicate === true) result["data-edit-list-duplicate"] = "";
     if (attrs.itemLabel !== undefined) result["data-edit-list-item-label"] = attrs.itemLabel;
     if (attrs.keyBy === "value") result["data-edit-list-key-by"] = "value";
+    if (attrs.layout === "stack") result["data-edit-list-layout"] = "stack";
     return result;
   };
   const item = (

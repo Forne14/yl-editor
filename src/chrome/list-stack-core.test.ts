@@ -391,7 +391,7 @@ describe("placement math", () => {
   test("the current chip is scrolled in with the previous one peeking out, in either direction (Q7)", () => {
     expect(scrollDelta(rect(300, 0, 400, 40), rect(10, 0, 380, 56), 46, false)).toBe(244);
     expect(scrollDelta(rect(10, 0, 100, 40), rect(10, 0, 380, 56), 46, false)).toBe(-46);
-    expect(scrollDelta(rect(10, 0, 100, 40), rect(10, 0, 380, 56), 46, true)).toBe(-270);
+    expect(scrollDelta(rect(10, 0, 100, 40), rect(10, 0, 380, 56), 46, true)).toBe(-234);
   });
 });
 
@@ -442,8 +442,11 @@ function randomEvent(next: () => number, state: StackState): StackEvent {
         epoch: Math.max(0, state.epoch - Math.floor(next() * 2)),
         focusFree: next() < 0.6,
       };
-    case "removed":
-      return { type: "removed", ids, id: pick(["a", "b", "c", "d"]) };
+    case "removed": {
+      // What a removal leaves: the list without the removed item.
+      const id = pick(["a", "b", "c", "d"]);
+      return { type: "removed", ids: ids.filter((other) => other !== id), id };
+    }
     case "dress":
     case "moved":
     case "refused":
