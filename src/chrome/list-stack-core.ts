@@ -173,6 +173,8 @@ const meet = (a: Rect, b: Rect): Rect => ({
  */
 export function frameArea(input: {
   list: Rect;
+  /** Set when the list itself clips its content (`clipsContent`): it is a clip of its own box (P12, P13). */
+  own?: { pad: number; radius: number };
   clips: readonly Clip[];
   viewport: Rect;
   margin: Rect;

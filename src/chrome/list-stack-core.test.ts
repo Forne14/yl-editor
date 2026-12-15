@@ -309,6 +309,16 @@ describe("placement math", () => {
     expect(got?.home).toEqual(rect(30, 30, 770, 570));
   });
 
+  test("code review round 3 finding 1, P13: a list that clips its own content is a clip of its own box, radius included", () => {
+    // `ul { overflow: hidden; border-radius: 60px }` and no clipping ancestor: the frame is inset by 0.3 x 60 = 18, so
+    // the halo drawn outside the frame is not cut off by the list's own rounded edge.
+    const list = rect(100, 100, 900, 700);
+    const got = frameArea({ list, own: { pad: 12, radius: 60 }, clips: [], viewport, margin, gap: 12, bar: undefined });
+    expect(got?.home).toEqual(rect(118, 118, 882, 682));
+    // A list that doesn't clip is no clip: the frame is its box (the ancestors' clips and the window cut it).
+    expect(frameArea({ list, clips: [], viewport, margin, gap: 12, bar: undefined })?.home).toEqual(list);
+  });
+
   test("a list with no box draws nothing, measured again on the next paint (F7)", () => {
     expect(frameArea({ list: rect(0, 0, 0, 0), clips: [], viewport, margin, gap: 12, bar: undefined })).toBeUndefined();
     expect(
