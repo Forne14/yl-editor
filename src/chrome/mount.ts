@@ -24,7 +24,12 @@
 //   sheet's teardown sends `sheetClosed`, and Done and `destroy()` end the rest.
 // - PRESS. A press on the sheet's actions is never lost to a text swap or a moved button: the half-typed date line
 //   (blur) and a readiness answer's row redraws, Confirm label and held note wait until the press is over
-//   (`unlessPressing`).
+//   (`unlessPressing`). The guard can't get stuck (review round 7): only a primary press starts one (button 0, a
+//   mouse or the primary touch or pen contact), and it ends on pointerup, pointercancel, contextmenu,
+//   lostpointercapture or the window's blur, which runs what waited once; teardown ends it too, running nothing.
+// - DRESSED (review round 7). A row's Go to field reaches a dressed field only (readiness.ts). Between a refresh's
+//   `scan()` and its `dress()` nothing is dressed, so the sheet's rows keep their drawing (`undressed`) until
+//   `dress()`'s `sync()` redraws them; Confirm still follows the core meanwhile.
 // - BOUNDS. At most one request per listed document (four running), no retry but the editor's; at most
 //   three callbacks wait on a press, each run once.
 import { diffPayloads, type DiffEntry } from "../diff.ts";
@@ -379,6 +384,13 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    */
   let opening: { record: FieldRecord; ticket: number } | undefined;
   let editing = true;
+  /**
+   * A refresh has taken the page's fields afresh (`scan`) and not yet dressed them (`dress`). No field can take Go to
+   * field's focus meanwhile, so an open Publish sheet keeps its rows as drawn until `dress()`, whose `sync()` redraws
+   * them (review round 7). Bound: set only by a refresh's `scan()`, cleared by its `dress()`, which runs on success and
+   * failure alike; only `destroy()` (which tears the sheet down) skips it.
+   */
+  let undressed = false;
   /** Warns when two dashed outlines cross; quiet while not editing. */
   const outlines = createOutlineWatch(scanRoot, () => editing);
   let destroyed = false;
@@ -3008,10 +3020,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    *   toast when everything sent went, else `readinessHeldAlso` after the partial or stopped sentence, whose counts
    *   stay over the sent documents. Either offers Show what's missing (every held document) only while editing, and
    *   either is the `heldToastToken` toast that Done hides.
-   * - PRESS (review round 6). From a `pointerdown` on the actions to its `pointerup` or `pointercancel`, nothing swaps
-   *   Confirm's text or moves it: the blur's date line, and the readiness subscriber's `syncRows` (a row dropped, a
-   *   check redrawn, with their focus handling) and `syncConfirm`, wait in `afterPress` and run once after the click,
-   *   if the sheet is still open. Teardown drops them and the listeners.
+   * - PRESS (review round 6). From a primary `pointerdown` on the actions (button 0: a mouse, or the primary touch or
+   *   pen contact; review round 7) to its end, nothing swaps Confirm's text or moves it: the blur's date line, and the
+   *   readiness subscriber's `syncRows` (a row dropped, a check redrawn, with their focus handling) and `syncConfirm`,
+   *   wait in `afterPress` and run once after the click, if the sheet is still open. A press ends on `pointerup`,
+   *   `pointercancel`, `contextmenu`, `lostpointercapture` or the window's own blur (`PRESS_ENDS`), so it can't stay
+   *   stuck when its release never comes. Teardown drops the callbacks, the listeners and the press.
    * Bounds: one `settling` wait per document; one readiness subscription per sheet, ended at teardown; at most three
    * callbacks waiting on a press.
    */
@@ -3383,8 +3397,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           }
         };
         /**
-         * A press on the actions (Cancel, Confirm) is under way: from its `pointerdown` to its `pointerup` or
-         * `pointercancel`. What would swap Confirm's text or move it under the pointer waits until the press is over, so
+         * A press on the actions (Cancel, Confirm) is under way: from its primary `pointerdown` to its end
+         * (`PRESS_ENDS`, or the window's blur). What would swap Confirm's text or move it under the pointer waits until the press is over, so
          * the click is not lost (WebKit): the blur's half-typed date line, and a readiness answer's row redraws (a row
          * dropped, a check drawn, with their focus handling), Confirm label and held note (review round 6). The sheet's
          * body is not a scroll area of its own, so a row growing moves Confirm. Bound: at most these three callbacks
@@ -3406,7 +3420,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         const unsubscribeReadiness =
           kind === "publish"
             ? readiness.subscribe(() => {
-                unlessPressing(syncRows);
+                // Between a refresh's scan and its dress no field is dressed: the rows redraw on dress()'s sync.
+                if (!undressed) unlessPressing(syncRows);
                 unlessPressing(syncConfirm);
               })
             : () => {};
@@ -3636,9 +3651,22 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         );
         const cancel = button(strings.cancel, () => sheet.close(), "ghost");
         const actions = element("div", { class: "cms-sheet__actions" }, [cancel, confirm]);
+        /**
+         * Every way a press ends without a click to wait for (review round 7): the release, a cancel, a context menu (a
+         * long touch), a lost capture, and the window losing focus (a release outside the browser never arrives).
+         */
+        const PRESS_ENDS = ["pointerup", "pointercancel", "contextmenu", "lostpointercapture"] as const;
+        const unlistenPress = () => {
+          for (const type of PRESS_ENDS) window.removeEventListener(type, endPress, true);
+          window.removeEventListener("blur", endOnWindowBlur);
+        };
+        // Not captured: an element's blur (the date input's, on this very press) doesn't reach it, only the window's.
+        const endOnWindowBlur = (event: Event) => {
+          if (event.eventPhase === Event.AT_TARGET) endPress();
+        };
         const endPress = () => {
-          window.removeEventListener("pointerup", endPress, true);
-          window.removeEventListener("pointercancel", endPress, true);
+          unlistenPress();
+          if (!pressing) return;
           pressing = false;
           const waiting = [...afterPress];
           afterPress.clear();
@@ -3649,11 +3677,13 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             }, 0);
           }
         };
-        actions.addEventListener("pointerdown", () => {
-          if (pressing) return;
+        actions.addEventListener("pointerdown", (event) => {
+          // Only a press that can click: the primary mouse button, or the primary touch or pen contact.
+          const primary = event.button === 0 && (event.pointerType === "mouse" || event.isPrimary);
+          if (pressing || !primary) return;
           pressing = true;
-          window.addEventListener("pointerup", endPress, true);
-          window.addEventListener("pointercancel", endPress, true);
+          for (const type of PRESS_ENDS) window.addEventListener(type, endPress, true);
+          window.addEventListener("blur", endOnWindowBlur);
         });
         if (publishAt) {
           publishAt.min = localInputValue(new Date());
@@ -3684,8 +3714,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         return () => {
           isOpen = false;
           // A press still under way has nothing left to change.
-          window.removeEventListener("pointerup", endPress, true);
-          window.removeEventListener("pointercancel", endPress, true);
+          unlistenPress();
+          pressing = false;
           afterPress.clear();
           unsubscribeReadiness();
           if (kind === "publish") readiness.dispatch({ type: "sheetClosed" });
@@ -4305,6 +4335,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
 
   /** Marks each field editable or locked from what the session knows, and dresses fields and lists while editing. */
   function dress(): void {
+    undressed = false;
     for (const record of fields) dressRecord(record);
     if (editing) {
       for (const list of lists) attachListRecord(list);
@@ -4357,6 +4388,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       openTicket += 1;
       closeActive(false, true);
       scan();
+      undressed = true;
       loadError = undefined;
       try {
         await session.load([...new Set([...groupByDocument(fields).keys(), ...lists.map((list) => list.info.key)])]);

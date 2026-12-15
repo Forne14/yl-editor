@@ -446,7 +446,7 @@ describe("issue field", () => {
 
   test("a draft that fails its own schema still gets keyed fields, from the payload as stored", async () => {
     const loose = createSqliteContentStore(db, registryOf(teamEntry(false)));
-    const created = await loose.create("team", "crew", { team: [{ _key: "a", name: "", photo: "p.jpg" }] });
+    await loose.create("team", "crew", { team: [{ _key: "a", name: "", photo: "p.jpg" }] });
     const strict = createSqliteContentStore(db, registryOf(teamEntry(true)), { onReadIssue: () => {} });
     const { body } = await send(handlersOver(strict, true), post("publish-check", { key: "teams/crew" }));
     expect(body.ready).toBe(false);
