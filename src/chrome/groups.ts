@@ -186,6 +186,19 @@ function clips(node: Element): string | undefined {
 }
 
 /**
+ * Whether `node` cuts off what reaches past its padding box: `overflow` (the group's check above), paint containment,
+ * a `clip-path`, or `content-visibility: auto`. The one predicate a stacked list's frame is clamped by (#83, F7).
+ * `overflow-clip-margin` is not read: WebKit ignores it, and the frame is inset anyway.
+ */
+export function clipsContent(node: Element): boolean {
+  if (clips(node) !== undefined) return true;
+  const style = getComputedStyle(node);
+  if (/\b(paint|strict|content)\b/.test(style.contain)) return true;
+  if (style.clipPath !== "" && style.clipPath !== "none" && style.clipPath !== undefined) return true;
+  return style.contentVisibility === "auto";
+}
+
+/**
  * Decides the group's members and draws it: a frame, and a line between its members from their boxes. `recordOf`
  * answers for a field element the chrome knows (`editable` false for a locked one, `detach` set while it is dressed);
  * an element it doesn't know, or one not dressed now, isn't a member. `changed` is called once when this attach's
