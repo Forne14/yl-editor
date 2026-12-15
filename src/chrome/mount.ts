@@ -62,9 +62,12 @@ import {
   storedIndex,
   type DropPlace,
   type ItemAction,
+  type ListHandlers,
   type ItemRecord,
   type ListRecord,
 } from "./lists.ts";
+import { attachStack, stackId, type StackHost } from "./list-stack.ts";
+import { initialStack, stackStep, type Rect, type StackEvent, type StackState } from "./list-stack-core.ts";
 import { attachGroup, createOutlineWatch, createWarnings, scanGroups, type GroupRecord } from "./groups.ts";
 import {
   addressExists,
@@ -987,6 +990,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           ? ""
           : String(value);
     }
+    // A chip names its item from the label field's text: read again when any field of the list renders (F9).
+    for (const list of lists) if (list.stack && list.element.contains(target)) list.stack.refreshNames();
     target.dispatchEvent(
       new CustomEvent("cms:change", { bubbles: true, detail: { key: record.info.key, path: record.info.path, value } }),
     );
@@ -1070,6 +1075,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       toast.show(record.reason ?? strings.notEditable, "info");
       return;
     }
+    revealStacked(record.element);
     closeActive(false, true);
     const ticket = ++openTicket;
     const { info } = record;
@@ -1282,6 +1288,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       for (const record of fields) record.detach?.();
       for (const list of lists) list.detach?.();
       for (const group of groups) group.detach?.();
+      // Done gives every stack back: the next Edit starts on the item holding focus, else the first (Q2).
+      stacks.clear();
       // Not editing: this check watches nothing, so the watch lets go of every outline it held.
       outlines.check();
       enterButton.focus();
@@ -1343,6 +1351,13 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       attachValueList(list);
       return;
     }
+    if (list.info.badLayout !== undefined) {
+      warnList(
+        list,
+        "layout",
+        `${list.id} has data-edit-list-layout="${list.info.badLayout}", a layout the chrome doesn't know ("stack" is the one). It is dressed as a plain list. See docs/chrome.md → Lists.`,
+      );
+    }
     const unkeyed = list.items.some((item) => item.itemKey === undefined);
     const byPosition = unkeyed ? undefined : fieldByPosition(list);
     if (unkeyed || byPosition !== undefined) {
@@ -1359,7 +1374,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             : `[yl-editor] ${list.id} has no Add, Remove or Move: its field ${byPosition} is addressed by position inside a keyed item. Render an item's fields with editable(docKey).itemFields(path, item, index). See docs/chrome.md → Lists.`,
         );
       }
-      attachList(list, strings, {
+      dressList(list, {
         actions: false,
         canAdd: false,
         canUndo: false,
@@ -1371,7 +1386,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       });
       return;
     }
-    attachList(list, strings, {
+    dressList(list, {
       actions: true,
       canAdd: options.lists?.[list.id]?.newItem !== undefined,
       canUndo: removals.some((removal) => removal.listId === list.id),
@@ -1393,6 +1408,141 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     if (listWarnings.has(id)) return;
     listWarnings.add(id);
     console.warn(`[yl-editor] ${message}`);
+  }
+
+  // ---------- Stacked lists (#83; the rules are list-stack-core.ts's, the drawing list-stack.ts's) ----------
+  // Invariants:
+  // - One core state per dressed copy of a list, keyed by list id and copy index (F5); the chips' scroll offset is kept
+  //   beside it so a re-dress (every write detaches and dresses the list again) doesn't lose it (F3). Both are cleared
+  //   by Done; nothing else holds a stack.
+  // - Every change of what is current goes through `stackDispatch`, which steps the core and carries out its effects on
+  //   the live shell (`list.stack`) and the toast: no other code decides it. A re-dress is a `dress` event, so Discard,
+  //   Restore, catch-up, swap, refresh, Move and a refused write all keep current on its key (P22, P23).
+  // - The bar's box is read here once and handed to every stack list through one subscription (F8): one ResizeObserver
+  //   on the bar and one window resize listener, both released by the disposer.
+  const stacks = new Map<string, { state: StackState; scroll: number | undefined }>();
+  const stackKey = (list: ListRecord) => `${list.id}#${copiesOf(list.id).indexOf(list)}`;
+  const stackIds = (list: ListRecord) => list.items.map(stackId);
+  const stackCurrent = (list: ListRecord) => stacks.get(stackKey(list))?.state.current;
+  /** How many choices the editor has made in this copy: a write that began before the last one can't take the item. */
+  const stackEpoch = (list: ListRecord) => stacks.get(stackKey(list))?.state.epoch ?? 0;
+
+  function stackDispatch(list: ListRecord, event: StackEvent): void {
+    const key = stackKey(list);
+    const entry = stacks.get(key) ?? { state: initialStack, scroll: undefined };
+    const before = entry.state;
+    const { state, effects } = stackStep(before, event);
+    entry.state = state;
+    if (event.type === "done") stacks.delete(key);
+    else stacks.set(key, entry);
+    for (const effect of effects) {
+      if (effect.type === "show") list.stack?.show(effect.id);
+      else if (effect.type === "close-widget") closeActive(false, true);
+      else if (effect.type === "announce") {
+        const item = list.items.find((entry) => stackId(entry) === effect.id);
+        if (item) {
+          toast.announce(
+            format(strings.stackSwitched, {
+              item: itemName(list, item, strings),
+              position: list.items.indexOf(item) + 1,
+              count: list.items.length,
+            }),
+          );
+        }
+      }
+    }
+    if (before.toolsOpen !== state.toolsOpen) list.stack?.setToolsOpen(state.toolsOpen);
+  }
+
+  let barRect: Rect | undefined;
+  let barRead = false;
+  const barWatchers = new Set<() => void>();
+  const readBar = () => {
+    barRead = true;
+    const box = bar.getBoundingClientRect();
+    barRect =
+      bar.hidden || box.width <= 0 || box.height <= 0
+        ? undefined
+        : { l: box.left, t: box.top, r: box.right, b: box.bottom };
+  };
+  const barChanged = () => {
+    readBar();
+    for (const watcher of barWatchers) watcher();
+  };
+  // Held only while a stack list is dressed: the observer and the listener go with the last one (Done leaves none).
+  let barObserver: ResizeObserver | undefined;
+  let barWatching = false;
+  const startBarWatch = () => {
+    barWatching = true;
+    if (typeof ResizeObserver !== "undefined") {
+      barObserver = new ResizeObserver(barChanged);
+      barObserver.observe(bar);
+    }
+    window.addEventListener("resize", barChanged);
+  };
+  const stopBarWatch = () => {
+    if (!barWatching) return;
+    barWatching = false;
+    barObserver?.disconnect();
+    barObserver = undefined;
+    window.removeEventListener("resize", barChanged);
+  };
+  disposer.add(stopBarWatch);
+  const barBox = {
+    box: () => {
+      if (!barRead) readBar();
+      return barRect;
+    },
+    subscribe: (callback: () => void) => {
+      if (barWatchers.size === 0) startBarWatch();
+      barWatchers.add(callback);
+      return () => {
+        if (!barWatchers.delete(callback)) return;
+        if (barWatchers.size === 0) stopBarWatch();
+      };
+    },
+  };
+
+  /** A field of a stacked list's item the editor is about to reach by Go to field or an open: its item shows first (P17). */
+  function revealStacked(element: HTMLElement): void {
+    for (const list of lists) {
+      if (!list.stack || !list.element.contains(element)) continue;
+      const item = list.items.find((entry) => entry.element.contains(element));
+      if (item && stackCurrent(list) !== stackId(item)) stackDispatch(list, { type: "switch", id: stackId(item) });
+    }
+  }
+
+  /** Dresses a list: a stacked one through the core (Edit on its first dressing, a re-dress after), any other as before. */
+  function dressList(list: ListRecord, handlers: ListHandlers): void {
+    if (list.info.layout !== "stack") {
+      attachList(list, strings, handlers);
+      return;
+    }
+    const key = stackKey(list);
+    const ids = stackIds(list);
+    if (stacks.get(key)?.state.started) {
+      stackDispatch(list, { type: "dress", ids });
+    } else {
+      const focused = list.items.find((item) => item.element.contains(document.activeElement));
+      stackDispatch(list, { type: "edit", ids, focused: focused && stackId(focused) });
+    }
+    const entry = stacks.get(key);
+    const host: StackHost = {
+      current: entry?.state.current,
+      toolsOpen: entry?.state.toolsOpen ?? false,
+      scroll: entry?.scroll,
+      setScroll: (offset) => {
+        const held = stacks.get(stackKey(list));
+        if (held) held.scroll = offset;
+      },
+      switchTo: (id) => stackDispatch(list, { type: "switch", id }),
+      openTools: () => stackDispatch(list, { type: "openTools" }),
+      closeTools: () => stackDispatch(list, { type: "closeTools" }),
+      focusFirstField: (item) => fields.find((record) => item.element.contains(record.element))?.element.focus(),
+      bar: barBox,
+      warn: (kind, message) => warnList(list, kind, message),
+    };
+    attachStack(list, strings, handlers, host);
   }
 
   /** An item a value list skips: `inert` itself or inside an `inert` element (the host's filter decides, markup only). */
@@ -2011,6 +2161,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    * last: Enter and Space do nothing on it.
    */
   function focusTools(item: ItemRecord | undefined, preferred?: ItemAction): void {
+    // A stacked list has one strip, not a toolbar per item: focus goes to the same tool in it, else the current chip (F3).
+    const stacked = item && lists.find((list) => list.stack && list.items.includes(item));
+    if (stacked?.stack) {
+      stacked.stack.focusStrip(preferred);
+      return;
+    }
     const tools = item?.element.querySelector<HTMLElement>(":scope > .cms-item__tools");
     if (!tools) return;
     const buttons = [...tools.querySelectorAll<HTMLButtonElement>("button[data-action]")];
@@ -2048,6 +2204,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    * text selected, so typing replaces the new item's default rather than adding to it.
    */
   async function openFirstField(list: ListRecord, item: ItemRecord): Promise<void> {
+    // A new item that isn't the one the editor is on stays unopened: it is hidden, and the write never takes the item (F4).
+    if (list.stack && stackCurrent(list) !== stackId(item)) {
+      focusTools(item);
+      return;
+    }
     const wanted = options.lists?.[list.id]?.focusField;
     const candidates = fields.filter((record) => item.element.contains(record.element));
     const record =
@@ -2083,6 +2244,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       value["_key"] = newItemKey();
     }
     const itemKey = String(value["_key"]);
+    const epoch = stackEpoch(list);
     const ok = await listWriteAndSwap(list, format(strings.listAdd, { noun: list.info.noun }), (items) => ({
       kind: "insert",
       index: items.length,
@@ -2092,6 +2254,16 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const fresh = copiesOf(list.id)[copy];
     const item = itemByKey(fresh, itemKey);
     if (!fresh || !item) return;
+    if (fresh.stack && may("written", "dress")) {
+      stackDispatch(fresh, {
+        type: "landed",
+        kind: "add",
+        ids: stackIds(fresh),
+        id: itemKey,
+        epoch,
+        focusFree: focusIsFree(fresh),
+      });
+    }
     if (may("written", "announce")) {
       toast.announce(
         format(strings.itemAdded, {
@@ -2595,6 +2767,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     }
     if (action === "duplicate") {
       const itemKey = newItemKey();
+      const epoch = stackEpoch(list);
       const ok = await listWriteAndSwap(list, label, (items) => {
         const from = storedIndex(items, item);
         const original = items[from];
@@ -2605,6 +2778,16 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       const fresh = copiesOf(list.id)[copy];
       const duplicate = itemByKey(fresh, itemKey);
       if (!fresh || !duplicate) return;
+      if (fresh.stack && may("written", "dress")) {
+        stackDispatch(fresh, {
+          type: "landed",
+          kind: "duplicate",
+          ids: stackIds(fresh),
+          id: itemKey,
+          epoch,
+          focusFree: focusIsFree(fresh),
+        });
+      }
       if (may("written", "announce")) {
         toast.announce(
           format(strings.itemDuplicated, {
@@ -2678,9 +2861,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       if (may("written", "toast")) showRemovalToast(entry);
     }
     const fresh = copiesOf(list.id)[copy];
+    if (fresh?.stack && may("written", "dress")) {
+      stackDispatch(fresh, { type: "removed", ids: stackIds(fresh), id: stackId(item) });
+    }
     if (may("written", "announce"))
       toast.announce(
-        format(strings.itemRemoved, {
+        format(fresh?.stack ? strings.itemRemovedStack : strings.itemRemoved, {
           item: name,
           count: fresh?.items.length ?? 0,
           shortcut: shortcutFor(strings, "undo"),
@@ -2688,7 +2874,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       );
     const next = fresh?.items[position] ?? fresh?.items[position - 1];
     if (!may("written", "focus") || !focusIsFree(fresh)) return;
-    if (next) focusTools(next);
+    if (next) focusTools(next, fresh?.stack ? "remove" : undefined);
     // No item left, and maybe no Add: focus goes to the list's Undo, so the keyboard user stays in the list.
     else (fresh?.addButton ?? fresh?.undoButton)?.focus();
   }
@@ -2747,6 +2933,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     }
     if (refuseBusy(list.element)) return;
     const at = removals.indexOf(last);
+    const epoch = stackEpoch(list);
     removals.splice(at, 1);
     if (last.toast !== undefined) toast.hideIf(last.toast);
     syncUndoButtons();
@@ -2782,6 +2969,16 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const fresh = copiesOf(last.listId)[copy];
     const restored = itemByKey(fresh, itemKey);
     if (fresh && restored) {
+      if (fresh.stack && may("written", "dress")) {
+        stackDispatch(fresh, {
+          type: "landed",
+          kind: "undo",
+          ids: stackIds(fresh),
+          id: itemKey,
+          epoch,
+          focusFree: focusIsFree(fresh),
+        });
+      }
       if (may("written", "announce")) {
         toast.announce(
           format(strings.itemRestored, {
@@ -3320,6 +3517,15 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
                 if (path === undefined) return;
                 // The sheet closes first (its teardown ends the check), then the field scrolls in and takes focus.
                 sheet.close(false);
+                // A field in a stacked list's hidden item: its item shows first, so the field can take focus (P17).
+                const target = fields.find(
+                  (record) =>
+                    record.info.key === key &&
+                    (record.info.path === path ||
+                      record.info.path.startsWith(`${path}.`) ||
+                      record.info.path.startsWith(`${path}[`)),
+                );
+                if (target) revealStacked(target.element);
                 readiness.dispatch({ type: "goTo", key, path });
               },
               "ghost",

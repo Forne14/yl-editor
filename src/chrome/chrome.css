@@ -1060,42 +1060,49 @@
   border-top: var(--cms-list-line);
 }
 
-:where(.cms-item .cms-field) {
+:where(.cms-list:not(.cms-list--stack) .cms-item .cms-field) {
   outline: none;
 }
 
-:where(.cms-item .cms-field:hover) {
+:where(.cms-list:not(.cms-list--stack) .cms-item .cms-field:hover) {
   outline: thin solid var(--cms-fg);
   outline-offset: calc(-1 * var(--cms-space-1) / 4);
 }
 
-:where(.cms-item .cms-field--editing, .cms-item .cms-field--saving, .cms-item .cms-field--failed) {
+:where(
+  .cms-list:not(.cms-list--stack) .cms-item .cms-field--editing,
+  .cms-list:not(.cms-list--stack) .cms-item .cms-field--saving,
+  .cms-list:not(.cms-list--stack) .cms-item .cms-field--failed
+) {
   outline: medium solid var(--cms-accent);
   outline-offset: calc(-1 * var(--cms-space-1) / 2);
 }
 
-:where(.cms-item .cms-field--saving) {
+:where(.cms-list:not(.cms-list--stack) .cms-item .cms-field--saving) {
   outline-color: var(--cms-warning);
 }
 
-:where(.cms-item .cms-field--failed) {
+:where(.cms-list:not(.cms-list--stack) .cms-item .cms-field--failed) {
   outline-color: var(--cms-danger);
 }
 
-:where(.cms-item .cms-field:focus-visible) {
+:where(.cms-list:not(.cms-list--stack) .cms-item .cms-field:focus-visible) {
   outline: medium solid var(--cms-accent);
   outline-offset: calc(-3 * var(--cms-space-1) / 4);
 }
 
-:where(.cms-item .cms-field--saving:focus-visible) {
+:where(.cms-list:not(.cms-list--stack) .cms-item .cms-field--saving:focus-visible) {
   outline-color: var(--cms-warning);
 }
 
-:where(.cms-item .cms-field--failed:focus-visible) {
+:where(.cms-list:not(.cms-list--stack) .cms-item .cms-field--failed:focus-visible) {
   outline-color: var(--cms-danger);
 }
 
-:where(.cms-item .cms-field[data-cms-state="ready"], .cms-item .cms-field[data-cms-state="ready"]:focus-visible) {
+:where(
+  .cms-list:not(.cms-list--stack) .cms-item .cms-field[data-cms-state="ready"],
+  .cms-list:not(.cms-list--stack) .cms-item .cms-field[data-cms-state="ready"]:focus-visible
+) {
   outline: medium solid var(--cms-success);
   outline-offset: calc(-1 * var(--cms-space-1) / 2);
 }
@@ -1325,6 +1332,196 @@
 :where(.cms-root .cms-list__reason) {
   color: var(--cms-muted);
   font-size: var(--cms-size-sm);
+}
+
+/* ---------- Stacked lists (#83: docs/specs/2026-12-83-stacked-lists-policy.md, board option A1) ----------
+ * A list declared `data-edit-list-layout="stack"` has its items stacked in one box: one frame, one strip, no per-item
+ * tools, bands or separators. Invariants:
+ * - The chrome hides the items that aren't current (R3), with zero specificity so a host's own rule wins; the host's
+ *   contract (docs/chrome.md) is to render every item paintable while editing. The current item keeps its fields' own
+ *   outlines (F2: the per-item field rules above skip a stack).
+ * - The frame is the list's box clamped by the chrome (--cms-stack-*); the strip is placed by --cms-strip-left and
+ *   --cms-strip-top inside the list, never fixed, so a transformed ancestor can't move it. Both are visibility hidden
+ *   until the chrome has measured a box for them ([data-undrawn]).
+ * - The strip is one row. Wide: chips, Add, Undo, then the tools. Compact (touch, or a frame narrower than the full
+ *   row, [data-compact]): chips and Add; the current chip's more button swaps the row for the tools and a close
+ *   control ([data-tools-open]), so the strip never grows and never covers the item's fields (T1).
+ * - A fade at each scrolled edge of the chips (Q7), set from the chrome's [data-cue-left] and [data-cue-right].
+ * - The halo is a hairline outside the dashed frame, on stacked lists only: `--cms-list-halo`, the page's background
+ *   by default, so a mark over a photograph stays legible. */
+
+:where(.cms-root[data-undrawn]) {
+  visibility: hidden;
+}
+
+:where(.cms-list--stack .cms-item:not(.cms-item--current)) {
+  visibility: hidden;
+}
+
+:where(.cms-list--stack > .cms-root.cms-list__frame) {
+  top: var(--cms-stack-top, 0);
+  right: auto;
+  left: var(--cms-stack-left, 0);
+  width: var(--cms-stack-width, 100%);
+  height: var(--cms-stack-height, 100%);
+  outline: thin solid var(--cms-list-halo, color-mix(in srgb, var(--cms-bg) 85%, transparent));
+  outline-offset: 0;
+}
+
+:where(.cms-list--stack .cms-list__tag) {
+  top: var(--cms-space-2);
+  inset-inline-end: var(--cms-space-2);
+  max-width: calc(100% - 2 * var(--cms-space-2));
+  transform: none;
+}
+
+/* Never drawn: the chrome reads the lengths a token leaves unresolved (the pad, the gap, the safe area, the full row)
+ * from this element's computed style. */
+:where(.cms-root.cms-list__probe) {
+  display: none;
+  top: 0;
+  left: var(--cms-list-pad);
+  height: var(--cms-space-3);
+  min-width: 44rem;
+  padding: max(var(--cms-space-3), env(safe-area-inset-top)) max(var(--cms-space-3), env(safe-area-inset-right))
+    max(var(--cms-space-3), env(safe-area-inset-bottom)) max(var(--cms-space-3), env(safe-area-inset-left));
+}
+
+:where(.cms-root.cms-list__index) {
+  position: absolute;
+  top: var(--cms-strip-top, 0);
+  left: var(--cms-strip-left, 0);
+  z-index: var(--cms-z);
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: var(--cms-space-2);
+  width: max-content;
+  max-width: var(--cms-strip-max, 100%);
+  margin: 0;
+  padding: var(--cms-space-2);
+  list-style: none;
+  border-radius: var(--cms-radius);
+  background: var(--cms-bg);
+  color: var(--cms-fg);
+  box-shadow: var(--cms-shadow);
+  font-size: var(--cms-size-sm);
+}
+
+:where(.cms-root .cms-list__chips) {
+  --cms-cue-left: 0%;
+  --cms-cue-right: 0%;
+  display: flex;
+  flex: 1 1 auto;
+  gap: var(--cms-space-1);
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    black var(--cms-cue-left),
+    black calc(100% - var(--cms-cue-right)),
+    transparent 100%
+  );
+}
+
+:where(.cms-root .cms-list__chips[data-cue-left]) {
+  --cms-cue-left: calc(var(--cms-space-4) + var(--cms-space-1));
+}
+
+:where(.cms-root .cms-list__chips[data-cue-right]) {
+  --cms-cue-right: calc(var(--cms-space-4) + var(--cms-space-1));
+}
+
+:where(.cms-root .cms-list__chipset) {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--cms-space-1);
+}
+
+:where(.cms-root .cms-list__chipset[data-dragging]) {
+  opacity: 0.6;
+}
+
+:where(.cms-root .cms-list__chip) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cms-space-2);
+  min-height: var(--cms-control-h);
+  max-width: 14rem;
+  padding: 0 var(--cms-space-3);
+  border: thin solid var(--cms-border);
+  font-size: var(--cms-size-sm);
+}
+
+:where(.cms-root .cms-list__chip[aria-current="true"]) {
+  border-color: var(--cms-accent);
+  background: var(--cms-accent);
+  color: var(--cms-accent-fg);
+}
+
+:where(.cms-root .cms-list__chip-n) {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+:where(.cms-root .cms-list__chip-name) {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:where(.cms-root .cms-list__more, .cms-root .cms-list__close, .cms-root .cms-list__tool-word) {
+  display: none;
+}
+
+:where(.cms-root .cms-list__tools) {
+  display: flex;
+  flex: none;
+  gap: var(--cms-space-1);
+  padding-inline-start: var(--cms-space-2);
+  border-inline-start: thin solid var(--cms-border);
+}
+
+:where(.cms-root .cms-list__tool[data-action="remove"]) {
+  color: var(--cms-danger);
+}
+
+:where(.cms-root.cms-list__index .cms-list__add-button, .cms-root.cms-list__index .cms-list__undo) {
+  flex: none;
+}
+
+:where(.cms-root[data-compact] .cms-list__more) {
+  display: inline-flex;
+}
+
+:where(.cms-root[data-compact] .cms-list__tool-word) {
+  display: inline;
+}
+
+:where(.cms-root[data-compact]:not([data-tools-open]) .cms-list__tools) {
+  display: none;
+}
+
+:where(.cms-root[data-compact] .cms-list__tools) {
+  padding-inline-start: 0;
+  border-inline-start: 0;
+}
+
+:where(.cms-root[data-compact][data-tools-open] .cms-list__close) {
+  display: inline-flex;
+}
+
+:where(
+  .cms-root[data-compact][data-tools-open] .cms-list__chips,
+  .cms-root[data-compact][data-tools-open] .cms-list__add-button,
+  .cms-root[data-compact][data-tools-open] .cms-list__undo
+) {
+  display: none;
 }
 
 /* ---------- The media widget (docs/specs/artefacts/2026-11-media-widget.html, "proposed") ---------- */

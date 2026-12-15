@@ -1,0 +1,665 @@
+// A stacked keyed list's chrome (#83): one frame on the list's box, one strip (a chip per item, Add, Undo, the current
+// item's tools) and the host's items shown one at a time. The rules are list-stack-core.ts's; this file reads the page's
+// boxes, draws what the core says and takes it all back out. It borrows the host's elements as lists.ts does: classes
+// and `.cms-root` children only, positions only through custom properties (CSP-safe), `detach` gives every one back.
+//
+// Invariants of the area:
+// - What is dressed is decided from the markup (`data-edit-list-layout="stack"`), never from layout. Layout decides only
+//   where the frame and the strip are drawn (`frameArea`, `placeStrip`, D3's `chooseDock`).
+// - Host markup. On the list: `cms-list cms-list--stack`; on each item: `cms-item`, and `cms-item--current` on the
+//   current one. `aria-current` goes on the chip, never on host markup (F1). Children added: the frame (with the tag and a
+//   probe) and the strip, appended last. No per-item tools, bands or separators. All of it comes off in `detach`, through
+//   `addHostClass`/`removeHostClass`.
+// - Geometry is read from rendered boxes only: padding boxes through `clientLeft`/`clientWidth`, scale divided out
+//   (`scaleOf`), lengths a custom property would leave unresolved (the pad, the gap, the safe area) from a probe element
+//   whose real properties the browser resolves. A box with no area draws nothing (`data-undrawn`), read again next paint.
+// - One paint per animation frame (`schedule`). Bounds, per list: one ResizeObserver (the list and its clipping
+//   ancestors), one capture scroll listener on the document, one window resize listener, one subscription to the bar's
+//   box (the mount owns the bar and reads it once, F8). `detach` releases all four, the frame request, a chip drag and
+//   every node and class, and runs at most once per attach.
+// - Keyboard (Q11): the strip is one toolbar and one Tab stop (roving tabindex over the buttons that are reachable now);
+//   arrows move (mirrored in RTL), Home and End go to the ends; Enter or Space on a chip shows its item, Enter on the
+//   current chip focuses its first field. A chip drag (mouse and pen only, Q5) moves chips, and calls `drop` on release.
+// - One drag per strip: `endDrag` is set exactly while one runs and clears itself first; its document listeners are
+//   removed whichever way it ends (up, cancel, Escape, detach).
+import { addHostClass, element, removeHostClass, uniqueId } from "./dom.ts";
+import { clipsContent } from "./groups.ts";
+import {
+  buildListTag,
+  computedPixels,
+  FRAME_PAD,
+  icon,
+  itemName,
+  type DropPlace,
+  type IconName,
+  type ItemAction,
+  type ItemRecord,
+  type ListHandlers,
+  type ListRecord,
+} from "./lists.ts";
+import {
+  chooseDock,
+  frameArea,
+  isCompact,
+  placeStrip,
+  scaleOf,
+  scrollDelta,
+  type Clip,
+  type Dock,
+  type Rect,
+} from "./list-stack-core.ts";
+import { format, type Strings } from "./strings.ts";
+
+/** What names an item in the stack: its `_key`, or its path when it has none (F5). */
+export const stackId = (item: ItemRecord): string => item.itemKey ?? item.path;
+
+/** What the mount hands the shell for one stacked list. */
+export interface StackHost {
+  /** Where the core stands at attach. */
+  current: string | undefined;
+  toolsOpen: boolean;
+  /** The chips' scroll offset the last dressing left (kept across the re-dress every write causes, F3). */
+  scroll: number | undefined;
+  setScroll(offset: number): void;
+  /** The editor chose a chip. The mount steps the core and calls back `record.stack.show`. */
+  switchTo(id: string): void;
+  openTools(): void;
+  closeTools(): void;
+  /** Enter on the current chip: the item's first field takes focus. */
+  focusFirstField(item: ItemRecord): void;
+  /** The bar's box, read once by the mount; `subscribe` returns what releases the subscription. */
+  bar: { box(): Rect | undefined; subscribe(callback: () => void): () => void };
+  /** A console warning, once per kind per list per mount (the mount decides). */
+  warn(kind: string, message: string): void;
+}
+
+/** The chips' fade at each edge (Q7) and the peek of the previous chip. */
+const CUE_THRESHOLD = 1;
+/** What a pointer must move before a press on a chip is a drag and not a click (Q5). */
+const DRAG_THRESHOLD = 4;
+/** The previous chip's peek when the current one is scrolled in (Q7: about 46px). */
+const PEEK = 46;
+/** What a strip's full row needs, in rem, when the probe can't be read (an engine without layout). */
+const WIDE_FALLBACK = 704;
+
+function paddingRect(node: HTMLElement): { box: Rect; scale: number } {
+  const rect = node.getBoundingClientRect();
+  const scale = scaleOf(rect.width, node.offsetWidth);
+  if (node.clientWidth === 0 && node.clientHeight === 0)
+    return { box: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, scale };
+  const l = rect.left + node.clientLeft * scale;
+  const t = rect.top + node.clientTop * scale;
+  return { box: { l, t, r: l + node.clientWidth * scale, b: t + node.clientHeight * scale }, scale };
+}
+
+/** A clip's largest corner radius in px: 0 where the engine gives none; a percentage is of the smaller side. */
+function radiusOf(node: HTMLElement, box: Rect): number {
+  const style = getComputedStyle(node);
+  let largest = 0;
+  for (const corner of ["top-left", "top-right", "bottom-right", "bottom-left"]) {
+    const value = style.getPropertyValue(`border-${corner}-radius`).trim().split(/\s+/)[0] ?? "";
+    const parsed = Number.parseFloat(value);
+    if (!Number.isFinite(parsed)) continue;
+    largest = Math.max(largest, value.endsWith("%") ? (parsed / 100) * Math.min(box.r - box.l, box.b - box.t) : parsed);
+  }
+  return largest;
+}
+
+/**
+ * The ancestors that clip the list (P12, F7): every one whose computed style clips, counted only if the list's
+ * containing block is inside it (an absolutely positioned list escapes a clipping parent above its positioned one).
+ */
+function clippingAncestors(host: HTMLElement): HTMLElement[] {
+  const position = getComputedStyle(host).position;
+  if (position === "fixed") return [];
+  let block: Element | null = host.parentElement;
+  if (position === "absolute") {
+    while (block && block !== document.documentElement && getComputedStyle(block).position === "static")
+      block = block.parentElement;
+  }
+  const found: HTMLElement[] = [];
+  let counting = position !== "absolute";
+  for (let node = host.parentElement; node && node !== document.documentElement; node = node.parentElement) {
+    if (!counting && node === block) counting = true;
+    if (counting && clipsContent(node)) found.push(node);
+  }
+  return found;
+}
+
+export function attachStack(record: ListRecord, strings: Strings, handlers: ListHandlers, host: StackHost): void {
+  record.detach?.();
+  const list = record.element;
+  const { info, items } = record;
+  const childTag = list.tagName === "UL" || list.tagName === "OL" ? "li" : "div";
+  const total = items.length;
+  const canAct = handlers.actions;
+  const ids = items.map(stackId);
+  const full = info.max !== undefined && total >= info.max;
+  const atMin = total <= info.min;
+  const fullReason = format(strings.listFull, { max: info.max ?? 0, plural: info.plural });
+  let currentId = host.current !== undefined && ids.includes(host.current) ? host.current : undefined;
+  const dressed: HTMLElement[] = [];
+  const added: Element[] = [];
+  const itemOf = (id: string | undefined) => items.find((item) => stackId(item) === id);
+
+  addHostClass(list, "cms-list", "cms-list--stack");
+  for (const item of items) {
+    addHostClass(item.element, "cms-item");
+    dressed.push(item.element);
+  }
+
+  // The frame, with the tag (inside, at its top inline end, P15) and the probe that resolves the lengths tokens hold.
+  const tag = buildListTag(info, strings, total, false);
+  const probe = element("span", { class: "cms-root cms-list__probe", "aria-hidden": "true" });
+  const frame = element(childTag, { class: "cms-root cms-list__frame", "aria-hidden": "true", "data-undrawn": "" }, [
+    tag,
+    probe,
+  ]);
+
+  // ---------- The strip ----------
+  const tagCopy = element("span", { class: "cms-visually-hidden", id: uniqueId("cms-list-tag") }, [
+    tag.textContent ?? "",
+  ]);
+  const reasonId = uniqueId("cms-list-reason");
+  const reason = element("span", { class: "cms-visually-hidden", id: reasonId }, [
+    full && handlers.canAdd ? fullReason : "",
+  ]);
+  const chipsNode = element("div", { class: "cms-list__chips" });
+  const chipsets = new Map<string, HTMLElement>();
+  const chipOf = (id: string) => chipsets.get(id)?.querySelector<HTMLButtonElement>(".cms-list__chip") ?? null;
+  const more = element(
+    "button",
+    { type: "button", class: "cms-btn cms-list__more", "aria-expanded": "false", tabindex: "-1" },
+    [icon("more")],
+  );
+  more.addEventListener("click", () => {
+    host.openTools();
+    focusTool(undefined);
+  });
+
+  const buildChip = (item: ItemRecord, index: number): HTMLElement => {
+    const id = stackId(item);
+    const chip = element("button", { type: "button", class: "cms-btn cms-list__chip", "data-id": id, tabindex: "-1" }, [
+      element("span", { class: "cms-list__chip-n" }, [String(index + 1)]),
+      element("span", { class: "cms-list__chip-name" }, [itemName(record, item, strings)]),
+    ]);
+    chip.addEventListener("click", () => {
+      if (suppressClick) {
+        suppressClick = false;
+        return;
+      }
+      host.switchTo(id);
+    });
+    const set = element("span", { class: "cms-list__chipset", "data-id": id }, [chip]);
+    chipsets.set(id, set);
+    return set;
+  };
+  items.forEach((item, index) => chipsNode.append(buildChip(item, index)));
+
+  const toolButton = (action: ItemAction, icons: IconName, word: string): HTMLButtonElement => {
+    const node = element(
+      "button",
+      { type: "button", class: "cms-btn cms-list__tool", "data-action": action, tabindex: "-1" },
+      [icon(icons), element("span", { class: "cms-list__tool-word" }, [word])],
+    );
+    node.addEventListener("click", () => {
+      const item = itemOf(currentId);
+      if (item) handlers.act(item, action, node);
+    });
+    return node;
+  };
+  const tools: HTMLButtonElement[] = [];
+  if (canAct) {
+    if (info.order === "manual") {
+      tools.push(toolButton("up", "earlier", strings.stackEarlier), toolButton("down", "later", strings.stackLater));
+    }
+    if (info.duplicate) tools.push(toolButton("duplicate", "duplicate", strings.stackDuplicate));
+    tools.push(toolButton("remove", "remove", strings.stackRemove));
+  }
+  const toolsNode = element("div", { class: "cms-list__tools", role: "group" }, tools);
+  const close = element(
+    "button",
+    {
+      type: "button",
+      class: "cms-btn cms-list__close",
+      "aria-label": strings.stackCloseActions,
+      tabindex: "-1",
+    },
+    [icon("close")],
+  );
+  close.addEventListener("click", () => {
+    host.closeTools();
+    more.focus();
+  });
+
+  record.addButton = undefined;
+  record.undoButton = undefined;
+  let add: HTMLButtonElement | undefined;
+  let undo: HTMLButtonElement | undefined;
+  if (canAct && handlers.canAdd) {
+    add = element("button", {
+      type: "button",
+      class: "cms-btn cms-list__add-button",
+      "aria-disabled": full ? "true" : undefined,
+      "aria-describedby": full ? `${tagCopy.id} ${reasonId}` : tagCopy.id,
+      "data-reason": full ? fullReason : undefined,
+      tabindex: "-1",
+    });
+    add.append(icon("add"), format(strings.listAdd, { noun: info.noun }));
+    add.addEventListener("click", () => handlers.add());
+    record.addButton = add;
+  }
+  if (canAct) {
+    undo = element(
+      "button",
+      { type: "button", class: "cms-btn cms-list__undo", hidden: !handlers.canUndo, tabindex: "-1" },
+      [strings.undo],
+    );
+    undo.addEventListener("click", () => handlers.undo());
+    record.undoButton = undo;
+  }
+
+  const strip: HTMLElement = element(
+    childTag,
+    {
+      class: "cms-root cms-list__index",
+      role: "toolbar",
+      "aria-label": format(strings.stackStrip, { label: info.label }),
+      "data-undrawn": "",
+    },
+    [chipsNode, add, undo, toolsNode, close, tagCopy, reason],
+  );
+  if (host.toolsOpen && currentId !== undefined && canAct) strip.setAttribute("data-tools-open", "");
+  list.append(frame, strip);
+  added.push(frame, strip);
+
+  // A button a Tab stop or an arrow key may reach now. Decided from the strip's own state, never from layout: the phone
+  // hides the tools until the more button opens them, and shows the more button only there.
+  const reachable = (node: HTMLElement): boolean => {
+    if (node.closest("[hidden]")) return false;
+    const compact = strip.hasAttribute("data-compact");
+    const open = strip.hasAttribute("data-tools-open");
+    if (node === more) return compact;
+    if (node === close) return compact && open;
+    if (node.classList.contains("cms-list__tool")) return !compact || open;
+    return !(compact && open);
+  };
+
+  // Which button is the strip's one Tab stop: the one last focused, else the current chip.
+  const buttons = () => [...strip.querySelectorAll<HTMLButtonElement>("button")];
+  const setRoving = (target: HTMLElement | undefined) => {
+    for (const node of buttons()) node.tabIndex = node === target ? 0 : -1;
+  };
+  const tabStop = () => (currentId === undefined ? undefined : chipOf(currentId)) ?? buttons().find(reachable);
+  setRoving(tabStop() ?? undefined);
+  strip.addEventListener("focusin", (event) => {
+    if (event.target instanceof HTMLButtonElement) setRoving(event.target);
+  });
+
+  function focusTool(preferred: ItemAction | undefined): void {
+    const enabled = [...toolsNode.querySelectorAll<HTMLButtonElement>("button[data-action]")].filter(
+      (node) => node.getAttribute("aria-disabled") !== "true" && reachable(node),
+    );
+    const opposite = preferred === "up" ? "down" : preferred === "down" ? "up" : undefined;
+    const target =
+      enabled.find((node) => node.dataset.action === preferred) ??
+      enabled.find((node) => node.dataset.action === opposite) ??
+      enabled[0] ??
+      (currentId === undefined ? null : chipOf(currentId)) ??
+      buttons().find(reachable);
+    target?.focus();
+  }
+
+  strip.addEventListener("keydown", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLButtonElement)) return;
+    if (event.key === "Escape" && strip.hasAttribute("data-tools-open")) {
+      event.preventDefault();
+      event.stopPropagation();
+      host.closeTools();
+      more.focus();
+      return;
+    }
+    if (event.key === "Enter" && target.classList.contains("cms-list__chip") && target.dataset.id === currentId) {
+      const item = itemOf(currentId);
+      if (item) {
+        event.preventDefault();
+        host.focusFirstField(item);
+      }
+      return;
+    }
+    const reach = buttons().filter(reachable);
+    const at = reach.indexOf(target);
+    const rtl = getComputedStyle(strip).direction === "rtl";
+    const forward = rtl ? "ArrowLeft" : "ArrowRight";
+    const back = rtl ? "ArrowRight" : "ArrowLeft";
+    const to =
+      event.key === forward
+        ? Math.min(at + 1, reach.length - 1)
+        : event.key === back
+          ? Math.max(at - 1, 0)
+          : event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? reach.length - 1
+              : -1;
+    if (to < 0 || at < 0) return;
+    event.preventDefault();
+    reach[to]?.focus();
+  });
+
+  // ---------- What the tools and chips say about the current item ----------
+  const refreshChips = () => {
+    items.forEach((item, index) => {
+      const id = stackId(item);
+      const chip = chipOf(id);
+      const name = itemName(record, item, strings);
+      const nameNode = chip?.querySelector(".cms-list__chip-name");
+      if (nameNode && nameNode.textContent !== name) nameNode.textContent = name;
+      chip?.querySelector(".cms-list__chip-n")?.replaceChildren(String(index + 1));
+      if (id === currentId) chip?.setAttribute("aria-current", "true");
+      else chip?.removeAttribute("aria-current");
+    });
+    const set = currentId === undefined ? undefined : chipsets.get(currentId);
+    if (set && more.parentElement !== set) set.append(more);
+    if (!set) more.remove();
+  };
+  const refreshTools = () => {
+    const item = itemOf(currentId);
+    if (!item) return;
+    const index = items.indexOf(item);
+    const name = itemName(record, item, strings);
+    const placement = { item: name, position: index + 1, count: total };
+    toolsNode.setAttribute("aria-label", format(strings.itemToolbar, placement));
+    more.setAttribute("aria-label", format(strings.itemActions, placement));
+    const set = (node: HTMLButtonElement | undefined, label: string, inert: boolean, why?: string) => {
+      if (!node) return;
+      node.setAttribute("aria-label", label);
+      if (inert) {
+        node.setAttribute("aria-disabled", "true");
+        node.dataset.reason = why ?? "";
+      } else {
+        node.removeAttribute("aria-disabled");
+        delete node.dataset.reason;
+      }
+    };
+    const tool = (action: ItemAction) => tools.find((node) => node.dataset.action === action);
+    set(tool("up"), strings.stackMoveEarlier, index === 0, format(strings.itemIsFirst, placement));
+    set(tool("down"), strings.stackMoveLater, index === total - 1, format(strings.itemIsLast, placement));
+    set(tool("duplicate"), format(strings.itemDuplicate, placement), full, fullReason);
+    set(
+      tool("remove"),
+      format(strings.itemRemove, placement),
+      atMin,
+      format(strings.listAtMin, { min: info.min, noun: info.noun }),
+    );
+  };
+
+  // ---------- Showing an item ----------
+  const hostHides = (item: ItemRecord) => {
+    const style = getComputedStyle(item.element);
+    const hidden =
+      style.visibility === "hidden" ||
+      Number.parseFloat(style.opacity) === 0 ||
+      style.pointerEvents === "none" ||
+      item.element.closest("[inert], [aria-hidden='true']") !== null;
+    if (hidden)
+      host.warn(
+        "host-hides",
+        `${record.id}: the current item is hidden by the host (visibility, opacity, pointer-events, inert or aria-hidden). While editing, render every item paintable and not inert; the chrome hides the ones that aren't current. See docs/chrome.md → Lists.`,
+      );
+  };
+  const revealChip = (always: boolean) => {
+    const chip = currentId === undefined ? undefined : chipOf(currentId);
+    if (!chip) return;
+    const rtl = getComputedStyle(strip).direction === "rtl";
+    const c = chip.getBoundingClientRect();
+    const s = chipsNode.getBoundingClientRect();
+    const chipBox = { l: c.left, t: c.top, r: c.right, b: c.bottom };
+    const scrollerBox = { l: s.left, t: s.top, r: s.right, b: s.bottom };
+    const outside = rtl
+      ? chipBox.r > scrollerBox.r - PEEK || chipBox.l < scrollerBox.l
+      : chipBox.l < scrollerBox.l + PEEK || chipBox.r > scrollerBox.r;
+    if (always || outside) chipsNode.scrollLeft += scrollDelta(chipBox, scrollerBox, PEEK, rtl);
+  };
+  const show = (id: string | undefined) => {
+    currentId = id !== undefined && ids.includes(id) ? id : undefined;
+    for (const item of items) {
+      if (stackId(item) === currentId) addHostClass(item.element, "cms-item--current");
+      else removeHostClass(item.element, "cms-item--current");
+    }
+    refreshChips();
+    refreshTools();
+    if (currentId === undefined) strip.removeAttribute("data-tools-open");
+    const roving = buttons().find((node) => node.tabIndex === 0);
+    if (!roving || !reachable(roving)) setRoving(tabStop() ?? undefined);
+    revealChip(false);
+    const item = itemOf(currentId);
+    if (item) hostHides(item);
+    schedule();
+  };
+
+  // ---------- The painter ----------
+  const fieldBoxes = (): Rect[] =>
+    [...list.querySelectorAll<HTMLElement>("[data-edit-field]")]
+      .filter((node) => node.closest(".cms-item") !== null && !node.closest(".cms-root"))
+      .map((node) => node.getBoundingClientRect())
+      .filter((box) => box.width > 0 && box.height > 0)
+      .map((box) => ({ l: box.left, t: box.top, r: box.right, b: box.bottom }));
+  const px = (value: number) => `${Math.round(value * 100) / 100}px`;
+  const touch = () => typeof matchMedia === "function" && matchMedia("(hover: none)").matches;
+  const paint = () => {
+    refreshChips();
+    refreshTools();
+    const origin = paddingRect(list);
+    const k = origin.scale;
+    const style = getComputedStyle(probe);
+    const pad = computedPixels(style, "left", FRAME_PAD) * k;
+    const gap = computedPixels(style, "height", FRAME_PAD) * k;
+    const side = (name: string) => Math.max(computedPixels(style, `padding-${name}`, 0) * k, gap);
+    const clips: Clip[] = clippingAncestors(list).map((node) => {
+      const { box } = paddingRect(node);
+      return { box, pad, radius: radiusOf(node, box) * k };
+    });
+    const bar = host.bar.box();
+    const placed = frameArea({
+      list: origin.box,
+      clips,
+      viewport: { l: 0, t: 0, r: window.innerWidth, b: window.innerHeight },
+      margin: { l: side("left"), t: side("top"), r: side("right"), b: side("bottom") },
+      gap,
+      bar,
+    });
+    if (!placed) {
+      strip.toggleAttribute("data-compact", touch());
+      frame.setAttribute("data-undrawn", "");
+      strip.setAttribute("data-undrawn", "");
+      return;
+    }
+    frame.removeAttribute("data-undrawn");
+    strip.removeAttribute("data-undrawn");
+    const { area, home } = placed;
+    const local = (value: number, from: number) => px((value - from) / k);
+    frame.style.setProperty("--cms-stack-left", local(area.l, origin.box.l));
+    frame.style.setProperty("--cms-stack-top", local(area.t, origin.box.t));
+    frame.style.setProperty("--cms-stack-width", px((area.r - area.l) / k));
+    frame.style.setProperty("--cms-stack-height", px((area.b - area.t) / k));
+    const wide = computedPixels(style, "min-width", WIDE_FALLBACK) * k;
+    const compact = isCompact(area.r - area.l, wide, touch());
+    if (compact) strip.setAttribute("data-compact", "");
+    else strip.removeAttribute("data-compact");
+    strip.style.setProperty("--cms-strip-max", px(Math.max(area.r - area.l - 2 * gap, 0) / k));
+    const size = strip.getBoundingClientRect();
+    const tagHeight = tag.getBoundingClientRect().height;
+    const at = (dock: Dock) =>
+      placeStrip({ area, home, strip: { w: size.width, h: size.height }, gap, dock, topClear: tagHeight });
+    const bottom = at("bottom");
+    const top = at("top");
+    const box = (placement: typeof bottom): Rect => ({
+      l: placement.left,
+      t: placement.top,
+      r: placement.left + size.width,
+      b: placement.top + size.height,
+    });
+    const dock = chooseDock(box(bottom), box(top), fieldBoxes());
+    const place = dock === "top" ? top : bottom;
+    strip.style.setProperty("--cms-strip-left", local(place.left, origin.box.l));
+    strip.style.setProperty("--cms-strip-top", local(place.top, origin.box.t));
+    strip.setAttribute("data-dock", dock);
+    // The fade shows only at an edge that is scrolled (Q7), in physical terms: the gradient is.
+    const rtl = getComputedStyle(strip).direction === "rtl";
+    const offset = chipsNode.scrollLeft;
+    const hiddenRight = chipsNode.scrollWidth - chipsNode.clientWidth - (rtl ? -offset : offset);
+    const hiddenLeft = rtl ? chipsNode.scrollWidth - chipsNode.clientWidth + offset : offset;
+    chipsNode.toggleAttribute("data-cue-left", hiddenLeft > CUE_THRESHOLD);
+    chipsNode.toggleAttribute("data-cue-right", hiddenRight > CUE_THRESHOLD);
+    host.setScroll(chipsNode.scrollLeft);
+  };
+  let frameRequest: number | undefined;
+  const schedule = () => {
+    if (frameRequest !== undefined) return;
+    frameRequest = requestAnimationFrame(() => {
+      frameRequest = undefined;
+      paint();
+    });
+  };
+  const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(schedule);
+  observer?.observe(list);
+  for (const node of clippingAncestors(list)) observer?.observe(node);
+  // Any scroll in the document moves the window's view of the list (P14); the chips' own scroll is one of them.
+  document.addEventListener("scroll", schedule, { capture: true, passive: true });
+  window.addEventListener("resize", schedule);
+  const releaseBar = host.bar.subscribe(schedule);
+
+  // ---------- Dragging a chip (mouse and pen, Q5) ----------
+  let endDrag: ((outcome: "drop" | "cancel") => void) | undefined;
+  let suppressClick = false;
+  const orderChips = () => {
+    for (const item of items) {
+      const set = chipsets.get(stackId(item));
+      if (set) chipsNode.append(set);
+    }
+  };
+  if (canAct && info.order === "manual") {
+    chipsNode.addEventListener("pointerdown", (event) => {
+      suppressClick = false;
+      const chip = (event.target as Element).closest<HTMLElement>(".cms-list__chipset");
+      if (!chip || event.pointerType === "touch" || event.button !== 0 || endDrag) return;
+      const item = itemOf(chip.dataset.id);
+      if (!item) return;
+      const pointer = event.pointerId;
+      const from = { x: event.clientX, y: event.clientY };
+      let dragging = false;
+      const ours = (other: PointerEvent) => other.pointerId === pointer;
+      const onMove = (move: PointerEvent) => {
+        if (!ours(move)) return;
+        if (!dragging) {
+          if (Math.hypot(move.clientX - from.x, move.clientY - from.y) < DRAG_THRESHOLD) return;
+          if (!handlers.dragStart()) {
+            endDrag?.("cancel");
+            return;
+          }
+          dragging = true;
+          chip.setAttribute("data-dragging", "");
+        }
+        const rtl = getComputedStyle(strip).direction === "rtl";
+        const others = [...chipsNode.children].filter((node) => node !== chip) as HTMLElement[];
+        const before = others.find((node) => {
+          const box = node.getBoundingClientRect();
+          const middle = (box.left + box.right) / 2;
+          return rtl ? move.clientX > middle : move.clientX < middle;
+        });
+        if (before) {
+          if (chip.nextElementSibling !== before) chipsNode.insertBefore(chip, before);
+        } else if (chipsNode.lastElementChild !== chip) chipsNode.append(chip);
+      };
+      const onUp = (up: PointerEvent) => {
+        if (ours(up)) endDrag?.("drop");
+      };
+      const onCancel = (cancel: PointerEvent) => {
+        if (ours(cancel)) endDrag?.("cancel");
+      };
+      const onKey = (key: KeyboardEvent) => {
+        if (key.key !== "Escape") return;
+        key.stopPropagation();
+        endDrag?.("cancel");
+      };
+      document.addEventListener("pointermove", onMove, true);
+      document.addEventListener("pointerup", onUp, true);
+      document.addEventListener("pointercancel", onCancel, true);
+      document.addEventListener("keydown", onKey, true);
+      endDrag = (outcome) => {
+        endDrag = undefined;
+        document.removeEventListener("pointermove", onMove, true);
+        document.removeEventListener("pointerup", onUp, true);
+        document.removeEventListener("pointercancel", onCancel, true);
+        document.removeEventListener("keydown", onKey, true);
+        chip.removeAttribute("data-dragging");
+        if (!dragging) return;
+        // The click that follows the release is the drag's, not a choice.
+        suppressClick = true;
+        const order = [...chipsNode.children].map((node) => (node as HTMLElement).dataset.id ?? "");
+        const to = order.indexOf(stackId(item));
+        const was = ids.indexOf(stackId(item));
+        const neighbour = to > 0 ? order[to - 1] : order[1];
+        const place: DropPlace | undefined =
+          neighbour === undefined ? undefined : to > 0 ? { after: neighbour } : { before: neighbour };
+        if (outcome === "cancel" || to === was || !place || !list.isConnected) {
+          orderChips();
+          return;
+        }
+        // Nothing of the host's moves in a stack drag: there is nothing to put back.
+        const restore = () => {
+          if (list.isConnected) orderChips();
+        };
+        void handlers
+          .drop(item, place, () => true)
+          .then((written) => {
+            if (!written) restore();
+          }, restore);
+      };
+    });
+  }
+
+  record.paint = paint;
+  record.dragging = () => endDrag !== undefined;
+  record.stack = {
+    show,
+    setToolsOpen: (open) => {
+      if (open && currentId !== undefined && canAct) strip.setAttribute("data-tools-open", "");
+      else strip.removeAttribute("data-tools-open");
+      more.setAttribute("aria-expanded", String(strip.hasAttribute("data-tools-open")));
+      const roving = buttons().find((node) => node.tabIndex === 0);
+      if (!roving || !reachable(roving)) setRoving(tabStop() ?? undefined);
+    },
+    refreshNames: () => {
+      refreshChips();
+      refreshTools();
+    },
+    focusStrip: (preferred) => focusTool(preferred),
+  };
+
+  show(currentId);
+  // The strip opens where it was left, else with the current chip in, the previous one peeking out (Q7).
+  if (host.scroll !== undefined) chipsNode.scrollLeft = host.scroll;
+  revealChip(host.scroll === undefined);
+  paint();
+
+  record.detach = () => {
+    endDrag?.("cancel");
+    observer?.disconnect();
+    document.removeEventListener("scroll", schedule, { capture: true });
+    window.removeEventListener("resize", schedule);
+    releaseBar();
+    if (frameRequest !== undefined) cancelAnimationFrame(frameRequest);
+    for (const node of added) node.remove();
+    for (const node of dressed) removeHostClass(node, "cms-item", "cms-item--current");
+    removeHostClass(list, "cms-list", "cms-list--stack");
+    record.detach = undefined;
+    record.addButton = undefined;
+    record.undoButton = undefined;
+    record.stack = undefined;
+    record.paint = () => undefined;
+    record.dragging = () => false;
+  };
+}

@@ -1,0 +1,244 @@
+// The stacked list's rules (#83), pure: `(state, event) → { state, effects }`, and the placement of its frame and strip
+// as numbers. No DOM, no timers, no `fetch`: the shell (list-stack.ts, mount.ts) reads the boxes, hands them in, and
+// carries the effects out. Policy: docs/specs/2026-12-83-stacked-lists-policy.md.
+//
+// Invariants of the area:
+// - What decides current. Only the editor's choices (Edit, a chip, Go to field) and a handful of landings do:
+//   * Edit: the item holding a focused field, else the first (Q2). It moves `epoch` on, like a chip does.
+//   * Switch: the chosen item, if the list holds it. It moves `epoch` on, closes an open widget (P18), closes the
+//     phone's tools and announces (P28).
+//   * Add, Duplicate and Undo landing: the new item, only when focus is free and `epoch` is the one the press saw (F4):
+//     a write never takes the item from under the editor. No announcement (the action's own says where the item is).
+//   * Remove of the current item: the next item, else the previous, else none. Always (F4).
+//   * Everything else (a re-dress after Discard, Restore, catch-up, swap or refresh; Move; a drop; a refused write):
+//     current stays on its key if the list still holds it, else the nearest index, clamped, else none (P22, P23). A
+//     list that had none and now has items starts on its first.
+//   * Current is keyed by `_key`, or the item path in an unkeyed list (F5): the shell hands ids, never positions.
+// - Claims and releases. `epoch` is claimed by Edit and Switch and only Done gives it back (the state resets). The
+//   phone's tools are open only for a current item; a switch, an empty list and Done close them.
+// - Bounds. One state per dressed copy of a list (the shell keys it by list id and copy). Every event is O(items); no
+//   effect repeats: `show` only when current changed (Edit always says where it landed), `release` only on Done.
+// - Placement is pure arithmetic over boxes the shell read: all in client coordinates, scale divided out by the shell
+//   (`scaleOf`). The frame is the list ∩ every clipping ancestor, each inset by `clipInset`; the visible area also
+//   ∩ the window less its margins ∩ the side of the bar the window's centre is not on. A box with no area draws
+//   nothing and is read again next paint (F7).
+
+export interface Rect {
+  l: number;
+  t: number;
+  r: number;
+  b: number;
+}
+
+export interface StackState {
+  /** The item ids as the last event gave them, page order: what "the nearest index" is counted in. */
+  ids: readonly string[];
+  current: string | undefined;
+  /** Counts the editor's choices (Edit, Switch); a write that began before the last one never takes the item. */
+  epoch: number;
+  started: boolean;
+  /** The phone's tools replace the chips in the strip (Q3, T1). */
+  toolsOpen: boolean;
+}
+
+export type StackEvent =
+  | { type: "edit"; ids: readonly string[]; focused?: string }
+  | { type: "dress"; ids: readonly string[] }
+  | { type: "switch"; id: string }
+  | {
+      type: "landed";
+      kind: "add" | "duplicate" | "undo";
+      ids: readonly string[];
+      id: string;
+      /** The epoch when the editor pressed. */
+      epoch: number;
+      focusFree: boolean;
+    }
+  | { type: "removed"; ids: readonly string[]; id: string }
+  | { type: "moved"; ids: readonly string[] }
+  | { type: "refused"; ids: readonly string[] }
+  | { type: "openTools" }
+  | { type: "closeTools" }
+  | { type: "done" };
+
+export type StackEffect =
+  | { type: "show"; id: string | undefined }
+  | { type: "announce"; id: string }
+  | { type: "close-widget" }
+  | { type: "release" };
+
+export const initialStack: StackState = { ids: [], current: undefined, epoch: 0, started: false, toolsOpen: false };
+
+/** Current after the list became `ids`: its key if still there, else the nearest index (clamped), else none. */
+function settle(state: StackState, ids: readonly string[]): string | undefined {
+  if (ids.length === 0) return undefined;
+  if (state.current === undefined) return ids[0];
+  if (ids.includes(state.current)) return state.current;
+  const was = Math.max(state.ids.indexOf(state.current), 0);
+  return ids[Math.min(was, ids.length - 1)];
+}
+
+function result(
+  before: StackState,
+  after: StackState,
+  extra: StackEffect[] = [],
+): { state: StackState; effects: StackEffect[] } {
+  const state = { ...after, toolsOpen: after.toolsOpen && after.current !== undefined };
+  const effects: StackEffect[] =
+    before.current === state.current ? extra : [{ type: "show", id: state.current }, ...extra];
+  return { state, effects };
+}
+
+function start(state: StackState, ids: readonly string[], focused: string | undefined) {
+  const current = focused !== undefined && ids.includes(focused) ? focused : ids[0];
+  const next: StackState = { ids, current, epoch: state.epoch + 1, started: true, toolsOpen: false };
+  return { state: next, effects: [{ type: "show", id: current } satisfies StackEffect] };
+}
+
+export function stackStep(state: StackState, event: StackEvent): { state: StackState; effects: StackEffect[] } {
+  switch (event.type) {
+    case "edit":
+      return start(state, event.ids, event.focused);
+    case "done":
+      return { state: initialStack, effects: [{ type: "release" }] };
+    case "openTools":
+      return result(state, { ...state, toolsOpen: state.current !== undefined });
+    case "closeTools":
+      return result(state, { ...state, toolsOpen: false });
+    case "switch": {
+      if (!state.started || !state.ids.includes(event.id)) return { state, effects: [] };
+      const next = { ...state, current: event.id, epoch: state.epoch + 1, toolsOpen: false };
+      if (event.id === state.current) return { state: next, effects: [] };
+      return result(state, next, [{ type: "close-widget" }, { type: "announce", id: event.id }]);
+    }
+    default:
+      break;
+  }
+  // Every other event carries the list as it is now.
+  if (!state.started) {
+    const begun = start({ ...state, epoch: state.epoch - 1 }, event.ids, undefined);
+    return begun.state.current === undefined ? { state: begun.state, effects: [] } : begun;
+  }
+  const { ids } = event;
+  if (event.type === "removed" && state.current === event.id) {
+    const was = Math.max(state.ids.indexOf(event.id), 0);
+    return result(state, { ...state, ids, current: ids[Math.min(was, ids.length - 1)] });
+  }
+  if (event.type === "landed") {
+    const free = event.epoch === state.epoch && event.focusFree && ids.includes(event.id);
+    return result(state, { ...state, ids, current: free ? event.id : settle(state, ids) });
+  }
+  return result(state, { ...state, ids, current: settle(state, ids) });
+}
+
+// ---------- Placement ----------
+
+export interface Clip {
+  /** The clipping ancestor's padding box, in client coordinates. */
+  box: Rect;
+  /** The list pad as the browser resolved it. */
+  pad: number;
+  /** Its largest corner radius, in px. */
+  radius: number;
+}
+
+/** How far inside a clip the frame is drawn: the pad, or 0.3 of the clip's radius when that is more (P13). */
+export function clipInset(pad: number, radius: number): number {
+  return Math.max(pad, 0.3 * radius);
+}
+
+/** A box's scale, from its rendered width over its layout width; a box with no width is unscaled (F7). */
+export function scaleOf(rectWidth: number, offsetWidth: number): number {
+  return rectWidth > 0 && offsetWidth > 0 ? rectWidth / offsetWidth : 1;
+}
+
+const empty = (box: Rect) => box.r - box.l <= 0 || box.b - box.t <= 0;
+const meet = (a: Rect, b: Rect): Rect => ({
+  l: Math.max(a.l, b.l),
+  t: Math.max(a.t, b.t),
+  r: Math.min(a.r, b.r),
+  b: Math.min(a.b, b.b),
+});
+
+/**
+ * Where the frame is drawn. `home`: the list inside every clipping ancestor (what the strip falls back to when the
+ * list is mostly scrolled away). `area`: `home` inside the window, less `margin` (max(gap, safe area) per edge), and on
+ * the side of the bar the window's centre is not on. Undefined when the list has no box inside its clips.
+ */
+export function frameArea(input: {
+  list: Rect;
+  clips: readonly Clip[];
+  viewport: Rect;
+  margin: Rect;
+  gap: number;
+  bar: Rect | undefined;
+}): { area: Rect; home: Rect } | undefined {
+  let home = input.list;
+  if (empty(home)) return undefined;
+  for (const clip of input.clips) {
+    const by = clipInset(clip.pad, clip.radius);
+    home = meet(home, { l: clip.box.l + by, t: clip.box.t + by, r: clip.box.r - by, b: clip.box.b - by });
+    if (empty(home)) return undefined;
+  }
+  const { viewport, margin, bar } = input;
+  let area = meet(home, {
+    l: viewport.l + margin.l,
+    t: viewport.t + margin.t,
+    r: viewport.r - margin.r,
+    b: viewport.b - margin.b,
+  });
+  if (bar && !empty(bar)) {
+    const centre = (viewport.t + viewport.b) / 2;
+    if ((bar.t + bar.b) / 2 > centre) area = { ...area, b: Math.min(area.b, bar.t - input.gap) };
+    else area = { ...area, t: Math.max(area.t, bar.b + input.gap) };
+  }
+  return { area: empty(area) ? home : area, home };
+}
+
+export type Dock = "bottom" | "top";
+
+/**
+ * Where the strip sits (R2, Q4, Q6): centred in the visible area, `gap` from its bottom edge (D3: its top edge, below
+ * the tag's `topClear`). When the visible part is shorter than the strip it sits at the list's own edge inside its
+ * clips, and goes away with the list. `maxWidth` is what the strip may take; a wider strip starts at the area's edge.
+ */
+export function placeStrip(input: {
+  area: Rect;
+  home: Rect;
+  strip: { w: number; h: number };
+  gap: number;
+  dock: Dock;
+  topClear: number;
+}): { left: number; top: number; maxWidth: number; pinned: boolean } {
+  const { area, home, strip, gap } = input;
+  const maxWidth = Math.max(area.r - area.l - 2 * gap, 0);
+  const width = Math.min(strip.w, maxWidth);
+  const left = area.l + (area.r - area.l - width) / 2;
+  const pinned = area.b - area.t >= strip.h + 2 * gap;
+  const frame = pinned ? area : home;
+  const top = input.dock === "bottom" ? frame.b - gap - strip.h : frame.t + gap + input.topClear;
+  return { left, top, maxWidth, pinned };
+}
+
+const overlaps = (a: Rect, b: Rect) =>
+  Math.min(a.r, b.r) - Math.max(a.l, b.l) > 1 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 1;
+
+/**
+ * D3, decided once per list from every item's fields (not per item, so the strip never jumps between items): the top
+ * when the strip at the bottom would cover a field and at the top it covers none. Covered at both ends keeps the
+ * bottom (a documented limit). Placement only: it never changes what is dressed.
+ */
+export function chooseDock(bottom: Rect, top: Rect, fields: readonly Rect[]): Dock {
+  const covers = (strip: Rect) => fields.some((field) => overlaps(strip, field));
+  return covers(bottom) && !covers(top) ? "top" : "bottom";
+}
+
+/** The strip is compact (the phone's: chips, then tools in their place) on touch or when its full row doesn't fit. */
+export function isCompact(areaWidth: number, wideWidth: number, touch: boolean): boolean {
+  return touch || areaWidth < wideWidth;
+}
+
+/** How far the chips scroll to put the current chip `peek` in from the leading edge, the previous one showing (Q7). */
+export function scrollDelta(chip: Rect, scroller: Rect, peek: number, rtl: boolean): number {
+  return rtl ? chip.r - (scroller.r - peek) : chip.l - (scroller.l + peek);
+}
