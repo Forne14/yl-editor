@@ -919,3 +919,98 @@ test("catch-up: a conflict's summary read that finds a new version, publish acce
   expect(document.querySelector('.cms-sheet li[data-key="pages/atlas"]')).not.toBeNull();
   expect(asked()).toBe(2);
 });
+
+// ---------- Review round 8 of #101 (feat(chrome): publish readiness on the Publish sheet) ----------
+
+const warnedAbout = (warn: { mock: { calls: unknown[][] } }) => warn.mock.calls.map((call) => String(call[0]));
+
+// J1. DRESSED: entering editing redraws the rows only once the fields are dressed, so a sheet open outside editing
+// never shows a false Not on this page, nor spends the off-page warning on a field that is on the page.
+test("dressed (J1): Edit with the sheet open outside editing offers Go to field, and warns only for what is off", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  handle = mountEditor({});
+  await handle.ready;
+  await edit("pages/atlas:title", "Atlas, a wayfinding app");
+  buttonNamed("Done")?.click();
+  await settle();
+  handlers["POST /api/content/publish"] = () => ({
+    status: 409,
+    json: { error: { code: "conflict", message: "Stale" } },
+  });
+  await expect(handle.api.publish("pages/atlas")).rejects.toThrow();
+  (buttonNamed("Review changes") as HTMLButtonElement).click();
+  await settle();
+  (buttonNamed("Edit this page") as HTMLButtonElement).click();
+  await settle();
+  expect(goTo("Add a desktop image")).not.toBeNull();
+  expect(warnedAbout(warn).filter((text) => text.includes("publish check names"))).toEqual([
+    expect.stringContaining('names "category"'),
+  ]);
+});
+
+// J2. Every listed row is sent, held, or reported: a row asked again after the run's wait for answers ended (its
+// Retry pressed meanwhile) is sent with the ready ones, fail open, never dropped without a word.
+test("bulk run (J2): a row asked again after the wait for answers is sent, not silently dropped", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const waiting: ((answer: Answer) => void)[] = [];
+  handlers["POST /api/content/publish-check"] = (body) =>
+    body?.key === "pages/atlas"
+      ? new Promise<Answer>((resolve) => waiting.push(resolve))
+      : { status: 500, json: { error: { code: "internal", message: "x" } } };
+  await openSheet();
+  const harborRetry = [
+    ...document.querySelectorAll<HTMLButtonElement>('.cms-sheet li[data-key="pages/harbor"] button'),
+  ].find((b) => b.textContent === "Retry") as HTMLButtonElement;
+  expect(harborRetry).toBeDefined();
+  (sheetButton("Publish") as HTMLButtonElement).click();
+  await settle();
+  // The atlas answer ends the run's wait; its row's redraw is the moment to press harbor's Retry, before the run plans.
+  const atlasRow = document.querySelector('.cms-sheet li[data-key="pages/atlas"]') as HTMLElement;
+  let pressed = false;
+  const observer = new MutationObserver(() => {
+    if (pressed) return;
+    pressed = true;
+    harborRetry.click();
+  });
+  observer.observe(atlasRow, { childList: true, subtree: true, characterData: true });
+  for (const answer of waiting) answer({ json: { ready: true } });
+  await settle();
+  observer.disconnect();
+  expect(pressed).toBe(true);
+  expect(
+    calls
+      .filter((call) => call.route === "POST /api/content/publish")
+      .map((call) => call.body?.key)
+      .sort(),
+  ).toEqual(["pages/atlas", "pages/harbor"]);
+});
+
+// J4. DRESSED: a redraw that waited on a press and runs inside a refresh's undressed gap is skipped; dress()'s sync
+// redraws the rows afterwards, so the gap never shows Not on this page or spends the off-page warning.
+test("dressed (J4): a row redraw that waited on a press is skipped while a refresh has the fields undressed", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const waiting: ((answer: Answer) => void)[] = [];
+  handlers["POST /api/content/publish-check"] = (body) =>
+    body?.key === "pages/atlas" ? new Promise<Answer>((resolve) => waiting.push(resolve)) : { json: { ready: true } };
+  await openSheet();
+  const row = document.querySelector<HTMLElement>('.cms-sheet li[data-key="pages/atlas"]') as HTMLElement;
+  (sheetButton("Publish") as HTMLButtonElement).dispatchEvent(press());
+  for (const answer of waiting) answer(notReady());
+  await settle();
+  const loaded: (() => void)[] = [];
+  const documents = handlers["GET /api/content/documents"] as Handler;
+  handlers["GET /api/content/documents"] = (body) =>
+    new Promise<Answer>((resolve) => loaded.push(() => resolve(documents(body) as Answer)));
+  const refreshed = handle?.api.refresh();
+  await settle();
+  window.dispatchEvent(new Event("pointerup"));
+  await settle();
+  expect(row.textContent).not.toContain("Not on this page");
+  for (const load of loaded) load();
+  await refreshed;
+  await settle();
+  expect(goTo("Add a desktop image")).not.toBeNull();
+  expect(warnedAbout(warn).filter((text) => text.includes("publish check names"))).toEqual([
+    expect.stringContaining('names "category"'),
+  ]);
+});
