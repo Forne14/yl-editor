@@ -456,7 +456,7 @@ area and above the bar, with a hairline halo (`--cms-list-halo`) so it reads ove
 part of the list on screen: a chip per item (its number and name, from `itemLabel`, else `{noun} {position}`), Add,
 Undo while a removal can be undone, and the current item's tools (earlier, later, duplicate, remove). If the strip would
 cover a field low in an item, it docks at the top instead, decided once per list. On a phone the chips scroll with a
-fade at each scrolled edge, and the current chip's `···` swaps the chips for the tools; × (Close actions) brings them
+fade at each scrolled edge, and the current chip's `···` swaps the chips for the tools, each icon over its word, with × (Close actions) first; it brings them
 back. The chrome shows the current item and hides the others (`visibility: hidden`) while editing; only its fields are
 reachable.
 
