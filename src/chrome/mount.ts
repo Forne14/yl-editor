@@ -71,7 +71,7 @@ import {
   sameMediaValue,
 } from "./media-value.ts";
 import { confirmPlan, rowView, type Issue } from "./readiness-core.ts";
-import { createReadiness, marksOf, type ResolvedIssue } from "./readiness.ts";
+import { createReadiness, type ResolvedIssue } from "./readiness.ts";
 import { ChangesUnavailableError, Session, type Review, type SaveSlot, type SaveState } from "./session.ts";
 import { format, mergeStrings, shortcutFor, type Strings } from "./strings.ts";
 import type {
@@ -243,21 +243,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   let uploadNotes: (() => void) | undefined;
   /** The field the floating badge was last shown for: a task change re-draws it while it shows (finding 5). */
   let badgeShown: FieldRecord | undefined;
-  /**
-   * One per running `api.refresh()`: per key, the versions this session's own writes produced while it ran, so the
-   * refresh tells the readiness core `moved` only for a version someone else wrote (review round 3 of #101). Bound: a
-   * collector lives only as long as its refresh and holds one entry per write landing in it.
-   */
-  const ownWrites = new Set<Map<string, Set<number>>>();
-  /** A write this session sent landed with `document` (null: discarded, nothing left): running refreshes note it. */
-  const wrote = (document: WireDocument | null) => {
-    if (!document) return;
-    for (const collector of ownWrites) {
-      const versions = collector.get(document.key) ?? new Set<number>();
-      versions.add(document.version);
-      collector.set(document.key, versions);
-    }
-  };
   /** The one ready toast's token (rule 2), while it may be showing: the core decides which entry it names. */
   let readyToastToken: number | undefined;
   /** The toast after a run that held documents back (Show what's missing): hidden on Done. */
@@ -406,15 +391,14 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         // A refresh waiting for the document's saves to settle.
         if (dataRefreshes.has(slot.key)) queueRecheck();
       },
-      saved(slot, value, document) {
-        wrote(document);
+      saved(slot, value) {
         if (destroyed) return;
         for (const record of recordsFor(slot)) {
           record.cleared = undefined;
           if (!TEXT_TYPES.has(record.info.type)) render(record, value);
         }
-        // Saving a marked field drops its marker without asking the server again; an open sheet asks again.
-        readiness.dispatch({ type: "save", key: slot.key, path: slot.path });
+        // The draft moved: an open Publish sheet asks again about this document.
+        readiness.dispatch({ type: "save", key: slot.key });
         if (slot.state === "saved") {
           toast.show(strings.saved, "saved");
           settleDataOrder(slot);
@@ -473,7 +457,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   const readiness = createReadiness({
     client,
     strings,
-    container: chrome,
     fields: () => fields,
     payload: (key) => session.documents.get(key)?.payload,
     canEdit: (key) => session.documents.get(key)?.access.edit === true,
@@ -483,12 +466,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       } while (session.isSaving(key));
     },
     announce: (text) => toast.announce(text),
-    restate: (record) => showField(record, session.slot(record.info.key, record.info.path).state),
-    // `publish-check` allows canEdit OR canPublish: its 403 means both are gone, so the markers go with Go to field.
+    // `publish-check` allows canEdit OR canPublish: its 403 means both are gone, Go to field with them.
     forbidden: (key) => {
       const state = session.documents.get(key);
       if (state) state.access = { ...state.access, edit: false, publish: false };
-      readiness.dispatch({ type: "accessLost", key, publish: true, edit: true });
+      readiness.dispatch({ type: "accessLost", key });
     },
   });
 
@@ -672,8 +654,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     if (destroyed) return;
     const entry = tasks.get(record.id);
     showState(record, shownFieldState(base, entry ? tasks.phase(entry) : undefined));
-    // A marked field that is otherwise idle shows what is missing (#84); any other state wins.
-    readiness.restateMarked(record);
     describeMedia(record);
     if (isMedia(record)) queueVeils();
   }
@@ -715,23 +695,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   /** The floating badge; a ready entry's field says it is ready to save (rule 2). */
   function showBadge(record: FieldRecord): void {
     badgeShown = record;
-    const entry = tasks.get(record.id);
-    // A file dragged over a field that takes it: the badge says where it will go (§2.1).
-    const dropping = dragOver === record && takesDrop(record);
-    const stated = entry?.ready !== undefined || dropping;
-    // A marked field's marker badge takes the place of its plain label badge, as the board draws it; a state its own
-    // badge shows (ready to save, drop here) wins over the marker while it shows (review round 3 of #101). Once the
-    // marker goes, the next hover or focus shows the label again.
-    if (readiness.isMarked(record) && !stated) {
-      describeMedia(record);
-      hideBadge();
-      return;
-    }
-    readiness.yieldTo(readiness.isMarked(record) ? record.element : undefined);
     badge.show(record);
+    const entry = tasks.get(record.id);
     badge.node.classList.toggle("cms-badge--ready", entry?.ready !== undefined);
     if (entry?.ready) badge.node.textContent = format(strings.mediaReadyBadge, { label: entry.label });
-    if (dropping)
+    // A file dragged over a field that takes it: the badge says where it will go (§2.1).
+    if (dragOver === record && takesDrop(record))
       badge.node.textContent = format(strings.mediaDropHere, { label: record.info.label ?? record.info.path });
     describeMedia(record);
     const missing = !entry && mediaNote(record).altMissing;
@@ -763,8 +732,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   function hideBadge(): void {
     badge.hide();
     altChip.hidden = true;
-    // No state badge shows: every marker badge shows again.
-    readiness.yieldTo(undefined);
   }
 
   // ---------- Drop, paste and the veil (§8.7): the default media widget's only (ruling 5) ----------
@@ -1272,7 +1239,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       // Nothing uploads or waits while not editing: Done drops what is left (failed tasks; ready values the editor
       // chose not to save), and their toasts.
       lifecycleStep({ type: "done" });
-      // Markers first: they hand the host's markup back before the fields let go of theirs.
+      // Every check ends, and Go to field with editing.
       readiness.dispatch({ type: "done" });
       // Show what's missing goes to Go to field, which exists only while editing: its toast goes with Done.
       if (heldToastToken !== undefined) toast.hideIf(heldToastToken);
@@ -1562,12 +1529,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           const op = build(Array.isArray(current) ? current : [], current);
           if (!op) return;
           const document = await client.array(key, path, op, { expectedVersion });
-          wrote(document);
           session.applyWrite(expectedVersion, document);
           // Landed: a positional upload counting its index in this list may name another item now (rule 4).
           listLanded(key, path);
-          // The draft moved: an open sheet asks again, and no marker under this list survives to land on another item.
-          readiness.dispatch({ type: "listChange", key, path, written: true });
+          // The draft moved: an open Publish sheet asks again about this document.
+          readiness.dispatch({ type: "save", key });
           session.touch(key, [path]);
           updateBar();
           const stored = valueAtPath(document.payload, path);
@@ -1972,10 +1938,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     else outlines.schedule();
     updateBar();
     syncMediaChrome();
-    // A list swapped or arranged (ruled in review round 1): its items' markers go, so none lands on another item.
-    for (const list of addedLists) {
-      readiness.dispatch({ type: "listChange", key: list.info.key, path: list.info.path, written: false });
-    }
+    // The page's fields changed: a sheet row drawn from them redraws.
     readiness.sync();
   }
 
@@ -3019,7 +2982,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    * - CHECKS (publish). The sheet owns the readiness requests: `sheetOpened` at open, `sheetClosed` at teardown, and a
    *   dropped row ends its check (`accessLost`). It may be open outside editing (a review after a host `api.publish`
    *   conflict): then each issue shows its message only, and the held toast offers Show what's missing only while
-   *   editing (Done hides it), because Go to field and markers exist only while editing.
+   *   editing (Done hides it), because Go to field exists only while editing.
    * - FOCUS (review round 4). Focus never drops to the body while the sheet is open: when Confirm turns disabled while
    *   it has focus (`syncConfirm`), when a run hands focus back with Confirm disabled (`resume`), or when a node that
    *   had focus leaves (a row dropped, a row's check redrawn, the last row gone), focus moves to the first Go to field
@@ -3142,7 +3105,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         };
         /** A row that leaves the sheet ends its check: the core takes it as the row's access ending. */
         const leave = (key: string) => {
-          if (kind === "publish") readiness.dispatch({ type: "accessLost", key, publish: true, edit: false });
+          if (kind === "publish") readiness.dispatch({ type: "accessLost", key });
         };
         /**
          * Focus that can't stay where it is (a disabled Confirm, a node taken out): the first Go to field in the sheet,
@@ -3312,13 +3275,10 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
               strings.readinessGoTo,
               () => {
                 const path = issue.path;
-                const doc = readiness.state().docs[key];
-                if (path === undefined || !doc) return;
-                // Read now, not when the item was drawn: the marks are every missing field the page has at this moment.
-                const marks = marksOf(readiness.resolve(key, doc.issues));
-                // The sheet closes first (its teardown ends the check), then the markers go on and the field takes focus.
+                if (path === undefined) return;
+                // The sheet closes first (its teardown ends the check), then the field scrolls in and takes focus.
                 sheet.close(false);
-                readiness.dispatch({ type: "goTo", key, path, marks });
+                readiness.dispatch({ type: "goTo", key, path });
               },
               "ghost",
               { "aria-label": format(strings.readinessGoToFor, { message: issue.message }) },
@@ -4142,7 +4102,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             if (isConflict(error) && !error.current) await catchUpWithoutCurrent(key);
             throw error;
           });
-        wrote(written);
         // Scheduled, not published: the draft is still this session's change until it goes live.
         if (at !== undefined) session.applyWrite(expectedVersion, written);
         else session.settle(key, written);
@@ -4197,10 +4156,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       key,
       guarded(key, async (expectedVersion) => {
         const written = await client.discard(key, { expectedVersion });
-        wrote(written);
         session.clearFailed(key);
         forgetRemovals(key);
-        readiness.dispatch({ type: "discard", key });
         session.settle(key, written);
         if (written) repaint(key, written.payload, true);
         else {
@@ -4219,6 +4176,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           // the crossing check is queued.
           if (!destroyed && editing) attachGroups();
         }
+        // After the session holds the outcome: a listed row asks again about the new draft (review round 5), or, its
+        // document deleted, leaves the open sheet before any request goes out.
+        readiness.dispatch({ type: "discard", key });
         updateBar();
         return written;
       }),
@@ -4230,9 +4190,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       strings.unpublish,
       key,
       guarded(key, async (expectedVersion) => {
-        const written = await client.unpublish(key, { expectedVersion });
-        wrote(written);
-        session.applyWrite(expectedVersion, written);
+        session.applyWrite(expectedVersion, await client.unpublish(key, { expectedVersion }));
         // Nothing changed in the draft, but it is no longer live: that is something to publish.
         session.touch(key);
         updateBar();
@@ -4262,7 +4220,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           () => undefined,
         );
         const written = await client.restoreRevision(key, revisionId, { expectedVersion });
-        wrote(written);
         session.applyWrite(expectedVersion, written);
         session.clearFailed(key);
         forgetRemovals(key);
@@ -4337,6 +4294,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     unpublish,
     restoreRevision,
     async refresh() {
+      // What each document was before the load: a refresh tells an open Publish sheet what moved or lost access.
       const known = new Map(
         [...session.documents].map(([key, state]) => [key, { version: state.version, access: state.access }]),
       );
@@ -4344,12 +4302,18 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       closeActive(false, true);
       scan();
       loadError = undefined;
-      const own = new Map<string, Set<number>>();
-      ownWrites.add(own);
       try {
         await session.load([...new Set([...groupByDocument(fields).keys(), ...lists.map((list) => list.info.key)])]);
-        // The version each document holds once the summaries are taken: a newer summary, or one of our own writes.
-        const loaded = new Map([...session.documents].map(([key, state]) => [key, state.version]));
+        // An open Publish sheet's rows, read off the summaries now, never waiting on a write, so `dress()` is never
+        // held back (review round 5). A version this session wrote itself during the load counts as moved too: one
+        // extra check at most per listed document per refresh, superseding the one before it.
+        for (const key of Object.keys(readiness.state().docs)) {
+          const before = known.get(key);
+          const now = session.documents.get(key);
+          if (!before || !now) continue;
+          if (before.access.publish && !now.access.publish) readiness.dispatch({ type: "accessLost", key });
+          readiness.dispatch({ type: "refresh", key, moved: now.version !== before.version });
+        }
         // The failure is resolved; its toast goes, unless something newer has replaced it.
         if (loadFailureToast !== undefined) toast.hideIf(loadFailureToast);
         loadFailureToast = undefined;
@@ -4364,30 +4328,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             .map((key) => session.document(key).catch(() => undefined)),
         );
         lifecycleStep({ type: "refreshed", editable });
-        // A summary can carry our own write before its answer lands: once the document's writes settle, every version
-        // this session wrote is known, and only one it didn't write means another editor's change replaced the draft.
-        const marked = Object.keys(readiness.state().docs);
-        await Promise.all(marked.map((key) => session.pending(key)));
-        for (const key of marked) {
-          const before = known.get(key);
-          const now = session.documents.get(key);
-          const at = loaded.get(key);
-          if (!before || !now || at === undefined || readiness.state().docs[key] === undefined) continue;
-          const lost = {
-            publish: before.access.publish && !now.access.publish,
-            edit: before.access.edit && !now.access.edit,
-          };
-          if (lost.publish || lost.edit) readiness.dispatch({ type: "accessLost", key, ...lost });
-          const moved = at !== before.version && own.get(key)?.has(at) !== true;
-          readiness.dispatch({ type: "refresh", key, moved });
-        }
       } catch (error) {
         loadError = `${strings.loadFailed}: ${errorMessage(error, strings)}`;
         loadFailureToast = toast.show(loadError, "error", [
           { label: strings.retry, onClick: () => void api.refresh() },
         ]);
-      } finally {
-        ownWrites.delete(own);
       }
       if (destroyed) return;
       dress();

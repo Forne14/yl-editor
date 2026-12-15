@@ -252,10 +252,10 @@ interface DescribedError {
 
 const MAX_RETRY_AFTER_S = 86_400;
 
-/** The code and message a thrown error has on the wire. Unexpected errors are logged and never leak their message. */
 /**
  * An issue path as the field path a page writes (docs/paths.md), for `publish-check` and a publish refusal (review
- * round 4 of #101, ruling 2A). A step that lands on an item carrying a usable `_key` in `payload` is written keyed
+ * round 4 of #101, ruling 2A). Both name it from one payload, the stored draft read unvalidated (migrated, its
+ * `_key`s kept even where the schema strips them; review round 5), so they always agree. A step that lands on an item carrying a usable `_key` in `payload` is written keyed
  * (`team[_key=a].photo`); every other step by index or name (`team.1.photo`), as is a key the grammar can't spell
  * there (first, or right after another key). The root is "". Reads own properties only and never throws: a step the
  * payload doesn't have is written by index or name.
@@ -285,7 +285,10 @@ function issueField(path: readonly PropertyKey[], payload: unknown): string {
   return field;
 }
 
-/** A publish refusal with each issue's `field` named from `payload`, the draft it refused; any other error as is. */
+/**
+ * A publish refusal with each issue's `field` named from `payload`, the draft it refused as the gate read it
+ * (unvalidated); any other error as is.
+ */
 function withFields(error: unknown, payload: unknown): unknown {
   if (!(error instanceof PublishRuleError)) return error;
   return new PublishRuleError(
@@ -294,6 +297,7 @@ function withFields(error: unknown, payload: unknown): unknown {
   );
 }
 
+/** The code and message a thrown error has on the wire. Unexpected errors are logged and never leak their message. */
 function describeError(error: unknown): DescribedError {
   if (error instanceof HttpError) return { code: error.code, message: error.message, extra: error.extra };
   if (error instanceof MediaRefusal) {
@@ -804,7 +808,8 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
 
   /**
    * What `publish` would find in the draft view of `key`, without writing: a draft that fails its schema is not ready
-   * either, with the schema's issues. One draft read and one parse, no more.
+   * either, with the schema's issues. One draft read and one parse, no more. `stored` is the route's own unvalidated
+   * read: each issue's `field` is named from it, as a publish refusal's is.
    */
   const publishCheck = async (
     key: string,
@@ -812,13 +817,9 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
     stored: StoredDocument,
   ): Promise<PublishCheckResponse> => {
     let issues: z.core.$ZodIssue[];
-    // The payload each issue's `field` is named from: the one checked, else (a draft that fails its own schema) the
-    // same draft as stored, unvalidated.
-    let checked: unknown = stored.payload;
     try {
       const document = await store.get(key, DRAFT_VIEW);
       if (!document) throw new HttpError("not_found", `No document ${key}`);
-      checked = document.payload;
       issues = publishIssues(entry, document.payload);
     } catch (error) {
       if (!(error instanceof ContentValidationError)) throw error;
@@ -829,7 +830,9 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
       ready: false,
       issues: issues.map((issue): PublishCheckIssue => ({
         path: issue.path.map((step) => (typeof step === "number" ? step : String(step))),
-        field: issueField(issue.path, checked),
+        // Named from the stored draft read unvalidated (migrated), as a publish refusal is (review round 5): a schema
+        // that strips `_key` from its items would otherwise name `team.0` where the page and the refusal say `team[_key=a]`.
+        field: issueField(issue.path, stored.payload),
         message: issue.message,
       })),
     };

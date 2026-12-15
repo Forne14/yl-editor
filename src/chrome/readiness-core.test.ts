@@ -10,7 +10,6 @@ import {
   stepReadiness,
   type DocReadiness,
   type Issue,
-  type Mark,
   type Phase,
   type ReadinessEffect,
   type ReadinessEvent,
@@ -23,17 +22,12 @@ const ISSUES: Issue[] = [
   { path: ["cover", "desktop"], message: "Add a desktop image" },
   { path: ["cover", "phone"], message: "Add a phone image" },
 ];
-const MARKS: Mark[] = [
-  { path: "cover.desktop", messages: ["Add a desktop image"] },
-  { path: "cover.phone", messages: ["Add a phone image"] },
-];
 
 const doc = (phase: Phase, extra: Partial<DocReadiness> = {}): DocReadiness => ({
   phase,
   request: phase === "checking" || phase === "stale" ? "running" : "idle",
   ticket: 1,
   issues: phase === "notReady" || phase === "stale" ? ISSUES : [],
-  marks: [],
   ...extra,
 });
 /** The sheet is open and the document is in `phase`. */
@@ -44,20 +38,11 @@ const open = (phase: Phase, extra: Partial<DocReadiness> = {}): ReadinessState =
   queue: [],
   floor: 0,
 });
-/** The table's "not ready" column with the sheet closed: only the markers of Go to field are left. */
-const marked = (): ReadinessState => ({
-  sheet: false,
-  editing: true,
-  docs: { [A]: doc("none", { marks: MARKS }) },
-  queue: [],
-  floor: 0,
-});
-/** "Not ready" or "ready" with markers standing and the sheet open again. */
 const none = (): ReadinessState => initialReadiness();
 
 const ask = (ticket: number, key = A): ReadinessEffect => ({ type: "ask", key, ticket });
 const abort = (ticket: number, key = A): ReadinessEffect => ({ type: "abort", key, ticket });
-const unmarkAll = (key = A): ReadinessEffect => ({ type: "unmark", key });
+const focus = (path: string): ReadinessEffect => ({ type: "focus", key: A, path });
 const announceNotReady = (count = 2): ReadinessEffect => ({ type: "announce", key: A, kind: "notReady", count });
 const announceFailed: ReadinessEffect = { type: "announce", key: A, kind: "failed" };
 
@@ -66,7 +51,6 @@ interface Expected {
   phase?: Phase | "gone";
   request?: DocReadiness["request"];
   ticket?: number;
-  marks?: string[];
   effects?: ReadinessEffect[];
   sheet?: boolean;
   editing?: boolean;
@@ -97,26 +81,10 @@ function check({ state: given, event, expected }: Row): void {
   if (expected.phase) expect(after.phase).toBe(expected.phase);
   if (expected.request) expect(after.request).toBe(expected.request);
   if (expected.ticket !== undefined) expect(after.ticket).toBe(expected.ticket);
-  if (expected.marks) expect(after.marks.map((mark) => mark.path)).toEqual(expected.marks);
 }
 
-const SAVED: ReadinessEvent = { type: "save", key: A, path: "cover.desktop" };
-/** A write to the list `team` landed: a move, an add or a remove. */
-const LISTED: ReadinessEvent = { type: "listChange", key: A, path: "team", written: true };
-/** The list `team`'s markup was swapped or arranged, with nothing written. */
-const SWAPPED: ReadinessEvent = { type: "listChange", key: A, path: "team", written: false };
-/** Markers on items of the list `team`, keyed and indexed. */
-const TEAM_MARKS: Mark[] = [
-  { path: "team[_key=ana].photo", messages: ["Add a photo"] },
-  { path: "team.1.photo", messages: ["Add a photo"] },
-];
-const markedWith = (marks: Mark[]): ReadinessState => ({
-  sheet: false,
-  editing: true,
-  docs: { [A]: doc("none", { marks }) },
-  queue: [],
-  floor: 0,
-});
+/** A write of this session landed: a field save, or a list's move, add or remove. */
+const SAVED: ReadinessEvent = { type: "save", key: A };
 const answeredNotReady = (ticket = 1): ReadinessEvent => ({
   type: "answered",
   key: A,
@@ -135,25 +103,32 @@ const TABLE: Row[] = [
     event: { type: "sheetClosed" },
     expected: { phase: "gone" },
   },
+
   {
-    name: "Edit × after Done: editing again, nothing asked or marked",
+    name: "Edit × after Done: editing again, nothing asked",
     state: { ...none(), editing: false },
     event: { type: "edit" },
     expected: { phase: "gone", editing: true },
   },
 
-  // ---- Go to field while not editing (review round 2: markers exist only while editing) ----
+  // ---- Go to field: focus and scroll, never open; only while editing (review round 2) ----
   {
-    name: "Go to field × not editing, sheet closed: ignored, no marks stored, no focus",
+    name: "Go to field × editing, sheet closed (it closed first): focuses the field, no state",
+    state: none(),
+    event: { type: "goTo", key: A, path: "cover.phone" },
+    expected: { phase: "gone", effects: [focus("cover.phone")] },
+  },
+  {
+    name: "Go to field × not editing, sheet closed: ignored, no focus",
     state: { ...none(), editing: false },
-    event: { type: "goTo", key: A, path: "cover.phone", marks: MARKS },
+    event: { type: "goTo", key: A, path: "cover.phone" },
     expected: { phase: "gone" },
   },
   {
     name: "Go to field × not editing, sheet open on a not ready row (a review after Done): ignored, the row stays",
     state: { ...open("notReady"), editing: false },
-    event: { type: "goTo", key: A, path: "cover.phone", marks: MARKS },
-    expected: { phase: "notReady", marks: [] },
+    event: { type: "goTo", key: A, path: "cover.phone" },
+    expected: { phase: "notReady", ticket: 1 },
   },
 
   // ---- Done ----
@@ -171,10 +146,10 @@ const TABLE: Row[] = [
     expected: { phase: "gone", sheet: false },
   },
   {
-    name: "Done × not ready (marked): every marker off, none",
-    state: marked(),
+    name: "Done × not ready: the sheet's row goes with the sheet, none",
+    state: open("notReady"),
     event: { type: "done" },
-    expected: { phase: "gone", effects: [unmarkAll()] },
+    expected: { phase: "gone", sheet: false },
   },
   {
     name: "Done × check failed: none",
@@ -204,10 +179,10 @@ const TABLE: Row[] = [
     expected: { phase: "gone", sheet: false },
   },
   {
-    name: "destroy × not ready (marked): markers removed, none",
-    state: marked(),
+    name: "destroy × not ready: none",
+    state: open("notReady"),
     event: { type: "destroy" },
-    expected: { phase: "gone", effects: [unmarkAll()] },
+    expected: { phase: "gone", sheet: false },
   },
   {
     name: "destroy × check failed: none",
@@ -236,24 +211,6 @@ const TABLE: Row[] = [
     expected: { phase: "gone", sheet: false, effects: [abort(1)] },
   },
   {
-    name: "Discard × ready: none",
-    state: open("ready"),
-    event: { type: "discard", key: A },
-    expected: { phase: "gone" },
-  },
-  {
-    name: "Discard × not ready (marked): none for that document, its markers go",
-    state: marked(),
-    event: { type: "discard", key: A },
-    expected: { phase: "gone", effects: [unmarkAll()] },
-  },
-  {
-    name: "Discard × check failed: none",
-    state: open("failed"),
-    event: { type: "discard", key: A },
-    expected: { phase: "gone" },
-  },
-  {
     name: "Discard × stale: the Discard sheet aborted the request, none",
     state: open("stale"),
     event: { type: "sheetClosed" },
@@ -280,12 +237,6 @@ const TABLE: Row[] = [
     expected: { phase: "gone", sheet: false },
   },
   {
-    name: "Restore × not ready (marked): the draft was replaced, markers off, none",
-    state: marked(),
-    event: { type: "restore", key: A },
-    expected: { phase: "gone", effects: [unmarkAll()] },
-  },
-  {
     name: "Restore × check failed: the sheet was closed first, none",
     state: open("failed"),
     event: { type: "sheetClosed" },
@@ -297,6 +248,45 @@ const TABLE: Row[] = [
     event: { type: "sheetClosed" },
     expected: { phase: "gone", sheet: false, effects: [abort(1)] },
   },
+
+  // ---- Discard or Restore of a listed document while the Publish sheet stays open (a host `api.discard` or
+  // `api.restoreRevision`; review round 5): the draft was replaced, so the row asks again, as on a catch-up. It never
+  // stays at none, which Confirm would send unchecked. ----
+  ...(["discard", "restore"] as const).flatMap((type): Row[] => {
+    const name = type === "discard" ? "Discard" : "Restore";
+    return [
+      {
+        name: `${name} (Publish sheet open, row listed) × checking: aborted, asked again on the new draft, checking`,
+        state: open("checking"),
+        event: { type, key: A },
+        expected: { phase: "checking", request: "running", ticket: 2, effects: [abort(1), ask(2)] },
+      },
+      {
+        name: `${name} (Publish sheet open, row listed) × ready: stale, asked again`,
+        state: open("ready"),
+        event: { type, key: A },
+        expected: { phase: "stale", request: "running", ticket: 2, effects: [ask(2)] },
+      },
+      {
+        name: `${name} (Publish sheet open, row listed) × not ready: stale, asked again`,
+        state: open("notReady"),
+        event: { type, key: A },
+        expected: { phase: "stale", request: "running", ticket: 2, effects: [ask(2)] },
+      },
+      {
+        name: `${name} (Publish sheet open, row listed) × check failed: asked again, checking`,
+        state: open("failed"),
+        event: { type, key: A },
+        expected: { phase: "checking", request: "running", ticket: 2, effects: [ask(2)] },
+      },
+      {
+        name: `${name} (Publish sheet open, row listed) × stale: superseded, asked again, stale`,
+        state: open("stale"),
+        event: { type, key: A },
+        expected: { phase: "stale", request: "running", ticket: 2, effects: [abort(1), ask(2)] },
+      },
+    ];
+  }),
 
   // ---- Publish (Confirm) and Publish at: the plan Confirm acts on; a 422 lands as `refused` ----
   ...(["Publish", "Publish at"] as const).flatMap((action): Row[] => [
@@ -326,155 +316,37 @@ const TABLE: Row[] = [
     },
   ]),
 
-  // ---- A field save lands (path p) ----
-  { name: "Field save × none: stays none", state: none(), event: SAVED, expected: { phase: "gone" } },
+  // ---- A write lands (a field save, or a list's move, add or remove) ----
+  { name: "Write lands × none: stays none", state: none(), event: SAVED, expected: { phase: "gone" } },
   {
-    name: "Field save × checking: superseded, new ticket, asked again, checking",
+    name: "Write lands × checking: superseded, new ticket, asked again, checking",
     state: open("checking"),
     event: SAVED,
     expected: { phase: "checking", request: "running", ticket: 2, effects: [abort(1), ask(2)] },
   },
   {
-    name: "Field save × ready (sheet open): stale, asked again",
+    name: "Write lands × ready (sheet open): stale, asked again",
     state: open("ready"),
     event: SAVED,
     expected: { phase: "stale", request: "running", ticket: 2, effects: [ask(2)] },
   },
   {
-    name: "Field save × not ready (sheet open): stale, asked again",
+    name: "Write lands × not ready (sheet open): stale, asked again",
     state: open("notReady"),
     event: SAVED,
     expected: { phase: "stale", request: "running", ticket: 2, effects: [ask(2)] },
   },
   {
-    name: "Field save × not ready (sheet closed, marked): the marker on p goes, the others stay, no request",
-    state: marked(),
-    event: SAVED,
-    expected: {
-      phase: "none",
-      request: "idle",
-      marks: ["cover.phone"],
-      effects: [{ type: "unmark", key: A, paths: ["cover.desktop"] }],
-    },
-  },
-  {
-    name: "Field save × not ready (marked, last marker): all markers gone, none",
-    state: {
-      sheet: false,
-      editing: true,
-      docs: { [A]: doc("none", { marks: [MARKS[0] as Mark] }) },
-      queue: [],
-      floor: 0,
-    },
-    event: SAVED,
-    expected: { phase: "gone", effects: [{ type: "unmark", key: A, paths: ["cover.desktop"] }] },
-  },
-  {
-    name: "Field save × not ready (sheet closed, marked): a save of a whole list's path takes its items' markers too",
-    state: markedWith([...MARKS, ...TEAM_MARKS]),
-    event: { type: "save", key: A, path: "team" },
-    expected: {
-      phase: "none",
-      marks: ["cover.desktop", "cover.phone"],
-      effects: [{ type: "unmark", key: A, paths: ["team[_key=ana].photo", "team.1.photo"] }],
-    },
-  },
-  {
-    name: "Field save × check failed: asked again (acts as Retry), checking",
+    name: "Write lands × check failed: asked again (acts as Retry), checking",
     state: open("failed"),
     event: SAVED,
     expected: { phase: "checking", request: "running", ticket: 2, effects: [ask(2)] },
   },
   {
-    name: "Field save × stale: superseded, asked again, stale with a new ticket",
+    name: "Write lands × stale: superseded, asked again, stale with a new ticket",
     state: open("stale"),
     event: SAVED,
     expected: { phase: "stale", request: "running", ticket: 2, effects: [abort(1), ask(2)] },
-  },
-
-  // ---- A list change (add, remove, move, duplicate) ----
-  {
-    name: "List change × none: stays none",
-    state: none(),
-    event: LISTED,
-    expected: { phase: "gone" },
-  },
-  {
-    name: "List change × checking: as a field save, checking",
-    state: open("checking"),
-    event: LISTED,
-    expected: { phase: "checking", ticket: 2, effects: [abort(1), ask(2)] },
-  },
-  {
-    name: "List change × ready: stale, asked again",
-    state: open("ready"),
-    event: LISTED,
-    expected: { phase: "stale", ticket: 2, effects: [ask(2)] },
-  },
-  {
-    name: "List change × not ready (sheet open): stale, asked again",
-    state: open("notReady"),
-    event: LISTED,
-    expected: { phase: "stale", ticket: 2, effects: [ask(2)] },
-  },
-  {
-    name: "List change × not ready (marked): the markers on that list's paths go, the others stay, no request",
-    state: markedWith([...MARKS, ...TEAM_MARKS]),
-    event: LISTED,
-    expected: {
-      phase: "none",
-      request: "idle",
-      marks: ["cover.desktop", "cover.phone"],
-      effects: [{ type: "unmark", key: A, paths: ["team[_key=ana].photo", "team.1.photo"] }],
-    },
-  },
-  {
-    name: "List change × not ready (marked, every marker on the list): all markers gone, none",
-    state: markedWith(TEAM_MARKS),
-    event: LISTED,
-    expected: { phase: "gone", effects: [{ type: "unmark", key: A, paths: ["team[_key=ana].photo", "team.1.photo"] }] },
-  },
-  {
-    name: "List change × not ready (marked): a list with no marker under it leaves the markers alone",
-    state: markedWith([...MARKS, { path: "teams.0.photo", messages: ["x"] }]),
-    event: LISTED,
-    expected: { phase: "none", marks: ["cover.desktop", "cover.phone", "teams.0.photo"] },
-  },
-  {
-    name: "List change (markup only, nothing written) × not ready (sheet open, marked): the list's markers go, no re-ask",
-    state: open("notReady", { marks: TEAM_MARKS }),
-    event: SWAPPED,
-    expected: {
-      phase: "notReady",
-      request: "idle",
-      ticket: 1,
-      marks: [],
-      effects: [{ type: "unmark", key: A, paths: ["team[_key=ana].photo", "team.1.photo"] }],
-    },
-  },
-  {
-    name: "List change (markup only, nothing written) × ready (sheet open): nothing asked",
-    state: open("ready"),
-    event: SWAPPED,
-    expected: { phase: "ready", ticket: 1 },
-  },
-  {
-    name: "List change (markup only, nothing written) × checking: the request goes on",
-    state: open("checking"),
-    event: SWAPPED,
-    expected: { phase: "checking", request: "running", ticket: 1 },
-  },
-  {
-    name: "List change × check failed: asked again, checking",
-    state: open("failed"),
-    event: LISTED,
-    expected: { phase: "checking", ticket: 2, effects: [ask(2)] },
-  },
-  {
-    name: "List change × stale: asked again, stale",
-    state: open("stale"),
-    event: LISTED,
-    expected: { phase: "stale", ticket: 2, effects: [abort(1), ask(2)] },
   },
 
   // ---- Catch-up (conflict catch-up, Take theirs) ----
@@ -503,12 +375,6 @@ const TABLE: Row[] = [
     expected: { phase: "stale", ticket: 2, effects: [ask(2)] },
   },
   {
-    name: "Catch-up × not ready (marked): another editor's copy replaced the draft, markers off, none",
-    state: marked(),
-    event: { type: "catchUp", key: A },
-    expected: { phase: "gone", effects: [unmarkAll()] },
-  },
-  {
     name: "Catch-up × check failed: asked again, checking",
     state: open("failed"),
     event: { type: "catchUp", key: A },
@@ -535,12 +401,6 @@ const TABLE: Row[] = [
     expected: { phase: "gone" },
   },
   {
-    name: "Refresh × not ready (marked), unchanged: nothing, markers stay",
-    state: marked(),
-    event: { type: "refresh", key: A, moved: false },
-    expected: { phase: "none", marks: ["cover.desktop", "cover.phone"] },
-  },
-  {
     name: "Refresh × checking, moved: as Catch-up",
     state: open("checking"),
     event: { type: "refresh", key: A, moved: true },
@@ -553,10 +413,10 @@ const TABLE: Row[] = [
     expected: { phase: "stale", ticket: 2, effects: [ask(2)] },
   },
   {
-    name: "Refresh × not ready (marked), moved: as Catch-up, markers off",
-    state: marked(),
+    name: "Refresh × not ready, moved: as Catch-up, stale",
+    state: open("notReady"),
     event: { type: "refresh", key: A, moved: true },
-    expected: { phase: "gone", effects: [unmarkAll()] },
+    expected: { phase: "stale", ticket: 2, effects: [ask(2)] },
   },
   {
     name: "Refresh × check failed, moved: as Catch-up",
@@ -575,55 +435,37 @@ const TABLE: Row[] = [
   {
     name: "Access lost × none: stays none",
     state: none(),
-    event: { type: "accessLost", key: A, publish: true, edit: false },
+    event: { type: "accessLost", key: A },
     expected: { phase: "gone" },
   },
   {
-    name: "Access lost × checking: access.publish gone, the row leaves, request aborted, none",
+    name: "Access lost × checking: publish gone or the row left, request aborted, none",
     state: open("checking"),
-    event: { type: "accessLost", key: A, publish: true, edit: false },
+    event: { type: "accessLost", key: A },
     expected: { phase: "gone", effects: [abort(1)] },
   },
   {
     name: "Access lost × ready: publish gone, none",
     state: open("ready"),
-    event: { type: "accessLost", key: A, publish: true, edit: false },
+    event: { type: "accessLost", key: A },
     expected: { phase: "gone" },
   },
   {
     name: "Access lost × not ready: publish lost, the row leaves, none",
     state: open("notReady"),
-    event: { type: "accessLost", key: A, publish: true, edit: false },
+    event: { type: "accessLost", key: A },
     expected: { phase: "gone" },
   },
   {
-    name: "Access lost × not ready: edit lost, publish kept, the row stays and the markers go",
-    state: open("notReady", { marks: MARKS }),
-    event: { type: "accessLost", key: A, publish: false, edit: true },
-    expected: { phase: "notReady", marks: [], effects: [unmarkAll()] },
-  },
-  {
-    name: "Access lost × check failed: publish lost, none; edit lost alone changes nothing",
+    name: "Access lost × check failed: publish lost, none",
     state: open("failed"),
-    event: { type: "accessLost", key: A, publish: true, edit: false },
+    event: { type: "accessLost", key: A },
     expected: { phase: "gone" },
-  },
-  {
-    name: "Access lost × check failed: edit lost, publish kept, unchanged",
-    state: open("failed"),
-    event: { type: "accessLost", key: A, publish: false, edit: true },
-    expected: { phase: "failed", ticket: 1 },
-  },
-  {
-    name: "Access lost × not ready, marked: a 403 from the check (both rights gone) ends the row and takes the markers off",
-    state: open("notReady", { marks: MARKS }),
-    event: { type: "accessLost", key: A, publish: true, edit: true },
-    expected: { phase: "gone", effects: [unmarkAll()] },
   },
   {
     name: "Access lost × stale: publish gone, aborted, none",
     state: open("stale"),
-    event: { type: "accessLost", key: A, publish: true, edit: false },
+    event: { type: "accessLost", key: A },
     expected: { phase: "gone", effects: [abort(1)] },
   },
 
@@ -709,12 +551,6 @@ const TABLE: Row[] = [
     expected: { phase: "gone", sheet: false },
   },
   {
-    name: "Answer lands (sheet closed) × not ready (marked): no request exists, the markers don't change",
-    state: marked(),
-    event: answeredReady(),
-    expected: { phase: "none", marks: ["cover.desktop", "cover.phone"] },
-  },
-  {
     name: "Answer lands (sheet closed) × check failed: dropped",
     state: () => stepReadiness(open("failed"), { type: "sheetClosed" }).state,
     event: answeredReady(),
@@ -780,6 +616,10 @@ describe("Confirm's plan (Publish and Publish at)", () => {
   test("Publish at × none: a row never asked goes (nothing to hold it)", () => {
     expect(plan(none())).toEqual({ wait: [], held: [], go: [A] });
   });
+  test("Publish × a ready row whose draft a Discard replaced: Confirm waits for the new answer, never sends it unchecked", () => {
+    const discarded = stepReadiness(open("ready"), { type: "discard", key: A }).state;
+    expect(plan(discarded)).toEqual({ wait: [A], held: [], go: [] });
+  });
   test("Publish all with one not ready of three: the others go, the held row is named", () => {
     const state: ReadinessState = {
       sheet: true,
@@ -824,38 +664,15 @@ describe("opening, retrying, going to a field", () => {
     expect(stepReadiness(state, { type: "timedOut", key: A, ticket: 1 })).toEqual({ state, effects: [] });
   });
 
-  test("Go to field marks every missing field of the document and focuses the one pressed", () => {
-    const step = stepReadiness(open("notReady"), { type: "goTo", key: A, path: "cover.phone", marks: MARKS });
-    expect(step.effects).toEqual([
-      { type: "mark", key: A, marks: MARKS },
-      { type: "focus", key: A, path: "cover.phone" },
-    ]);
-    expect(step.state.docs[A]?.marks).toEqual(MARKS);
-  });
-
-  test("closing the sheet after Go to field keeps the markers and ends the request", () => {
-    const goTo = stepReadiness(open("notReady"), { type: "goTo", key: A, path: "cover.phone", marks: MARKS });
-    const closed = stepReadiness(goTo.state, { type: "sheetClosed" });
-    expect(closed.effects).toEqual([]);
-    expect(closed.state.docs[A]).toMatchObject({ phase: "none", request: "idle", issues: [], marks: MARKS });
-  });
-
-  test("a save of a field that is not marked leaves the markers alone", () => {
-    const step = stepReadiness(marked(), { type: "save", key: A, path: "title" });
-    expect(step.effects).toEqual([]);
-    expect(step.state.docs[A]?.marks).toEqual(MARKS);
+  test("Go to field focuses the field pressed and changes nothing else: no request, no row state", () => {
+    const state = open("notReady");
+    const step = stepReadiness(state, { type: "goTo", key: A, path: "cover.phone" });
+    expect(step).toEqual({ state, effects: [focus("cover.phone")] });
   });
 
   test("a publish that was refused with no issues changes nothing", () => {
     const state = open("failed");
     expect(stepReadiness(state, { type: "refused", key: A, issues: [] })).toEqual({ state, effects: [] });
-  });
-
-  test("an answer that says ready with the sheet open leaves markers of the document as they are", () => {
-    const state = open("checking", { marks: MARKS });
-    const step = stepReadiness(state, answeredReady());
-    expect(step.state.docs[A]?.marks).toEqual(MARKS);
-    expect(step.effects).toEqual([]);
   });
 });
 
@@ -901,7 +718,7 @@ describe("at most four requests in flight", () => {
 
   test("a save on a waiting row stays waiting with a new ticket, and does not jump the queue past the limit", () => {
     const opened = stepReadiness(none(), { type: "sheetOpened", keys }).state;
-    const step = stepReadiness(opened, { type: "save", key: keys[4] as string, path: "title" });
+    const step = stepReadiness(opened, { type: "save", key: keys[4] as string });
     expect(step.effects).toEqual([]);
     expect(step.state.docs[keys[4] as string]).toMatchObject({ request: "queued", ticket: 2 });
     expect(inFlight(step.state)).toBe(MAX_IN_FLIGHT);
@@ -924,15 +741,12 @@ function random(seed: number): () => number {
 
 const POOL = ["pages/a", "pages/b", "pages/c", "pages/d", "pages/e", "pages/f"];
 const PATHS = ["cover.desktop", "cover.phone", "title", "team[_key=ana].photo", "team.1.photo"];
-/** Where a save or a list change lands: a field, or a list holding some of PATHS. */
-const ROOTS = ["cover.desktop", "title", "team", "teams"];
 
 function randomEvent(next: () => number, tickets: Map<string, number>): ReadinessEvent {
   const pick = <T>(list: readonly T[]): T => list[Math.floor(next() * list.length)] as T;
   const key = pick(POOL);
   // Mostly the newest ticket the shell asked with; sometimes an old or never-issued one, as a late answer carries.
   const ticket = next() < 0.7 ? (tickets.get(key) ?? 1) : Math.floor(next() * 5);
-  const marks: Mark[] = PATHS.filter(() => next() < 0.5).map((path) => ({ path, messages: ["missing"] }));
   switch (
     pick([
       "open",
@@ -945,7 +759,6 @@ function randomEvent(next: () => number, tickets: Map<string, number>): Readines
       "refused",
       "save",
       "save",
-      "list",
       "catch",
       "refresh",
       "goTo",
@@ -975,21 +788,19 @@ function randomEvent(next: () => number, tickets: Map<string, number>): Readines
     case "refused":
       return { type: "refused", key, issues: next() < 0.8 ? ISSUES : [] };
     case "save":
-      return { type: "save", key, path: pick(ROOTS) };
-    case "list":
-      return { type: "listChange", key, path: pick(ROOTS), written: next() < 0.5 };
+      return { type: "save", key };
     case "catch":
       return { type: "catchUp", key };
     case "refresh":
       return { type: "refresh", key, moved: next() < 0.5 };
     case "goTo":
-      return { type: "goTo", key, path: pick(PATHS), marks };
+      return { type: "goTo", key, path: pick(PATHS) };
     case "discard":
       return { type: "discard", key };
     case "restore":
       return { type: "restore", key };
     case "access":
-      return { type: "accessLost", key, publish: next() < 0.5, edit: next() < 0.5 };
+      return { type: "accessLost", key };
     case "done":
       return { type: "done" };
     case "destroy":
@@ -1076,60 +887,34 @@ describe("invariants over random event sequences", () => {
           expect(view.issues.length, `${why}: ${key} draws 0 things to fix`).toBeGreaterThan(0);
         // Issues are only held in not ready and stale.
         if (d.phase !== "notReady" && d.phase !== "stale") expect(d.issues, why).toEqual([]);
-        // Kept only while it has something.
-        expect(d.request !== "idle" || d.phase !== "none" || d.marks.length > 0, `${why}: empty ${key} kept`).toBe(
-          true,
-        );
+        // KEPT: only while it has something.
+        expect(d.request !== "idle" || d.phase !== "none", `${why}: empty ${key} kept`).toBe(true);
       }
-      // SHEET CLOSED: every phase none, nothing asked.
+      // SHEET CLOSED: no document is left, nothing asked.
       if (!state.sheet) {
-        for (const d of Object.values(state.docs)) expect(d.phase, why).toBe("none");
+        expect(state.docs, why).toEqual({});
         expect(state.queue, why).toEqual([]);
       }
-
-      // EDITING: the core follows edit mode, and no marker exists while not editing (review round 2).
-      expect(state.editing, why).toBe(editing);
-      if (!editing) {
-        for (const [key, d] of Object.entries(state.docs))
-          expect(d.marks, `${why}: ${key} marked while not editing`).toEqual([]);
-        expect(
-          step.effects.filter((effect) => effect.type === "mark" || effect.type === "focus"),
-          why,
-        ).toEqual([]);
-      }
-      // MARKERS: set only by goTo; done and destroy clear them all; a catch-up or a discard clears the document's.
-      if (event.type === "done" || event.type === "destroy") expect(state.docs, why).toEqual({});
-      if (event.type === "catchUp" || event.type === "discard" || event.type === "restore")
-        expect(state.docs[event.key]?.marks ?? [], why).toEqual([]);
-      // A save or a list change at a path leaves no marker on it or under it, so none lands on the wrong item.
-      if (event.type === "save" || event.type === "listChange") {
-        const root = event.path;
-        const left = (state.docs[event.key]?.marks ?? []).filter(
-          (mark) => mark.path === root || mark.path.startsWith(`${root}.`) || mark.path.startsWith(`${root}[`),
+      // OWNERSHIP (review round 5): an event that replaces the draft leaves a row the open sheet lists asking again,
+      // never at none, so Confirm can't send it unchecked.
+      const replaces =
+        event.type === "save" ||
+        event.type === "catchUp" ||
+        event.type === "discard" ||
+        event.type === "restore" ||
+        (event.type === "refresh" && event.moved);
+      if (replaces && state.sheet && before.docs[event.key] !== undefined) {
+        expect(["checking", "stale"], `${why}: a listed row was not asked again`).toContain(
+          state.docs[event.key]?.phase,
         );
-        expect(left, `${why}: a marker under ${root} survived`).toEqual([]);
       }
-      // Only a written list change asks again: a markup swap never does.
-      if (event.type === "listChange" && !event.written)
-        expect(
-          step.effects.filter((effect) => effect.type === "ask" || effect.type === "abort"),
-          why,
-        ).toEqual([]);
-      if (event.type !== "goTo")
-        for (const [key, d] of Object.entries(state.docs))
-          expect(d.marks.length, `${why}: markers appeared on ${key}`).toBeLessThanOrEqual(
-            before.docs[key]?.marks.length ?? 0,
-          );
-      // Every marker removal is an effect, so the DOM and the state agree.
-      const dropped = Object.entries(before.docs).filter(
-        ([key, d]) => d.marks.length > (state.docs[key]?.marks.length ?? 0),
-      );
-      for (const [key] of dropped) {
-        expect(
-          step.effects.some((effect) => (effect.type === "unmark" || effect.type === "mark") && effect.key === key),
-          `${why}: ${key} lost markers silently`,
-        ).toBe(true);
-      }
+
+      // EDITING: the core follows edit mode, and Go to field focuses only while editing (review round 2).
+      expect(state.editing, why).toBe(editing);
+      const focused = step.effects.filter((effect) => effect.type === "focus");
+      if (!editing || event.type !== "goTo") expect(focused, why).toEqual([]);
+      // Go to field changes no state.
+      if (event.type === "goTo") expect(state, why).toEqual(before);
     }
   });
 });
