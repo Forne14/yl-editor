@@ -638,6 +638,8 @@ each document still lacks before anyone presses Publish.
 - **A check that fails** (network, 5xx, or 10 s for the request itself, counted once the document's saves have
   finished) shows `readinessFailed` with Retry and never blocks: the server refuses
   a rule break anyway, and its `422` (`rule: "publish"`) draws the same row.
+- **Focus** never drops to the page: when Confirm turns disabled while focused, or a focused row leaves, focus moves
+  to the first Go to field, else to the sheet.
 - **Go to field** is offered only while editing (a sheet opened outside it, after a conflict, lists the messages
   alone). It closes the sheet, scrolls the field into view and focuses it, without opening its widget, and marks
   every missing field of that document: `data-cms-state="unready"` on the field and a `cms-badge--unready` badge with
