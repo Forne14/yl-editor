@@ -143,6 +143,41 @@ observer and one scroll listener per list. No timer, no retry, no upload.
 - Thumbnails come in a later minor.
 - Chrome tests run in happy-dom; geometry, focus, keyboard and touch are proven only by `e2e/lists-stack.spec.ts`.
 
+## Plan review round 1 (2026-12-16): rules folded in
+
+A reviewer attacked this policy against the code; 11 items, 0 false positives on the lead's spot checks. These
+supersede the lines they name.
+
+- **F1 (P6, P7)** `aria-current` goes on the chip, never on host markup. Host items get `cms-item` and
+  `cms-item--current` only.
+- **F2 (P6)** In a stack, `cms-item` keeps its stacking context and the group crossing exemption (`groups.ts`), but
+  `.cms-item .cms-field { outline: none }` does not apply: the current item's fields keep their own outline (board §3).
+  The brief lists which `.cms-item` rules a stack opts out of.
+- **F3 (focus across a re-dress)** Every write detaches and re-dresses the list (`mount.ts` swap). After Earlier,
+  Later, Remove, Undo and Add, focus returns to the same tool in the strip (the opposite one at an end), else the current
+  chip; the strip's scroll offset is kept and the current chip scrolled into view. `focusTools` gains the strip as a
+  target.
+- **F4 (P21, P17)** Automatic switches never take the item from under the editor: Add, Duplicate and Undo make the new
+  item current only when focus is free and there has been no switch or Edit since the action (`editEpoch`). Remove of
+  the current item always switches. `openFirstField` after Add is skipped when the new item isn't current. A
+  write-caused switch makes no P28 announcement (the action's own announcement already says where the item is).
+- **F5 (P5, P2)** Current is keyed by `_key`, or by item path in an unkeyed list; with duplicate keys the first match
+  wins. Each dressed copy of a list has its own current item.
+- **F6 (P19, P29)** Corrected against the code: a group inside an item is already dropped at scan with a warning; a
+  list inside a dressed list's item is undressed. So "a stack inside a stack" and "a list inside a slide" are both
+  undressed, with today's warnings. A stack nested in a plain list's item is undressed too and never gets the hide rule.
+  R8's warning is today's group-around-a-list warning, not a second one. Warnings are once per kind per list per mount.
+- **F7 (P12, P14)** Intersect every clipping ancestor, not only the nearest; one clip predicate shared with
+  `groups.ts`. The scroll listener is one capture listener on `document`. A zero box draws nothing and is measured
+  again on the next paint; no division by zero.
+- **F8 (gate tables)** The bar's box is read by mount, once, and handed to every stack list through one subscription
+  (mount owns it; lists only read). The brief carries the state × event table for late writes (F4 is its rule).
+- **F9** Chip names are read again whenever the label field renders, not only at attach; a chip's width is capped and
+  its name ellipsised.
+- **F10 (P17)** The host-`focusin` clause is dropped: a hidden item can't take focus.
+- **F11 (P9)** The check for a host that hides the current item reads computed `visibility`, `opacity`,
+  `pointer-events`, and `inert`/`aria-hidden` on the item and its ancestors, at each switch, once per kind.
+
 ## Open questions for Yassine
 
 - **Q1** The host's part in showing the current item (P8, P9). The portfolio hero hides inactive slides with
