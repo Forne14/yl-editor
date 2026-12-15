@@ -1420,6 +1420,10 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   //   Restore, catch-up, swap, refresh, Move and a refused write all keep current on its key (P22, P23).
   // - The bar's box is read here once and handed to every stack list through one subscription (F8): one ResizeObserver
   //   on the bar and one window resize listener, both released by the disposer.
+  // - Focus into a stacked item shows that item first (P17), and the item is the one of the very record focused: Go to
+  //   field takes readiness's `focusTarget` (exact path, dressed), never a looser match of its own (review round 3).
+  // - Focus after a re-dress goes to the same control in the strip (S7): `focusTools` hands the strip the item, so a
+  //   grip (a chip drag) is that item's chip, never the strip's first tool.
   const stacks = new Map<string, { state: StackState; scroll: number | undefined }>();
   const stackKey = (list: ListRecord) => `${list.id}#${copiesOf(list.id).indexOf(list)}`;
   const stackIds = (list: ListRecord) => list.items.map(stackId);
