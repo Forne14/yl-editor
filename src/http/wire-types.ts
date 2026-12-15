@@ -186,6 +186,12 @@ export interface WirePublishPathEntry {
   value?: unknown;
 }
 
+/** One entry of `fields`, as it travels: a path and the value written there. `value` is required; `null` is legal. */
+export interface WireWriteEntry {
+  path: string;
+  value: unknown;
+}
+
 /** Body of `GET media`: the render of every id the store knows. Unknown ids are left out. */
 export interface MediaResolveResponse {
   media: Record<string, WireMediaRender>;

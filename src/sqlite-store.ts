@@ -2,7 +2,17 @@ import type Database from "better-sqlite3";
 import { z } from "zod";
 import { SLUG } from "./keys.ts";
 import { isDeepStrictEqual } from "node:util";
-import { applyArrayOp, getAt, parsePath, setAt, type Segment } from "./path.ts";
+import {
+  applyArrayOp,
+  applyWrites,
+  assignResolved,
+  getAt,
+  parsePath,
+  pathsOverlap,
+  resolveSegments,
+  setAt,
+  type Segment,
+} from "./path.ts";
 import { publishIssues } from "./publish-rule.ts";
 import {
   ArrayOpSchema,
@@ -348,7 +358,7 @@ export function createSqliteContentStore(
   /*
    * Schedule and discard invariants (#31, H1 and F1):
    * - `scheduled_at` is set only by `publish` with `at`, on a validated draft. Every draft write (`writeField`,
-   *   `arrayOp`, `restoreRevision`, all through `writeDraft`) clears it in the same statement: a schedule approves the
+   *   `writeFields`, `arrayOp`, `restoreRevision`, all through `writeDraft`) clears it in the same statement: a schedule approves the
    *   draft as it was, so an edit after it never goes live at fire time without a new publish decision.
    * - A `PublishRuleError` in `publishDue` clears it too (version bump, no revision) and is reported once; the full
    *   publish-rule policy is at the top of publish-rule.ts.
@@ -361,6 +371,26 @@ export function createSqliteContentStore(
    */
 
   /*
+   * `writeFields` invariants (#87, policy S1 to S8 in docs/specs/2026-12-87-write-fields-policy.md):
+   * - Claim: one `mutate` transaction. The row read, the `expectedVersion` check, `applyWrites` over the base payload,
+   *   the single validation and the write (`writeDraft`) are atomic. Any refusal throws before the first write.
+   * - Base: the draft when there is one, else the published payload, migrated (`currentPayload`). A retired document
+   *   can be written, as with `writeField`. An unknown key is `DocumentNotFoundError`.
+   * - Validated once: `applyWrites` first (list shape, then each path against the base as it was before the call),
+   *   then `writeDraft` validates the whole result. A draft that already failed its schema is validated like any other
+   *   result, so one call can repair several places and a call that leaves one broken is refused.
+   * - Counters: `writeDraft` stamps `payload_version`, migrates the published column in the same statement (or leaves it
+   *   as stored when it cannot be migrated), clears `scheduled_at`, bumps `version` by one and sets `draft_updated_at`,
+   *   even when every value equals the current one. No revision is written; `publishSchema` is never checked.
+   * - Refusal order: `DocumentNotFoundError`, `ConflictError`, `PathError`, `ContentValidationError`. A base that can't be
+   *   read behaves as in `writeField`: invalid JSON is `ContentValidationError`, a throwing `migrate` passes its error on.
+   * - `writeField` keeps its own `setAt` call, so its messages stay as documented and it still takes `undefined` (Q1:
+   *   it removes an optional key); both go through `writeDraft`. Only `writeFields` and `applyWrites` refuse `undefined`.
+   * - Bounds: no retry, cache or timer. Work is linear in entries times path length (overlap check: entries squared; the
+   *   route caps entries at `MAX_WRITE_PATHS`).
+   */
+
+  /*
    * `publishPaths` invariants (#82, review rounds 1 and 2 of PR #88):
    * - Claim: one `mutate` transaction. The row read, every check and every write are atomic. A refusal (empty list, a
    *   bad, duplicate or nested path, a path the published payload or an existing draft cannot take, an index step that
@@ -368,6 +398,9 @@ export function createSqliteContentStore(
    *   draft or whose draft value is undefined, a stored payload that can't be read or migrated, a published result
    *   failing the schema, a valid draft made invalid, a stale version) throws before the first write, so it writes
    *   nothing.
+   * - Resolve first (#87 A4): each entry's path is resolved against the published payload, and against the draft for a
+   *   value entry, as they were before any write. Every `_key` step is an index there, so one entry rewriting a `_key`
+   *   cannot redirect another entry's path, and every path refusal comes before the first write.
    * - What goes live: the published payload, migrated, with each entry's value set at its path, validated as a whole.
    *   A value is the entry's own, or else the draft's value at the path. Nothing else of the draft goes live.
    * - Same item (ruling 1 of round 2): with a draft, every entry's path, with or without a value, is walked in the
@@ -390,20 +423,6 @@ export function createSqliteContentStore(
    * - Bounds: no retry, cache or background step. Work is linear in entries times path length; the route caps entries
    *   at `MAX_PUBLISH_PATHS`.
    */
-
-  /** Whether two parsed paths address the same value or one lies inside the other. An index and a key at one depth count as the same step. */
-  const pathsOverlap = (left: readonly Segment[], right: readonly Segment[]): boolean => {
-    const sameStep = (a: Segment, b: Segment): boolean => {
-      const keyA = typeof a === "object" ? a.key : undefined;
-      const keyB = typeof b === "object" ? b.key : undefined;
-      if (keyA !== undefined && keyB !== undefined) return keyA === keyB;
-      if (keyA !== undefined || keyB !== undefined) return typeof a === "number" || typeof b === "number";
-      return a === b;
-    };
-    const shared = Math.min(left.length, right.length);
-    for (let i = 0; i < shared; i++) if (!sameStep(left[i] as Segment, right[i] as Segment)) return false;
-    return true;
-  };
 
   const hasOwnKey = (node: unknown): node is { _key: unknown } =>
     typeof node === "object" && node !== null && !Array.isArray(node) && Object.hasOwn(node, "_key");
@@ -487,6 +506,13 @@ export function createSqliteContentStore(
       });
     },
 
+    async writeFields(key, entries, context = {}) {
+      return mutate(key, context, (row) => {
+        writeDraft(row, applyWrites(currentPayload(row), entries));
+        return mustDoc(key);
+      });
+    },
+
     async arrayOp(key, path, rawOp: ArrayOp, context = {}) {
       const parsed = ArrayOpSchema.safeParse(rawOp);
       if (!parsed.success) throw new PathError(`Invalid array operation: ${parsed.error.message}`);
@@ -540,14 +566,21 @@ export function createSqliteContentStore(
         const draft =
           draftColumn === null ? undefined : migrated(row, parseColumn(key, "draft_payload", draftColumn, z.unknown()));
         if (draftColumn !== null) for (const { segments } of parsed) requireSameItems(published, draft, segments);
-        let nextPublished = published;
-        let nextDraft = draft;
-        for (const { segments, value, hasValue } of parsed) {
+        // Resolve first (#87 A4): every path against the payload as it was, so one entry rewriting a `_key` cannot
+        // redirect another's path, and every path refusal comes before the first write.
+        const liveAt = parsed.map(({ segments }) => resolveSegments(published, segments));
+        const draftAt = parsed.map(({ segments, hasValue }) =>
+          hasValue && draftColumn !== null ? resolveSegments(draft, segments) : undefined,
+        );
+        const nextPublished = structuredClone(published);
+        const nextDraft = structuredClone(draft);
+        parsed.forEach(({ segments, value, hasValue }, index) => {
           const live = hasValue ? value : getAt(draft, segments);
           if (live === undefined) throw new PathError("publishPaths: no value in the draft at the path");
-          nextPublished = setAt(nextPublished, segments, live);
-          if (hasValue && draftColumn !== null) nextDraft = setAt(nextDraft, segments, live);
-        }
+          assignResolved(nextPublished, liveAt[index] ?? [], live);
+          const at = draftAt[index];
+          if (at !== undefined) assignResolved(nextDraft, at, live);
+        });
         const validPublished = validate(key, row.type, nextPublished);
         requirePublishable(key, row.type, validPublished);
         let settledDraft: unknown;

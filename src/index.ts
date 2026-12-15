@@ -32,8 +32,18 @@ export {
   type SchemaRegistry,
   type StoredDocument,
   type WriteContext,
+  type WriteEntry,
 } from "./types.ts";
-export { parsePath, formatPath, getAt, setAt, applyArrayOp, type KeySegment, type Segment } from "./path.ts";
+export {
+  parsePath,
+  formatPath,
+  getAt,
+  setAt,
+  applyWrites,
+  applyArrayOp,
+  type KeySegment,
+  type Segment,
+} from "./path.ts";
 export {
   editable,
   itemPath,

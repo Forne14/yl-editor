@@ -84,6 +84,7 @@ describe("routes", () => {
       { method: "GET", name: "document" },
       { method: "GET", name: "revisions" },
       { method: "POST", name: "field" },
+      { method: "POST", name: "fields" },
       { method: "POST", name: "array" },
       { method: "POST", name: "publish" },
       { method: "POST", name: "publish-paths" },
@@ -539,6 +540,122 @@ describe("issue field", () => {
       { code: "custom", path: ["team", 1, "photo"], message: "Add a photo" },
       { code: "custom", path: [], message: "Three people at least" },
     ]);
+  });
+});
+
+describe("fields", () => {
+  const entries = [
+    { path: "title", value: "B" },
+    { path: "tags.0", value: "z" },
+  ];
+  beforeEach(async () => {
+    await store.create("note", "first", { title: "A", tags: ["x"] });
+    await store.publish("notes/first");
+    fake.calls.length = 0;
+  });
+
+  test("W1: writes the entries, answers { document } and checks canEdit once", async () => {
+    const { status, body } = await call(post("fields", { key: "notes/first", entries }));
+    expect(status).toBe(200);
+    expect(body.document).toMatchObject({ isDraft: true, payload: { title: "B", tags: ["z"] }, version: 3 });
+    expect(fake.calls.map((entry) => entry.check)).toEqual(["canEdit"]);
+  });
+
+  test("W3: fires one change event, { action: field, key, document }, with the actor", async () => {
+    await call(post("fields", { key: "notes/first", entries }));
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      action: "field",
+      key: "notes/first",
+      actor: "ada",
+      document: { payload: { title: "B", tags: ["z"] } },
+    });
+  });
+
+  test("W3: canEdit denying is 403 and writes nothing", async () => {
+    fake.verdicts.edit = () => ({ allowed: false, reason: "Read only" });
+    const { status } = await call(post("fields", { key: "notes/first", entries }));
+    expect(status).toBe(403);
+    expect(events).toEqual([]);
+    expect((await store.get("notes/first", { draft: true }))?.isDraft).toBe(false);
+  });
+
+  test.each([
+    ["no entries", { key: "notes/first", entries: [] }],
+    [
+      "101 entries",
+      { key: "notes/first", entries: Array.from({ length: 101 }, (_, i) => ({ path: `tags.${i}`, value: 1 })) },
+    ],
+    ["no key", { entries }],
+    ["entries that is not a list", { key: "notes/first", entries: { path: "title", value: "B" } }],
+    ["an entry without a path", { key: "notes/first", entries: [{ value: "B" }] }],
+    ["an entry with a non-string path", { key: "notes/first", entries: [{ path: 3, value: "B" }] }],
+    ["an entry without a value", { key: "notes/first", entries: [{ path: "title" }] }],
+    ["a bad expectedVersion", { key: "notes/first", entries, expectedVersion: -1 }],
+  ])("W1: %s is 400 bad_request and the store is never called", async (_name, body) => {
+    const spy = vi.spyOn(store as { writeFields: NonNullable<ContentStore["writeFields"]> }, "writeFields");
+    const answer = await call(post("fields", body));
+    expect([answer.status, answer.body.error.code]).toEqual([400, "bad_request"]);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  test("W1: a null value is legal", async () => {
+    const { status, body } = await call(
+      post("fields", { key: "notes/first", entries: [{ path: "title", value: null }] }),
+    );
+    expect([status, body.error.code]).toEqual([422, "validation"]);
+  });
+
+  test("W4: errors map as field's do", async () => {
+    const path = await call(post("fields", { key: "notes/first", entries: [{ path: "tags.9", value: "x" }] }));
+    expect([path.status, path.body.error.code]).toEqual([400, "path"]);
+    const invalid = await call(post("fields", { key: "notes/first", entries: [{ path: "title", value: "" }] }));
+    expect([invalid.status, invalid.body.error.code]).toEqual([422, "validation"]);
+    const stale = await call(post("fields", { key: "notes/first", entries, expectedVersion: 99 }));
+    expect([stale.status, stale.body.error.code]).toEqual([409, "conflict"]);
+    expect(stale.body.error.current).toMatchObject({ key: "notes/first" });
+    const missing = await call(post("fields", { key: "notes/none", entries }));
+    expect(missing.status).toBe(404);
+    expect(events).toEqual([]);
+  });
+
+  test("W2: it calls the method on the store object, so a class-based store keeps its this", async () => {
+    const seen: unknown[] = [];
+    const own = Object.assign(Object.create(store) as ContentStore, {
+      marker: "mine",
+      writeFields(this: { marker: string }, ...args: Parameters<NonNullable<ContentStore["writeFields"]>>) {
+        seen.push(this.marker);
+        return (store.writeFields as NonNullable<ContentStore["writeFields"]>)(...args);
+      },
+    });
+    const wrapped = createContentHandlers({
+      store: own,
+      registry: contractRegistry,
+      access: fake.access,
+      locals: () => session,
+    });
+    const response = await wrapped.handle(post("fields", { key: "notes/first", entries }));
+    expect(response.status).toBe(200);
+    expect(seen).toEqual(["mine"]);
+  });
+
+  test("W2: a store without writeFields has no route: 404 route_not_found, warned once, and no field fallback", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const bare = createContentHandlers({
+      store: { ...store, writeFields: undefined },
+      registry: contractRegistry,
+      access: fake.access,
+      locals: () => session,
+    });
+    expect(bare.routes.map((route) => route.name)).not.toContain("fields");
+    for (let round = 0; round < 2; round++) {
+      const response = await bare.handle(post("fields", { key: "notes/first", entries }));
+      expect(response.status).toBe(404);
+      expect(((await response.json()) as { error: { code: string } }).error.code).toBe("route_not_found");
+    }
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]?.[0])).toContain("fields");
+    expect((await store.get("notes/first", { draft: true }))?.isDraft).toBe(false);
   });
 });
 

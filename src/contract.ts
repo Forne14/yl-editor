@@ -203,6 +203,306 @@ export function runContentStoreContract(
       });
     });
 
+    describe("writeFields (#87)", () => {
+      const future = "2999-01-01T00:00:00.000Z";
+      const noop = () => undefined;
+      const draftView = (key = "notes/first") => store.get(key, { draft: true, includeRetired: true });
+      const fields = (key: string, entries: unknown[], context?: WriteContext) =>
+        (store.writeFields as NonNullable<ContentStore["writeFields"]>)(key, entries as never, context);
+      /** Everything a refused call must leave as it found it. */
+      const snapshot = async (key = "notes/first") => ({
+        live: await store.get(key, { includeRetired: true }),
+        draft: await draftView(key),
+        revisions: await store.revisions(key),
+      });
+      const refused = async (error: new (...args: never[]) => Error, run: () => Promise<unknown>) => {
+        const before = await snapshot();
+        await expect(run()).rejects.toThrow(error);
+        expect(await snapshot()).toEqual(before);
+      };
+      /** A store over the same storage that must still offer `writeFields`: lacking it while the base has it fails. */
+      const reopened = async (entry: RegistryEntry) => {
+        const next = await (options.reopen as ReopenStore)(registryOf(entry), { onReadIssue: noop });
+        expect(typeof next.writeFields).toBe("function");
+        return next;
+      };
+      const nextFields = (next: ContentStore, key: string, entries: unknown[], context?: WriteContext) =>
+        (next.writeFields as NonNullable<ContentStore["writeFields"]>)(key, entries as never, context);
+
+      beforeEach(async (context) => {
+        if (typeof store.writeFields !== "function") context.skip("store has no writeFields (required in 3.0)");
+        await createPublished("first", { title: "A", tags: ["x", "y"] });
+      });
+
+      test("writes every entry into a draft started from the published payload, and returns the draft view", async () => {
+        const doc = await fields("notes/first", [
+          { path: "title", value: "B" },
+          { path: "tags.1", value: "z" },
+        ]);
+        expect(doc).toMatchObject({ isDraft: true, payload: { title: "B", tags: ["x", "z"] } });
+        expect(doc).toEqual(await draftView());
+        expect((await store.get("notes/first"))?.payload).toEqual({ title: "A", tags: ["x", "y"] });
+      });
+      test("N entries bump the version once and set draftUpdatedAt", async () => {
+        const before = await draftView();
+        const doc = await fields("notes/first", [
+          { path: "title", value: "B" },
+          { path: "tags.0", value: "q" },
+          { path: "tags.1", value: "r" },
+        ]);
+        expect(doc.version).toBe((before?.version ?? 0) + 1);
+        expect(doc.draftUpdatedAt).not.toBeNull();
+      });
+      test("a matching expectedVersion succeeds", async () => {
+        const before = await draftView();
+        const doc = await fields("notes/first", [{ path: "title", value: "B" }], { expectedVersion: before?.version });
+        expect(doc.payload).toMatchObject({ title: "B" });
+      });
+      test("writes no revision", async () => {
+        const before = await store.revisions("notes/first");
+        await fields("notes/first", [{ path: "title", value: "B" }], { actor: "grace" });
+        expect(await store.revisions("notes/first")).toEqual(before);
+      });
+      test("clears a schedule", async () => {
+        await store.writeField("notes/first", "title", "B");
+        expect((await store.publish("notes/first", { at: future })).scheduledAt).not.toBeNull();
+        const doc = await fields("notes/first", [{ path: "title", value: "C" }]);
+        expect(doc.scheduledAt).toBeNull();
+        expect((await draftView())?.scheduledAt).toBeNull();
+      });
+      test("an entry equal to the current value still counts: the version bumps", async () => {
+        const before = await draftView();
+        const doc = await fields("notes/first", [{ path: "title", value: "A" }]);
+        expect(doc.version).toBe((before?.version ?? 0) + 1);
+        expect(doc.payload).toEqual({ title: "A", tags: ["x", "y"] });
+      });
+      test("siblings succeed", async () => {
+        const doc = await fields("notes/first", [
+          { path: "tags.0", value: "p" },
+          { path: "tags.1", value: "q" },
+        ]);
+        expect(doc.payload).toEqual({ title: "A", tags: ["p", "q"] });
+      });
+
+      describe("all or nothing", () => {
+        test("a PathError in the last entry writes nothing", async () => {
+          await refused(PathError, () =>
+            fields("notes/first", [
+              { path: "title", value: "B" },
+              { path: "tags.9", value: "z" },
+            ]),
+          );
+        });
+        test("a ContentValidationError writes nothing", async () => {
+          await refused(ContentValidationError, () =>
+            fields("notes/first", [
+              { path: "tags.0", value: "ok" },
+              { path: "title", value: "" },
+            ]),
+          );
+        });
+        test("a stale expectedVersion writes nothing", async () => {
+          const before = await draftView();
+          await refused(ConflictError, () =>
+            fields("notes/first", [{ path: "title", value: "B" }], { expectedVersion: (before?.version ?? 0) + 5 }),
+          );
+        });
+      });
+
+      describe("refusals", () => {
+        test.each([
+          ["an empty list", []],
+          [
+            "a duplicate",
+            [
+              { path: "title", value: "a" },
+              { path: "title", value: "b" },
+            ],
+          ],
+          [
+            "nested paths, parent first",
+            [
+              { path: "tags", value: ["a"] },
+              { path: "tags.0", value: "b" },
+            ],
+          ],
+          [
+            "nested paths, child first",
+            [
+              { path: "tags.0", value: "b" },
+              { path: "tags", value: ["a"] },
+            ],
+          ],
+          [
+            "an index and a key at the same depth",
+            [
+              { path: "tags.0", value: "a" },
+              { path: "tags[_key=a]", value: "b" },
+            ],
+          ],
+          [
+            "a forbidden path in a non-first entry",
+            [
+              { path: "title", value: "B" },
+              { path: "__proto__.x", value: 1 },
+            ],
+          ],
+          [
+            "a malformed path in a non-first entry",
+            [
+              { path: "title", value: "B" },
+              { path: "tags..0", value: "x" },
+            ],
+          ],
+          ["a value of undefined", [{ path: "title", value: undefined }]],
+          ["a missing value", [{ path: "title" }]],
+        ])("%s is a PathError and writes nothing", async (_name, entries) => {
+          await refused(PathError, () => fields("notes/first", entries));
+        });
+        test("an unknown key is DocumentNotFoundError", async () => {
+          await expect(fields("notes/none", [{ path: "title", value: "B" }])).rejects.toThrow(DocumentNotFoundError);
+        });
+        test("DocumentNotFoundError wins over a bad list, and a stale version wins over a bad path (S7)", async () => {
+          await expect(fields("notes/none", [])).rejects.toThrow(DocumentNotFoundError);
+          const before = await draftView();
+          await expect(
+            fields("notes/first", [{ path: "tags.9", value: "x" }], { expectedVersion: (before?.version ?? 0) + 3 }),
+          ).rejects.toThrow(ConflictError);
+        });
+        test("a PathError wins over a ContentValidationError (S7)", async () => {
+          await expect(
+            fields("notes/first", [
+              { path: "title", value: "" },
+              { path: "tags.9", value: "x" },
+            ]),
+          ).rejects.toThrow(PathError);
+        });
+      });
+
+      describe("which documents it writes", () => {
+        test("a never-published draft", async () => {
+          await store.create("note", "draft-only", { title: "D", tags: [] });
+          const doc = await fields("notes/draft-only", [{ path: "title", value: "E" }]);
+          expect(doc.payload).toEqual({ title: "E", tags: [] });
+        });
+        test("a retired document", async () => {
+          await store.retire("notes/first");
+          const doc = await fields("notes/first", [{ path: "title", value: "R" }]);
+          expect(doc).toMatchObject({ isDraft: true, payload: { title: "R" } });
+        });
+      });
+
+      describe.skipIf(!options.reopen)("with a registry change", () => {
+        const itemsEntry: RegistryEntry = {
+          ...noteEntry,
+          schema: z.strictObject({
+            title: z.string().min(1),
+            items: z.array(z.strictObject({ _key: z.string(), title: z.string() })),
+          }),
+        };
+        const one = { _key: "a", title: "One" };
+        const two = { _key: "b", title: "Two" };
+
+        test("validated once as a whole: a pair of entries passes where each alone fails a cross-field rule", async () => {
+          const matching: RegistryEntry = {
+            ...noteEntry,
+            schema: z
+              .strictObject({ title: z.string().min(1), tags: z.array(z.string()) })
+              .refine((payload) => payload.tags.length === 0 || payload.tags[0] === payload.title, "tag must match"),
+          };
+          await store.create("note", "pair", { title: "A", tags: ["A"] });
+          const next = await reopened(matching);
+          const before = await next.get("notes/pair", { draft: true });
+          await expect(next.writeField("notes/pair", "title", "B")).rejects.toThrow(ContentValidationError);
+          await expect(next.writeField("notes/pair", "tags.0", "B")).rejects.toThrow(ContentValidationError);
+          const doc = await nextFields(next, "notes/pair", [
+            { path: "title", value: "B" },
+            { path: "tags.0", value: "B" },
+          ]);
+          expect(doc.payload).toEqual({ title: "B", tags: ["B"] });
+          expect(before?.payload).toEqual({ title: "A", tags: ["A"] });
+        });
+
+        test("a draft invalid in two places is repaired by one call and refused when only one place is sent (S4)", async () => {
+          const strictTags: RegistryEntry = {
+            ...noteEntry,
+            schema: z.strictObject({ title: z.string().min(1), tags: z.array(z.string().min(1)) }),
+          };
+          await store.create("note", "broken", { title: "A", tags: ["", "ok", ""] });
+          const next = await reopened(strictTags);
+          const before = await next.get("notes/broken", { draft: true, unvalidated: true });
+          await expect(nextFields(next, "notes/broken", [{ path: "tags.0", value: "fixed" }])).rejects.toThrow(
+            ContentValidationError,
+          );
+          expect(await next.get("notes/broken", { draft: true, unvalidated: true })).toEqual(before);
+          const doc = await nextFields(next, "notes/broken", [
+            { path: "tags.0", value: "one" },
+            { path: "tags.2", value: "three" },
+          ]);
+          expect(doc.payload).toEqual({ title: "A", tags: ["one", "ok", "three"] });
+        });
+
+        test("a keyed path writes the item it names", async () => {
+          const items = await reopened(itemsEntry);
+          await items.create("note", "keyed", { title: "T", items: [one, two] });
+          const doc = await nextFields(items, "notes/keyed", [{ path: "items[_key=b].title", value: "Zwei" }]);
+          expect(doc.payload).toEqual({ title: "T", items: [one, { ...two, title: "Zwei" }] });
+        });
+
+        test("an entry rewriting a _key that another entry's path relies on gives the same result in both orders (Q2)", async () => {
+          const entries = [
+            { path: "items[_key=a]._key", value: "z" },
+            { path: "items[_key=a].title", value: "Uno" },
+          ];
+          const expected = { title: "T", items: [{ _key: "z", title: "Uno" }, two] };
+          const items = await reopened(itemsEntry);
+          await items.create("note", "forward", { title: "T", items: [one, two] });
+          await items.create("note", "backward", { title: "T", items: [one, two] });
+          expect((await nextFields(items, "notes/forward", entries)).payload).toEqual(expected);
+          expect((await nextFields(items, "notes/backward", [...entries].reverse())).payload).toEqual(expected);
+        });
+
+        test("a stale payload is migrated and persisted by the write", async () => {
+          const next = await reopened(noteV2);
+          const doc = await nextFields(next, "notes/first", [{ path: "title", value: "B" }]);
+          expect(doc.payload).toEqual({ title: "B", tags: ["x", "y"], subtitle: "" });
+          expect((await next.get("notes/first"))?.payload).toEqual({ title: "A", tags: ["x", "y"], subtitle: "" });
+        });
+
+        test("a migrate that throws on the base passes its error on and writes nothing", async () => {
+          const throwing: RegistryEntry = {
+            ...noteEntry,
+            version: 2,
+            migrate: () => {
+              throw new Error("migrate blew up");
+            },
+          };
+          const next = await reopened(throwing);
+          const before = await next.get("notes/first", { draft: true, unvalidated: true });
+          await expect(nextFields(next, "notes/first", [{ path: "title", value: "B" }])).rejects.toThrow(
+            "migrate blew up",
+          );
+          expect(await next.get("notes/first", { draft: true, unvalidated: true })).toEqual(before);
+        });
+
+        test("an unmigratable published column leaves a valid draft writable, the column as stored (S8)", async () => {
+          await store.writeField("notes/first", "title", "Draft");
+          const refusingLive: RegistryEntry = {
+            ...noteEntry,
+            version: 2,
+            migrate: (_from, payload) => {
+              if ((payload as { title: string }).title === "A") throw new Error("migrate blew up");
+              return payload;
+            },
+          };
+          const next = await reopened(refusingLive);
+          const doc = await nextFields(next, "notes/first", [{ path: "title", value: "Field" }]);
+          expect(doc.payload).toMatchObject({ title: "Field" });
+          expect((await next.get("notes/first"))?.payload).toEqual({ title: "A", tags: ["x", "y"] });
+        });
+      });
+    });
+
     describe("arrayOp", () => {
       beforeEach(async () => {
         await store.create("note", "first", { title: "A", tags: ["x", "y"] });
@@ -1172,6 +1472,20 @@ export function runContentStoreContract(
             title: "T",
             items: [two, { ...one, title: "Uno" }],
           });
+        });
+        test("an entry rewriting a _key that another entry's path relies on gives the same result in both orders (#87 A4)", async () => {
+          const entries = [
+            { path: "items[_key=a]._key", value: "z" },
+            { path: "items[_key=a].title", value: "Uno" },
+          ];
+          const expected = { title: "T", items: [{ _key: "z", title: "Uno" }, two] };
+          const items = await itemsStore();
+          await items.create("note", "forward", { title: "T", items: [one, two] });
+          await items.create("note", "backward", { title: "T", items: [one, two] });
+          await items.publish("notes/forward");
+          await items.publish("notes/backward");
+          expect((await items.publishPaths("notes/forward", entries)).payload).toEqual(expected);
+          expect((await items.publishPaths("notes/backward", [...entries].reverse())).payload).toEqual(expected);
         });
         test("a keyed item that is only in the draft cannot go live", async () => {
           const items = await itemsStore();
