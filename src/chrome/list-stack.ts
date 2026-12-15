@@ -43,7 +43,8 @@
 //     can't act) has none.
 // - Keyboard (Q11): the strip is one toolbar and one Tab stop; arrows move over the reachable buttons (mirrored in RTL),
 //   Home and End go to the ends; Enter or Space on a chip shows its item, Enter on the current chip focuses its first
-//   field. A chip drag (mouse and pen only, Q5) moves chips, and calls `drop` on release. Only a press on a chip
+//   field. Focus after a re-dress (`focusStrip`, S7) goes to the same control: the same tool, the opposite one at an
+//   end, the dragged item's chip after a chip drag (the strip has no grip), else the current chip. A chip drag (mouse and pen only, Q5) moves chips, and calls `drop` on release. Only a press on a chip
 //   (`.cms-list__chip`) may start one: never the more button that shares its chipset.
 // - One drag per strip: `endDrag` is set exactly while one runs and clears itself first; its document listeners are
 //   removed whichever way it ends (up, cancel, Escape, detach).
@@ -328,9 +329,12 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
     render();
   });
 
-  function focusChip(): void {
-    const chip = currentId === undefined ? null : chipOf(currentId);
-    (chip && reachable(chip) ? chip : buttons().find(reachable))?.focus();
+  /** `id`'s chip (the current one by default) when reachable, else the current chip, else the first reachable button. */
+  function focusChip(id: string | undefined = currentId): void {
+    const wanted = id === undefined ? null : chipOf(id);
+    const current = currentId === undefined ? null : chipOf(currentId);
+    const target = [wanted, current].find((node) => node !== null && reachable(node)) ?? buttons().find(reachable);
+    target?.focus();
   }
 
   function focusTool(preferred: ItemAction | undefined): void {
@@ -696,9 +700,11 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
     // Names, and what the strip offers (the mount shows or hides Undo), are read again.
     refreshNames: render,
     // `preferred`'s tool, the opposite at an end, else (and with no preference) the current chip, else the first
-    // reachable button (StackLive, F3, S7).
-    focusStrip: (preferred) => {
-      if (preferred !== undefined) focusTool(preferred);
+    // reachable button (StackLive, F3, S7). A `preferred` the strip has no tool for (the grip, after a chip drag) is the
+    // same control: `chip`'s own chip, when reachable.
+    focusStrip: (preferred, chip) => {
+      if (preferred !== undefined && tools.some((node) => node.dataset.action === preferred)) focusTool(preferred);
+      else if (preferred !== undefined && chip !== undefined) focusChip(chip);
       else focusChip();
     },
   };

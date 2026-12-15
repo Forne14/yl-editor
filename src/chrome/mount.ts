@@ -2162,10 +2162,10 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    */
   function focusTools(item: ItemRecord | undefined, preferred?: ItemAction): void {
     // A stacked list has one strip, not a toolbar per item: focus goes to the same tool in it, else the current chip (F3),
-    // and only when the re-dress dropped it to the body (S7).
+    // and only when the re-dress dropped it to the body (S7). A grip (a chip drag) is the item's own chip.
     const stacked = item && lists.find((list) => list.stack && list.items.includes(item));
-    if (stacked?.stack) {
-      if (focusLost()) stacked.stack.focusStrip(preferred);
+    if (item && stacked?.stack) {
+      if (focusLost()) stacked.stack.focusStrip(preferred, stackId(item));
       return;
     }
     const tools = item?.element.querySelector<HTMLElement>(":scope > .cms-item__tools");

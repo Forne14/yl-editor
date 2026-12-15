@@ -138,8 +138,11 @@ export interface StackLive {
   setToolsOpen(open: boolean): void;
   /** The chips are read again: a label field rendered. */
   refreshNames(): void;
-  /** Focuses `preferred`'s button in the strip, the opposite at an end, else the current chip. */
-  focusStrip(preferred?: ItemAction): void;
+  /**
+   * Focuses `preferred`'s button in the strip, the opposite at an end, else the current chip. A `preferred` the strip
+   * has no tool for (the grip: a chip drag) is `chip`'s own chip, the control the editor pressed (S7).
+   */
+  focusStrip(preferred?: ItemAction, chip?: string): void;
 }
 
 /** What follows the list's path in an item's path: a key, or an index (which leaves the list without list chrome). */
