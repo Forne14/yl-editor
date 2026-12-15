@@ -3103,10 +3103,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           settling.set(key, wait);
           return wait;
         };
-        /** A row that leaves the sheet ends its check: the core takes it as the row's access ending. */
-        const leave = (key: string) => {
-          if (kind === "publish") readiness.dispatch({ type: "accessLost", key });
-        };
         /**
          * Focus that can't stay where it is (a disabled Confirm, a node taken out): the first Go to field in the sheet,
          * else the sheet itself, as its first button (review round 4). Never the body.
@@ -3115,7 +3111,13 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           const goTo = body.querySelector<HTMLElement>(".cms-readiness__item button");
           (goTo ?? sheet.node.querySelector<HTMLElement>("button"))?.focus();
         };
-        /** Takes a row off the sheet: its node, its diff read and review, its upload lines. */
+        /**
+         * Takes a row off the sheet: its node, its diff read and review, its upload lines, and its readiness check. A row
+         * not in the sheet owns no ticket (review round 6): whatever took it off (a run's success, a save that never
+         * changed it, access lost, its document deleted or gone from the summaries), `accessLost` ends its request, so
+         * none goes out or lands for it and nothing is announced. Sent last: it notifies the sheet, which finds the row
+         * gone already. Sending it for a row whose check already ended changes nothing.
+         */
         const drop = (key: string, row: SheetRow) => {
           const hadFocus = row.item.contains(document.activeElement);
           row.item.remove();
@@ -3124,12 +3126,13 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           rows.delete(key);
           uploadRows.delete(key);
           if (hadFocus) rescueFocus();
+          if (kind === "publish") readiness.dispatch({ type: "accessLost", key });
         };
         /** Publish: a row whose publisher access went (a 403, a refresh) can't be published from here. */
         const accessGone = (key: string) => kind === "publish" && session.documents.get(key)?.access.publish !== true;
         /**
          * Brings the rows up to date: the one path by which rows leave, besides a run's own successes. A row whose
-         * publisher access went goes (its check already ended with the `accessLost` that took it). With `untouched`, so
+         * publisher access went, or whose document is gone, goes (`drop` ends its check). With `untouched`, so
          * does a document listed only because its save was on its way, and which that save never changed: it is another
          * editor's to publish or discard, or to lose (`only` listed its document on purpose, touched or not).
          * A run calls it only before it plans (while it waits for saves and answers) and in `resume` after it: in
@@ -3140,7 +3143,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           let lost = false;
           const gone: string[] = [];
           for (const [key, row] of [...rows]) {
-            // `leave` notifies the sheet, which may have dropped this row already.
+            // `drop` notifies the sheet, which may have dropped this row already.
             if (rows.get(key) !== row) continue;
             const state = session.documents.get(key);
             if (accessGone(key)) {
@@ -3151,7 +3154,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             if (state) row.count.data = ` · ${changeCount(state)}`;
             if (!untouched || only !== undefined || state?.touched === true || session.isSaving(key)) continue;
             drop(key, row);
-            leave(key);
             gone.push(key);
           }
           syncUploads();
@@ -3517,7 +3519,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
                 if (kind === "publish") await publish(key, when, row.review);
                 else await discard(key);
                 drop(key, row);
-                leave(key);
               } catch (error) {
                 // Reported below and by `lifecycle`; carry on with the rest.
                 failed.push({ key, error });
@@ -4084,7 +4085,13 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    */
   async function catchUpWithoutCurrent(key: string): Promise<void> {
     if (destroyed) return;
-    if ((await session.catchUpWithoutCurrent(key)) && !destroyed) updateBar();
+    const couldPublish = session.documents.get(key)?.access.publish === true;
+    if (!(await session.catchUpWithoutCurrent(key)) || destroyed) return;
+    // The summary may take publish access away: an open sheet's check of it ends (review round 6).
+    if (couldPublish && session.documents.get(key)?.access.publish !== true) {
+      readiness.dispatch({ type: "accessLost", key });
+    }
+    updateBar();
   }
 
   async function publish(key: string, at: string | undefined, review?: Review): Promise<void> {
@@ -4176,9 +4183,10 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           // the crossing check is queued.
           if (!destroyed && editing) attachGroups();
         }
-        // After the session holds the outcome: a listed row asks again about the new draft (review round 5), or, its
-        // document deleted, leaves the open sheet before any request goes out.
-        readiness.dispatch({ type: "discard", key });
+        // After the session holds the outcome: a listed row asks again about the new draft (review round 5). A document
+        // deleted is not asked about: its check ends here, before any request goes out, and its row then leaves the
+        // open sheet (review round 6).
+        readiness.dispatch(written ? { type: "discard", key } : { type: "accessLost", key });
         updateBar();
         return written;
       }),
@@ -4310,8 +4318,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         for (const key of Object.keys(readiness.state().docs)) {
           const before = known.get(key);
           const now = session.documents.get(key);
-          if (!before || !now) continue;
-          if (before.access.publish && !now.access.publish) readiness.dispatch({ type: "accessLost", key });
+          if (!before) continue;
+          // Gone from the summaries, or no longer publishable: its check ends (review round 6).
+          if (!now || (before.access.publish && !now.access.publish)) {
+            readiness.dispatch({ type: "accessLost", key });
+            continue;
+          }
           readiness.dispatch({ type: "refresh", key, moved: now.version !== before.version });
         }
         // The failure is resolved; its toast goes, unless something newer has replaced it.
