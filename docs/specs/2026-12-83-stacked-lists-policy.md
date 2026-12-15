@@ -209,3 +209,28 @@ These supersede P8, P9, P14, P15, P20, P23, P26, P27 and P4 where they differ.
   field.
 - **Q12** The "items don't overlap" warning is dropped (P4). **Q13** A value list or an unknown layout value ignores the
   layout with the existing once-per-list warning (P1).
+
+## Strip state policy (after code review round 1, 2026-12-16)
+
+Round 1 found six bugs, all in the strip shell (`list-stack.ts`), all one class: several writers of the strip's state
+drift apart (tab stop, `aria-expanded`, tools open, empty, click suppression, focus after a write). Re-plan rule: the
+strip's state gets one policy, and the shell is reworked against it.
+
+- **S1 One writer.** The strip's view state is `{ compact, toolsOpen, currentId, canAct }`. One `render()` derives and
+  writes every strip attribute from it: `data-compact`, `data-tools-open`, `data-empty`, `aria-expanded` on `···`, each
+  tool's `aria-disabled` and label, `hidden` on parts not offered, and the roving `tabindex`. Nothing else writes them.
+  `render()` runs after every input that changes the state: attach, a switch, tools open or closed, and a paint that
+  flips `compact`.
+- **S2 Reachable is derived.** Chips: unless compact with the tools open. Add and Undo: when offered. `···`: only when
+  compact, the tools are closed, there is a current item and `canAct`. Tools: only when there is a current item, `canAct`,
+  and (not compact, or the tools are open). Close: only when compact and the tools are open.
+- **S3 Exactly one Tab stop.** After each `render()`, if the roving button isn't reachable, the stop moves to the current
+  chip when reachable, else the first reachable button. There is always exactly one `tabindex="0"` in the strip.
+- **S4 Tools need something to act on.** A list without `canAct` has no `···` and no tools. The core refuses `openTools`
+  without a current item or without `canAct`, so the core and the shell never disagree.
+- **S5 Empty.** With no current item, the tools group is hidden and unreachable, and `toolsOpen` is false.
+- **S6 Click after a drag.** Only a pointer click that follows a drag's pointerup on that chip is swallowed. A keyboard
+  activation (`click` with `detail === 0`) is never swallowed, and any keydown clears the flag. No timer.
+- **S7 Focus after a write that doesn't take the current item.** Focus stays where the editor put it. Only when focus
+  was lost to `body` (the pressed button was replaced by the re-dress) does it go to the same control in the strip
+  (F3).
