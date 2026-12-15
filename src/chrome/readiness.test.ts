@@ -6,9 +6,12 @@ import { expect, test } from "vitest";
 import { scanFields } from "./fields.ts";
 import { resolveIssues } from "./readiness.ts";
 
+/** The page's fields, every one dressed (as while editing) unless its element has `data-undressed`. */
 const page = (html: string) => {
   document.body.innerHTML = html;
-  return scanFields(document.body);
+  const fields = scanFields(document.body);
+  for (const record of fields) if (!record.element.hasAttribute("data-undressed")) record.detach = () => {};
+  return fields;
 };
 const issue = (...path: (string | number)[]) => ({ path, message: `missing ${path.join(".")}` });
 
@@ -157,4 +160,20 @@ test("the field wins over the cached payload: a stale cache never sends the issu
   expect(
     resolveIssues("a/b", [named("team[_key=bo].photo", "team", 0, "photo")], fields, stale, true, true)[0],
   ).toMatchObject({ path: "team[_key=bo].photo" });
+});
+
+// Review round 7 of #101 (feat(chrome): publish readiness on the Publish sheet), H1. Invariant: every Go to field
+// button reaches a focusable field. Only a dressed field (`detach` set) takes the focus, so only a dressed field is
+// resolved to; an undressed match falls through the same rule (above, under, off).
+test("an undressed field at the issue's path falls through to the dressed field under it", () => {
+  const fields = page(`<i data-undressed data-edit-field="a/b:cover"></i><i data-edit-field="a/b:cover.phone"></i>`);
+  expect(resolveIssues("a/b", [issue("cover")], fields, {}, true, true)[0]).toMatchObject({
+    status: "field",
+    path: "cover.phone",
+  });
+});
+
+test("an issue whose only matching field is undressed is off the page, never a Go to field that can't focus", () => {
+  const fields = page(`<i data-undressed data-edit-field="a/b:title"></i><i data-edit-field="a/b:summary"></i>`);
+  expect(resolveIssues("a/b", [issue("title")], fields, {}, true, true)[0]?.status).toBe("off");
 });

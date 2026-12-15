@@ -15,8 +15,8 @@
 //   and the request goes out, never during the wait for the document's writes. An abort during that wait (the sheet
 //   closing, a newer ticket) ends the run before any timer or request exists. One timer per running request, at most.
 // - RESOLUTION. Markup decides which field an issue reaches, never layout (ruled in review round 1): the field at the
-//   issue's path or the nearest above it; else the first field under it in page order. "Not on this page" only when
-//   none. First, in this order (review round 2): an empty path is the whole document's (`document`), and while not
+//   issue's path or the nearest above it; else the first field under it in page order. Dressed fields only (review
+//   round 7). "Not on this page" only when none. First, in this order (review round 2): an empty path is the whole document's (`document`), and while not
 //   editing no issue reaches a field (`notEditing`); both show the host's message only, with no Go to field, no note
 //   and no console warning. Only an `off` issue warns, once per document per mount. A publisher without edit access
 //   gets `locked`.
@@ -27,6 +27,9 @@
 //   `field` (a server from before it), the old matching kept as the fallback.
 // - GO TO FIELD. A `focus` effect reaches only a dressed field (`detach` set) at the resolved path; anything else is a
 //   no-op. It scrolls the field to the centre and focuses it; it never opens the widget (Enter or a click does).
+//   Resolution uses the same filter (`isDressed`, review round 7), so every Go to field button reaches a focusable
+//   field: an undressed match falls through to the next rule (above, under, off), never to a button that does nothing.
+//   A field undressed after the row drew it (Done, a swap) redraws the row through `sync()`.
 // - REDRAW. `sync()` from the outside (a scan, a swap, a dressing, a refresh) notifies the subscribers, so a sheet row
 //   that shows Go to field, Not on this page or Needs edit access redraws when the fields, payload or edit access it
 //   was drawn from change.
@@ -116,6 +119,9 @@ export function candidatePaths(path: readonly (string | number)[], payload: unkn
   return out;
 }
 
+/** Dressed for editing: the only kind of field Go to field can focus (`detach` puts the dressing back). */
+const isDressed = (record: FieldRecord) => record.detach !== undefined;
+
 const inHiddenSubtree = (node: Element) => node.closest("[hidden], [inert]") !== null;
 
 const byPageOrder = (a: FieldRecord, b: FieldRecord) =>
@@ -129,7 +135,7 @@ const byPageOrder = (a: FieldRecord, b: FieldRecord) =>
  * Which page field, if any, each issue of `key` reaches: markup decides, never layout. An empty path reaches none
  * (`document`), and nothing does while not editing (`notEditing`). Else the field at the issue's path or the nearest
  * above it; else the first field under the issue's path in page order (an issue on `cover` reaches `cover.desktop`
- * before `cover.phone`). "off" only when none exist.
+ * before `cover.phone`). Only dressed fields count: they are the ones Go to field can focus. "off" only when none.
  */
 export function resolveIssues(
   key: string,
@@ -139,8 +145,12 @@ export function resolveIssues(
   canEdit: boolean,
   editing: boolean,
 ): ResolvedIssue[] {
-  // The records' own order is not the page's (a swap appends what it brings in): sort by the markup.
-  const mine = fields.filter((record) => record.info.key === key && !inHiddenSubtree(record.element)).sort(byPageOrder);
+  // Only a dressed field takes Go to field's focus (the `focus` effect's own filter), so only one is resolved to: an
+  // undressed match falls through the same rule (review round 7). The records' own order is not the page's (a swap
+  // appends what it brings in): sort by the markup.
+  const mine = fields
+    .filter((record) => record.info.key === key && isDressed(record) && !inHiddenSubtree(record.element))
+    .sort(byPageOrder);
   return issues.map((issue) => {
     // A root-level rule names no field: the message is all there is (ruled in review round 2).
     if (issue.path.length === 0 || issue.field === "") return { message: issue.message, status: "document" };
@@ -238,10 +248,7 @@ export function createReadiness(host: ReadinessHost): Readiness {
       case "focus": {
         const target = host
           .fields()
-          .find(
-            (record) =>
-              record.info.key === effect.key && record.info.path === effect.path && record.detach !== undefined,
-          );
+          .find((record) => record.info.key === effect.key && record.info.path === effect.path && isDressed(record));
         if (!target) break;
         // Scrolled in and focused, never opened: Enter or a click opens the widget.
         target.element.scrollIntoView?.({ block: "center" });

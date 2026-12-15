@@ -287,7 +287,8 @@ function issueField(path: readonly PropertyKey[], payload: unknown): string {
 
 /**
  * A publish refusal with each issue's `field` named from `payload`, the draft it refused as the gate read it
- * (unvalidated); any other error as is.
+ * (unvalidated); any other error as is. Only for a request whose `expectedVersion` is the gate's read's version
+ * (review round 7): then the store refused that very draft.
  */
 function withFields(error: unknown, payload: unknown): unknown {
   if (!(error instanceof PublishRuleError)) return error;
@@ -988,11 +989,15 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
         const body = await parseBody(context.request, PublishRequestSchema);
         const draft = await gate(context, body.key, "canPublish");
         const write = context.writeContext(body.expectedVersion);
-        // A refusal names each issue's field from the draft just read: a conflict, not this, answers a draft that moved.
+        // A refusal names each issue's field from the gate's read only when that read is the draft the store refused:
+        // with `expectedVersion` equal to it, the store refused that same version or answers a 409 (review round 7).
+        // Without it the draft may have moved between the two reads, so the issues carry `path` only and the chrome
+        // falls back to matching it.
+        const sameDraft = body.expectedVersion !== undefined && body.expectedVersion === draft.version;
         const document = await store
           .publish(body.key, body.at !== undefined ? { ...write, at: body.at } : write)
           .catch((error: unknown) => {
-            throw withFields(error, draft.payload);
+            throw sameDraft ? withFields(error, draft.payload) : error;
           });
         const action = body.at !== undefined ? "schedule" : "publish";
         return { body: { document }, change: { action, key: body.key, document } };

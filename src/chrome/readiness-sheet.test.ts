@@ -783,6 +783,10 @@ test("row leaves (G1): publish access lost to a conflict's catch-up ends the row
   expect(asked()).toBe(before);
 });
 
+/** A primary-button mouse press. */
+const press = (init: PointerEventInit = {}) =>
+  new PointerEvent("pointerdown", { bubbles: true, button: 0, isPrimary: true, pointerType: "mouse", ...init });
+
 // G2. A press on the sheet's actions is never lost to a text swap or a moved button: readiness-driven changes to
 // Confirm's label and the held note wait until the press is over, like the blur path. happy-dom proves the deferral
 // only; that WebKit loses the click otherwise is an e2e fact.
@@ -795,7 +799,7 @@ test("press (G2): an answer landing during a press on the actions changes Confir
   await openSheet();
   const confirm = sheetButton("Publish") as HTMLButtonElement;
   const sheet = document.querySelector(".cms-sheet") as HTMLElement;
-  confirm.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  confirm.dispatchEvent(press());
   for (const answer of waiting) answer(notReady());
   await settle();
   expect(confirm.textContent).toBe("Publish");
@@ -813,7 +817,7 @@ test("press (G2): an answer landing during a press redraws the row only after it
     body?.key === "pages/atlas" ? new Promise<Answer>((resolve) => waiting.push(resolve)) : { json: { ready: true } };
   await openSheet();
   const row = document.querySelector<HTMLElement>('.cms-sheet li[data-key="pages/atlas"]') as HTMLElement;
-  (sheetButton("Publish") as HTMLButtonElement).dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  (sheetButton("Publish") as HTMLButtonElement).dispatchEvent(press());
   for (const answer of waiting) answer(notReady());
   await settle();
   expect(row.textContent).toContain("Checking if pages/atlas is ready…");
@@ -829,13 +833,65 @@ test("press (G2): a row a 403 takes off during a press leaves only after it", as
   handlers["POST /api/content/publish-check"] = (body) =>
     body?.key === "pages/atlas" ? new Promise<Answer>((resolve) => waiting.push(resolve)) : { json: { ready: true } };
   await openSheet();
-  (sheetButton("Publish") as HTMLButtonElement).dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  (sheetButton("Publish") as HTMLButtonElement).dispatchEvent(press());
   for (const answer of waiting) answer({ status: 403, json: { error: { code: "forbidden", message: "no" } } });
   await settle();
   expect(document.querySelector('.cms-sheet li[data-key="pages/atlas"]')).not.toBeNull();
   window.dispatchEvent(new Event("pointerup"));
   await settle();
   expect(document.querySelector('.cms-sheet li[data-key="pages/atlas"]')).toBeNull();
+});
+
+// Review round 7 of #101, H2: the press guard can't get stuck. Only a primary press starts one, and a press ends on
+// pointerup, pointercancel, contextmenu, lostpointercapture or the window's blur, then runs what waited once.
+async function pressWithAnswerWaiting(init?: PointerEventInit): Promise<HTMLElement> {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const waiting: ((answer: Answer) => void)[] = [];
+  handlers["POST /api/content/publish-check"] = (body) =>
+    body?.key === "pages/atlas" ? new Promise<Answer>((resolve) => waiting.push(resolve)) : { json: { ready: true } };
+  await openSheet();
+  (sheetButton("Publish") as HTMLButtonElement).dispatchEvent(press(init));
+  for (const answer of waiting) answer(notReady());
+  await settle();
+  return document.querySelector<HTMLElement>('.cms-sheet li[data-key="pages/atlas"]') as HTMLElement;
+}
+
+test.each([
+  ["a secondary button", { button: 2 }],
+  ["a middle button", { button: 1 }],
+  ["a touch that is not the primary pointer", { pointerType: "touch", isPrimary: false }],
+  ["a pen's eraser", { pointerType: "pen", button: 5 }],
+])("press (H2): %s starts no press, so an answer redraws the row at once", async (_name, init) => {
+  const row = await pressWithAnswerWaiting(init);
+  expect(row.querySelector(".cms-readiness")?.textContent).toContain("Add a desktop image");
+});
+
+test.each([
+  ["contextmenu", () => window.dispatchEvent(new Event("contextmenu", { bubbles: true }))],
+  ["lostpointercapture", () => window.dispatchEvent(new Event("lostpointercapture"))],
+  ["the window's blur", () => window.dispatchEvent(new Event("blur"))],
+])("press (H2): %s ends a press, and what waited runs once after it", async (_name, end) => {
+  const row = await pressWithAnswerWaiting();
+  expect(row.querySelector(".cms-readiness")).toBeNull();
+  end();
+  await settle();
+  expect(row.querySelectorAll(".cms-readiness")).toHaveLength(1);
+  expect(row.querySelector(".cms-readiness")?.textContent).toContain("Add a desktop image");
+});
+
+test("press (H2): a touch that is the primary pointer starts a press", async () => {
+  const row = await pressWithAnswerWaiting({ pointerType: "touch", isPrimary: true });
+  expect(row.querySelector(".cms-readiness")).toBeNull();
+  window.dispatchEvent(new Event("pointerup"));
+  await settle();
+  expect(row.querySelector(".cms-readiness")?.textContent).toContain("Add a desktop image");
+});
+
+test("press (H2): an element's blur during a press does not end it, only the window's own", async () => {
+  const row = await pressWithAnswerWaiting();
+  (sheetButton("Cancel") as HTMLButtonElement).dispatchEvent(new FocusEvent("blur"));
+  await settle();
+  expect(row.querySelector(".cms-readiness")).toBeNull();
 });
 
 test("catch-up: a conflict's summary read that finds a new version, publish access kept, asks the row again", async () => {
