@@ -86,10 +86,14 @@ export interface PublishDueFailure {
   rule?: "publish";
 }
 
-/** One thing keeping a draft from going live, as `publish-check` reports it. `path` is the zod issue path. */
+/**
+ * One thing keeping a draft from going live, as `publish-check` reports it. `path` is the zod issue path. `field` is
+ * that path as a page writes it (docs/paths.md), keyed wherever a step lands on an item carrying `_key` in the draft
+ * checked (`team[_key=a].photo`), else by index (`team.1.photo`); "" for the whole document.
+ */
 export interface PublishCheckIssue {
   path: (string | number)[];
-  field?: string;
+  field: string;
   message: string;
 }
 

@@ -80,6 +80,7 @@ import {
 import { MAX_DOCUMENT_KEYS } from "./limits.ts";
 import { SLUG } from "../keys.ts";
 import { publishIssues } from "../publish-rule.ts";
+import { isKeyId } from "../path.ts";
 
 /**
  * What a successful write did. `field` and `array` are draft edits, the rest are document lifecycle steps.
@@ -252,6 +253,47 @@ interface DescribedError {
 const MAX_RETRY_AFTER_S = 86_400;
 
 /** The code and message a thrown error has on the wire. Unexpected errors are logged and never leak their message. */
+/**
+ * An issue path as the field path a page writes (docs/paths.md), for `publish-check` and a publish refusal (review
+ * round 4 of #101, ruling 2A). A step that lands on an item carrying a usable `_key` in `payload` is written keyed
+ * (`team[_key=a].photo`); every other step by index or name (`team.1.photo`), as is a key the grammar can't spell
+ * there (first, or right after another key). The root is "". Reads own properties only and never throws: a step the
+ * payload doesn't have is written by index or name.
+ */
+function issueField(path: readonly PropertyKey[], payload: unknown): string {
+  let field = "";
+  let node = payload;
+  let keyedLast = false;
+  for (const step of path) {
+    const child =
+      node !== null && typeof node === "object" && Object.hasOwn(node, step)
+        ? (node as Record<PropertyKey, unknown>)[step]
+        : undefined;
+    const id =
+      typeof step === "number" && child !== null && typeof child === "object" && Object.hasOwn(child, "_key")
+        ? (child as { _key?: unknown })._key
+        : undefined;
+    if (field !== "" && !keyedLast && isKeyId(id)) {
+      field += `[_key=${id}]`;
+      keyedLast = true;
+    } else {
+      field += field === "" ? String(step) : `.${String(step)}`;
+      keyedLast = false;
+    }
+    node = child;
+  }
+  return field;
+}
+
+/** A publish refusal with each issue's `field` named from `payload`, the draft it refused; any other error as is. */
+function withFields(error: unknown, payload: unknown): unknown {
+  if (!(error instanceof PublishRuleError)) return error;
+  return new PublishRuleError(
+    error.key,
+    error.issues.map((issue) => ({ ...issue, field: issueField(issue.path, payload) })),
+  );
+}
+
 function describeError(error: unknown): DescribedError {
   if (error instanceof HttpError) return { code: error.code, message: error.message, extra: error.extra };
   if (error instanceof MediaRefusal) {
@@ -764,11 +806,19 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
    * What `publish` would find in the draft view of `key`, without writing: a draft that fails its schema is not ready
    * either, with the schema's issues. One draft read and one parse, no more.
    */
-  const publishCheck = async (key: string, entry: RegistryEntry): Promise<PublishCheckResponse> => {
+  const publishCheck = async (
+    key: string,
+    entry: RegistryEntry,
+    stored: StoredDocument,
+  ): Promise<PublishCheckResponse> => {
     let issues: z.core.$ZodIssue[];
+    // The payload each issue's `field` is named from: the one checked, else (a draft that fails its own schema) the
+    // same draft as stored, unvalidated.
+    let checked: unknown = stored.payload;
     try {
       const document = await store.get(key, DRAFT_VIEW);
       if (!document) throw new HttpError("not_found", `No document ${key}`);
+      checked = document.payload;
       issues = publishIssues(entry, document.payload);
     } catch (error) {
       if (!(error instanceof ContentValidationError)) throw error;
@@ -779,6 +829,7 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
       ready: false,
       issues: issues.map((issue): PublishCheckIssue => ({
         path: issue.path.map((step) => (typeof step === "number" ? step : String(step))),
+        field: issueField(issue.path, checked),
         message: issue.message,
       })),
     };
@@ -932,9 +983,14 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
     publish: {
       POST: async (context) => {
         const body = await parseBody(context.request, PublishRequestSchema);
-        await gate(context, body.key, "canPublish");
+        const draft = await gate(context, body.key, "canPublish");
         const write = context.writeContext(body.expectedVersion);
-        const document = await store.publish(body.key, body.at !== undefined ? { ...write, at: body.at } : write);
+        // A refusal names each issue's field from the draft just read: a conflict, not this, answers a draft that moved.
+        const document = await store
+          .publish(body.key, body.at !== undefined ? { ...write, at: body.at } : write)
+          .catch((error: unknown) => {
+            throw withFields(error, draft.payload);
+          });
         const action = body.at !== undefined ? "schedule" : "publish";
         return { body: { document }, change: { action, key: body.key, document } };
       },
@@ -966,7 +1022,7 @@ export function createContentHandlers(options: ContentHandlerOptions): ContentHa
         if (!edit.allowed) deny(publish);
         const entry = registry.entry(stored.type);
         if (!entry) throw new HttpError("not_found", `No document ${key}`);
-        return { body: await publishCheck(key, entry) };
+        return { body: await publishCheck(key, entry, stored) };
       },
     },
     unpublish: {
