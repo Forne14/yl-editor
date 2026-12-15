@@ -695,6 +695,42 @@ describe("placement is written as custom properties from the boxes read (P12 to 
     for (const node of styled) expect(node.getAttribute("style")).toMatch(/^(\s*--[\w-]+:[^;]+;?)+\s*$/);
   });
 
+  test("code review round 2 finding 4, P12: a body whose overflow goes to the viewport is no clip, so a stack below the first screen is drawn", async () => {
+    // `html, body { height: 100% } body { overflow-x: hidden }`: html's overflow is visible, so body's is the viewport's,
+    // which the frame is already cut to. Body's box is the first screen; the list sits below it.
+    const style = document.createElement("style");
+    style.textContent = "html, body { height: 100%; } body { overflow-x: hidden; }";
+    document.head.append(style);
+    try {
+      await mount();
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
+      const el = list();
+      for (const node of [el, document.body])
+        for (const [name, value] of [
+          ["clientWidth", 1280],
+          ["clientHeight", 800],
+          ["offsetWidth", 1280],
+        ] as const)
+          Object.defineProperty(node, name, { configurable: true, get: () => value });
+      const real = Element.prototype.getBoundingClientRect;
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        if (this === el) return box(0, 1000, 1280, 800);
+        if (this === document.body) return box(0, 0, 1280, 800);
+        if (this.classList.contains("cms-list__index")) return box(0, 0, 600, 56);
+        if (this.classList.contains("cms-list__tag")) return box(0, 0, 100, 27);
+        return real.call(this);
+      });
+      window.dispatchEvent(new Event("resize"));
+      await settle();
+      expect(strip().hasAttribute("data-undrawn")).toBe(false);
+      expect(el.querySelector(".cms-list__frame")?.hasAttribute("data-undrawn")).toBe(false);
+    } finally {
+      style.remove();
+      for (const name of ["clientWidth", "clientHeight", "offsetWidth"]) Reflect.deleteProperty(document.body, name);
+    }
+  });
+
   test("a list with no box draws nothing and is measured again on the next paint (F7)", async () => {
     await mount();
     expect(strip().hasAttribute("data-undrawn")).toBe(true);
@@ -811,6 +847,26 @@ describe("the strip's state has one writer (S1 to S7, code review round 1)", () 
     document.dispatchEvent(up);
     chip.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
     expect(current()).toBe(0);
+  });
+
+  test("code review round 2 finding 3, Q5: a press on the current chip's more button that drifts is no chip drag", async () => {
+    await mount();
+    const set = chips()[0]?.parentElement as HTMLElement;
+    const button = more() as HTMLButtonElement;
+    expect(button.parentElement).toBe(set);
+    const down = new Event("pointerdown", { bubbles: true }) as Event & Record<string, unknown>;
+    Object.assign(down, { pointerType: "mouse", button: 0, pointerId: 1, clientX: 0, clientY: 0 });
+    button.dispatchEvent(down);
+    const move = new Event("pointermove", { bubbles: true }) as Event & Record<string, unknown>;
+    Object.assign(move, { pointerId: 1, clientX: 300, clientY: 0 });
+    document.dispatchEvent(move);
+    expect(set.hasAttribute("data-dragging")).toBe(false);
+    const up = new Event("pointerup", { bubbles: true }) as Event & Record<string, unknown>;
+    Object.assign(up, { pointerId: 1, clientX: 300, clientY: 0 });
+    document.dispatchEvent(up);
+    await settle();
+    expect(arrayCalls).toEqual([]);
+    expect(chipNames()[0]).toBe("1Salt flats");
   });
 
   test("finding 3, S1: aria-expanded on the more button follows data-tools-open through the re-dress a write causes", async () => {

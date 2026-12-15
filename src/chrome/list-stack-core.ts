@@ -242,6 +242,21 @@ export function isCompact(areaWidth: number, wideWidth: number, touch: boolean):
   return touch || areaWidth < wideWidth;
 }
 
+/**
+ * Which physical edges of the chips' row have chips scrolled out past them (Q7's fade), more than `threshold` px. The
+ * shell hands the scroller's numbers as read; `scrollLeft` runs 0..max in LTR and 0..-max in RTL, where 0 is the
+ * start (the right edge) and the chips run out to the left.
+ */
+export function chipCues(_input: {
+  scrollLeft: number;
+  scrollWidth: number;
+  clientWidth: number;
+  rtl: boolean;
+  threshold: number;
+}): { left: boolean; right: boolean } {
+  throw new Error("not implemented");
+}
+
 /** How far the chips scroll to put the current chip `peek` in from the leading edge, the previous one showing (Q7). */
 export function scrollDelta(chip: Rect, scroller: Rect, peek: number, rtl: boolean): number {
   return rtl ? chip.r - (scroller.r - peek) : chip.l - (scroller.l + peek);

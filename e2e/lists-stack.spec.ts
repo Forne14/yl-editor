@@ -107,6 +107,44 @@ async function expectWhole(page: Page): Promise<void> {
   expect(found.strip.t).toBeGreaterThanOrEqual(found.frame.t - slack);
   expect(found.strip.b).toBeLessThanOrEqual(found.frame.b + slack);
   expect(found.strip.b).toBeLessThanOrEqual(found.bar.t + slack);
+  await expectPaintedOnTop(page);
+}
+
+/**
+ * The frame and the tag paint above the current slide, not merely have a box (code review round 2 finding 1): in a
+ * stack the frame is inset inside the items, so under an opaque slide it is not seen at all. Both take no pointer
+ * (`pointer-events: none`), which hit testing skips, so they take it for the probe only (CSSOM, which CSP allows) and
+ * give it back. Then `elementsFromPoint` lists what paints at a point, topmost first.
+ */
+async function expectPaintedOnTop(page: Page): Promise<void> {
+  const top = await page.evaluate(() => {
+    const host = document.querySelector("#hero-list");
+    const frame = host?.querySelector<HTMLElement>(":scope > .cms-list__frame");
+    const tag = frame?.querySelector<HTMLElement>(".cms-list__tag");
+    if (!frame || !tag) return undefined;
+    const describe = (node: Element | undefined) =>
+      node ? `${node.tagName.toLowerCase()}.${[...node.classList].join(".")}` : "nothing";
+    frame.style.setProperty("pointer-events", "auto");
+    tag.style.setProperty("pointer-events", "auto");
+    try {
+      const f = frame.getBoundingClientRect();
+      const t = tag.getBoundingClientRect();
+      const border = Number.parseFloat(getComputedStyle(frame).borderLeftWidth) || 1;
+      // The middle of the frame's left edge (on its dashed border), and the tag's centre.
+      const edge = document.elementsFromPoint(f.left + border / 2, (f.top + f.bottom) / 2)[0];
+      const centre = document.elementsFromPoint((t.left + t.right) / 2, (t.top + t.bottom) / 2)[0];
+      return {
+        edge: { on: edge === frame, is: describe(edge) },
+        centre: { on: centre !== undefined && tag.contains(centre), is: describe(centre) },
+      };
+    } finally {
+      frame.style.removeProperty("pointer-events");
+      tag.style.removeProperty("pointer-events");
+    }
+  });
+  expect(top, "the frame and its tag are on the page").toBeDefined();
+  expect(top?.edge.on, `the frame's edge paints on top, not ${top?.edge.is}`).toBe(true);
+  expect(top?.centre.on, `the tag paints on top, not ${top?.centre.is}`).toBe(true);
 }
 
 /** Exactly one slide shows: the one at `index`. */
