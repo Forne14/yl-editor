@@ -1344,8 +1344,9 @@
  *   --cms-strip-top inside the list, never fixed, so a transformed ancestor can't move it. Both are visibility hidden
  *   until the chrome has measured a box for them ([data-undrawn]).
  * - The strip is one row. Wide: chips, Add, Undo, then the tools. Compact (touch, or a frame narrower than the full
- *   row, [data-compact]): chips and Add; the current chip's more button swaps the row for the tools and a close
- *   control ([data-tools-open]), so the strip never grows and never covers the item's fields (T1).
+ *   row, [data-compact]): chips and Add; the current chip's more button swaps the row for a close control at the start
+ *   and the tools ([data-tools-open]), so the strip never grows and never covers the item's fields (T1). Every button
+ *   it shows lies inside it: a row that doesn't fit scrolls in itself (the chips, the tools), never past the strip.
  * - A fade at each scrolled edge of the chips (Q7), set from the chrome's [data-cue-left] and [data-cue-right].
  * - The halo is a hairline outside the dashed frame, on stacked lists only: `--cms-list-halo`, the page's background
  *   by default, so a mark over a photograph stays legible. */
@@ -1507,13 +1508,31 @@
   display: none;
 }
 
+/* T1 as approved (docs/specs/artefacts/2026-12-stacked-lists-addendum.html): Close actions at the start, then the four
+ * tools sharing the row, each its icon over its word, so the row fits the strip at 390. A frame too narrow even for that
+ * scrolls the tools inside their own row, like the chips: no button ever lies past the strip, where a tap or a focus
+ * would scroll the host's clip (and the frame and strip with it). */
 :where(.cms-root[data-compact] .cms-list__tools) {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
   padding-inline-start: 0;
   border-inline-start: 0;
 }
 
+:where(.cms-root[data-compact] .cms-list__tool) {
+  flex: 1 0 auto;
+  flex-direction: column;
+  gap: 0;
+  padding: 0 var(--cms-space-1);
+  font-size: 0.6875rem;
+}
+
 :where(.cms-root[data-compact][data-tools-open] .cms-list__close) {
   display: inline-flex;
+  flex: none;
 }
 
 :where(
