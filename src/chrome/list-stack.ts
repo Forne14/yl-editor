@@ -13,6 +13,12 @@
 // - Geometry is read from rendered boxes only: padding boxes through `clientLeft`/`clientWidth`, scale divided out
 //   (`scaleOf`), lengths a custom property would leave unresolved (the pad, the gap, the safe area) from a probe element
 //   whose real properties the browser resolves. A box with no area draws nothing (`data-undrawn`), read again next paint.
+// - Clips are the list's ancestors that cut off at their own padding box (`clipsContent`): never html, and never body
+//   while its overflow is the viewport's (html's is `visible`). The viewport is cut to once, in `frameArea`.
+// - Paint order: the frame, its halo and its tag above every item whatever the host's z-index, the strip above them
+//   (chrome.css, stacked lists). Neither takes a host element's place in hit testing: the frame takes no pointer.
+// - The chips' fade (Q7) is `chipCues` over the scroller's numbers as read, in either direction (RTL's scrollLeft runs
+//   0..-max).
 // - One paint per animation frame (`schedule`). Bounds, per list: one ResizeObserver (the list, the strip and the
 //   list's clipping ancestors), one capture scroll listener on the document, one window resize listener, one subscription to the bar's
 //   box (the mount owns the bar and reads it once, F8). `detach` releases all four, the frame request, a chip drag and
@@ -35,7 +41,8 @@
 //     can't act) has none.
 // - Keyboard (Q11): the strip is one toolbar and one Tab stop; arrows move over the reachable buttons (mirrored in RTL),
 //   Home and End go to the ends; Enter or Space on a chip shows its item, Enter on the current chip focuses its first
-//   field. A chip drag (mouse and pen only, Q5) moves chips, and calls `drop` on release.
+//   field. A chip drag (mouse and pen only, Q5) moves chips, and calls `drop` on release. Only a press on a chip
+//   (`.cms-list__chip`) may start one: never the more button that shares its chipset.
 // - One drag per strip: `endDrag` is set exactly while one runs and clears itself first; its document listeners are
 //   removed whichever way it ends (up, cancel, Escape, detach).
 // - Click after a drag (S6): `swallow` names the chip a drag released on with a pointerup. Only that chip's next pointer
@@ -57,6 +64,7 @@ import {
   type ListRecord,
 } from "./lists.ts";
 import {
+  chipCues,
   chooseDock,
   frameArea,
   isCompact,
@@ -551,12 +559,15 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
     strip.style.setProperty("--cms-strip-top", local(place.top, origin.box.t));
     strip.setAttribute("data-dock", dock);
     // The fade shows only at an edge that is scrolled (Q7), in physical terms: the gradient is.
-    const rtl = getComputedStyle(strip).direction === "rtl";
-    const offset = chipsNode.scrollLeft;
-    const hiddenRight = chipsNode.scrollWidth - chipsNode.clientWidth - (rtl ? -offset : offset);
-    const hiddenLeft = rtl ? chipsNode.scrollWidth - chipsNode.clientWidth + offset : offset;
-    chipsNode.toggleAttribute("data-cue-left", hiddenLeft > CUE_THRESHOLD);
-    chipsNode.toggleAttribute("data-cue-right", hiddenRight > CUE_THRESHOLD);
+    const cues = chipCues({
+      scrollLeft: chipsNode.scrollLeft,
+      scrollWidth: chipsNode.scrollWidth,
+      clientWidth: chipsNode.clientWidth,
+      rtl: getComputedStyle(strip).direction === "rtl",
+      threshold: CUE_THRESHOLD,
+    });
+    chipsNode.toggleAttribute("data-cue-left", cues.left);
+    chipsNode.toggleAttribute("data-cue-right", cues.right);
     host.setScroll(chipsNode.scrollLeft);
   };
   let frameRequest: number | undefined;
@@ -590,7 +601,8 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
   if (canAct && info.order === "manual") {
     chipsNode.addEventListener("pointerdown", (event) => {
       swallow = undefined;
-      const chip = (event.target as Element).closest<HTMLElement>(".cms-list__chipset");
+      // Only a press on the chip itself: the chipset also holds the current chip's more button (Q5).
+      const chip = (event.target as Element).closest(".cms-list__chip")?.closest<HTMLElement>(".cms-list__chipset");
       if (!chip || event.pointerType === "touch" || event.button !== 0 || endDrag) return;
       const item = itemOf(chip.dataset.id);
       if (!item) return;

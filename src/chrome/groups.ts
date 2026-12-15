@@ -178,11 +178,23 @@ const MEMBER = "data-cms-member";
 /** Overflow values that cut off what reaches past the padding box, as the frame does by the pad. */
 const CLIPS = new Set(["hidden", "clip", "auto", "scroll"]);
 
-function clips(node: Element): string | undefined {
+function overflowClip(node: Element): string | undefined {
   const style = getComputedStyle(node);
   // `overflow` too: an engine that keeps only the shorthand still says what it is.
   const values = `${style.overflowX} ${style.overflowY} ${style.overflow}`.split(/\s+/);
   return values.find((value) => CLIPS.has(value));
+}
+
+/**
+ * The overflow `node` clips with, if any. Html's overflow is always the viewport's, and body's is too while html's is
+ * `visible` (CSS Overflow 3, §3.3: propagation to the viewport): neither then cuts off anything at its own padding box.
+ * The window is no box drawn against here; whoever needs it reads it (a stacked list cuts its frame to it, P12).
+ */
+function clips(node: Element): string | undefined {
+  const doc = node.ownerDocument;
+  if (node === doc.documentElement) return undefined;
+  if (node === doc.body && overflowClip(doc.documentElement) === undefined) return undefined;
+  return overflowClip(node);
 }
 
 /**
