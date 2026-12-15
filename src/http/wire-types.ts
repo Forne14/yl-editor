@@ -89,6 +89,7 @@ export interface PublishDueFailure {
 /** One thing keeping a draft from going live, as `publish-check` reports it. `path` is the zod issue path. */
 export interface PublishCheckIssue {
   path: (string | number)[];
+  field?: string;
   message: string;
 }
 

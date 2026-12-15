@@ -126,3 +126,58 @@ test("an issue that reaches several fields marks each of them with its message",
     { path: "cover.phone", messages: ["Add a cover", "Add a phone image"] },
   ]);
 });
+
+// Review round 4 of #101 (feat(chrome): publish readiness on the Publish sheet), ruling 2A: the server names the field,
+// and the chrome matches on it with the same rule (exact, nearest above, else every field under), no payload needed.
+const named = (field: string, ...path: (string | number)[]) => ({ path, field, message: `missing ${field}` });
+
+test("an issue's field reaches the keyed item's field with no payload at hand (a draft that fails its schema)", () => {
+  const fields = page(
+    `<i data-edit-field="a/b:team[_key=ana].photo"></i><i data-edit-field="a/b:team[_key=bo].photo"></i>`,
+  );
+  expect(
+    resolveIssues("a/b", [named("team[_key=bo].photo", "team", 1, "photo")], fields, undefined, true, true)[0],
+  ).toMatchObject({ status: "field", path: "team[_key=bo].photo", paths: ["team[_key=bo].photo"] });
+});
+
+test("an issue's field reaches the nearest field above it, keyed", () => {
+  const fields = page(`<i data-edit-field="a/b:team[_key=ana]"></i>`);
+  expect(
+    resolveIssues(
+      "a/b",
+      [named("team[_key=ana].photo.alt", "team", 0, "photo", "alt")],
+      fields,
+      undefined,
+      true,
+      true,
+    )[0],
+  ).toMatchObject({ status: "field", path: "team[_key=ana]" });
+});
+
+test("an issue's field on a keyed item reaches every field under that item only", () => {
+  const fields = page(
+    `<i data-edit-field="a/b:team[_key=ana].photo"></i><i data-edit-field="a/b:team[_key=bo].photo"></i><i data-edit-field="a/b:team[_key=ana].name"></i>`,
+  );
+  expect(resolveIssues("a/b", [named("team[_key=ana]", "team", 0)], fields, undefined, true, true)[0]).toMatchObject({
+    status: "field",
+    paths: ["team[_key=ana].photo", "team[_key=ana].name"],
+  });
+});
+
+test("a page that writes a keyed item by index is still reached from the issue's own path", () => {
+  const fields = page(`<i data-edit-field="a/b:team.0.photo"></i>`);
+  expect(
+    resolveIssues("a/b", [named("team[_key=ana].photo", "team", 0, "photo")], fields, undefined, true, true)[0],
+  ).toMatchObject({ status: "field", path: "team.0.photo" });
+});
+
+test("the field wins over the cached payload: a stale cache never sends the issue to another item", () => {
+  // The cache still has the old order; the server checked the new one, where index 0 is bo.
+  const stale = { team: [{ _key: "ana" }, { _key: "bo" }] };
+  const fields = page(
+    `<i data-edit-field="a/b:team[_key=ana].photo"></i><i data-edit-field="a/b:team[_key=bo].photo"></i>`,
+  );
+  expect(
+    resolveIssues("a/b", [named("team[_key=bo].photo", "team", 0, "photo")], fields, stale, true, true)[0],
+  ).toMatchObject({ path: "team[_key=bo].photo" });
+});

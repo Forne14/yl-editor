@@ -1,5 +1,6 @@
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { z } from "zod";
 import { contractRegistry } from "../contract.ts";
 import { createSqliteContentStore } from "../sqlite-store.ts";
 import { makeTestDb } from "../test-support.ts";
@@ -372,7 +373,7 @@ describe("publish rule on the wire", () => {
       expect(status).toBe(200);
       expect(body).toEqual({
         ready: false,
-        issues: [{ path: ["tags"], message: "Remove the wip tag before publishing" }],
+        issues: [{ path: ["tags"], field: "tags", message: "Remove the wip tag before publishing" }],
       });
       expect((await store.get("notes/first", { draft: true }))?.version).toBe(created.version);
       expect(events).toEqual([]);
@@ -391,6 +392,77 @@ describe("publish rule on the wire", () => {
       const missing = await call(post("publish-check", { key: "notes/none" }));
       expect([missing.status, missing.body.error.code]).toEqual([404, "not_found"]);
     });
+  });
+});
+
+// Review round 4 of #101 (feat(chrome): publish readiness on the Publish sheet), ruling 2A: the server names the
+// field, in the paths.md grammar, keyed wherever a step lands on an item carrying `_key` in the payload it checked.
+describe("issue field", () => {
+  const member = z.object({ _key: z.string().optional(), name: z.string(), photo: z.string().optional() });
+  const teamEntry = (strict: boolean): RegistryEntry => ({
+    type: "team",
+    collection: "teams",
+    schema: z.object({ team: z.array(strict ? member.extend({ name: z.string().min(1) }) : member) }),
+    publishSchema: z.any().superRefine((payload, context) => {
+      const team = (payload as { team: { photo?: string }[] }).team;
+      team.forEach((item, index) => {
+        if (!item.photo) context.addIssue({ code: "custom", path: ["team", index, "photo"], message: "Add a photo" });
+      });
+      if (team.length < 3) context.addIssue({ code: "custom", path: [], message: "Three people at least" });
+    }),
+  });
+  const registryOf = (entry: RegistryEntry) => ({
+    entry: (type: string) => (type === entry.type ? entry : undefined),
+    byCollection: (collection: string) => (collection === entry.collection ? entry : undefined),
+  });
+  const crew = { team: [{ _key: "a", name: "Ana" }, { name: "Bo" }] };
+  const handlersOver = (teamStore: ContentStore, strict: boolean) =>
+    createContentHandlers({
+      store: teamStore,
+      registry: registryOf(teamEntry(strict)),
+      access: fake.access,
+      locals: () => session,
+      actor: () => "ada",
+    });
+  const send = async (over: ContentHandlers, request: Request) => {
+    const response = await over.handle(request);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return { status: response.status, body: (await response.json()) as Record<string, any> };
+  };
+
+  test("publish-check names each issue's field: keyed on a keyed item, indexed on another, empty at the root", async () => {
+    const teamStore = createSqliteContentStore(db, registryOf(teamEntry(false)));
+    await teamStore.create("team", "crew", crew);
+    const { body } = await send(handlersOver(teamStore, false), post("publish-check", { key: "teams/crew" }));
+    expect(body).toEqual({
+      ready: false,
+      issues: [
+        { path: ["team", 0, "photo"], field: "team[_key=a].photo", message: "Add a photo" },
+        { path: ["team", 1, "photo"], field: "team.1.photo", message: "Add a photo" },
+        { path: [], field: "", message: "Three people at least" },
+      ],
+    });
+  });
+
+  test("a draft that fails its own schema still gets keyed fields, from the payload as stored", async () => {
+    const loose = createSqliteContentStore(db, registryOf(teamEntry(false)));
+    await loose.create("team", "crew", { team: [{ _key: "a", name: "", photo: "p.jpg" }] });
+    const strict = createSqliteContentStore(db, registryOf(teamEntry(true)), { onReadIssue: () => {} });
+    const { body } = await send(handlersOver(strict, true), post("publish-check", { key: "teams/crew" }));
+    expect(body.ready).toBe(false);
+    expect(body.issues).toEqual([expect.objectContaining({ path: ["team", 0, "name"], field: "team[_key=a].name" })]);
+  });
+
+  test("a publish refused by the rule answers the same fields in its 422 issues", async () => {
+    const teamStore = createSqliteContentStore(db, registryOf(teamEntry(false)));
+    await teamStore.create("team", "crew", crew);
+    const { status, body } = await send(handlersOver(teamStore, false), post("publish", { key: "teams/crew" }));
+    expect([status, body.error.rule]).toEqual([422, "publish"]);
+    expect(body.error.issues.map((issue: { field?: string }) => issue.field)).toEqual([
+      "team[_key=a].photo",
+      "team.1.photo",
+      "",
+    ]);
   });
 });
 
