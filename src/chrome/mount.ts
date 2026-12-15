@@ -1536,7 +1536,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         if (held) held.scroll = offset;
       },
       switchTo: (id) => stackDispatch(list, { type: "switch", id }),
-      openTools: () => stackDispatch(list, { type: "openTools" }),
+      openTools: () => stackDispatch(list, { type: "openTools", canAct: handlers.actions }),
       closeTools: () => stackDispatch(list, { type: "closeTools" }),
       focusFirstField: (item) => fields.find((record) => item.element.contains(record.element))?.element.focus(),
       bar: barBox,
@@ -2161,10 +2161,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    * last: Enter and Space do nothing on it.
    */
   function focusTools(item: ItemRecord | undefined, preferred?: ItemAction): void {
-    // A stacked list has one strip, not a toolbar per item: focus goes to the same tool in it, else the current chip (F3).
+    // A stacked list has one strip, not a toolbar per item: focus goes to the same tool in it, else the current chip (F3),
+    // and only when the re-dress dropped it to the body (S7).
     const stacked = item && lists.find((list) => list.stack && list.items.includes(item));
     if (stacked?.stack) {
-      stacked.stack.focusStrip(preferred);
+      if (focusLost()) stacked.stack.focusStrip(preferred);
       return;
     }
     const tools = item?.element.querySelector<HTMLElement>(":scope > .cms-item__tools");
@@ -2188,6 +2189,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     else target.focus();
   }
 
+  /** Focus fell to the body: the element that held it left the page (a re-dress replaced the pressed button). */
+  const focusLost = () => document.activeElement === null || document.activeElement === document.body;
+
   /**
    * Whether the chrome may move focus after a list operation: the editor hasn't opened another field or a sheet while
    * it ran, and focus isn't somewhere else they chose: it fell to the body with a replaced element, or is in that list.
@@ -2205,8 +2209,10 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    */
   async function openFirstField(list: ListRecord, item: ItemRecord): Promise<void> {
     // A new item that isn't the one the editor is on stays unopened: it is hidden, and the write never takes the item (F4).
+    // That happens only when the editor chose another chip while the write ran (F4's epoch). Focus stays where they put
+    // it; when the swap replaced that chip, focus goes to its copy, the current chip, never to a tool (S7).
     if (list.stack && stackCurrent(list) !== stackId(item)) {
-      focusTools(item);
+      if (focusLost()) list.stack.focusStrip();
       return;
     }
     const wanted = options.lists?.[list.id]?.focusField;
@@ -2908,7 +2914,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   function syncUndoButtons(): void {
     for (const list of lists) {
       if (!list.undoButton) continue;
-      list.undoButton.hidden = !removals.some((removal) => removal.listId === list.id);
+      const hidden = !removals.some((removal) => removal.listId === list.id);
+      if (list.undoButton.hidden === hidden) continue;
+      list.undoButton.hidden = hidden;
+      // A stacked list's strip derives its one Tab stop from what it offers (S3): Undo leaving can't take it along.
+      list.stack?.refreshNames();
     }
   }
 

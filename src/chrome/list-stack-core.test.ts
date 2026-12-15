@@ -208,9 +208,15 @@ describe("what is current (P20 to P23, F4, F5, Q2)", () => {
   });
 
   test("the phone's tools open and close, and only with a current item", () => {
-    expect(run(at("a"), { type: "openTools" }).state.toolsOpen).toBe(true);
+    expect(run(at("a"), { type: "openTools", canAct: true }).state.toolsOpen).toBe(true);
     expect(run(at("a", IDS, { toolsOpen: true }), { type: "closeTools" }).state.toolsOpen).toBe(false);
-    expect(run(at(undefined, []), { type: "openTools" }).state.toolsOpen).toBe(false);
+    expect(run(at(undefined, []), { type: "openTools", canAct: true }).state.toolsOpen).toBe(false);
+  });
+
+  test("S4: a list without canAct has no tools to open, so the core refuses as the shell does", () => {
+    const next = run(at("a"), { type: "openTools", canAct: false });
+    expect(next.state.toolsOpen).toBe(false);
+    expect(next.effects).toEqual([]);
   });
 
   test("an empty list closes the tools it had open", () => {
@@ -451,6 +457,8 @@ function randomEvent(next: () => number, state: StackState): StackEvent {
     case "moved":
     case "refused":
       return { type: kind, ids };
+    case "openTools":
+      return { type: "openTools", canAct: next() < 0.7 };
     default:
       return { type: kind };
   }
@@ -471,8 +479,11 @@ describe("invariants over random event sequences", () => {
         expect(state.current === undefined, label).toBe(state.ids.length === 0);
         if (state.current !== undefined) expect(state.ids, label).toContain(state.current);
       }
-      // The tools are open only for an item.
+      // The tools are open only for an item, and never opened on a list without canAct (S4).
       if (state.toolsOpen) expect(state.current, label).toBeDefined();
+      // A refused openTools changes nothing.
+      if (event.type === "openTools" && (!event.canAct || before.current === undefined))
+        expect(state, label).toEqual(before);
       // A show effect says exactly that current changed (an Edit always says where it landed).
       const shown = result.effects.filter((effect) => effect.type === "show");
       if (event.type === "edit") expect(shown, label).toHaveLength(1);

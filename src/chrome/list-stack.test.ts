@@ -715,3 +715,248 @@ describe("a chip's name is read again when its label field changes (F9)", () => 
     expect(chipNames()[2]).toBe("3Brick kiln");
   });
 });
+
+describe("the strip's state has one writer (S1 to S7, code review round 1)", () => {
+  let touch: boolean;
+  beforeEach(() => {
+    touch = false;
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(hover: none)" && touch,
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+  });
+
+  const buttons = () => [...strip().querySelectorAll<HTMLButtonElement>("button")];
+  const stops = () => buttons().filter((node) => node.tabIndex === 0);
+  const more = () => strip().querySelector<HTMLButtonElement>(".cms-list__more");
+  const close = () => strip().querySelector<HTMLButtonElement>(".cms-list__close") as HTMLButtonElement;
+  const toolsGroup = () => strip().querySelector<HTMLElement>('[role="group"]') as HTMLElement;
+  /** S2, read from what the strip shows: which buttons a Tab stop or an arrow may reach now. */
+  const reachable = (node: HTMLButtonElement): boolean => {
+    if (!strip().contains(node) || node.closest("[hidden]")) return false;
+    const compact = strip().hasAttribute("data-compact");
+    const open = strip().hasAttribute("data-tools-open");
+    const hasCurrent = current() >= 0;
+    if (node.classList.contains("cms-list__more")) return compact && !open && hasCurrent;
+    if (node.classList.contains("cms-list__close")) return compact && open;
+    if (node.classList.contains("cms-list__tool")) return hasCurrent && (!compact || open);
+    return !(compact && open);
+  };
+  /** S3 and S1: exactly one Tab stop, reachable, and `aria-expanded` saying what `data-tools-open` says. */
+  const expectSound = (label = "") => {
+    expect(stops(), `${label}: one Tab stop`).toHaveLength(1);
+    expect(reachable(stops()[0] as HTMLButtonElement), `${label}: the Tab stop is reachable`).toBe(true);
+    const node = more();
+    if (node)
+      expect(node.getAttribute("aria-expanded"), `${label}: aria-expanded`).toBe(
+        String(strip().hasAttribute("data-tools-open")),
+      );
+  };
+  const flipCompact = async (on: boolean) => {
+    touch = on;
+    window.dispatchEvent(new Event("resize"));
+    await settle();
+  };
+
+  test("finding 1, S3: the Tab stop on a tool moves to the current chip when the strip turns compact", async () => {
+    await mount();
+    tool("down").focus();
+    expect(stops()).toEqual([tool("down")]);
+    await flipCompact(true);
+    expect(strip().hasAttribute("data-compact")).toBe(true);
+    expectSound("compact");
+    expect(stops()).toEqual([chips()[0]]);
+  });
+
+  test("finding 1, S3: a re-dress with the phone's tools open puts the Tab stop where the open row is, not on a hidden chip", async () => {
+    touch = true;
+    await mount();
+    more()?.click();
+    tool("duplicate").click();
+    await settle();
+    expect(strip().hasAttribute("data-tools-open")).toBe(true);
+    expectSound("after the re-dress");
+  });
+
+  test("finding 2, S6: a drag that ends with no click doesn't swallow the next keyboard activation of a chip", async () => {
+    await mount();
+    const set = chips()[3]?.parentElement as HTMLElement;
+    const down = new Event("pointerdown", { bubbles: true }) as Event & Record<string, unknown>;
+    Object.assign(down, { pointerType: "mouse", button: 0, pointerId: 1, clientX: 0, clientY: 0 });
+    chips()[3]?.dispatchEvent(down);
+    const move = new Event("pointermove", { bubbles: true }) as Event & Record<string, unknown>;
+    Object.assign(move, { pointerId: 1, clientX: 300, clientY: 0 });
+    document.dispatchEvent(move);
+    expect(set.hasAttribute("data-dragging")).toBe(true);
+    // Escape ends the drag; no pointer click follows on the chip.
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    // A keyboard activation: the button's click with detail 0.
+    chips()[1]?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 0 }));
+    expect(current()).toBe(1);
+  });
+
+  test("S6: the pointer click a drag's release makes on its chip is still swallowed", async () => {
+    await mount();
+    const chip = chips()[3] as HTMLButtonElement;
+    const down = new Event("pointerdown", { bubbles: true }) as Event & Record<string, unknown>;
+    Object.assign(down, { pointerType: "mouse", button: 0, pointerId: 1, clientX: 0, clientY: 0 });
+    chip.dispatchEvent(down);
+    const move = new Event("pointermove", { bubbles: true }) as Event & Record<string, unknown>;
+    Object.assign(move, { pointerId: 1, clientX: 300, clientY: 0 });
+    document.dispatchEvent(move);
+    const up = new Event("pointerup", { bubbles: true }) as Event & Record<string, unknown>;
+    Object.assign(up, { pointerId: 1, clientX: 300, clientY: 0 });
+    document.dispatchEvent(up);
+    chip.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    expect(current()).toBe(0);
+  });
+
+  test("finding 3, S1: aria-expanded on the more button follows data-tools-open through the re-dress a write causes", async () => {
+    touch = true;
+    await mount();
+    more()?.click();
+    tool("down").click();
+    await settle();
+    expect(strip().hasAttribute("data-tools-open")).toBe(true);
+    expect(more()?.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  test("finding 4, S4: a list without canAct has no more button, so the phone's tools can't open", async () => {
+    slides = slides.map(({ title, caption }) => ({ title, caption }));
+    document.body.innerHTML = `<main id="page">${render()}</main>`;
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    touch = true;
+    await mount();
+    expect(strip().hasAttribute("data-compact")).toBe(true);
+    const node = more();
+    expect(node === null || node.closest("[hidden]") !== null).toBe(true);
+    node?.click();
+    expect(strip().hasAttribute("data-tools-open")).toBe(false);
+    expectSound("no canAct");
+  });
+
+  test("finding 5, S7: an Add that lands while the editor is on another chip gives focus back to that chip, not to a tool", async () => {
+    await mount();
+    let release: () => void = () => undefined;
+    arrayGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    addButton().focus();
+    addButton().click();
+    await settle();
+    // The editor chooses the second item while the Add is on its way; the swap replaces the chip they are on.
+    chips()[1]?.focus();
+    chips()[1]?.click();
+    release();
+    await settle();
+    expect(chips()).toHaveLength(6);
+    expect(current()).toBe(1);
+    expect(document.activeElement).toBe(chips()[1]);
+  });
+
+  test("S7: focus the editor put outside the list stays there when an Add lands on another item", async () => {
+    await mount();
+    let release: () => void = () => undefined;
+    arrayGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    addButton().click();
+    await settle();
+    chips()[1]?.click();
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    outside.focus();
+    release();
+    await settle();
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
+  });
+
+  test("finding 6, S5: with no item left the tools are hidden and unreachable, and the strip says it is empty", async () => {
+    slides = slides.slice(0, 1);
+    document.body.innerHTML = `<main id="page">${render()}</main>`;
+    await mount();
+    tool("remove").focus();
+    tool("remove").click();
+    await settle();
+    expect(chips()).toHaveLength(0);
+    expect(toolsGroup().closest("[hidden]")).not.toBeNull();
+    expect(strip().hasAttribute("data-empty")).toBe(true);
+    expect(strip().hasAttribute("data-tools-open")).toBe(false);
+    expectSound("empty");
+  });
+
+  /** A small seeded generator, so a failing sequence can be replayed. */
+  const random = (seed: number) => {
+    let t = seed >>> 0;
+    return () => {
+      t += 0x6d2b79f5;
+      let r = Math.imul(t ^ (t >>> 15), t | 1);
+      r ^= r + Math.imul(r ^ (r >>> 7), r | 61);
+      return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+    };
+  };
+
+  test.each([1, 2, 3, 4, 5, 6, 7, 8])(
+    "seed %i: over random switches, tools, compact flips, removals to empty and re-dresses, one reachable Tab stop and aria-expanded in sync (S1 to S5)",
+    async (seed) => {
+      const next = random(seed);
+      const pick = <T>(all: readonly T[]): T | undefined => all[Math.floor(next() * all.length)];
+      await mount();
+      expectSound("mount");
+      const steps: string[] = [];
+      for (let step = 0; step < 24; step += 1) {
+        const kind = pick(["switch", "open", "close", "compact", "focus", "empty", "redress"] as const);
+        steps.push(kind ?? "");
+        switch (kind) {
+          case "switch": {
+            const chip = pick(chips().filter(reachable));
+            chip?.focus();
+            chip?.click();
+            break;
+          }
+          case "open":
+            if (more() && reachable(more() as HTMLButtonElement)) {
+              more()?.focus();
+              more()?.click();
+            }
+            break;
+          case "close":
+            if (reachable(close())) close().click();
+            break;
+          case "compact":
+            await flipCompact(!touch);
+            break;
+          case "focus":
+            pick(buttons().filter(reachable))?.focus();
+            break;
+          case "empty":
+            for (let guard = 0; guard < 10 && chips().length > 0; guard += 1) {
+              if (more() && reachable(more() as HTMLButtonElement)) more()?.click();
+              const remove = tool("remove");
+              if (!remove || !reachable(remove)) break;
+              remove.focus();
+              remove.click();
+              await settle();
+            }
+            break;
+          case "redress":
+            // Every write detaches and dresses the list again (F3): Add is the one that works on an empty list too.
+            if (reachable(addButton())) {
+              addButton().focus();
+              addButton().click();
+              await settle();
+            }
+            break;
+          default:
+            break;
+        }
+        await settle();
+        expectSound(`seed ${seed}: ${steps.join(", ")}`);
+      }
+    },
+    20_000,
+  );
+});
