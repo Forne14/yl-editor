@@ -52,7 +52,7 @@ export interface EditableListAttrs {
   keyBy?: "value";
   /**
    * `"stack"`: the items are stacked in one box (a slideshow, a hero). The chrome draws one frame and one strip of
-   * chips instead of per-item tools, and shows one item at a time while editing (docs/chrome.md → Lists → Stacked).
+   * chips instead of per-item tools, and shows one item at a time while editing (docs/chrome.md → Lists).
    */
   layout?: "stack";
 }

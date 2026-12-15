@@ -180,7 +180,7 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
   const buildChip = (item: ItemRecord, index: number): HTMLElement => {
     const id = stackId(item);
     const chip = element("button", { type: "button", class: "cms-btn cms-list__chip", "data-id": id, tabindex: "-1" }, [
-      element("span", { class: "cms-list__chip-n", "aria-hidden": "true" }, [String(index + 1)]),
+      element("span", { class: "cms-list__chip-n" }, [String(index + 1)]),
       element("span", { class: "cms-list__chip-name" }, [itemName(record, item, strings)]),
     ]);
     chip.addEventListener("click", () => {
@@ -406,7 +406,7 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
     if (hidden)
       host.warn(
         "host-hides",
-        `${record.id}: the current item is hidden by the host (visibility, opacity, pointer-events, inert or aria-hidden). While editing, render every item paintable and not inert; the chrome hides the ones that aren't current. See docs/chrome.md → Lists → Stacked.`,
+        `${record.id}: the current item is hidden by the host (visibility, opacity, pointer-events, inert or aria-hidden). While editing, render every item paintable and not inert; the chrome hides the ones that aren't current. See docs/chrome.md → Lists.`,
       );
   };
   const revealChip = (always: boolean) => {
