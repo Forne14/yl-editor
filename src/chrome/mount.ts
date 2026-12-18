@@ -1288,8 +1288,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       for (const record of fields) record.detach?.();
       for (const list of lists) list.detach?.();
       for (const group of groups) group.detach?.();
-      // Done gives every stack back: the next Edit starts on the item holding focus, else the first (Q2).
-      stacks.clear();
+      // Done gives every stack back but its epoch: the next Edit starts on the item holding focus, else the first (Q2),
+      // and a write pressed before Done never matches an epoch of the next session (F4).
+      for (const [id, state] of stacks) stacks.set(id, stackStep(state, { type: "done" }).state);
       // Not editing: this check watches nothing, so the watch lets go of every outline it held.
       outlines.check();
       enterButton.focus();
@@ -1414,7 +1415,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   // Invariants:
   // - One core state per list, keyed by its id (`docKey:path`) only (D2): every dressed copy steps the same state, so a
   //   choice in one copy is current in all of them, and the epoch a write captured is the list's. Nothing is kept per
-  //   copy, and nothing of the view (no scroll offset, D1). Cleared by Done; nothing else holds a stack.
+  //   copy, and nothing of the view (no scroll offset, D1). Done steps every state with `done`: all of it goes back but
+  //   the epoch, which only grows for the mount's lifetime (F4, review round 4), so an Add, Duplicate or Undo captured in
+  //   one editing session never takes the item in the next. Bound: one entry per list id the mount has dressed, kept
+  //   across Done and dropped with the mount. Not editing, nothing steps a state: a write that lands after Done finds no
+  //   dressed copy (`list.stack` unset), and a hold's release is a step that changes nothing.
   // - Every change of what is current goes through `stackDispatch`, which steps the core and carries out its effects:
   //   `show` and the tools on every dressed copy's live shell (`list.stack`), the announcement and the widget once. No
   //   other code decides it. A re-dress is a `dress` event, so Discard, Restore, catch-up, swap, refresh, Move and a
@@ -1443,9 +1448,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   function stackDispatch(list: ListRecord, event: StackEvent): void {
     const before = stacks.get(list.id) ?? initialStack;
     const { state, effects } = stackStep(before, event);
-    if (event.type === "done") stacks.delete(list.id);
-    // A step that changes nothing stores nothing: a hold released after Done leaves no stack behind.
-    else if (state !== before) stacks.set(list.id, state);
+    // A step that changes nothing stores nothing: a hold released after Done leaves the state as Done left it.
+    if (state !== before) stacks.set(list.id, state);
     for (const effect of effects) {
       if (effect.type === "show") for (const copy of stackCopies(list)) copy.stack?.show(effect.id);
       else if (effect.type === "close-widget") closeActive(false, true);

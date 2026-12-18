@@ -14,7 +14,9 @@
 //   (`scaleOf`), lengths a custom property would leave unresolved (the pad, the gap, the safe area) from a probe element
 //   whose real properties the browser resolves. A box with no area draws nothing (`data-undrawn`), read again next paint.
 // - Clips are the list's ancestors that cut off at their own padding box (`clipsContent`): never html, and never body
-//   while its overflow is the viewport's (html's is `visible`). The list itself is one when it clips (`own`, with its
+//   while its overflow is the viewport's (html's is `visible`). Only the ones its containing-block chain passes through count
+//   (`clippingChain`): a fixed or absolute list escapes those below its block, and transform, filter, perspective,
+//   `contain` and `will-change` make a block as position does. The list itself is one when it clips (`own`, with its
 //   own radius, P13): the frame and its halo are drawn inside it like inside any clip. The viewport is cut to once, in
 //   `frameArea`. All are read again each paint: nothing about a clip is cached.
 // - Paint order: the frame, its halo and its tag above every item whatever the host's z-index, the strip above them
@@ -25,8 +27,9 @@
 //   in them. Nothing of the view is kept: no scroll offset. Each paint, once it has sized the strip, scrolls the current
 //   chip in (the previous one peeking, Q7) when the chips' row has a new size since the last time it did; this
 //   dressing's first paint always does. `chipsSize` is that one string, per dressing. A paint whose `compact` differs
-//   from this dressing's last paint is a flip and tells the core (`host.flip`), which closes the tools; the first paint
-//   (`painted` unset) has nothing to differ from.
+//   from this dressing's last drawn paint is a flip and tells the core (`host.flip`), which closes the tools; the first
+//   drawn paint (`painted` unset) has nothing to differ from. Only a drawn paint measures a layout: one that draws
+//   nothing (`data-undrawn`) keeps the last `compact` (before any drawn paint, the touch guess) and never flips.
 // - One paint per animation frame (`schedule`). Bounds, per list: one ResizeObserver (the list, the strip and the
 //   list's clipping ancestors), one capture scroll listener on the document, one window resize listener, one subscription to the bar's
 //   box (the mount owns the bar and reads it once, F8). `detach` releases all four, the frame request, a chip drag and
@@ -76,6 +79,8 @@ import {
 import {
   chipCues,
   chooseDock,
+  clippingChain,
+  formsContainingBlock,
   frameArea,
   isCompact,
   placeStrip,
@@ -142,24 +147,33 @@ function radiusOf(node: HTMLElement, box: Rect): number {
 }
 
 /**
- * The ancestors that clip the list (P12, F7): every one whose computed style clips, counted only if the list's
- * containing block is inside it (an absolutely positioned list escapes a clipping parent above its positioned one).
+ * The ancestors that clip the list (P12, F7): every one whose computed style clips, counted only once the list's
+ * containing-block chain reaches it (`clippingChain`). Html is never one: its overflow is the viewport's.
  */
 function clippingAncestors(host: HTMLElement): HTMLElement[] {
-  const position = getComputedStyle(host).position;
-  if (position === "fixed") return [];
-  let block: Element | null = host.parentElement;
-  if (position === "absolute") {
-    while (block && block !== document.documentElement && getComputedStyle(block).position === "static")
-      block = block.parentElement;
-  }
-  const found: HTMLElement[] = [];
-  let counting = position !== "absolute";
-  for (let node = host.parentElement; node && node !== document.documentElement; node = node.parentElement) {
-    if (!counting && node === block) counting = true;
-    if (counting && clipsContent(node)) found.push(node);
-  }
-  return found;
+  const nodes: HTMLElement[] = [];
+  for (let node = host.parentElement; node && node !== document.documentElement; node = node.parentElement)
+    nodes.push(node);
+  const chain = nodes.map((node) => {
+    const style = getComputedStyle(node);
+    return {
+      position: style.position,
+      clips: clipsContent(node),
+      containing: formsContainingBlock({
+        transform: style.transform,
+        filter: style.filter,
+        perspective: style.perspective,
+        contain: style.contain,
+        willChange: style.willChange,
+        backdropFilter: style.backdropFilter,
+        translate: style.translate,
+        rotate: style.rotate,
+        scale: style.scale,
+        containerType: style.containerType,
+      }),
+    };
+  });
+  return clippingChain(getComputedStyle(host).position, chain).flatMap((index) => nodes[index] ?? []);
 }
 
 export function attachStack(record: ListRecord, strings: Strings, handlers: ListHandlers, host: StackHost): void {
@@ -562,7 +576,8 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
       bar,
     });
     if (!placed) {
-      layout(touch());
+      // Nothing drawn, nothing measured: the last layout stands, so this is never a flip (D1, review round 4 finding 2).
+      render();
       frame.setAttribute("data-undrawn", "");
       strip.setAttribute("data-undrawn", "");
       return;

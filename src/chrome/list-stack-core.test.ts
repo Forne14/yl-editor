@@ -219,9 +219,9 @@ describe("what is current (P20 to P23, F4, F5, Q2)", () => {
     expect(run(at("c"), { type: "dress", ids: IDS }).state.epoch).toBe(1);
   });
 
-  test("Done and destroy: everything is given back and the next Edit starts afresh", () => {
+  test("Done and destroy: everything but the epoch is given back and the next Edit starts afresh (F4)", () => {
     const next = run(at("c", IDS, { toolsOpen: true }), { type: "done" });
-    expect(next.state).toEqual(initialStack);
+    expect(next.state).toEqual({ ...initialStack, epoch: 1 });
     expect(next.effects).toEqual([{ type: "release" }]);
   });
 
@@ -329,7 +329,10 @@ describe("what survives a rebuild: the item, not the view (D1)", () => {
   });
 
   test("D1: Done lets go of a held write with everything else", () => {
-    expect(run(run(open(), { type: "toolsPress" }).state, { type: "done" }).state).toEqual(initialStack);
+    expect(run(run(open(), { type: "toolsPress" }).state, { type: "done" }).state).toEqual({
+      ...initialStack,
+      epoch: 1,
+    });
   });
 });
 
