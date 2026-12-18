@@ -484,7 +484,10 @@ that runs once. Visitors keep your slideshow unchanged.
 show the new item only if you haven't switched or started typing since; removing the current item shows the next (else
 the previous). A move, a drop, a refused write, Discard, Restore, a catch-up, a swap or a refresh keeps the current item
 by its key, else the nearest one. Go to field on a field in a hidden item shows that item first. Discarding a
-never-published document undresses the list, as Done.
+never-published document undresses the list, as Done. The same list rendered twice on a page (say a desktop and a mobile copy) shares one
+current item: choosing it in one copy shows it in every copy. After any write the chips scroll back to the current
+chip; the phone's tools stay open across a write made from them, and close when the strip switches between the phone
+row and the wide row. A tools row too wide for a narrow frame scrolls, with the same fade as the chips.
 
 **Warnings** (`console.warn`, once per kind per list per mount): a layout on a value list or an unknown layout value
 (ignored); the current item is hidden by your page (it breaks the contract above).
