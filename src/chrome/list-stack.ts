@@ -14,7 +14,9 @@
 //   (`scaleOf`), lengths a custom property would leave unresolved (the pad, the gap, the safe area) from a probe element
 //   whose real properties the browser resolves. A box with no area draws nothing (`data-undrawn`), read again next paint.
 // - Clips are the list's ancestors that cut off at their own padding box (`clipsContent`): never html, and never body
-//   while its overflow is the viewport's (html's is `visible`). The viewport is cut to once, in `frameArea`.
+//   while its overflow is the viewport's (html's is `visible`). The list itself is one when it clips (`own`, with its
+//   own radius, P13): the frame and its halo are drawn inside it like inside any clip. The viewport is cut to once, in
+//   `frameArea`. All are read again each paint: nothing about a clip is cached.
 // - Paint order: the frame, its halo and its tag above every item whatever the host's z-index, the strip above them
 //   (chrome.css, stacked lists). Neither takes a host element's place in hit testing: the frame takes no pointer.
 // - The chips' fade (Q7) is `chipCues` over the scroller's numbers as read, in either direction (RTL's scrollLeft runs
@@ -41,7 +43,8 @@
 //     can't act) has none.
 // - Keyboard (Q11): the strip is one toolbar and one Tab stop; arrows move over the reachable buttons (mirrored in RTL),
 //   Home and End go to the ends; Enter or Space on a chip shows its item, Enter on the current chip focuses its first
-//   field. A chip drag (mouse and pen only, Q5) moves chips, and calls `drop` on release. Only a press on a chip
+//   field. Focus after a re-dress (`focusStrip`, S7) goes to the same control: the same tool, the opposite one at an
+//   end, the dragged item's chip after a chip drag (the strip has no grip), else the current chip. A chip drag (mouse and pen only, Q5) moves chips, and calls `drop` on release. Only a press on a chip
 //   (`.cms-list__chip`) may start one: never the more button that shares its chipset.
 // - One drag per strip: `endDrag` is set exactly while one runs and clears itself first; its document listeners are
 //   removed whichever way it ends (up, cancel, Escape, detach).
@@ -326,9 +329,12 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
     render();
   });
 
-  function focusChip(): void {
-    const chip = currentId === undefined ? null : chipOf(currentId);
-    (chip && reachable(chip) ? chip : buttons().find(reachable))?.focus();
+  /** `id`'s chip (the current one by default) when reachable, else the current chip, else the first reachable button. */
+  function focusChip(id: string | undefined = currentId): void {
+    const wanted = id === undefined ? null : chipOf(id);
+    const current = currentId === undefined ? null : chipOf(currentId);
+    const target = [wanted, current].find((node) => node !== null && reachable(node)) ?? buttons().find(reachable);
+    target?.focus();
   }
 
   function focusTool(preferred: ItemAction | undefined): void {
@@ -516,6 +522,8 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
     const bar = host.bar.box();
     const placed = frameArea({
       list: origin.box,
+      // A list that clips (`overflow: hidden; border-radius` on the `ul`) cuts the frame's halo like an ancestor would.
+      own: clipsContent(list) ? { pad, radius: radiusOf(list, origin.box) * k } : undefined,
       clips,
       viewport: { l: 0, t: 0, r: window.innerWidth, b: window.innerHeight },
       margin: { l: side("left"), t: side("top"), r: side("right"), b: side("bottom") },
@@ -692,9 +700,11 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
     // Names, and what the strip offers (the mount shows or hides Undo), are read again.
     refreshNames: render,
     // `preferred`'s tool, the opposite at an end, else (and with no preference) the current chip, else the first
-    // reachable button (StackLive, F3, S7).
-    focusStrip: (preferred) => {
-      if (preferred !== undefined) focusTool(preferred);
+    // reachable button (StackLive, F3, S7). A `preferred` the strip has no tool for (the grip, after a chip drag) is the
+    // same control: `chip`'s own chip, when reachable.
+    focusStrip: (preferred, chip) => {
+      if (preferred !== undefined && tools.some((node) => node.dataset.action === preferred)) focusTool(preferred);
+      else if (preferred !== undefined && chip !== undefined) focusChip(chip);
       else focusChip();
     },
   };

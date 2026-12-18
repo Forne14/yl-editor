@@ -24,6 +24,7 @@ let listAttrs: EditableListAttrs;
 let arrayCalls: { op: ArrayOp }[];
 let arrayGate: Promise<void> | undefined;
 let handle: EditorHandle | undefined;
+let checkAnswer: unknown = { ready: true };
 
 const attrs = (record: Record<string, string>) =>
   Object.entries(record)
@@ -89,6 +90,7 @@ function installFetch(): void {
         version += 1;
         return json({ document: wireDocument() });
       }
+      if (route === "POST /api/content/publish-check") return json(checkAnswer);
       if (route === "POST /api/content/field") {
         version += 1;
         return json({ document: wireDocument() });
@@ -142,6 +144,7 @@ beforeEach(() => {
   };
   arrayCalls = [];
   arrayGate = undefined;
+  checkAnswer = { ready: true };
   sessionStorage.clear();
   document.body.innerHTML = `<main id="page">${render()}</main>`;
   installFetch();
@@ -271,6 +274,51 @@ describe("choosing an item", () => {
     await mount();
     items()[3]?.querySelector<HTMLElement>("h2")?.click();
     expect(current()).toBe(3);
+  });
+
+  test("code review round 3 finding 3, P17: Go to field shows the item of the field readiness focuses, in its own copy", async () => {
+    // Two copies of the list. The first renders a field under each caption (`caption.note`), the second the caption
+    // itself. The issue is on the second item's caption: readiness focuses the second copy's caption, exactly, so that
+    // copy's item must be the one shown, not the first copy's whose path only starts with it.
+    const edit = editable(KEY);
+    const copy = (field: string) =>
+      `<ul${attrs(edit.list("hero", listAttrs))}>${slides
+        .map((slide, index) => {
+          const path = itemPath("hero", slide, index);
+          return `<li${attrs(edit.item("hero", slide, index))}><h2${attrs(edit(`${path}.title`, "text"))}>${slide.title}</h2><p${attrs(edit(`${path}.${field}`, "text"))}>${slide.caption}</p></li>`;
+        })
+        .join("")}</ul>`;
+    document.body.innerHTML = `<main id="page">${copy("caption.note")}${copy("caption")}</main>`;
+    checkAnswer = {
+      ready: false,
+      issues: [{ path: ["hero", 1, "caption"], field: "hero[_key=s2].caption", message: "Write a caption" }],
+    };
+    await mount();
+    const [first, second] = [...document.querySelectorAll<HTMLElement>(`[data-edit-list="${LIST}"]`)];
+    const currentIn = (copyOf: HTMLElement | undefined) =>
+      [...(copyOf?.querySelectorAll<HTMLElement>("[data-edit-item]") ?? [])].findIndex((item) =>
+        item.classList.contains("cms-item--current"),
+      );
+    // A change this session, so the document is listed in the Publish sheet.
+    const title = first?.querySelector<HTMLElement>("h2") as HTMLElement;
+    title.click();
+    title.textContent = "Salt flats at dawn";
+    title.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await settle();
+    [...document.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Publish" && !button.closest("[hidden]"))
+      ?.click();
+    await settle();
+    const goTo = document.querySelector<HTMLButtonElement>(
+      '.cms-sheet button[aria-label="Go to field: Write a caption"]',
+    );
+    expect(goTo).not.toBeNull();
+    goTo?.click();
+    await settle();
+    const caption = second?.querySelector<HTMLElement>('[data-edit-field="pages/home:hero[_key=s2].caption"]');
+    expect(document.activeElement).toBe(caption);
+    expect(currentIn(second)).toBe(1);
+    expect(currentIn(first)).toBe(0);
   });
 
   test("a switch closes the open widget of the old item the way an outside click does (P18)", async () => {
@@ -674,6 +722,24 @@ describe("placement is written as custom properties from the boxes read (P12 to 
     expect(strip().getAttribute("data-dock")).toBe("bottom");
   });
 
+  test("code review round 3 finding 1, P13: a list that clips with its own radius insets the frame by 0.3 of it", async () => {
+    const style = document.createElement("style");
+    style.textContent = `[data-edit-list] { overflow: hidden; border-top-left-radius: 60px; border-top-right-radius: 60px;
+      border-bottom-right-radius: 60px; border-bottom-left-radius: 60px; }`;
+    document.head.append(style);
+    try {
+      await mount();
+      layOut();
+      window.dispatchEvent(new Event("resize"));
+      await settle();
+      const frame = list().querySelector<HTMLElement>(".cms-list__frame") as HTMLElement;
+      expect(frame.style.getPropertyValue("--cms-stack-left")).toBe("18px");
+      expect(frame.style.getPropertyValue("--cms-stack-width")).toBe("1244px");
+    } finally {
+      style.remove();
+    }
+  });
+
   test("D3: a field under the bottom strip, in any item, docks the strip at the top for the whole list", async () => {
     await mount();
     layOut({ "hero[_key=s4].caption": box(40, 740, 400, 40) });
@@ -847,6 +913,25 @@ describe("the strip's state has one writer (S1 to S7, code review round 1)", () 
     document.dispatchEvent(up);
     chip.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
     expect(current()).toBe(0);
+  });
+
+  test("code review round 3 finding 2, S7: after a chip drag, focus lost to the re-dress goes to the moved item's chip, not a tool", async () => {
+    await mount();
+    const down = new Event("pointerdown", { bubbles: true }) as Event & Record<string, unknown>;
+    Object.assign(down, { pointerType: "mouse", button: 0, pointerId: 1, clientX: 0, clientY: 0 });
+    chips()[1]?.dispatchEvent(down);
+    const move = new Event("pointermove", { bubbles: true }) as Event & Record<string, unknown>;
+    Object.assign(move, { pointerId: 1, clientX: 300, clientY: 0 });
+    document.dispatchEvent(move);
+    const up = new Event("pointerup", { bubbles: true }) as Event & Record<string, unknown>;
+    Object.assign(up, { pointerId: 1, clientX: 300, clientY: 0 });
+    document.dispatchEvent(up);
+    await settle();
+    expect(arrayCalls).toHaveLength(1);
+    // The drag moved "Harbour" to the end; the first item stays current (a drop never switches).
+    expect(chipNames()).toEqual(["1Salt flats", "2Kiln room", "3Market", "4Lisbon", "5Harbour"]);
+    expect(current()).toBe(0);
+    expect(document.activeElement).toBe(chips()[4]);
   });
 
   test("code review round 2 finding 3, Q5: a press on the current chip's more button that drifts is no chip drag", async () => {

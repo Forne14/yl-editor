@@ -98,7 +98,7 @@ import {
   sameMediaValue,
 } from "./media-value.ts";
 import { confirmPlan, rowView, type Issue } from "./readiness-core.ts";
-import { createReadiness, type ResolvedIssue } from "./readiness.ts";
+import { createReadiness, focusTarget, type ResolvedIssue } from "./readiness.ts";
 import { ChangesUnavailableError, Session, type Review, type SaveSlot, type SaveState } from "./session.ts";
 import { format, mergeStrings, shortcutFor, type Strings } from "./strings.ts";
 import type {
@@ -1420,6 +1420,10 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   //   Restore, catch-up, swap, refresh, Move and a refused write all keep current on its key (P22, P23).
   // - The bar's box is read here once and handed to every stack list through one subscription (F8): one ResizeObserver
   //   on the bar and one window resize listener, both released by the disposer.
+  // - Focus into a stacked item shows that item first (P17), and the item is the one of the very record focused: Go to
+  //   field takes readiness's `focusTarget` (exact path, dressed), never a looser match of its own (review round 3).
+  // - Focus after a re-dress goes to the same control in the strip (S7): `focusTools` hands the strip the item, so a
+  //   grip (a chip drag) is that item's chip, never the strip's first tool.
   const stacks = new Map<string, { state: StackState; scroll: number | undefined }>();
   const stackKey = (list: ListRecord) => `${list.id}#${copiesOf(list.id).indexOf(list)}`;
   const stackIds = (list: ListRecord) => list.items.map(stackId);
@@ -2162,10 +2166,10 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    */
   function focusTools(item: ItemRecord | undefined, preferred?: ItemAction): void {
     // A stacked list has one strip, not a toolbar per item: focus goes to the same tool in it, else the current chip (F3),
-    // and only when the re-dress dropped it to the body (S7).
+    // and only when the re-dress dropped it to the body (S7). A grip (a chip drag) is the item's own chip.
     const stacked = item && lists.find((list) => list.stack && list.items.includes(item));
-    if (stacked?.stack) {
-      if (focusLost()) stacked.stack.focusStrip(preferred);
+    if (item && stacked?.stack) {
+      if (focusLost()) stacked.stack.focusStrip(preferred, stackId(item));
       return;
     }
     const tools = item?.element.querySelector<HTMLElement>(":scope > .cms-item__tools");
@@ -3528,13 +3532,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
                 // The sheet closes first (its teardown ends the check), then the field scrolls in and takes focus.
                 sheet.close(false);
                 // A field in a stacked list's hidden item: its item shows first, so the field can take focus (P17).
-                const target = fields.find(
-                  (record) =>
-                    record.info.key === key &&
-                    (record.info.path === path ||
-                      record.info.path.startsWith(`${path}.`) ||
-                      record.info.path.startsWith(`${path}[`)),
-                );
+                // The record is the one the `focus` effect below takes, by readiness's own resolution, so the item
+                // shown and the field focused are the same in every copy.
+                const target = focusTarget(fields, key, path);
                 if (target) revealStacked(target.element);
                 readiness.dispatch({ type: "goTo", key, path });
               },
