@@ -3,6 +3,9 @@
 // aria-current, focus after a re-dress (F3), the warnings (once per kind), the observers and listeners (one each), the
 // placement it writes as custom properties. The rules themselves are list-stack-core.test.ts's; geometry, focus order
 // and touch in a real browser are e2e/lists-stack.spec.ts's (happy-dom proves none of them).
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { editable, itemPath, type EditableListAttrs } from "../editable.ts";
 import { applyArrayOp, parsePath } from "../path.ts";
@@ -115,6 +118,7 @@ async function mount(extra: EditorOptions = {}): Promise<void> {
 const list = () => document.querySelector<HTMLElement>(`[data-edit-list="${LIST}"]`) as HTMLElement;
 const items = () => [...list().querySelectorAll<HTMLElement>("[data-edit-item]")];
 const strip = () => list().querySelector<HTMLElement>(":scope > .cms-list__index") as HTMLElement;
+const toolbar = () => strip().querySelector<HTMLElement>(':scope > [role="toolbar"]') as HTMLElement;
 const chips = () => [...strip().querySelectorAll<HTMLButtonElement>(".cms-list__chip")];
 const chipNames = () => chips().map((chip) => chip.textContent);
 const current = () => chips().findIndex((chip) => chip.getAttribute("aria-current") === "true");
@@ -188,11 +192,22 @@ describe("a stacked list while editing (R1, R2, P6)", () => {
 
   test("the strip is one toolbar named by the list's label, with the tools named for the current item", async () => {
     await mount();
-    expect(strip().getAttribute("role")).toBe("toolbar");
-    expect(strip().getAttribute("aria-label")).toBe("Slides");
+    expect(toolbar().getAttribute("aria-label")).toBe("Slides");
     expect(strip().querySelector('[role="group"]')?.getAttribute("aria-label")).toBe("Salt flats, 1 of 5: actions");
     expect(tool("up").getAttribute("aria-disabled")).toBe("true");
     expect(tool("down").getAttribute("aria-label")).toBe("Move later");
+  });
+
+  test("code review round 5 finding 1: every child the chrome adds to a host `ul` is a plain `li`, the toolbar inside the strip (axe `list`)", async () => {
+    await mount();
+    for (const child of list().children) {
+      expect(child.tagName).toBe("LI");
+      expect(child.getAttribute("role")).toBeNull();
+    }
+    expect(strip().hasAttribute("aria-label")).toBe(false);
+    // The toolbar holds every button the strip shows, so it is the one Tab stop and the arrows' range.
+    expect(toolbar().querySelectorAll("button")).toHaveLength(strip().querySelectorAll("button").length);
+    expect(toolbar().querySelectorAll('button[tabindex="0"]')).toHaveLength(1);
   });
 
   test("Edit starts on the item holding focus, else the first (Q2)", async () => {
@@ -608,6 +623,42 @@ describe("the phone's strip: tools replace the chips (Q3, T1)", () => {
     await settle();
     expect(strip().hasAttribute("data-tools-open")).toBe(true);
     expect(document.activeElement).toBe(tool("down"));
+  });
+
+  test("code review round 5 finding 2, Q5: a pen over the chips stops the row's own pan, so its drag isn't cancelled; a finger gives the pan back", async () => {
+    const style = document.createElement("style");
+    style.textContent = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "chrome.css"), "utf8");
+    document.head.append(style);
+    try {
+      await mount();
+      const chip = chips()[1] as HTMLElement;
+      const row = chip.closest(".cms-list__chips") as HTMLElement;
+      const pointer = (type: string, pointerType: string, buttons = 1, target: Element = chip) => {
+        const event = new Event(type, { bubbles: true }) as Event & Record<string, unknown>;
+        Object.assign(event, { pointerType, button: 0, buttons, pointerId: 7, clientX: 0, clientY: 0 });
+        target.dispatchEvent(event);
+      };
+      // At rest a finger pans the row both ways (it has no chip drag, Q5).
+      expect(getComputedStyle(chip).touchAction).not.toBe("pan-y");
+      // A mouse never pans: it changes nothing.
+      pointer("pointerover", "mouse");
+      expect(getComputedStyle(chip).touchAction).not.toBe("pan-y");
+      // A pen that hovers is seen before it touches: the pan is off for its press, and back once it leaves the row.
+      pointer("pointerover", "pen", 0);
+      expect(getComputedStyle(chip).touchAction).toBe("pan-y");
+      pointer("pointerleave", "pen", 0, row);
+      expect(getComputedStyle(chip).touchAction).not.toBe("pan-y");
+      pointer("pointerover", "pen", 0);
+      pointer("pointerdown", "touch");
+      expect(getComputedStyle(chip).touchAction).not.toBe("pan-y");
+      // A pen with no hover is seen first at its press: from then on the chips keep its pan off.
+      pointer("pointerover", "pen");
+      pointer("pointerdown", "pen");
+      pointer("pointerleave", "pen", 0, row);
+      expect(getComputedStyle(chip).touchAction).toBe("pan-y");
+    } finally {
+      style.remove();
+    }
   });
 
   test("touch has no chip drag (Q5)", async () => {
