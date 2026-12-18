@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Stacked lists: three decisions after review round 3 (#83)</title>
+    <meta
+      name="claude:search"
+      content="A decision page for an editor library's slideshow editing strip: after three code review rounds, the recurring bugs are traced to three product choices, each shown with today's behaviour, the options, what the editor and the site developer see, and a recommendation."
+    />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: light-dark(#fff, #12151b);
+        --ink: light-dark(#121212, #eef0f3);
+        --mute: light-dark(#555, #a8adb6);
+        --red: light-dark(#e3120b, #ff6a5f);
+        --slate: light-dark(#2e6f8e, #7fb6d1);
+        --panel: light-dark(#e3ecf0, #1c2630);
+        --line: light-dark(#cfd9de, #2c3842);
+      }
+      :root[data-theme="light"] {
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          16px/1.55 Inter,
+          system-ui,
+          sans-serif;
+        overflow-x: clip;
+      }
+      main {
+        max-width: 1100px;
+        margin: 0 auto;
+        padding: 24px 16px 64px;
+      }
+      .tab {
+        display: inline-block;
+        background: var(--red);
+        color: #fff;
+        font-weight: 700;
+        padding: 4px 10px;
+        font-size: 14px;
+      }
+      h1 {
+        font:
+          600 clamp(30px, 4.6vw, 46px) / 1.08 "Source Serif 4",
+          Georgia,
+          serif;
+        margin: 14px 0 10px;
+      }
+      h2 {
+        font:
+          600 26px/1.15 "Source Serif 4",
+          Georgia,
+          serif;
+        margin: 0 0 8px;
+      }
+      p {
+        max-width: 72ch;
+      }
+      .lede {
+        font-size: 18px;
+        color: var(--mute);
+      }
+      section {
+        border-top: 1px solid var(--ink);
+        padding-top: 18px;
+        margin-top: 40px;
+      }
+      .rounds {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+        margin: 18px 0;
+      }
+      .rounds div {
+        background: var(--panel);
+        padding: 12px 14px;
+      }
+      .rounds b {
+        display: block;
+        font-size: 30px;
+        color: var(--red);
+      }
+      .opts {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+        gap: 12px;
+      }
+      .opt {
+        border: 1px solid var(--line);
+        padding: 12px 14px;
+      }
+      .opt.rec {
+        border: 2px solid var(--slate);
+      }
+      .opt h3 {
+        margin: 0 0 6px;
+        font-size: 17px;
+      }
+      .opt .who {
+        font-size: 14px;
+        color: var(--mute);
+      }
+      .rec-tag {
+        color: var(--slate);
+        font-weight: 700;
+        font-size: 14px;
+      }
+      .today {
+        background: var(--panel);
+        padding: 10px 14px;
+        margin: 10px 0 14px;
+      }
+      code {
+        font-size: 14px;
+        overflow-wrap: anywhere;
+      }
+      ul {
+        padding-left: 20px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <span class="tab">yl-editor · #83 · PR #104</span>
+      <h1>Three rounds kept finding the strip losing what it was doing. Three choices would stop it.</h1>
+      <p class="lede">
+        Every write (Add, Move, Duplicate, Remove) rebuilds the stacked list's strip from scratch, and so does any
+        layout flip between the phone row and the wide row. Each thing the strip is asked to remember across a rebuild
+        is a mechanism, and each mechanism has drawn a bug. Below: what it remembers today, and simpler rules.
+      </p>
+      <div class="rounds">
+        <div><b>6</b>round 1: tab stop, aria-expanded, focus after Add, empty tools…</div>
+        <div><b>4</b>round 2: z-order, RTL fade, ··· drag, body clip</div>
+        <div><b>6</b>round 3: tools open after a widen, scroll restored too early, focus after a drag, copies…</div>
+      </div>
+      <p>
+        No false positives in 16 findings. The clear bugs from round 3 (the list's own clip, focus after a drag, Go to
+        field in two copies) are being fixed now. These three are choices only you can make.
+      </p>
+
+      <section>
+        <h2>1 · What survives a rebuild or a layout flip</h2>
+        <div class="today">
+          <b>Today (F3 and S1–S7):</b> the strip keeps the current item, the phone tools open or closed, the chips'
+          scroll offset, and the focused control. Rounds 1 and 3 each found a case where one of those came back wrong
+          (tools still open after widening the window, the offset clamped because it was restored before the strip was
+          sized).
+        </div>
+        <div class="opts">
+          <div class="opt rec">
+            <span class="rec-tag">Recommended</span>
+            <h3>A · Keep the item, re-show the chip</h3>
+            <ul>
+              <li>
+                Kept: the current item, and the phone tools open across a write started from the tools (so pressing
+                Earlier three times works).
+              </li>
+              <li>
+                Reset: a layout flip closes the phone tools. After any rebuild the chips scroll to show the current
+                chip, the one before it peeking (Q7); no saved offset.
+              </li>
+              <li>Focus: as S7.</li>
+            </ul>
+            <p class="who">
+              Editor: after a move, the strip shows the slide they just moved, which is what they were looking at.
+              Developer: nothing changes. Removes two mechanisms (saved offset, tools across flips).
+            </p>
+          </div>
+          <div class="opt">
+            <h3>B · Keep everything, fix each case</h3>
+            <p>
+              Keep F3 as written and fix each bug in place: restore the offset after the first paint, close the tools on
+              a flip by hand.
+            </p>
+            <p class="who">
+              Editor: the strip stays exactly where they left it, even scrolled away from the current chip. More cases
+              for review to find.
+            </p>
+          </div>
+          <div class="opt">
+            <h3>C · Reset everything</h3>
+            <p>Every rebuild closes the tools and re-shows the current chip.</p>
+            <p class="who">
+              Editor: on a phone, every move closes the tools, so "put it first" from slide 3 takes four extra taps.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>2 · The same stacked list twice on a page</h2>
+        <div class="today">
+          <b>Today (F5):</b> each copy (say a desktop and a mobile hero) has its own current item, keyed by its position
+          among the copies. A swap that adds or drops a copy shifts every later copy onto a neighbour's state.
+        </div>
+        <div class="opts">
+          <div class="opt rec">
+            <span class="rec-tag">Recommended</span>
+            <h3>A · Copies share one current item</h3>
+            <p>Keyed by the list's document and path only. Choosing a slide in one copy shows it in every copy.</p>
+            <p class="who">
+              Editor: the copies show the same data, so they show the same slide; only one is usually visible at a size.
+              Developer: nothing to do. Nothing to key per copy.
+            </p>
+          </div>
+          <div class="opt">
+            <h3>B · Each copy its own, kept by element</h3>
+            <p>State follows each copy's element across swaps.</p>
+            <p class="who">
+              Editor: two copies can show different slides. Needs element tracking across swaps: one more mechanism.
+            </p>
+          </div>
+          <div class="opt">
+            <h3>C · Only the first copy is a stack</h3>
+            <p>Later copies are left undressed with a warning, once.</p>
+            <p class="who">
+              Editor: the mobile hero can't be edited on a phone if the desktop copy comes first in the markup.
+              Developer: must render one copy.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>3 · A frame too narrow for the phone tools</h2>
+        <div class="today">
+          <b>Today (not ruled):</b> when the frame is narrower than × plus four icon-over-word tools (about 300px), the
+          tools row scrolls sideways like the chips.
+        </div>
+        <div class="opts">
+          <div class="opt rec">
+            <span class="rec-tag">Recommended</span>
+            <h3>A · Scroll, with the same fade cue</h3>
+            <p>As built, plus the Q7 fade at the scrolled edge, so the hidden tool is signposted.</p>
+            <p class="who">Editor: one swipe to reach Remove on a very narrow frame. Developer: nothing.</p>
+          </div>
+          <div class="opt">
+            <h3>B · Icons only below a width</h3>
+            <p>Drop the words under about 300px; the labels stay as accessible names.</p>
+            <p class="who">Editor: all four fit, but Earlier and Later lose the words the picks asked for.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

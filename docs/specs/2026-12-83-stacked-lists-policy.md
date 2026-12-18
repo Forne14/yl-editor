@@ -234,3 +234,18 @@ strip's state gets one policy, and the shell is reworked against it.
 - **S7 Focus after a write that doesn't take the current item.** Focus stays where the editor put it. Only when focus
   was lost to `body` (the pressed button was replaced by the re-dress) does it go to the same control in the strip
   (F3).
+
+## Rulings after review round 3 (Yassine, 2026-12-19)
+
+Rounds 1–3 found 6, 4 and 6 bugs (0 false positives). Half of them were one kind: the strip losing state when a
+rebuild (a write, or a layout flip between the phone row and the wide row) restores what it held. Decision page:
+`docs/specs/artefacts/2026-12-stacked-lists-review-rounds.html`. These supersede F3, F5 and S1 where they differ.
+
+- **D1 What survives a rebuild: the item, not the view.** Kept: the current item, and the phone tools stay open across a
+  write started from the tools (pressing Earlier three times works). Reset: a layout flip (compact to wide or back)
+  closes the phone tools. After any rebuild the chips scroll to show the current chip, with the one before it peeking
+  (Q7). No scroll offset is saved. Focus is as S7.
+- **D2 Copies share one current item.** State is keyed by the list's document and path only (`docKey:path`). Choosing an
+  item in one copy shows it in every copy; an Add, Duplicate or Undo epoch is per list, not per copy.
+- **D3 A frame too narrow for the phone tools:** the tools row scrolls, with the same fade cue at the scrolled edge as
+  the chips (Q7).
