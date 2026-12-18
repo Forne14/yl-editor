@@ -1397,15 +1397,14 @@
     max(var(--cms-space-3), env(safe-area-inset-bottom)) max(var(--cms-space-3), env(safe-area-inset-left));
 }
 
+/* The strip is a plain item of the host list (an `li` in a `ul`); its one child is the toolbar that lays the row out. */
 :where(.cms-root.cms-list__index) {
   position: absolute;
   top: var(--cms-strip-top, 0);
   left: var(--cms-strip-left, 0);
   z-index: var(--cms-z);
   box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  gap: var(--cms-space-2);
+  display: block;
   width: max-content;
   max-width: var(--cms-strip-max, 100%);
   margin: 0;
@@ -1416,6 +1415,13 @@
   color: var(--cms-fg);
   box-shadow: var(--cms-shadow);
   font-size: var(--cms-size-sm);
+}
+
+:where(.cms-root.cms-list__index > [role="toolbar"]) {
+  display: flex;
+  align-items: center;
+  gap: var(--cms-space-2);
+  min-width: 0;
 }
 
 :where(.cms-root .cms-list__chips) {
@@ -1458,6 +1464,13 @@
 
 :where(.cms-root .cms-list__chipset[data-dragging]) {
   opacity: 0.6;
+}
+
+/* Q5: a pen pressed on a chip drags it, so while a pen is over the chips (`data-pen`, set by its hover or press) the
+ * row doesn't pan sideways under it, which would cancel the drag (pointercancel). A finger pans the row both ways: it
+ * has no chip drag. Review round 5 finding 2. */
+:where(.cms-root .cms-list__chips[data-pen] .cms-list__chip) {
+  touch-action: pan-y;
 }
 
 :where(.cms-root .cms-list__chip) {

@@ -154,7 +154,10 @@ async function expectPaintedOnTop(page: Page): Promise<void> {
  * `ul` must keep it a valid list (code review round 5 finding 1, axe `list`). Firefox is skipped (FIREFOX_AXE_SEGFAULT).
  */
 async function expectListAxe(page: Page, browserName: string): Promise<void> {
-  if (browserName === "firefox") return;
+  if (browserName === "firefox") {
+    test.info().annotations.push({ type: "axe skipped", description: FIREFOX_AXE_SEGFAULT });
+    return;
+  }
   const { violations } = await new AxeBuilder({ page })
     .setLegacyMode()
     .withTags(WCAG_TAGS)
@@ -452,36 +455,84 @@ test.describe("a stacked hero at 390 x 844", () => {
   });
 });
 
-test.describe("the chips' row under a finger at 390 x 844", () => {
+test.describe("the chips' row under a finger and a pen at 390 x 844", () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  const row = (page: Page) => strip(page).locator(".cms-list__chips");
+  const scrolled = (page: Page) => row(page).evaluate((node) => Math.abs(node.scrollLeft));
+  const panOf = (page: Page) =>
+    chips(page)
+      .nth(1)
+      .evaluate((node) => getComputedStyle(node).touchAction);
+  /** A pointer event of `pointerType` on the second chip (a pen can't be driven from Playwright: only its events). */
+  const pointer = (page: Page, type: string, pointerType: string, buttons: number) =>
+    chips(page)
+      .nth(1)
+      .evaluate(
+        (node, init) => node.dispatchEvent(new PointerEvent(init.type, { ...init, bubbles: true, pointerId: 9 })),
+        { type, pointerType, buttons },
+      );
+  /** A real finger pan sideways from the second chip, through CDP's synthesized touch gesture (Chromium only). */
+  async function swipe(page: Page): Promise<void> {
+    const box = await chips(page).nth(1).boundingBox();
+    if (!box) throw new Error("the chip has no box");
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.synthesizeScrollGesture", {
+      x: Math.round(box.x + box.width / 2),
+      y: Math.round(box.y + box.height / 2),
+      xDistance: -100,
+      yDistance: 0,
+      gestureSourceType: "touch",
+      speed: 800,
+    });
+    await cdp.detach();
+  }
+  async function open(page: Page, demo: Demo): Promise<void> {
+    await demo.openEditor({ extra: "&stack=1" });
+    await expect(strip(page)).toHaveAttribute("data-compact", "");
+    await page.locator(".stack-hero").scrollIntoViewIfNeeded();
+    const overflow = await row(page).evaluate((node) => node.scrollWidth - node.clientWidth);
+    expect(overflow, "five chips overflow the phone's row").toBeGreaterThan(100);
+  }
+
+  test("code review round 5 finding 2, Q5: a pen over the chips turns their sideways pan off; a finger's press gives it back", async ({
+    page,
+    demo,
+  }) => {
+    await open(page, demo);
+    expect(await panOf(page)).not.toBe("pan-y");
+    await pointer(page, "pointerover", "pen", 0);
+    expect(await panOf(page)).toBe("pan-y");
+    await pointer(page, "pointerdown", "touch", 1);
+    expect(await panOf(page)).not.toBe("pan-y");
+  });
 
   test("code review round 5 finding 2, Q5: a finger still scrolls the chips' row sideways, starting on a chip", async ({
     page,
     demo,
     browserName,
   }) => {
-    // A real touch pan needs CDP's synthesized gesture: Chromium only. A pen drag is not reachable from Playwright.
     test.skip(browserName !== "chromium", "touch pan gestures are synthesized through CDP");
-    await demo.openEditor({ extra: "&stack=1" });
-    await expect(strip(page)).toHaveAttribute("data-compact", "");
-    await page.locator(".stack-hero").scrollIntoViewIfNeeded();
-    const row = strip(page).locator(".cms-list__chips");
-    const overflow = await row.evaluate((node) => node.scrollWidth - node.clientWidth);
-    expect(overflow, "five chips overflow the phone's row").toBeGreaterThan(20);
-    const before = await row.evaluate((node) => node.scrollLeft);
-    const chip = chips(page).nth(1);
-    const box = await chip.boundingBox();
-    if (!box) throw new Error("the chip has no box");
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send("Input.synthesizeScrollGesture", {
-      x: Math.round(box.x + box.width / 2),
-      y: Math.round(box.y + box.height / 2),
-      xDistance: -Math.min(overflow, 120),
-      yDistance: 0,
-      gestureSourceType: "touch",
-      speed: 800,
-    });
-    await cdp.detach();
-    await expect.poll(() => row.evaluate((node) => node.scrollLeft)).toBeGreaterThan(before + 10);
+    await open(page, demo);
+    const before = await scrolled(page);
+    await swipe(page);
+    await expect.poll(() => scrolled(page)).toBeGreaterThan(before + 10);
+  });
+
+  test("code review round 5 finding 2, Q5: while a pen is over the chips, a pan from a chip doesn't start (what cancelled the pen's drag)", async ({
+    page,
+    demo,
+    browserName,
+  }) => {
+    test.skip(browserName !== "chromium", "touch pan gestures are synthesized through CDP");
+    await open(page, demo);
+    await pointer(page, "pointerover", "pen", 0);
+    const before = await scrolled(page);
+    // The browser's pan is the same for a pen and a finger: with the chips' pan off, this one doesn't move the row.
+    // Its press is a finger's, so it gives the pan back (a documented limit: that first finger stroke is lost).
+    await swipe(page);
+    expect(await scrolled(page)).toBeLessThan(before + 2);
+    await swipe(page);
+    await expect.poll(() => scrolled(page)).toBeGreaterThan(before + 10);
   });
 });

@@ -626,39 +626,46 @@ describe("the phone's strip: tools replace the chips (Q3, T1)", () => {
   });
 
   test("code review round 5 finding 2, Q5: a pen over the chips stops the row's own pan, so its drag isn't cancelled; a finger gives the pan back", async () => {
-    const style = document.createElement("style");
-    style.textContent = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "chrome.css"), "utf8");
-    document.head.append(style);
-    try {
-      await mount();
-      const chip = chips()[1] as HTMLElement;
-      const row = chip.closest(".cms-list__chips") as HTMLElement;
-      const pointer = (type: string, pointerType: string, buttons = 1, target: Element = chip) => {
-        const event = new Event(type, { bubbles: true }) as Event & Record<string, unknown>;
-        Object.assign(event, { pointerType, button: 0, buttons, pointerId: 7, clientX: 0, clientY: 0 });
-        target.dispatchEvent(event);
-      };
-      // At rest a finger pans the row both ways (it has no chip drag, Q5).
-      expect(getComputedStyle(chip).touchAction).not.toBe("pan-y");
-      // A mouse never pans: it changes nothing.
-      pointer("pointerover", "mouse");
-      expect(getComputedStyle(chip).touchAction).not.toBe("pan-y");
-      // A pen that hovers is seen before it touches: the pan is off for its press, and back once it leaves the row.
-      pointer("pointerover", "pen", 0);
-      expect(getComputedStyle(chip).touchAction).toBe("pan-y");
-      pointer("pointerleave", "pen", 0, row);
-      expect(getComputedStyle(chip).touchAction).not.toBe("pan-y");
-      pointer("pointerover", "pen", 0);
-      pointer("pointerdown", "touch");
-      expect(getComputedStyle(chip).touchAction).not.toBe("pan-y");
-      // A pen with no hover is seen first at its press: from then on the chips keep its pan off.
-      pointer("pointerover", "pen");
-      pointer("pointerdown", "pen");
-      pointer("pointerleave", "pen", 0, row);
-      expect(getComputedStyle(chip).touchAction).toBe("pan-y");
-    } finally {
-      style.remove();
-    }
+    await mount();
+    const chip = chips()[1] as HTMLElement;
+    const row = chip.closest(".cms-list__chips") as HTMLElement;
+    const pointer = (type: string, pointerType: string, buttons = 1, target: Element = chip) => {
+      const event = new Event(type, { bubbles: true }) as Event & Record<string, unknown>;
+      Object.assign(event, { pointerType, button: 0, buttons, pointerId: 7, clientX: 0, clientY: 0 });
+      target.dispatchEvent(event);
+    };
+    const panOff = () => row.hasAttribute("data-pen");
+    // At rest a finger pans the row both ways (it has no chip drag, Q5).
+    expect(panOff()).toBe(false);
+    // A mouse never pans: it changes nothing.
+    pointer("pointerover", "mouse", 0);
+    pointer("pointerdown", "mouse");
+    expect(panOff()).toBe(false);
+    // A pen that hovers is seen before it touches: the pan is off for its press, and back once it leaves the row.
+    pointer("pointerover", "pen", 0);
+    expect(panOff()).toBe(true);
+    pointer("pointerleave", "pen", 0, row);
+    expect(panOff()).toBe(false);
+    pointer("pointerover", "pen", 0);
+    pointer("pointerdown", "touch");
+    expect(panOff()).toBe(false);
+    // A pen with no hover is seen first at its press: from then on the chips keep its pan off.
+    pointer("pointerover", "pen");
+    pointer("pointerdown", "pen");
+    pointer("pointerleave", "pen", 0, row);
+    expect(panOff()).toBe(true);
+    // The stylesheet turns that attribute into the chips' `touch-action`, and nothing else gives a chip one (happy-dom
+    // doesn't compute `touch-action` through `:where()`, so the rule is read as text; e2e reads it computed).
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "chrome.css"), "utf8").replace(
+      /\/\*[\s\S]*?\*\//g,
+      "",
+    );
+    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(
+      ([, selector, body]) => /cms-list__chip\b/.test(selector ?? "") && /touch-action/.test(body ?? ""),
+    );
+    expect(rules.map(([, selector, body]) => [selector?.trim(), body?.match(/touch-action:\s*([^;]+)/)?.[1]])).toEqual([
+      [":where(.cms-root .cms-list__chips[data-pen] .cms-list__chip)", "pan-y"],
+    ]);
   });
 
   test("touch has no chip drag (Q5)", async () => {
