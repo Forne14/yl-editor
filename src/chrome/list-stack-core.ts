@@ -18,7 +18,9 @@
 //   while a write pressed in them is held (`held`); every other re-dress (Discard, Restore, catch-up, swap, refresh)
 //   closes them, and so does a layout flip (`flip`, compact to wide or back). Nothing about the chips' scroll is kept:
 //   the shell scrolls the current chip in after each rebuild.
-// - Claims and releases. `epoch` is claimed by Edit and Switch and only Done gives it back (the state resets). The
+// - Claims and releases. `epoch` is claimed by Edit and Switch and never given back: it only grows, for the mount's
+//   lifetime, so a write captured in one editing session can't match an epoch of the next (F4, review round 4). Done
+//   resets every other field (`started` false, no current, tools closed, no hold) and keeps the epoch. The
 //   phone's tools are open only for a current item on a list that can act (S4, S5): `openTools` is refused otherwise,
 //   and a switch, a flip, a re-dress with no held write, an empty list and Done close them. `held` is claimed by
 //   `toolsPress` only while the tools are open, and released by `toolsWritten` (the mount sends it in the press's
@@ -31,6 +33,13 @@
 //   itself when it clips its own content (`own`, its own radius: P13, review round 3); the visible area also
 //   ∩ the window less its margins ∩ the side of the bar the window's centre is not on. A box with no area draws
 //   nothing and is read again next paint (F7).
+// - Which ancestors clip (`clippingChain`): those the list's containing-block chain passes through. A positioned box
+//   escapes every clip below its containing block (an absolute one: the nearest positioned or containing ancestor; a
+//   fixed one: the nearest containing ancestor, else the viewport), and each block it reaches passes its own position
+//   on. Containing (`formsContainingBlock`): transform, filter, perspective, `contain: layout|paint|strict|content`,
+//   `will-change` of one of those, and the like (review round 4 finding 3).
+// - The strip pinned to the area lies inside it: a gap at each end, and the tag's clearance under it when docked at the
+//   top (review round 4 finding 4). Not pinned, it sits at the list's own edge and goes away with the list.
 // - The fade (`chipCues`, on the chips' row and the phone's open tools, D3): an edge shows its cue only while more than
 //   the threshold of the row is scrolled out past it, counted from the row's start in either direction; a row that fits
 //   shows none.
@@ -127,7 +136,8 @@ export function stackStep(state: StackState, event: StackEvent): { state: StackS
     case "edit":
       return start(state, event.ids, event.focused);
     case "done":
-      return { state: initialStack, effects: [{ type: "release" }] };
+      // F4: everything but the epoch goes back, so the next Edit's epoch is past every one a write may hold.
+      return { state: { ...initialStack, epoch: state.epoch }, effects: [{ type: "release" }] };
     case "openTools":
       // S4: tools need something to act on. Refused, nothing changes: the shell offers no more button either.
       if (!event.canAct || state.current === undefined) return { state, effects: [] };
@@ -240,6 +250,58 @@ export function frameArea(input: {
   return { area: empty(area) ? home : area, home };
 }
 
+/** The styles that make an element the containing block of its fixed and absolutely positioned descendants. */
+export interface ContainingStyle {
+  transform: string;
+  filter: string;
+  perspective: string;
+  contain: string;
+  willChange: string;
+  backdropFilter?: string;
+  translate?: string;
+  rotate?: string;
+  scale?: string;
+  containerType?: string;
+}
+
+/** Whether a style makes its element the containing block of fixed and absolute descendants (P12, finding 3). */
+export function formsContainingBlock(style: ContainingStyle): boolean {
+  const set = (value: string | undefined) => value !== undefined && value !== "" && value !== "none";
+  if ([style.transform, style.filter, style.perspective, style.backdropFilter].some(set)) return true;
+  if ([style.translate, style.rotate, style.scale].some(set)) return true;
+  if (/\b(layout|paint|strict|content)\b/.test(style.contain)) return true;
+  if (/\b(transform|perspective|filter|backdrop-filter|translate|rotate|scale)\b/.test(style.willChange)) return true;
+  // A size or inline-size container has layout containment.
+  return style.containerType !== undefined && /\b(size|inline-size)\b/.test(style.containerType);
+}
+
+/** One ancestor of the list, parent first, html excluded. */
+export interface Ancestor {
+  position: string;
+  /** It cuts off at its own padding box (`clipsContent`). */
+  clips: boolean;
+  /** `formsContainingBlock`: it holds fixed and absolute descendants whatever its position. */
+  containing: boolean;
+}
+
+/**
+ * Which ancestors clip an element positioned `position` (P12, F7): the indices, parent first. A clip counts only once
+ * the walk reaches the box's containing block: an absolute box escapes every ancestor below its nearest positioned or
+ * `containing` one, a fixed box every one below its nearest `containing` one (none: the viewport, nothing counts). Each
+ * ancestor the walk reaches passes its own position on, so a block that is itself absolute or fixed escapes in turn.
+ */
+export function clippingChain(position: string, ancestors: readonly Ancestor[]): number[] {
+  const found: number[] = [];
+  let escaping = position === "absolute" || position === "fixed" ? position : undefined;
+  ancestors.forEach((ancestor, index) => {
+    if (escaping === "fixed" && !ancestor.containing) return;
+    if (escaping === "absolute" && ancestor.position === "static" && !ancestor.containing) return;
+    if (ancestor.clips) found.push(index);
+    escaping = ancestor.position === "absolute" || ancestor.position === "fixed" ? ancestor.position : undefined;
+  });
+  return found;
+}
+
 export type Dock = "bottom" | "top";
 
 /**
@@ -259,7 +321,9 @@ export function placeStrip(input: {
   const maxWidth = Math.max(area.r - area.l - 2 * gap, 0);
   const width = Math.min(strip.w, maxWidth);
   const left = area.l + (area.r - area.l - width) / 2;
-  const pinned = area.b - area.t >= strip.h + 2 * gap;
+  // Docked at the top the strip starts below the tag: pinned only when the area holds that clearance too (finding 4).
+  const clear = input.dock === "top" ? input.topClear : 0;
+  const pinned = area.b - area.t >= strip.h + 2 * gap + clear;
   const frame = pinned ? area : home;
   const top = input.dock === "bottom" ? frame.b - gap - strip.h : frame.t + gap + input.topClear;
   return { left, top, maxWidth, pinned };

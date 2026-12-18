@@ -353,6 +353,61 @@ test.describe("a stacked list that clips with its own radius at 1280 x 800", () 
   });
 });
 
+test.describe("a fixed stacked list inside a transformed clip at 1280 x 800", () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  test("code review round 4 finding 3, P12: the transformed hero is the fixed list's containing block, so its clip bounds the frame", async ({
+    page,
+    demo,
+  }) => {
+    await demo.openEditor({ extra: "&stack=1" });
+    await expect(strip(page)).toBeVisible();
+    await page.locator(".stack-hero").scrollIntoViewIfNeeded();
+    // The hero clips (`overflow: hidden`) and is transformed; the list is fixed and twice the window's size, so it
+    // overflows the hero, which still clips it: the frame must stay inside the hero.
+    await page.evaluate(() => {
+      const hero = document.querySelector<HTMLElement>(".stack-hero");
+      const host = document.querySelector<HTMLElement>("#hero-list");
+      // Smaller than the window, so the window can't stand in for the hero's clip.
+      hero?.style.setProperty("width", "600px");
+      hero?.style.setProperty("height", "400px");
+      hero?.style.setProperty("overflow", "hidden");
+      hero?.style.setProperty("transform", "translateX(0px)");
+      for (const [name, value] of [
+        ["position", "fixed"],
+        ["top", "0px"],
+        ["left", "0px"],
+        ["width", "200vw"],
+        ["height", "200vh"],
+      ] as const)
+        host?.style.setProperty(name, value);
+      window.dispatchEvent(new Event("resize"));
+    });
+    await page.evaluate(
+      () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+    );
+    const found = await page.evaluate(() => {
+      const hero = document.querySelector<HTMLElement>(".stack-hero");
+      const frame = document.querySelector("#hero-list > .cms-list__frame")?.getBoundingClientRect();
+      const box = hero?.getBoundingClientRect();
+      if (!hero || !frame || !box) return undefined;
+      const l = box.left + hero.clientLeft;
+      const t = box.top + hero.clientTop;
+      return {
+        left: frame.left - l,
+        top: frame.top - t,
+        right: l + hero.clientWidth - frame.right,
+        bottom: t + hero.clientHeight - frame.bottom,
+        width: frame.width,
+      };
+    });
+    expect(found).toBeDefined();
+    expect(found?.width ?? 0).toBeGreaterThan(0);
+    for (const edge of [found?.left, found?.top, found?.right, found?.bottom])
+      expect(edge ?? -1).toBeGreaterThanOrEqual(-1);
+  });
+});
+
 test.describe("a stacked hero at 390 x 844", () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 

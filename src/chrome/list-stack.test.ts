@@ -411,6 +411,48 @@ describe("writes: the item follows its key, and a write never takes the item fro
     expect(current()).toBe(1);
   });
 
+  test("code review round 4 finding 1, F4: an Add pressed before Done and landing after the next Edit doesn't take the item", async () => {
+    await mount();
+    let release: () => void = () => undefined;
+    arrayGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    addButton().click();
+    await settle();
+    [...document.querySelectorAll<HTMLButtonElement>(".cms-bar button")]
+      .find((node) => node.textContent === "Done")
+      ?.click();
+    document.querySelector<HTMLButtonElement>(".cms-enter")?.click();
+    expect(current()).toBe(0);
+    release();
+    await settle();
+    expect(chips()).toHaveLength(6);
+    // The new session's Edit is an editor choice after the press: current stays where Edit put it.
+    expect(current()).toBe(0);
+  });
+
+  test("F4: a write landing after Done, while not editing, dresses nothing and leaves the next Edit on the first item", async () => {
+    await mount();
+    chips()[2]?.click();
+    let release: () => void = () => undefined;
+    arrayGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    addButton().click();
+    await settle();
+    [...document.querySelectorAll<HTMLButtonElement>(".cms-bar button")]
+      .find((node) => node.textContent === "Done")
+      ?.click();
+    release();
+    await settle();
+    expect(list().querySelector(".cms-root")).toBeNull();
+    expect(list().hasAttribute("class")).toBe(false);
+    expect(items().some((item) => item.hasAttribute("class"))).toBe(false);
+    document.querySelector<HTMLButtonElement>(".cms-enter")?.click();
+    expect(chips()).toHaveLength(6);
+    expect(current()).toBe(0);
+  });
+
   test("Duplicate: the copy becomes current", async () => {
     await mount();
     chips()[1]?.click();
@@ -1015,8 +1057,22 @@ describe("a chip's name is read again when its label field changes (F9)", () => 
 
 describe("the strip's state has one writer (S1 to S7, code review round 1)", () => {
   let touch: boolean;
+  /** The list's box: laid out, so every paint is drawn and its layout (not a guess) decides compact. */
+  let listBox: DOMRect;
+  const box = (l: number, t: number, w: number, h: number) =>
+    ({ left: l, top: t, width: w, height: h, right: l + w, bottom: t + h, x: l, y: t, toJSON() {} }) as DOMRect;
   beforeEach(() => {
     touch = false;
+    listBox = box(0, 0, 1280, 800);
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
+    const real = Element.prototype.getBoundingClientRect;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this.matches("[data-edit-list]")) return listBox;
+      if (this.classList.contains("cms-list__index")) return box(0, 0, 600, 56);
+      if (this.classList.contains("cms-list__tag")) return box(0, 0, 100, 27);
+      return real.call(this);
+    });
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query === "(hover: none)" && touch,
       media: query,
@@ -1092,6 +1148,29 @@ describe("the strip's state has one writer (S1 to S7, code review round 1)", () 
     await flipCompact(true);
     expect(strip().hasAttribute("data-tools-open")).toBe(false);
     expectSound("compact again");
+  });
+
+  test("code review round 4 finding 2, D1: a paint that draws nothing keeps the layout, so a narrow window's open tools stay open", async () => {
+    // No touch: a frame narrower than the strip's full row is what makes the strip compact.
+    listBox = box(0, 0, 400, 800);
+    await mount();
+    expect(strip().hasAttribute("data-compact")).toBe(true);
+    more()?.click();
+    expect(strip().hasAttribute("data-tools-open")).toBe(true);
+    // The list loses its box (a carousel hides it, a tab panel closes): the paint draws nothing, and is no flip.
+    listBox = box(0, 0, 0, 0);
+    window.dispatchEvent(new Event("resize"));
+    await settle();
+    expect(strip().hasAttribute("data-undrawn")).toBe(true);
+    expect(strip().hasAttribute("data-compact")).toBe(true);
+    expect(strip().hasAttribute("data-tools-open")).toBe(true);
+    // Drawn again at the same width: still the same layout, the tools still open.
+    listBox = box(0, 0, 400, 800);
+    window.dispatchEvent(new Event("resize"));
+    await settle();
+    expect(strip().hasAttribute("data-undrawn")).toBe(false);
+    expect(strip().hasAttribute("data-tools-open")).toBe(true);
+    expectSound("drawn again");
   });
 
   test("D1: a write pressed in the phone's tools keeps them open, Earlier three times in a row", async () => {

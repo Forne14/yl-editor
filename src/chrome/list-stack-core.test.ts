@@ -5,6 +5,8 @@ import {
   chipCues,
   chooseDock,
   clipInset,
+  clippingChain,
+  formsContainingBlock,
   frameArea,
   initialStack,
   isCompact,
@@ -53,6 +55,21 @@ describe("what is current (P20 to P23, F4, F5, Q2)", () => {
 
   test("Edit counts as an editor choice: it moves the epoch on", () => {
     expect(run(initialStack, { type: "edit", ids: IDS }).state.epoch).toBe(initialStack.epoch + 1);
+  });
+
+  test("code review round 4 finding 1, F4: Done keeps the epoch, so the next Edit's is past every epoch of the session before", () => {
+    const chosen = at("c", IDS, { epoch: 3 });
+    const done = run(chosen, { type: "done" }).state;
+    expect(done.epoch).toBe(3);
+    expect(done.started).toBe(false);
+    const again = run(done, { type: "edit", ids: IDS }).state;
+    expect(again.epoch).toBe(4);
+    // An Add pressed in the first session at epoch 1 (its first Edit) lands in the second: it never takes the item.
+    const first = run(run(initialStack, { type: "edit", ids: IDS }).state, { type: "done" }).state;
+    const second = run(first, { type: "edit", ids: IDS }).state;
+    const ids = [...IDS, "n"];
+    const landed = run(second, { type: "landed", kind: "add", ids, id: "n", epoch: 1, focusFree: true });
+    expect(landed.state.current).toBe("a");
   });
 
   test("a re-dress before any Edit starts the stack like Edit", () => {
@@ -202,9 +219,9 @@ describe("what is current (P20 to P23, F4, F5, Q2)", () => {
     expect(run(at("c"), { type: "dress", ids: IDS }).state.epoch).toBe(1);
   });
 
-  test("Done and destroy: everything is given back and the next Edit starts afresh", () => {
+  test("Done and destroy: everything but the epoch is given back and the next Edit starts afresh (F4)", () => {
     const next = run(at("c", IDS, { toolsOpen: true }), { type: "done" });
-    expect(next.state).toEqual(initialStack);
+    expect(next.state).toEqual({ ...initialStack, epoch: 1 });
     expect(next.effects).toEqual([{ type: "release" }]);
   });
 
@@ -312,7 +329,10 @@ describe("what survives a rebuild: the item, not the view (D1)", () => {
   });
 
   test("D1: Done lets go of a held write with everything else", () => {
-    expect(run(run(open(), { type: "toolsPress" }).state, { type: "done" }).state).toEqual(initialStack);
+    expect(run(run(open(), { type: "toolsPress" }).state, { type: "done" }).state).toEqual({
+      ...initialStack,
+      epoch: 1,
+    });
   });
 });
 
@@ -493,6 +513,34 @@ describe("placement math", () => {
     expect(placed).toEqual({ left: 340, top: 232, maxWidth: 1232, pinned: false });
   });
 
+  // Code review round 4 finding 4, D3: docked at the top the strip starts `topClear` below the area's top, so it is
+  // pinned to the area only when the area holds the tag's clearance, the strip and a gap at each end. Area 12..(12 + h).
+  test.each([
+    { dock: "bottom", height: 80, pinned: true },
+    { dock: "bottom", height: 79, pinned: false },
+    { dock: "top", height: 107, pinned: true },
+    { dock: "top", height: 106, pinned: false },
+    { dock: "top", height: 80, pinned: false },
+  ] as const)(
+    "$dock dock in an area $height tall (strip 56, gap 12, topClear 27): pinned $pinned",
+    ({ dock, height, pinned }) => {
+      const placed = placeStrip({
+        area: rect(12, 12, 1268, 12 + height),
+        home: rect(12, -400, 1268, 300),
+        strip,
+        gap: 12,
+        dock,
+        topClear: 27,
+      });
+      expect(placed.pinned).toBe(pinned);
+      if (pinned) {
+        // Pinned, the strip and its gaps lie inside the area.
+        expect(placed.top).toBeGreaterThanOrEqual(12 + 12);
+        expect(placed.top + strip.h).toBeLessThanOrEqual(12 + height - 12);
+      }
+    },
+  );
+
   test("D3 decides once per list from every item's fields: any field under the bottom strip docks it at the top", () => {
     const bottom = rect(340, 644, 940, 700);
     const top = rect(340, 49, 940, 105);
@@ -547,6 +595,107 @@ describe("placement math", () => {
         chipCues({ scrollLeft: rtl ? -0.5 : 0.5, scrollWidth: 400.5, clientWidth: 400, rtl, threshold: 1 }),
       ).toEqual({ left: false, right: false });
     }
+  });
+});
+
+describe("what clips a positioned list (P12, code review round 4 finding 3)", () => {
+  const none = {
+    transform: "none",
+    filter: "none",
+    perspective: "none",
+    contain: "none",
+    willChange: "auto",
+    backdropFilter: "none",
+    translate: "none",
+    rotate: "none",
+    scale: "none",
+    containerType: "normal",
+  };
+  test.each([
+    { why: "nothing set", style: {}, forms: false },
+    { why: "transform", style: { transform: "matrix(1, 0, 0, 1, 0, 0)" }, forms: true },
+    { why: "filter", style: { filter: "blur(2px)" }, forms: true },
+    { why: "perspective", style: { perspective: "400px" }, forms: true },
+    { why: "contain: layout", style: { contain: "layout" }, forms: true },
+    { why: "contain: paint", style: { contain: "paint" }, forms: true },
+    { why: "contain: strict", style: { contain: "strict" }, forms: true },
+    { why: "contain: content", style: { contain: "content" }, forms: true },
+    { why: "contain: size only", style: { contain: "size" }, forms: false },
+    { why: "will-change: transform", style: { willChange: "transform" }, forms: true },
+    { why: "will-change: opacity", style: { willChange: "opacity" }, forms: false },
+    { why: "backdrop-filter", style: { backdropFilter: "blur(4px)" }, forms: true },
+    { why: "translate", style: { translate: "10px" }, forms: true },
+    { why: "container-type: inline-size", style: { containerType: "inline-size" }, forms: true },
+    { why: "unset properties an engine doesn't know", style: { translate: "", containerType: "" }, forms: false },
+  ])("$why forms a containing block for fixed and absolute descendants: $forms", ({ style, forms }) => {
+    expect(formsContainingBlock({ ...none, ...style })).toBe(forms);
+  });
+
+  // Ancestors parent first (html excluded): `p` its position, `c` it clips, `b` it forms a containing block.
+  const a = (p: string, c = false, b = false) => ({ position: p, clips: c, containing: b });
+  test.each([
+    {
+      why: "an in-flow list: every clipping ancestor",
+      position: "static",
+      chain: [a("static", true), a("static", true)],
+      found: [0, 1],
+    },
+    {
+      why: "a fixed list with no containing block: none (the viewport)",
+      position: "fixed",
+      chain: [a("relative", true), a("static", true)],
+      found: [],
+    },
+    {
+      why: "a fixed list in a transformed clip: that clip, and what clips it",
+      position: "fixed",
+      chain: [a("static", true), a("static", true, true), a("static", true)],
+      found: [1, 2],
+    },
+    {
+      why: "a fixed list skips positioned ancestors that form no containing block",
+      position: "fixed",
+      chain: [a("relative", true), a("static", false, true), a("static", true)],
+      found: [2],
+    },
+    {
+      why: "an absolute list skips the clips below its positioned block",
+      position: "absolute",
+      chain: [a("static", true), a("relative", true), a("static", true)],
+      found: [1, 2],
+    },
+    {
+      why: "an absolute list in a filtered, unpositioned block",
+      position: "absolute",
+      chain: [a("static", true), a("static", true, true), a("static", true)],
+      found: [1, 2],
+    },
+    {
+      why: "an absolute list with no block: none",
+      position: "absolute",
+      chain: [a("static", true), a("static", true)],
+      found: [],
+    },
+    {
+      why: "a block that is itself absolute escapes the clips below its own block",
+      position: "absolute",
+      chain: [a("absolute", false), a("static", true), a("relative", false), a("static", true)],
+      found: [3],
+    },
+    {
+      why: "an in-flow list in an absolute ancestor: that ancestor's clips, then its block's",
+      position: "relative",
+      chain: [a("absolute", true), a("static", true), a("relative", true)],
+      found: [0, 2],
+    },
+    {
+      why: "an in-flow list in a fixed ancestor with no block above: nothing past it",
+      position: "static",
+      chain: [a("fixed", true), a("static", true)],
+      found: [0],
+    },
+  ])("$why", ({ position, chain, found }) => {
+    expect(clippingChain(position, chain)).toEqual(found);
   });
 });
 
@@ -646,10 +795,10 @@ describe("invariants over random event sequences", () => {
       const shown = result.effects.filter((effect) => effect.type === "show");
       if (event.type === "edit") expect(shown, label).toHaveLength(1);
       else if (event.type !== "done") expect(shown.length > 0, label).toBe(before.current !== state.current);
-      // Only editor choices move the epoch on, and only Done sends it back.
-      if (event.type === "done") expect(state, label).toEqual(initialStack);
-      else if (event.type === "edit" || event.type === "switch")
-        expect(state.epoch, label).toBeGreaterThanOrEqual(before.epoch);
+      // Only editor choices move the epoch on, and nothing sends it back: Done resets all but the epoch (F4).
+      if (event.type === "done") expect(state, label).toEqual({ ...initialStack, epoch: before.epoch });
+      else if (event.type === "edit") expect(state.epoch, label).toBeGreaterThan(before.epoch);
+      else if (event.type === "switch") expect(state.epoch, label).toBeGreaterThanOrEqual(before.epoch);
       else expect(state.epoch, label).toBe(before.epoch);
       // A write that began before the editor's last choice, or with focus taken, never takes the item.
       if (event.type === "landed" && before.started && before.current !== undefined && before.ids.length > 0) {
