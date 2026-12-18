@@ -43,6 +43,8 @@ export interface StackState {
   started: boolean;
   /** The phone's tools replace the chips in the strip (Q3, T1). */
   toolsOpen: boolean;
+  /** A write pressed in the open tools is running: the re-dresses it causes keep the tools open (D1). */
+  held: boolean;
 }
 
 export type StackEvent =
@@ -64,6 +66,11 @@ export type StackEvent =
   /** `canAct`: the list's items can be acted on (keyed, `actions`); without it there are no tools to open (S4). */
   | { type: "openTools"; canAct: boolean }
   | { type: "closeTools" }
+  /** The strip turned compact or wide (D1): the phone's tools close. */
+  | { type: "flip" }
+  /** A tool was pressed and its write is starting; `toolsWritten` when it has settled, whatever it came to (D1). */
+  | { type: "toolsPress" }
+  | { type: "toolsWritten" }
   | { type: "done" };
 
 export type StackEffect =
@@ -72,7 +79,14 @@ export type StackEffect =
   | { type: "close-widget" }
   | { type: "release" };
 
-export const initialStack: StackState = { ids: [], current: undefined, epoch: 0, started: false, toolsOpen: false };
+export const initialStack: StackState = {
+  ids: [],
+  current: undefined,
+  epoch: 0,
+  started: false,
+  toolsOpen: false,
+  held: false,
+};
 
 /** Current after the list became `ids`: its key if still there, else the nearest index (clamped), else none. */
 function settle(state: StackState, ids: readonly string[]): string | undefined {
@@ -96,7 +110,7 @@ function result(
 
 function start(state: StackState, ids: readonly string[], focused: string | undefined) {
   const current = focused !== undefined && ids.includes(focused) ? focused : ids[0];
-  const next: StackState = { ids, current, epoch: state.epoch + 1, started: true, toolsOpen: false };
+  const next: StackState = { ids, current, epoch: state.epoch + 1, started: true, toolsOpen: false, held: false };
   return { state: next, effects: [{ type: "show", id: current } satisfies StackEffect] };
 }
 
@@ -112,6 +126,10 @@ export function stackStep(state: StackState, event: StackEvent): { state: StackS
       return result(state, { ...state, toolsOpen: true });
     case "closeTools":
       return result(state, { ...state, toolsOpen: false });
+    case "flip":
+    case "toolsPress":
+    case "toolsWritten":
+      throw new Error("not implemented");
     case "switch": {
       if (!state.started || !state.ids.includes(event.id)) return { state, effects: [] };
       const next = { ...state, current: event.id, epoch: state.epoch + 1, toolsOpen: false };

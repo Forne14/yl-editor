@@ -23,7 +23,7 @@ const rect = (l: number, t: number, r: number, b: number): Rect => ({ l, t, r, b
 
 /** A started stack on `current`, with the epoch the editor has reached. */
 function at(current: string | undefined, ids: readonly string[] = IDS, extra: Partial<StackState> = {}): StackState {
-  return { ids, current, epoch: 1, started: true, toolsOpen: false, ...extra };
+  return { ids, current, epoch: 1, started: true, toolsOpen: false, held: false, ...extra };
 }
 
 function run(state: StackState, event: StackEvent): { state: StackState; effects: StackEffect[] } {
@@ -222,6 +222,116 @@ describe("what is current (P20 to P23, F4, F5, Q2)", () => {
 
   test("an empty list closes the tools it had open", () => {
     expect(run(at("a", ["a"], { toolsOpen: true }), { type: "removed", ids: [], id: "a" }).state.toolsOpen).toBe(false);
+  });
+});
+
+describe("what survives a rebuild: the item, not the view (D1)", () => {
+  const open = (current = "c") => at(current, IDS, { toolsOpen: true });
+
+  test("D1: a layout flip (compact to wide or back) closes the phone's tools", () => {
+    const next = run(open(), { type: "flip" });
+    expect(next.state.toolsOpen).toBe(false);
+    expect(next.state.current).toBe("c");
+    expect(next.effects).toEqual([]);
+  });
+
+  test("D1: a flip with the tools closed changes nothing", () => {
+    const state = at("c");
+    expect(run(state, { type: "flip" })).toEqual({ state, effects: [] });
+  });
+
+  test.each([
+    ["Discard", IDS],
+    ["Restore", ["a", "c", "e"]],
+    ["catch-up", ["c", "a"]],
+    ["swap", IDS],
+    ["refresh", ["e", "d", "c", "b", "a"]],
+  ])("D1: %s re-dresses the list with no write from the tools: the tools close, the item stays", (_name, ids) => {
+    const next = run(open(), { type: "dress", ids });
+    expect(next.state.toolsOpen).toBe(false);
+    expect(next.state.current).toBe("c");
+  });
+
+  test("D1: a write pressed in the open tools keeps them open through its re-dresses (Earlier three times)", () => {
+    let state = open("d");
+    for (const ids of [
+      ["a", "b", "d", "c", "e"],
+      ["a", "d", "b", "c", "e"],
+      ["d", "a", "b", "c", "e"],
+    ]) {
+      state = run(state, { type: "toolsPress" }).state;
+      expect(state.held).toBe(true);
+      // Every copy of the list is dressed again: each re-dress keeps them.
+      state = run(state, { type: "dress", ids }).state;
+      state = run(state, { type: "dress", ids }).state;
+      expect(state.toolsOpen).toBe(true);
+      expect(state.current).toBe("d");
+      state = run(state, { type: "toolsWritten" }).state;
+      expect(state.held).toBe(false);
+      expect(state.toolsOpen).toBe(true);
+    }
+  });
+
+  test("D1: Remove and Duplicate pressed in the tools keep them open on the item they land on", () => {
+    let state = run(open("b"), { type: "toolsPress" }).state;
+    state = run(state, { type: "dress", ids: ["a", "c", "d", "e"] }).state;
+    state = run(state, { type: "removed", ids: ["a", "c", "d", "e"], id: "b" }).state;
+    expect(state.current).toBe("c");
+    expect(state.toolsOpen).toBe(true);
+    state = run(run(state, { type: "toolsWritten" }).state, { type: "toolsPress" }).state;
+    const ids = ["a", "c", "n", "d", "e"];
+    state = run(state, { type: "dress", ids }).state;
+    state = run(state, { type: "landed", kind: "duplicate", ids, id: "n", epoch: state.epoch, focusFree: true }).state;
+    expect(state.current).toBe("n");
+    expect(state.toolsOpen).toBe(true);
+  });
+
+  test("D1: a write that has settled holds nothing: the next re-dress closes the tools", () => {
+    let state = run(open(), { type: "toolsPress" }).state;
+    state = run(state, { type: "toolsWritten" }).state;
+    expect(run(state, { type: "dress", ids: IDS }).state.toolsOpen).toBe(false);
+  });
+
+  test("D1: a press with the tools closed (the wide strip) holds nothing and opens nothing", () => {
+    const next = run(at("c"), { type: "toolsPress" });
+    expect(next.state.held).toBe(false);
+    expect(run(next.state, { type: "dress", ids: IDS }).state.toolsOpen).toBe(false);
+  });
+
+  test("D1: the editor closes the tools or flips the layout while the write runs: its re-dress leaves them closed", () => {
+    const held = run(open(), { type: "toolsPress" }).state;
+    for (const event of [{ type: "closeTools" }, { type: "flip" }, { type: "switch", id: "a" }] as const) {
+      const closed = run(held, event).state;
+      expect(run(closed, { type: "dress", ids: IDS }).state.toolsOpen, event.type).toBe(false);
+    }
+  });
+
+  test("D1: a settled write on a list not started yet (after Done) changes nothing", () => {
+    expect(run(initialStack, { type: "toolsWritten" })).toEqual({ state: initialStack, effects: [] });
+    expect(run(initialStack, { type: "toolsPress" })).toEqual({ state: initialStack, effects: [] });
+  });
+
+  test("D1: Done lets go of a held write with everything else", () => {
+    expect(run(run(open(), { type: "toolsPress" }).state, { type: "done" }).state).toEqual(initialStack);
+  });
+});
+
+describe("copies share one current item (D2)", () => {
+  // The mount keys one state by the list's document and path: every copy's re-dress and choice steps that one state.
+  test("D2: a choice in one copy is the current item when the other copy is dressed again", () => {
+    let state = at("a");
+    state = run(state, { type: "switch", id: "d" }).state;
+    const second = run(state, { type: "dress", ids: IDS });
+    expect(second.state.current).toBe("d");
+    expect(second.effects).toEqual([]);
+  });
+
+  test("D2: the epoch is per list: an Add pressed in one copy doesn't take the item after a choice in the other", () => {
+    const pressed = at("b");
+    const chosen = run(pressed, { type: "switch", id: "d" }).state;
+    const ids = [...IDS, "n"];
+    const landed = run(chosen, { type: "landed", kind: "add", ids, id: "n", epoch: pressed.epoch, focusFree: true });
+    expect(landed.state.current).toBe("d");
   });
 });
 
@@ -471,6 +581,9 @@ function randomEvent(next: () => number, state: StackState): StackEvent {
     "refused",
     "openTools",
     "closeTools",
+    "flip",
+    "toolsPress",
+    "toolsWritten",
     "done",
   ] as const);
   switch (kind) {
@@ -520,6 +633,12 @@ describe("invariants over random event sequences", () => {
       }
       // The tools are open only for an item, and never opened on a list without canAct (S4).
       if (state.toolsOpen) expect(state.current, label).toBeDefined();
+      // D1: a flip closes the tools; a re-dress keeps them only while a write pressed in them is held.
+      if (event.type === "flip") expect(state.toolsOpen, label).toBe(false);
+      if (event.type === "dress" && before.started && !before.held) expect(state.toolsOpen, label).toBe(false);
+      // Only a press in the open tools holds a write, and only its settling (or Done, or Edit) lets go.
+      if (state.held && !before.held) expect(event.type === "toolsPress" && before.toolsOpen, label).toBe(true);
+      if (event.type === "toolsWritten") expect(state.held, label).toBe(false);
       // A refused openTools changes nothing.
       if (event.type === "openTools" && (!event.canAct || before.current === undefined))
         expect(state, label).toEqual(before);

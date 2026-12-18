@@ -318,7 +318,30 @@ describe("choosing an item", () => {
     const caption = second?.querySelector<HTMLElement>('[data-edit-field="pages/home:hero[_key=s2].caption"]');
     expect(document.activeElement).toBe(caption);
     expect(currentIn(second)).toBe(1);
-    expect(currentIn(first)).toBe(0);
+    // D2: copies share one current item, so the first copy shows it too.
+    expect(currentIn(first)).toBe(1);
+  });
+
+  test("D2: choosing an item in one copy shows it in every copy, announced once", async () => {
+    document.body.innerHTML = `<main id="page">${render()}${render()}</main>`;
+    await mount();
+    const copies = [...document.querySelectorAll<HTMLElement>(`[data-edit-list="${LIST}"]`)];
+    const chipsOf = (copy: HTMLElement | undefined) => [
+      ...(copy?.querySelectorAll<HTMLButtonElement>(":scope > .cms-list__index .cms-list__chip") ?? []),
+    ];
+    const currentOf = (copy: HTMLElement | undefined) =>
+      [...(copy?.querySelectorAll<HTMLElement>("[data-edit-item]") ?? [])].findIndex((item) =>
+        item.classList.contains("cms-item--current"),
+      );
+    chipsOf(copies[0])[3]?.click();
+    expect(currentOf(copies[0])).toBe(3);
+    expect(currentOf(copies[1])).toBe(3);
+    expect(chipsOf(copies[1])[3]?.getAttribute("aria-current")).toBe("true");
+    expect(liveText()).toBe("Market, 4 of 5.");
+    // And back from the second copy.
+    chipsOf(copies[1])[0]?.click();
+    expect(currentOf(copies[0])).toBe(0);
+    expect(currentOf(copies[1])).toBe(0);
   });
 
   test("a switch closes the open widget of the old item the way an outside click does (P18)", async () => {
@@ -708,6 +731,178 @@ describe("placement is written as custom properties from the boxes read (P12 to 
     });
   }
 
+  /**
+   * A laid-out strip whose rows scroll: each chip 100px wide, the chips' row 300px wide once paint has capped the strip
+   * (`--cms-strip-max`), and as wide as all its chips before (a strip not yet sized is max-content). `scrollLeft` is
+   * clamped to the row as a browser clamps it. The tools' row is `tools` px of content in 200. Matched by class, so a
+   * re-dress's new nodes are laid out too.
+   */
+  function layOutRows(tools = 200): () => void {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
+    const scrolled = new WeakMap<Element, number>();
+    const sized = (node: Element) =>
+      (node.closest(".cms-list__index") as HTMLElement | null)?.style.getPropertyValue("--cms-strip-max") !== "";
+    const count = (node: Element) => node.querySelectorAll(".cms-list__chip").length;
+    const content = (node: Element): number | undefined =>
+      node.classList.contains("cms-list__chips")
+        ? count(node) * 100
+        : node.classList.contains("cms-list__tools")
+          ? tools
+          : undefined;
+    const width = (node: Element): number | undefined => {
+      if (node.matches("[data-edit-list]")) return 1280;
+      if (node.classList.contains("cms-list__chips")) return sized(node) ? 300 : count(node) * 100;
+      if (node.classList.contains("cms-list__tools")) return 200;
+      return undefined;
+    };
+    const lookup = (name: string) => {
+      for (let proto: object | null = HTMLElement.prototype; proto; proto = Object.getPrototypeOf(proto)) {
+        const found = Object.getOwnPropertyDescriptor(proto, name);
+        if (found) return found;
+      }
+      return undefined;
+    };
+    const originals = new Map<string, PropertyDescriptor | undefined>();
+    const own = new Map<string, PropertyDescriptor | undefined>();
+    const define = (
+      name: string,
+      get: (node: HTMLElement) => number | undefined,
+      set?: (node: HTMLElement, v: number) => boolean,
+    ) => {
+      const original = lookup(name);
+      originals.set(name, original);
+      own.set(name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name));
+      Object.defineProperty(HTMLElement.prototype, name, {
+        configurable: true,
+        get(this: HTMLElement) {
+          return get(this) ?? original?.get?.call(this);
+        },
+        set(this: HTMLElement, value: number) {
+          if (!set?.(this, value)) original?.set?.call(this, value);
+        },
+      });
+    };
+    const max = (node: HTMLElement) => Math.max((content(node) ?? 0) - (width(node) ?? 0), 0);
+    define("clientWidth", width);
+    define("offsetWidth", (node) => (node.matches("[data-edit-list]") ? 1280 : undefined));
+    define("clientHeight", (node) => (node.matches("[data-edit-list]") ? 800 : undefined));
+    define("scrollWidth", content);
+    define(
+      "scrollLeft",
+      (node) => (content(node) === undefined ? undefined : Math.min(scrolled.get(node) ?? 0, max(node))),
+      (node, value) => {
+        if (content(node) === undefined) return false;
+        scrolled.set(node, Math.min(Math.max(value, 0), max(node)));
+        return true;
+      },
+    );
+    const real = Element.prototype.getBoundingClientRect;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this.matches("[data-edit-list]")) return box(0, 0, 1280, 800);
+      if (this.classList.contains("cms-list__index")) return box(0, 0, 600, 56);
+      if (this.classList.contains("cms-list__tag")) return box(0, 0, 100, 27);
+      if (this.classList.contains("cms-list__chips")) return box(0, 0, width(this) ?? 0, 40);
+      if (this.classList.contains("cms-list__chip")) {
+        const row = this.closest(".cms-list__chips") as HTMLElement;
+        const index = [...row.querySelectorAll(".cms-list__chip")].indexOf(this);
+        return box(index * 100 - row.scrollLeft, 0, 100, 40);
+      }
+      return real.call(this);
+    });
+    return () => {
+      for (const [name, descriptor] of own) {
+        if (descriptor) Object.defineProperty(HTMLElement.prototype, name, descriptor);
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name];
+      }
+    };
+  }
+  const chipRow = () => strip().querySelector<HTMLElement>(".cms-list__chips") as HTMLElement;
+
+  test("D1, Q7: after a rebuild the current chip is scrolled in with the previous one peeking, once paint has sized the strip", async () => {
+    await mount();
+    const restore = layOutRows();
+    try {
+      window.dispatchEvent(new Event("resize"));
+      await settle();
+      chips()[1]?.click();
+      tool("down").click();
+      await settle();
+      expect(current()).toBe(2);
+      // The third chip starts at 200: scrolled so it starts 46px in, the second chip peeking before it.
+      expect(chipRow().scrollLeft).toBe(200 - 46);
+    } finally {
+      restore();
+    }
+  });
+
+  test("D1, Q7: a paint that changes the chips' size scrolls the current chip in again; one that doesn't leaves the editor's scroll", async () => {
+    await mount();
+    const restore = layOutRows();
+    try {
+      window.dispatchEvent(new Event("resize"));
+      await settle();
+      chips()[3]?.click();
+      await settle();
+      const shown = chipRow().scrollLeft;
+      expect(shown).toBe(200);
+      // The editor scrolls the chips back: a paint with the same sizes keeps their scroll.
+      chipRow().scrollLeft = 0;
+      chipRow().dispatchEvent(new Event("scroll"));
+      await settle();
+      expect(chipRow().scrollLeft).toBe(0);
+    } finally {
+      restore();
+    }
+  });
+
+  test("D3: the phone's open tools row, when it scrolls, has the chips' fade at its scrolled edges (Q7)", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(hover: none)",
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    await mount();
+    const restore = layOutRows(400);
+    try {
+      strip().querySelector<HTMLButtonElement>(".cms-list__more")?.click();
+      window.dispatchEvent(new Event("resize"));
+      await settle();
+      const row = strip().querySelector<HTMLElement>(".cms-list__tools") as HTMLElement;
+      expect(row.hasAttribute("data-cue-left")).toBe(false);
+      expect(row.hasAttribute("data-cue-right")).toBe(true);
+      row.scrollLeft = 200;
+      row.dispatchEvent(new Event("scroll"));
+      await settle();
+      expect(row.hasAttribute("data-cue-left")).toBe(true);
+      expect(row.hasAttribute("data-cue-right")).toBe(false);
+    } finally {
+      restore();
+    }
+  });
+
+  test("D3: tools that fit their row have no fade", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(hover: none)",
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    await mount();
+    const restore = layOutRows(200);
+    try {
+      strip().querySelector<HTMLButtonElement>(".cms-list__more")?.click();
+      window.dispatchEvent(new Event("resize"));
+      await settle();
+      const row = strip().querySelector<HTMLElement>(".cms-list__tools") as HTMLElement;
+      expect(row.hasAttribute("data-cue-left")).toBe(false);
+      expect(row.hasAttribute("data-cue-right")).toBe(false);
+    } finally {
+      restore();
+    }
+  });
+
   test("the frame is the list's box inside the pad, and the strip sits at the bottom centre", async () => {
     await mount();
     layOut();
@@ -882,6 +1077,38 @@ describe("the strip's state has one writer (S1 to S7, code review round 1)", () 
     expectSound("after the re-dress");
   });
 
+  test("D1: a layout flip closes the phone's tools, so after widening Escape is no longer swallowed", async () => {
+    touch = true;
+    await mount();
+    more()?.click();
+    expect(strip().hasAttribute("data-tools-open")).toBe(true);
+    await flipCompact(false);
+    expect(strip().hasAttribute("data-tools-open")).toBe(false);
+    expect(more()?.getAttribute("aria-expanded")).toBe("false");
+    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    tool("down").dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBe(false);
+    // And back to compact: the tools stay closed, the chips show.
+    await flipCompact(true);
+    expect(strip().hasAttribute("data-tools-open")).toBe(false);
+    expectSound("compact again");
+  });
+
+  test("D1: a write pressed in the phone's tools keeps them open, Earlier three times in a row", async () => {
+    touch = true;
+    await mount();
+    chips()[3]?.click();
+    more()?.click();
+    for (const expected of [2, 1, 0]) {
+      tool("up").focus();
+      tool("up").click();
+      await settle();
+      expect(current()).toBe(expected);
+      expect(strip().hasAttribute("data-tools-open")).toBe(true);
+      expectSound(`at ${expected}`);
+    }
+  });
+
   test("finding 2, S6: a drag that ends with no click doesn't swallow the next keyboard activation of a chip", async () => {
     await mount();
     const set = chips()[3]?.parentElement as HTMLElement;
@@ -1041,7 +1268,7 @@ describe("the strip's state has one writer (S1 to S7, code review round 1)", () 
   };
 
   test.each([1, 2, 3, 4, 5, 6, 7, 8])(
-    "seed %i: over random switches, tools, compact flips, removals to empty and re-dresses, one reachable Tab stop and aria-expanded in sync (S1 to S5)",
+    "seed %i: over random switches, tools, compact flips, removals to empty and re-dresses, one reachable Tab stop, aria-expanded in sync, and the tools closed by a flip (S1 to S5, D1)",
     async (seed) => {
       const next = random(seed);
       const pick = <T>(all: readonly T[]): T | undefined => all[Math.floor(next() * all.length)];
@@ -1069,6 +1296,8 @@ describe("the strip's state has one writer (S1 to S7, code review round 1)", () 
             break;
           case "compact":
             await flipCompact(!touch);
+            // D1: a layout flip closes the phone's tools.
+            expect(strip().hasAttribute("data-tools-open"), `seed ${seed}: closed after a flip`).toBe(false);
             break;
           case "focus":
             pick(buttons().filter(reachable))?.focus();
