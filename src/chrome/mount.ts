@@ -1412,35 +1412,42 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
 
   // ---------- Stacked lists (#83; the rules are list-stack-core.ts's, the drawing list-stack.ts's) ----------
   // Invariants:
-  // - One core state per dressed copy of a list, keyed by list id and copy index (F5); the chips' scroll offset is kept
-  //   beside it so a re-dress (every write detaches and dresses the list again) doesn't lose it (F3). Both are cleared
-  //   by Done; nothing else holds a stack.
-  // - Every change of what is current goes through `stackDispatch`, which steps the core and carries out its effects on
-  //   the live shell (`list.stack`) and the toast: no other code decides it. A re-dress is a `dress` event, so Discard,
-  //   Restore, catch-up, swap, refresh, Move and a refused write all keep current on its key (P22, P23).
+  // - One core state per list, keyed by its id (`docKey:path`) only (D2): every dressed copy steps the same state, so a
+  //   choice in one copy is current in all of them, and the epoch a write captured is the list's. Nothing is kept per
+  //   copy, and nothing of the view (no scroll offset, D1). Cleared by Done; nothing else holds a stack.
+  // - Every change of what is current goes through `stackDispatch`, which steps the core and carries out its effects:
+  //   `show` and the tools on every dressed copy's live shell (`list.stack`), the announcement and the widget once. No
+  //   other code decides it. A re-dress is a `dress` event, so Discard, Restore, catch-up, swap, refresh, Move and a
+  //   refused write all keep current on its key (P22, P23); it closes the phone's tools unless a write pressed in them
+  //   is held (D1).
+  // - The tools' hold (D1): `actOnItem` sends `toolsPress` once its press passed the inert and busy checks, and
+  //   `toolsWritten` in its `finally`, so every hold is released whatever the write came to. A document is busy while
+  //   its write runs, so at most one press holds a list.
   // - The bar's box is read here once and handed to every stack list through one subscription (F8): one ResizeObserver
   //   on the bar and one window resize listener, both released by the disposer.
   // - Focus into a stacked item shows that item first (P17), and the item is the one of the very record focused: Go to
   //   field takes readiness's `focusTarget` (exact path, dressed), never a looser match of its own (review round 3).
   // - Focus after a re-dress goes to the same control in the strip (S7): `focusTools` hands the strip the item, so a
   //   grip (a chip drag) is that item's chip, never the strip's first tool.
-  const stacks = new Map<string, { state: StackState; scroll: number | undefined }>();
-  const stackKey = (list: ListRecord) => `${list.id}#${copiesOf(list.id).indexOf(list)}`;
+  const stacks = new Map<string, StackState>();
   const stackIds = (list: ListRecord) => list.items.map(stackId);
-  const stackCurrent = (list: ListRecord) => stacks.get(stackKey(list))?.state.current;
-  /** How many choices the editor has made in this copy: a write that began before the last one can't take the item. */
-  const stackEpoch = (list: ListRecord) => stacks.get(stackKey(list))?.state.epoch ?? 0;
+  const stackCurrent = (list: ListRecord) => stacks.get(list.id)?.current;
+  /** How many choices the editor has made in this list: a write that began before the last one can't take the item. */
+  const stackEpoch = (list: ListRecord) => stacks.get(list.id)?.epoch ?? 0;
+  /** Every dressed copy of `list`'s list (D2), `list` itself included while it is on the page. */
+  const stackCopies = (list: ListRecord) => {
+    const copies = copiesOf(list.id).filter((copy) => copy.stack);
+    return list.stack && !copies.includes(list) ? [list, ...copies] : copies;
+  };
 
   function stackDispatch(list: ListRecord, event: StackEvent): void {
-    const key = stackKey(list);
-    const entry = stacks.get(key) ?? { state: initialStack, scroll: undefined };
-    const before = entry.state;
+    const before = stacks.get(list.id) ?? initialStack;
     const { state, effects } = stackStep(before, event);
-    entry.state = state;
-    if (event.type === "done") stacks.delete(key);
-    else stacks.set(key, entry);
+    if (event.type === "done") stacks.delete(list.id);
+    // A step that changes nothing stores nothing: a hold released after Done leaves no stack behind.
+    else if (state !== before) stacks.set(list.id, state);
     for (const effect of effects) {
-      if (effect.type === "show") list.stack?.show(effect.id);
+      if (effect.type === "show") for (const copy of stackCopies(list)) copy.stack?.show(effect.id);
       else if (effect.type === "close-widget") closeActive(false, true);
       else if (effect.type === "announce") {
         const item = list.items.find((entry) => stackId(entry) === effect.id);
@@ -1455,7 +1462,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         }
       }
     }
-    if (before.toolsOpen !== state.toolsOpen) list.stack?.setToolsOpen(state.toolsOpen);
+    if (before.toolsOpen !== state.toolsOpen)
+      for (const copy of stackCopies(list)) copy.stack?.setToolsOpen(state.toolsOpen);
   }
 
   let barRect: Rect | undefined;
@@ -1522,26 +1530,21 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       attachList(list, strings, handlers);
       return;
     }
-    const key = stackKey(list);
     const ids = stackIds(list);
-    if (stacks.get(key)?.state.started) {
+    if (stacks.get(list.id)?.started) {
       stackDispatch(list, { type: "dress", ids });
     } else {
       const focused = list.items.find((item) => item.element.contains(document.activeElement));
       stackDispatch(list, { type: "edit", ids, focused: focused && stackId(focused) });
     }
-    const entry = stacks.get(key);
+    const entry = stacks.get(list.id);
     const host: StackHost = {
-      current: entry?.state.current,
-      toolsOpen: entry?.state.toolsOpen ?? false,
-      scroll: entry?.scroll,
-      setScroll: (offset) => {
-        const held = stacks.get(stackKey(list));
-        if (held) held.scroll = offset;
-      },
+      current: entry?.current,
+      toolsOpen: entry?.toolsOpen ?? false,
       switchTo: (id) => stackDispatch(list, { type: "switch", id }),
       openTools: () => stackDispatch(list, { type: "openTools", canAct: handlers.actions }),
       closeTools: () => stackDispatch(list, { type: "closeTools" }),
+      flip: () => stackDispatch(list, { type: "flip" }),
       focusFirstField: (item) => fields.find((record) => item.element.contains(record.element))?.element.focus(),
       bar: barBox,
       warn: (kind, message) => warnList(list, kind, message),
@@ -2768,6 +2771,24 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       return;
     }
     if (refuseBusy(list.element)) return;
+    // D1: a press in the phone's open tools holds them open through the re-dresses its write causes, until it settles.
+    const stacked = list.stack !== undefined;
+    if (stacked) stackDispatch(list, { type: "toolsPress" });
+    try {
+      await runItemAction(list, item, action, pressed, focusOn);
+    } finally {
+      if (stacked) stackDispatch(list, { type: "toolsWritten" });
+    }
+  }
+
+  /** What `actOnItem` does once the press passed its checks. */
+  async function runItemAction(
+    list: ListRecord,
+    item: ItemRecord,
+    action: ItemAction,
+    pressed: HTMLButtonElement,
+    focusOn: ItemAction | undefined,
+  ): Promise<void> {
     const name = itemName(list, item, strings);
     const label = pressed.getAttribute("aria-label") ?? action;
     const copy = copiesOf(list.id).indexOf(list);

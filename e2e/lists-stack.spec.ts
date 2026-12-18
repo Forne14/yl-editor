@@ -313,7 +313,7 @@ test.describe("a stacked hero at 1280 x 800", () => {
 test.describe("a stacked list that clips with its own radius at 1280 x 800", () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
-  test("code review round 3 finding 1, P13: the frame is inset by 0.3 of the list's own radius", async ({
+  test("code review round 3 finding 1, P13: the frame, its border included, is inset by 0.3 of the list's own radius", async ({
     page,
     demo,
   }) => {
@@ -336,16 +336,14 @@ test.describe("a stacked list that clips with its own radius at 1280 x 800", () 
       const frame = node?.getBoundingClientRect();
       const box = host?.getBoundingClientRect();
       if (!host || !node || !frame || !box) return undefined;
-      // The frame is content-box: its width is the area's, its border is drawn past the area's right and bottom
-      // (pre-existing, reported apart). The inset is measured to where the area ends.
-      const border = Number.parseFloat(getComputedStyle(node).borderLeftWidth) || 0;
+      // The frame's border is drawn inside its area (border-box): its whole box, border included, is the inset area.
       const l = box.left + host.clientLeft;
       const t = box.top + host.clientTop;
       return {
         left: frame.left - l,
         top: frame.top - t,
-        right: l + host.clientWidth - (frame.right - 2 * border),
-        bottom: t + host.clientHeight - (frame.bottom - 2 * border),
+        right: l + host.clientWidth - frame.right,
+        bottom: t + host.clientHeight - frame.bottom,
       };
     });
     expect(found).toBeDefined();

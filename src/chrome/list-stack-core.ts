@@ -14,18 +14,26 @@
 //     current stays on its key if the list still holds it, else the nearest index, clamped, else none (P22, P23). A
 //     list that had none and now has items starts on its first.
 //   * Current is keyed by `_key`, or the item path in an unkeyed list (F5): the shell hands ids, never positions.
+// - What survives a rebuild (D1): the current item, never the view. The phone's tools stay open across a re-dress only
+//   while a write pressed in them is held (`held`); every other re-dress (Discard, Restore, catch-up, swap, refresh)
+//   closes them, and so does a layout flip (`flip`, compact to wide or back). Nothing about the chips' scroll is kept:
+//   the shell scrolls the current chip in after each rebuild.
 // - Claims and releases. `epoch` is claimed by Edit and Switch and only Done gives it back (the state resets). The
 //   phone's tools are open only for a current item on a list that can act (S4, S5): `openTools` is refused otherwise,
-//   and a switch, an empty list and Done close them.
-// - Bounds. One state per dressed copy of a list (the shell keys it by list id and copy). Every event is O(items); no
-//   effect repeats: `show` only when current changed (Edit always says where it landed), `release` only on Done.
+//   and a switch, a flip, a re-dress with no held write, an empty list and Done close them. `held` is claimed by
+//   `toolsPress` only while the tools are open, and released by `toolsWritten` (the mount sends it in the press's
+//   `finally`, whatever the write came to), by Edit and by Done. A press while held claims nothing more: one boolean.
+// - Bounds. One state per list, shared by all its dressed copies (D2: the mount keys it by `docKey:path`, so a choice
+//   in one copy is current in every copy and the epoch is per list). Every event is O(items); no effect repeats: `show`
+//   only when current changed (Edit always says where it landed), `release` only on Done.
 // - Placement is pure arithmetic over boxes the shell read: all in client coordinates, scale divided out by the shell
 //   (`scaleOf`). The frame is the list ∩ every clip, each inset by `clipInset`: every clipping ancestor, and the list
 //   itself when it clips its own content (`own`, its own radius: P13, review round 3); the visible area also
 //   ∩ the window less its margins ∩ the side of the bar the window's centre is not on. A box with no area draws
 //   nothing and is read again next paint (F7).
-// - The chips' fade (`chipCues`): an edge shows its cue only while more than the threshold of the row is scrolled out
-//   past it, counted from the row's start in either direction; a row that fits shows none.
+// - The fade (`chipCues`, on the chips' row and the phone's open tools, D3): an edge shows its cue only while more than
+//   the threshold of the row is scrolled out past it, counted from the row's start in either direction; a row that fits
+//   shows none.
 
 export interface Rect {
   l: number;
@@ -43,6 +51,8 @@ export interface StackState {
   started: boolean;
   /** The phone's tools replace the chips in the strip (Q3, T1). */
   toolsOpen: boolean;
+  /** A write pressed in the open tools is running: the re-dresses it causes keep the tools open (D1). */
+  held: boolean;
 }
 
 export type StackEvent =
@@ -64,6 +74,11 @@ export type StackEvent =
   /** `canAct`: the list's items can be acted on (keyed, `actions`); without it there are no tools to open (S4). */
   | { type: "openTools"; canAct: boolean }
   | { type: "closeTools" }
+  /** The strip turned compact or wide (D1): the phone's tools close. */
+  | { type: "flip" }
+  /** A tool was pressed and its write is starting; `toolsWritten` when it has settled, whatever it came to (D1). */
+  | { type: "toolsPress" }
+  | { type: "toolsWritten" }
   | { type: "done" };
 
 export type StackEffect =
@@ -72,7 +87,14 @@ export type StackEffect =
   | { type: "close-widget" }
   | { type: "release" };
 
-export const initialStack: StackState = { ids: [], current: undefined, epoch: 0, started: false, toolsOpen: false };
+export const initialStack: StackState = {
+  ids: [],
+  current: undefined,
+  epoch: 0,
+  started: false,
+  toolsOpen: false,
+  held: false,
+};
 
 /** Current after the list became `ids`: its key if still there, else the nearest index (clamped), else none. */
 function settle(state: StackState, ids: readonly string[]): string | undefined {
@@ -96,7 +118,7 @@ function result(
 
 function start(state: StackState, ids: readonly string[], focused: string | undefined) {
   const current = focused !== undefined && ids.includes(focused) ? focused : ids[0];
-  const next: StackState = { ids, current, epoch: state.epoch + 1, started: true, toolsOpen: false };
+  const next: StackState = { ids, current, epoch: state.epoch + 1, started: true, toolsOpen: false, held: false };
   return { state: next, effects: [{ type: "show", id: current } satisfies StackEffect] };
 }
 
@@ -112,6 +134,16 @@ export function stackStep(state: StackState, event: StackEvent): { state: StackS
       return result(state, { ...state, toolsOpen: true });
     case "closeTools":
       return result(state, { ...state, toolsOpen: false });
+    case "flip":
+      // D1: the phone's row and the wide row are different views; a flip between them closes the tools.
+      return result(state, { ...state, toolsOpen: false });
+    case "toolsPress":
+      // D1: only a press in the open tools holds them open through the write's re-dresses.
+      if (!state.started || !state.toolsOpen) return { state, effects: [] };
+      return { state: { ...state, held: true }, effects: [] };
+    case "toolsWritten":
+      if (!state.held) return { state, effects: [] };
+      return { state: { ...state, held: false }, effects: [] };
     case "switch": {
       if (!state.started || !state.ids.includes(event.id)) return { state, effects: [] };
       const next = { ...state, current: event.id, epoch: state.epoch + 1, toolsOpen: false };
@@ -135,7 +167,10 @@ export function stackStep(state: StackState, event: StackEvent): { state: StackS
     const free = event.epoch === state.epoch && event.focusFree && ids.includes(event.id);
     return result(state, { ...state, ids, current: free ? event.id : settle(state, ids) });
   }
-  return result(state, { ...state, ids, current: settle(state, ids) });
+  // D1: a re-dress keeps the phone's tools open only while a write pressed in them is held (Discard, Restore, catch-up,
+  // swap and refresh close them). The write's own landing keeps whatever its re-dresses left.
+  const toolsOpen = event.type === "dress" ? state.toolsOpen && state.held : state.toolsOpen;
+  return result(state, { ...state, ids, current: settle(state, ids), toolsOpen });
 }
 
 // ---------- Placement ----------
