@@ -322,7 +322,7 @@ describe("choosing an item", () => {
     expect(currentIn(first)).toBe(1);
   });
 
-  test("D2: choosing an item in one copy shows it in every copy, announced once", async () => {
+  test("D2: choosing an item in one copy shows it in every copy, and the switch is announced", async () => {
     document.body.innerHTML = `<main id="page">${render()}${render()}</main>`;
     await mount();
     const copies = [...document.querySelectorAll<HTMLElement>(`[data-edit-list="${LIST}"]`)];
@@ -337,7 +337,7 @@ describe("choosing an item", () => {
     expect(currentOf(copies[0])).toBe(3);
     expect(currentOf(copies[1])).toBe(3);
     expect(chipsOf(copies[1])[3]?.getAttribute("aria-current")).toBe("true");
-    expect(liveText()).toBe("Market, 4 of 5.");
+    expect(liveText()).toBe("Market, 4 of 5");
     // And back from the second copy.
     chipsOf(copies[1])[0]?.click();
     expect(currentOf(copies[0])).toBe(0);

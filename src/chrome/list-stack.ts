@@ -19,8 +19,14 @@
 //   `frameArea`. All are read again each paint: nothing about a clip is cached.
 // - Paint order: the frame, its halo and its tag above every item whatever the host's z-index, the strip above them
 //   (chrome.css, stacked lists). Neither takes a host element's place in hit testing: the frame takes no pointer.
-// - The chips' fade (Q7) is `chipCues` over the scroller's numbers as read, in either direction (RTL's scrollLeft runs
-//   0..-max).
+// - The fade (Q7) is `chipCues` over a row's numbers as read, in either direction (RTL's scrollLeft runs 0..-max), on
+//   the chips and on the phone's open tools (D3), written each paint.
+// - What survives a rebuild (D1): only what the core holds, the current item and the tools held open by a write pressed
+//   in them. Nothing of the view is kept: no scroll offset. Each paint, once it has sized the strip, scrolls the current
+//   chip in (the previous one peeking, Q7) when the chips' row has a new size since the last time it did; this
+//   dressing's first paint always does. `chipsSize` is that one string, per dressing. A paint whose `compact` differs
+//   from this dressing's last paint is a flip and tells the core (`host.flip`), which closes the tools; the first paint
+//   (`painted` unset) has nothing to differ from.
 // - One paint per animation frame (`schedule`). Bounds, per list: one ResizeObserver (the list, the strip and the
 //   list's clipping ancestors), one capture scroll listener on the document, one window resize listener, one subscription to the bar's
 //   box (the mount owns the bar and reads it once, F8). `detach` releases all four, the frame request, a chip drag and
@@ -33,8 +39,9 @@
 //   every button's `tabindex`. It runs after each input that changes the state: attach, a switch (`show`), the tools
 //   opened or closed (`setToolsOpen`), a focus in the strip, Undo offered or withdrawn (`refreshNames`), and every paint
 //   (which may flip `compact`). It writes an attribute only when its value changes.
-//   * Open is derived, never stored apart: the tools are open only when the core says so, there is a current item and
-//     the list can act (S4, S5). The more button's `aria-expanded` is that same value.
+//   * Open is derived, never stored apart: the tools are open only when the core says so, the strip is compact (D1: the
+//     wide row has no open state, even while a copy's phone row holds it), there is a current item and the list can act
+//     (S4, S5). The more button's `aria-expanded` is that same value, and Escape is taken only while it is true.
 //   * Reachable is derived from the state alone (S2), never from layout. Chips, Add and Undo: unless compact with the
 //     tools open (Add and Undo also only when offered). More: compact, closed, a current item and `canAct`. Tools: a
 //     current item, `canAct`, and wide or open. Close: compact and open.
@@ -85,16 +92,15 @@ export const stackId = (item: ItemRecord): string => item.itemKey ?? item.path;
 
 /** What the mount hands the shell for one stacked list. */
 export interface StackHost {
-  /** Where the core stands at attach. */
+  /** Where the core stands at attach: the current item, and the phone's tools when a write pressed in them is held. */
   current: string | undefined;
   toolsOpen: boolean;
-  /** The chips' scroll offset the last dressing left (kept across the re-dress every write causes, F3). */
-  scroll: number | undefined;
-  setScroll(offset: number): void;
   /** The editor chose a chip. The mount steps the core and calls back `record.stack.show`. */
   switchTo(id: string): void;
   openTools(): void;
   closeTools(): void;
+  /** The strip turned compact or wide since this dressing's last paint: the core closes the tools (D1). */
+  flip(): void;
   /** Enter on the current chip: the item's first field takes focus. */
   focusFirstField(item: ItemRecord): void;
   /** The bar's box, read once by the mount; `subscribe` returns what releases the subscription. */
@@ -103,7 +109,7 @@ export interface StackHost {
   warn(kind: string, message: string): void;
 }
 
-/** The chips' fade at each edge (Q7) and the peek of the previous chip. */
+/** What a row must be scrolled past an edge before that edge fades (Q7; the chips and the phone's tools, D3). */
 const CUE_THRESHOLD = 1;
 /** What a pointer must move before a press on a chip is a drag and not a click (Q5). */
 const DRAG_THRESHOLD = 4;
@@ -168,10 +174,14 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
   const atMin = total <= info.min;
   const fullReason = format(strings.listFull, { max: info.max ?? 0, plural: info.plural });
   const touch = () => typeof matchMedia === "function" && matchMedia("(hover: none)").matches;
-  // The strip's view state (S1). `compact` is a guess until the first paint, which runs before attach returns.
+  // The strip's view state (S1). `compact` is a guess until the first paint, which runs before attach returns; that
+  // paint is this dressing's first layout, so it is no flip (`painted`).
   let currentId = host.current !== undefined && ids.includes(host.current) ? host.current : undefined;
   let toolsOpen = host.toolsOpen;
   let compact = touch();
+  let painted = false;
+  /** The chips' row size at the last paint that scrolled the current chip in (D1): a new size scrolls it in again. */
+  let chipsSize: string | undefined;
   let roving: HTMLButtonElement | undefined;
   let swallow: string | undefined;
   const dressed: HTMLElement[] = [];
@@ -309,7 +319,8 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
 
   // ---------- The strip's state, derived (S2, S4, S5) ----------
   const hasItem = () => canAct && currentId !== undefined;
-  const isOpen = () => toolsOpen && hasItem();
+  // Open only on the phone's row (D1): a wide strip has no open state, whatever the core holds for another copy.
+  const isOpen = () => toolsOpen && compact && hasItem();
   // A button a Tab stop or an arrow key may reach now, from the state alone, never from layout: the phone hides the tools
   // until the more button opens them, and shows the more button only there. Undo's `hidden` is the mount's (offered).
   const reachable = (node: HTMLButtonElement): boolean => {
@@ -507,6 +518,26 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
       .filter((box) => box.width > 0 && box.height > 0)
       .map((box) => ({ l: box.left, t: box.top, r: box.right, b: box.bottom }));
   const px = (value: number) => `${Math.round(value * 100) / 100}px`;
+  /** The layout this paint found. A change since this dressing's last paint is a flip: the core closes the tools (D1). */
+  const layout = (next: boolean) => {
+    const flipped = painted && next !== compact;
+    compact = next;
+    painted = true;
+    if (flipped) host.flip();
+    render();
+  };
+  /** Which edges of a row that scrolls have its fade (Q7): the chips, and the phone's open tools (D3). */
+  const cue = (row: HTMLElement, rtl: boolean) => {
+    const cues = chipCues({
+      scrollLeft: row.scrollLeft,
+      scrollWidth: row.scrollWidth,
+      clientWidth: row.clientWidth,
+      rtl,
+      threshold: CUE_THRESHOLD,
+    });
+    flag(row, "data-cue-left", cues.left);
+    flag(row, "data-cue-right", cues.right);
+  };
   // Every paint ends in `render()` (names re-read, F9; `compact` may have flipped, S1), before the strip's size is read.
   const paint = () => {
     const origin = paddingRect(list);
@@ -531,8 +562,7 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
       bar,
     });
     if (!placed) {
-      compact = touch();
-      render();
+      layout(touch());
       frame.setAttribute("data-undrawn", "");
       strip.setAttribute("data-undrawn", "");
       return;
@@ -546,8 +576,7 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
     frame.style.setProperty("--cms-stack-width", px((area.r - area.l) / k));
     frame.style.setProperty("--cms-stack-height", px((area.b - area.t) / k));
     const wide = computedPixels(style, "min-width", WIDE_FALLBACK) * k;
-    compact = isCompact(area.r - area.l, wide, touch());
-    render();
+    layout(isCompact(area.r - area.l, wide, touch()));
     strip.style.setProperty("--cms-strip-max", px(Math.max(area.r - area.l - 2 * gap, 0) / k));
     const size = strip.getBoundingClientRect();
     const tagHeight = tag.getBoundingClientRect().height;
@@ -566,17 +595,18 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
     strip.style.setProperty("--cms-strip-left", local(place.left, origin.box.l));
     strip.style.setProperty("--cms-strip-top", local(place.top, origin.box.t));
     strip.setAttribute("data-dock", dock);
+    // D1, Q7: once this paint has sized the strip, a chips' row of a new size (this dressing's first paint, the more
+    // button moved, a name changed) scrolls the current chip in, the previous one peeking. One of the same size keeps
+    // the editor's own scroll.
+    const rowSize = `${chipsNode.clientWidth} ${chipsNode.scrollWidth}`;
+    if (rowSize !== chipsSize) {
+      chipsSize = rowSize;
+      revealChip(true);
+    }
     // The fade shows only at an edge that is scrolled (Q7), in physical terms: the gradient is.
-    const cues = chipCues({
-      scrollLeft: chipsNode.scrollLeft,
-      scrollWidth: chipsNode.scrollWidth,
-      clientWidth: chipsNode.clientWidth,
-      rtl: getComputedStyle(strip).direction === "rtl",
-      threshold: CUE_THRESHOLD,
-    });
-    chipsNode.toggleAttribute("data-cue-left", cues.left);
-    chipsNode.toggleAttribute("data-cue-right", cues.right);
-    host.setScroll(chipsNode.scrollLeft);
+    const rtl = getComputedStyle(strip).direction === "rtl";
+    cue(chipsNode, rtl);
+    cue(toolsNode, rtl);
   };
   let frameRequest: number | undefined;
   const schedule = () => {
@@ -710,9 +740,7 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
   };
 
   show(currentId);
-  // The strip opens where it was left, else with the current chip in, the previous one peeking out (Q7).
-  if (host.scroll !== undefined) chipsNode.scrollLeft = host.scroll;
-  revealChip(host.scroll === undefined);
+  // The first paint sizes the strip, then scrolls the current chip in (D1: no scroll offset is kept across a rebuild).
   paint();
 
   record.detach = () => {

@@ -1340,14 +1340,16 @@
  * - The chrome hides the items that aren't current (R3), with zero specificity so a host's own rule wins; the host's
  *   contract (docs/chrome.md) is to render every item paintable while editing. The current item keeps its fields' own
  *   outlines (F2: the per-item field rules above skip a stack).
- * - The frame is the list's box clamped by the chrome (--cms-stack-*); the strip is placed by --cms-strip-left and
+ * - The frame is the list's box clamped by the chrome (--cms-stack-*), its border drawn inside that area (border-box):
+ *   nothing of it lies past the area the chrome measured. The strip is placed by --cms-strip-left and
  *   --cms-strip-top inside the list, never fixed, so a transformed ancestor can't move it. Both are visibility hidden
  *   until the chrome has measured a box for them ([data-undrawn]).
  * - The strip is one row. Wide: chips, Add, Undo, then the tools. Compact (touch, or a frame narrower than the full
  *   row, [data-compact]): chips and Add; the current chip's more button swaps the row for a close control at the start
  *   and the tools ([data-tools-open]), so the strip never grows and never covers the item's fields (T1). Every button
  *   it shows lies inside it: a row that doesn't fit scrolls in itself (the chips, the tools), never past the strip.
- * - A fade at each scrolled edge of the chips (Q7), set from the chrome's [data-cue-left] and [data-cue-right].
+ * - A fade at each scrolled edge of the chips (Q7) and of the phone's open tools (D3), set from the chrome's
+ *   [data-cue-left] and [data-cue-right].
  * - The halo is a hairline outside the dashed frame, on stacked lists only: `--cms-list-halo`, the page's background
  *   by default, so a mark over a photograph stays legible.
  * - Stacking (inside the list's own context, see the list invariants above): the frame, its halo and its tag paint
@@ -1366,6 +1368,7 @@
 
 :where(.cms-list--stack > .cms-root.cms-list__frame) {
   z-index: calc(var(--cms-z) - 1);
+  box-sizing: border-box;
   top: var(--cms-stack-top, 0);
   right: auto;
   left: var(--cms-stack-left, 0);
@@ -1416,8 +1419,6 @@
 }
 
 :where(.cms-root .cms-list__chips) {
-  --cms-cue-left: 0%;
-  --cms-cue-right: 0%;
   display: flex;
   flex: 1 1 auto;
   gap: var(--cms-space-1);
@@ -1425,6 +1426,12 @@
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
+}
+
+/* The fade at a scrolled edge (Q7): the chips, and the phone's open tools when they scroll (D3). */
+:where(.cms-root .cms-list__chips, .cms-root[data-compact] .cms-list__tools) {
+  --cms-cue-left: 0%;
+  --cms-cue-right: 0%;
   mask-image: linear-gradient(
     to right,
     transparent 0%,
@@ -1434,11 +1441,11 @@
   );
 }
 
-:where(.cms-root .cms-list__chips[data-cue-left]) {
+:where(.cms-root .cms-list__chips[data-cue-left], .cms-root[data-compact] .cms-list__tools[data-cue-left]) {
   --cms-cue-left: calc(var(--cms-space-4) + var(--cms-space-1));
 }
 
-:where(.cms-root .cms-list__chips[data-cue-right]) {
+:where(.cms-root .cms-list__chips[data-cue-right], .cms-root[data-compact] .cms-list__tools[data-cue-right]) {
   --cms-cue-right: calc(var(--cms-space-4) + var(--cms-space-1));
 }
 
