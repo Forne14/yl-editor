@@ -240,6 +240,34 @@ export function frameArea(input: {
   return { area: empty(area) ? home : area, home };
 }
 
+/** The styles that make an element the containing block of its fixed and absolutely positioned descendants. */
+export interface ContainingStyle {
+  transform: string;
+  filter: string;
+  perspective: string;
+  contain: string;
+  willChange: string;
+  backdropFilter?: string;
+  translate?: string;
+  rotate?: string;
+  scale?: string;
+  containerType?: string;
+}
+
+export function formsContainingBlock(_style: ContainingStyle): boolean {
+  throw new Error("not implemented");
+}
+
+export interface Ancestor {
+  position: string;
+  clips: boolean;
+  containing: boolean;
+}
+
+export function clippingChain(_position: string, _ancestors: readonly Ancestor[]): number[] {
+  throw new Error("not implemented");
+}
+
 export type Dock = "bottom" | "top";
 
 /**
