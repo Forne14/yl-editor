@@ -264,3 +264,13 @@ Rounds 2–5 each found another CSS case where the chrome mis-computed which anc
   cut frame and strip.
 - **D5 A pen is like touch.** Amends Q5: only a mouse drags a chip. A pen or a finger reorders with Earlier and Later.
   No pen-specific switch.
+
+## Ruling after review round 6 (Yassine, 2026-12-19)
+
+- **D6 Copies render the same items.** Host contract: every copy of a stacked list renders the same items in the same
+  order. A copy that renders fewer or different items is a known limit: the shared current item (D2) may move.
+
+Open, before any more fixes: Yassine asked for a hi-fi page explaining the scaled-list bug, and named the real gap. Six
+rounds (6, 4, 6, 4, 5, 5) point at a product decision nobody ruled: **where the strip lives.** Today it is a node
+inside the host's list: host CSS reaches it (clips, transforms, scale, stacking, scrollbars), and every write's swap
+destroys it, so it must carry state across. Decision page: `docs/specs/artefacts/2026-12-stacked-lists-where-the-strip-lives.html`.
