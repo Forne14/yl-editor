@@ -29,6 +29,10 @@
 //   only when current changed (Edit always says where it landed), `release` only on Done.
 // - The frame's placement (B10): the list's own box inset by max(pad, 0.3 × its own radius). CSS insets it in the list
 //   and takes the max; the one number the chrome hands it is `roundInset`, from the list's computed corners.
+//   The radius is the one CSS draws (review round 7 finding 2): horizontal radii of the border box's width, vertical
+//   of its height (percentages too), every radius scaled by CSS's one overlap factor f = min(1, side / sum of the two
+//   radii on it) over the four sides, then the largest drawn value, horizontal or vertical. So the inset is at most
+//   0.3 × half the box's longer side, and a pill (`9999px`) never insets the frame out of its box.
 // - The fade (`chipCues`, on the chips' row and the phone's open tools, D3): an edge shows its cue only while more than
 //   the threshold of the row is scrolled out past it, counted from the row's start in either direction; a row that fits
 //   shows none.

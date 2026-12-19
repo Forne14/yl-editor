@@ -315,8 +315,55 @@ describe("placement math", () => {
     expect(roundInset(["0px", "0px", "0px", "0px"], 800, 500)).toBe(0);
   });
 
-  test("B10, P13: a percentage radius is of the list's smaller side", () => {
-    expect(roundInset(["10%", "0px", "0px", "0px"], 800, 500)).toBe(15);
+  // Review round 7 finding 2: the radius is the one CSS draws. A horizontal radius is of the box's width and a vertical
+  // one of its height (a percentage too); a corner's second value is its vertical radius; when two radii on one side
+  // add up to more than that side, every radius scales down by the same factor f = min(1, side / sum) (CSS
+  // Backgrounds 3, "corner overlap"). The inset is 0.3 of the largest drawn radius, horizontal or vertical.
+  const P = "9999px";
+  test.each([
+    { name: "a pill on an 800 × 500 box draws half the short side", corners: [P, P, P, P], inset: 75 },
+    { name: "a pill on a 500 × 500 box draws half of it", corners: [P, P, P, P], width: 500, inset: 75 },
+    {
+      name: "an ellipse counts its larger radius, the vertical one",
+      corners: ["10px 80px", "0px", "0px", "0px"],
+      inset: 24,
+    },
+    {
+      name: "an ellipse counts its larger radius, the horizontal one",
+      corners: ["80px 10px", "0px", "0px", "0px"],
+      inset: 24,
+    },
+    {
+      name: "a percentage is of the width horizontally and of the height vertically",
+      corners: ["10%", "0px", "0px", "0px"],
+      inset: 24,
+    },
+    { name: "50% everywhere draws half the width, unscaled", corners: ["50%", "50%", "50%", "50%"], inset: 120 },
+    {
+      name: "an ellipse over a whole side scales down to the side",
+      corners: ["10px 1000px", "0px", "0px", "0px"],
+      inset: 150,
+    },
+    {
+      // The left side holds 9999px + 0: f = 500 / 9999, applied to every corner: the pill corner draws 500 high.
+      name: "mixed corners: one pill corner scales the others with it",
+      corners: [P, "0px", "20px 40px", "0px"],
+      inset: 150,
+    },
+    {
+      name: "two corners sharing a side that overflows split it",
+      corners: ["600px", "600px", "0px", "0px"],
+      inset: 120,
+    },
+    {
+      name: "a box with no size draws no radius",
+      corners: ["60px", "60px", "60px", "60px"],
+      width: 0,
+      height: 0,
+      inset: 0,
+    },
+  ])("B10, P13: $name", ({ corners, width = 800, height = 500, inset }) => {
+    expect(roundInset(corners, width, height)).toBeCloseTo(inset, 6);
   });
 
   test("B10: a corner the engine gives no length for counts as 0, and a box with no size divides by nothing", () => {

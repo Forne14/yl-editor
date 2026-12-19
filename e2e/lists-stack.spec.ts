@@ -476,6 +476,42 @@ test.describe("a stacked hero at 390 x 844", () => {
   });
 });
 
+test.describe("the more button keeps focus when its chip changes at 390 x 844", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test("review round 7 finding 3: More, focused while an Undo lands, moves to the restored slide's chip still focused", async ({
+    page,
+    demo,
+  }) => {
+    await demo.openEditor({ extra: "&stack=1" });
+    await page.locator(".stack-hero").scrollIntoViewIfNeeded();
+    await expect(chips(page)).toHaveCount(5);
+    const more = row(page).locator(".cms-list__more");
+    await openTools(page, true);
+    await press(tool(page, "Remove Salt flats"), true);
+    await expect(chips(page)).toHaveCount(4);
+    await closeTools(page, true);
+    // Undo is held at the server while the editor goes back to More: the restored slide becomes current (B14) and
+    // More moves into its chip's set, which a browser's focus fixup would blur.
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/api/content/array", async (route) => {
+      await held;
+      await route.continue();
+    });
+    const undo = row(page).locator(".cms-list__undo");
+    await undo.focus();
+    await page.keyboard.press("Enter");
+    await more.focus();
+    await expect(more).toBeFocused();
+    release();
+    await expect(chips(page)).toHaveCount(5);
+    await expect(chips(page).nth(0)).toHaveAttribute("aria-current", "true");
+    await expect(row(page).locator(".cms-list__chipset").nth(0).locator(".cms-list__more")).toHaveCount(1);
+    await expect(more).toBeFocused();
+  });
+});
+
 test.describe("the frame scrolls with the page at 1280 x 800", () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
