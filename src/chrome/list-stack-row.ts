@@ -9,6 +9,13 @@
 //   the four tools are built once and only shown, hidden or relabelled. `update(undefined)` empties it (chips, roving
 //   stop, drag) and hides it: Done does that, and so does a row with no list to show. `destroy()` lets go of its
 //   listeners; the mount removes the node with the bar.
+// - One chip per item, in the list's order (F5, review round 10 finding 3): chips are keyed by item id, and a duplicate
+//   id after the first gets its own chip keyed by the id and its occurrence (`slotKey`), so the chips' count and numbers
+//   are the items'. Its press names the id, so it shows the first item with that id (F5: the first match wins); only
+//   that first chip is `aria-current`; a drag of a duplicate moves the first item with its id.
+// - Undo (B11, B15, review round 10 finding 1): shown while the list has a removal it can undo or an Undo write in
+//   flight (`canUndo || undoing`); inert while undoing (`aria-disabled`, a press does nothing), so the button that
+//   started the write is never taken from under focus. `rowHasButton` counts it the same way.
 // - Handlers never hold a record (B16): every press names the list by id and the item by id, and the mount resolves the
 //   live record when it fires. A drag in the row is cancelled by `cancelDrag` (the mount calls it when it dresses the
 //   dragged list again, and says the list is busy) and by `update(undefined)`.
@@ -66,6 +73,8 @@ export interface RowView {
   canAdd: boolean;
   /** A removal from it can still be undone. */
   canUndo: boolean;
+  /** An Undo write of it is on its way: Undo stays, inert (B11, B15). */
+  undoing: boolean;
   current: string | undefined;
   toolsOpen: boolean;
   compact: boolean;
@@ -96,8 +105,10 @@ export interface StackRow {
   shows(): string | undefined;
   dragging(list: string): boolean;
   cancelDrag(): void;
-  /** B4: focus the row's Tab stop (the current chip when there is one). */
-  focusStop(): void;
+  /** B4: focus the row's Tab stop (the current chip when there is one); `id`'s chip first when given and reachable. */
+  focusStop(id?: string): void;
+  /** Whether focus is on the row's Undo. */
+  undoFocused(): boolean;
   destroy(): void;
 }
 
@@ -117,9 +128,13 @@ export function createStackRow(strings: Strings, host: RowHost): StackRow {
 
   const label = element("span", { "data-list-label": "" });
   const chipsNode = element("div", { class: "cms-list__chips" });
+  /** Chip sets by `slotKey`: an item's id, or for a duplicate id after the first, the id and its occurrence (F5). */
   const chipsets = new Map<string, HTMLElement>();
-  const chipOf = (id: string | undefined) =>
-    id === undefined ? null : (chipsets.get(id)?.querySelector<HTMLButtonElement>(".cms-list__chip") ?? null);
+  /** `key`'s chip: an id names the first item's chip with that id. */
+  const chipOf = (key: string | undefined) =>
+    key === undefined ? null : (chipsets.get(key)?.querySelector<HTMLButtonElement>(".cms-list__chip") ?? null);
+  /** Each chip set's key, for a drag to find its place among the items. */
+  const keyOf = new WeakMap<HTMLElement, string>();
   const listId = () => view?.record.id;
   const itemOf = (id: string | undefined) => view?.record.items.find((item) => stackId(item) === id);
 
@@ -183,7 +198,8 @@ export function createStackRow(strings: Strings, host: RowHost): StackRow {
   const undo = element("button", { type: "button", class: "cms-btn cms-list__undo", tabindex: "-1" }, [strings.undo]);
   undo.addEventListener("click", () => {
     const id = listId();
-    if (id !== undefined) host.undo(id);
+    // Inert while its write runs (B11): the restore is already on its way.
+    if (id !== undefined && undo.getAttribute("aria-disabled") !== "true") host.undo(id);
   });
 
   const toolbar = element(
@@ -281,33 +297,37 @@ export function createStackRow(strings: Strings, host: RowHost): StackRow {
   };
   const flag = (target: Element, name: string, on: boolean) => write(target, name, on ? "" : undefined);
 
-  const buildChip = (id: string): HTMLElement => {
+  /** `id`'s chip set under `key`. Its press names the id: a duplicate's shows the first item with it (F5). */
+  const buildChip = (key: string, id: string): HTMLElement => {
     const chip = element("button", { type: "button", class: "cms-btn cms-list__chip", "data-id": id, tabindex: "-1" }, [
       element("span", { class: "cms-list__chip-n" }),
       element("span", { class: "cms-list__chip-name" }),
     ]);
     chip.addEventListener("click", (event) => {
-      const swallowed = swallow === id && event.detail !== 0;
+      const swallowed = swallow === key && event.detail !== 0;
       swallow = undefined;
       const list = listId();
       if (!swallowed && list !== undefined) host.switchTo(list, id);
     });
     const set = element("span", { class: "cms-list__chipset", "data-id": id }, [chip]);
-    chipsets.set(id, set);
+    chipsets.set(key, set);
+    keyOf.set(set, key);
     return set;
   };
 
-  /** Chips by id, in the list's order: kept nodes stay (a focused one is focused again if a move blurred it). */
+  /** Chips by key, one per item in the list's order: kept nodes stay (a focused one is focused again if a move blurred it). */
   const syncChips = (record: ListRecord) => {
-    const ids = record.items.map(stackId);
-    for (const [id, set] of chipsets) {
-      if (ids.includes(id)) continue;
+    const keys = slotKeys(record);
+    const wanted = new Set(keys);
+    for (const [key, set] of chipsets) {
+      if (wanted.has(key)) continue;
       set.remove();
-      chipsets.delete(id);
+      chipsets.delete(key);
     }
     const focused = document.activeElement;
-    ids.forEach((id, index) => {
-      const set = chipsets.get(id) ?? buildChip(id);
+    keys.forEach((key, index) => {
+      const item = record.items[index];
+      const set = chipsets.get(key) ?? buildChip(key, item ? stackId(item) : key);
       if (chipsNode.children[index] !== set) chipsNode.insertBefore(set, chipsNode.children[index] ?? null);
     });
     if (focused instanceof HTMLElement && chipsNode.contains(focused) && document.activeElement !== focused)
@@ -319,16 +339,18 @@ export function createStackRow(strings: Strings, host: RowHost): StackRow {
   };
 
   const renderChips = (record: ListRecord, current: string | undefined) => {
+    const keys = slotKeys(record);
     record.items.forEach((item, index) => {
-      const id = stackId(item);
-      const chip = chipOf(id);
+      const key = keys[index];
+      const chip = chipOf(key);
       if (!chip) return;
       const name = itemName(record, item, strings);
       const nameNode = chip.querySelector(".cms-list__chip-name");
       if (nameNode && nameNode.textContent !== name) nameNode.textContent = name;
       const number = chip.querySelector(".cms-list__chip-n");
       if (number && number.textContent !== String(index + 1)) number.textContent = String(index + 1);
-      write(chip, "aria-current", id === current ? "true" : undefined);
+      // F5: the first chip with the current id is current; a duplicate's key is never an id.
+      write(chip, "aria-current", key === current ? "true" : undefined);
     });
     // More sits by the current chip; with none current it leaves the row.
     const set = current === undefined ? undefined : chipsets.get(current);
@@ -337,7 +359,7 @@ export function createStackRow(strings: Strings, host: RowHost): StackRow {
   };
 
   const renderParts = (current: RowView) => {
-    const { record, canAct, canAdd, canUndo } = current;
+    const { record, canAct, canAdd, canUndo, undoing } = current;
     const { info, items } = record;
     const total = items.length;
     const full = info.max !== undefined && total >= info.max;
@@ -356,7 +378,9 @@ export function createStackRow(strings: Strings, host: RowHost): StackRow {
     write(add, "aria-disabled", full ? "true" : undefined);
     write(add, "aria-describedby", full ? `${tagCopy.id} ${reasonId}` : tagCopy.id);
     write(add, "data-reason", full ? fullReason : undefined);
-    flag(undo, "hidden", !(canAct && canUndo));
+    // B11, B15: Undo stays through its own write, inert, so focus on it is never taken away mid-restore.
+    flag(undo, "hidden", !(canAct && (canUndo || undoing)));
+    write(undo, "aria-disabled", undoing ? "true" : undefined);
     // Tools offered for this list (P2, P3).
     flag(tool("up"), "hidden", !canAct || info.order !== "manual");
     flag(tool("down"), "hidden", !canAct || info.order !== "manual");
@@ -472,6 +496,7 @@ export function createStackRow(strings: Strings, host: RowHost): StackRow {
     if (!view.canAct || view.record.info.order !== "manual") return;
     const list = view.record.id;
     const id = set.dataset.id ?? "";
+    const key = keyOf.get(set) ?? id;
     const pointer = event.pointerId;
     const from = { x: event.clientX, y: event.clientY };
     let dragging = false;
@@ -524,16 +549,16 @@ export function createStackRow(strings: Strings, host: RowHost): StackRow {
       set.removeAttribute("data-dragging");
       if (!dragging) return;
       // S6: the pointer click that follows this release on the chip is the drag's, not a choice.
-      if (outcome === "drop") swallow = id;
+      if (outcome === "drop") swallow = key;
       // S7: moving the pressed chip's node blurred it: focus that fell to the body goes back to its chip.
       const refocus = () => {
         const focusedNow = document.activeElement;
         if (outcome !== "detach" && (focusedNow === null || focusedNow === document.body) && view?.record.id === list)
-          focusChip(id);
+          focusChip(key);
       };
       const order = [...chipsNode.children].map((child) => (child as HTMLElement).dataset.id ?? "");
-      const to = order.indexOf(id);
-      const was = view?.record.items.map(stackId).indexOf(id) ?? -1;
+      const to = [...chipsNode.children].indexOf(set);
+      const was = view ? slotKeys(view.record).indexOf(key) : -1;
       const neighbour = to > 0 ? order[to - 1] : order[1];
       const place: DropPlace | undefined =
         neighbour === undefined ? undefined : to > 0 ? { after: neighbour } : { before: neighbour };
@@ -575,7 +600,7 @@ export function createStackRow(strings: Strings, host: RowHost): StackRow {
       // A drag holds its own order of the chips until it ends.
       if (!endDrag) syncChips(next.record);
       render(held);
-      const seen = `${next.record.id} ${next.current ?? ""} ${next.record.items.map(stackId).join(",")} ${next.compact}`;
+      const seen = `${next.record.id} ${next.current ?? ""} ${slotKeys(next.record).join(",")} ${next.compact}`;
       if (seen !== revealed) {
         revealed = seen;
         reveal();
@@ -585,7 +610,8 @@ export function createStackRow(strings: Strings, host: RowHost): StackRow {
     shows: () => view?.record.id,
     dragging: (list) => endDrag !== undefined && dragList === list,
     cancelDrag: () => endDrag?.("cancel"),
-    focusStop: () => focusChip(),
+    focusStop: (id) => focusChip(id),
+    undoFocused: () => document.activeElement === undo,
     destroy() {
       endDrag?.("detach");
       window.removeEventListener("resize", cues);
@@ -593,7 +619,24 @@ export function createStackRow(strings: Strings, host: RowHost): StackRow {
   };
 }
 
-/** Whether the row would have any button for this list (B21: the skip button is rendered only then). */
+/**
+ * Each item's chip key, in the list's order: its id, and for a duplicate id after the first, the id and its occurrence
+ * (F5: the chips' count and numbers are the items'; an id names its first item's chip).
+ */
+export function slotKeys(record: ListRecord): string[] {
+  const seen = new Map<string, number>();
+  return record.items.map((item) => {
+    const id = stackId(item);
+    const occurrence = seen.get(id) ?? 0;
+    seen.set(id, occurrence + 1);
+    return occurrence === 0 ? id : `${id}\u0000${occurrence}`;
+  });
+}
+
+/**
+ * Whether the row would have any button for this list (B21: the skip button is rendered only then). `canUndo`: a
+ * removal from it can be undone or its Undo write is on its way (review round 10 finding 1).
+ */
 export function rowHasButton(record: ListRecord, canAct: boolean, canAdd: boolean, canUndo: boolean): boolean {
   return record.items.length > 0 || (canAct && (canAdd || canUndo));
 }

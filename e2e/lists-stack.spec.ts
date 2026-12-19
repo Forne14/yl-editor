@@ -703,6 +703,41 @@ test.describe("the sheet above the taller bar (B18)", () => {
       expect(sheet.y + sheet.height).toBeLessThanOrEqual(bar.y);
       expect(sheet.y).toBeGreaterThanOrEqual(0);
     });
+
+    test("review round 10 finding 2, B18: after Done a sheet sits where the plain bar puts it, 112px up, not on the row's height", async ({
+      page,
+      demo,
+      guard,
+    }) => {
+      guard.allowFailedRequests();
+      await demo.openEditor({ extra: "&stack=1" });
+      await page.locator(".stack-hero").scrollIntoViewIfNeeded();
+      await expect(row(page)).toBeVisible();
+      await twoFrames(page);
+      const barH = () =>
+        page.evaluate(() =>
+          (document.querySelector(".cms-bar")?.parentElement as HTMLElement).style.getPropertyValue("--cms-bar-h"),
+        );
+      expect(Number.parseFloat(await barH())).toBeGreaterThan(112 - 32);
+      await page.locator(".cms-bar").getByRole("button", { name: "Done" }).click();
+      await expect(page.locator(".cms-bar")).toBeHidden();
+      await twoFrames(page);
+      expect(await barH()).toBe("");
+      // A publish outside editing that conflicts offers its review sheet: it opens with the bar hidden.
+      await demo.content("POST", "field", { key: STACK, path: "title", value: "Changed elsewhere" });
+      await page.evaluate(() =>
+        (window as unknown as { demoEditor: { api: { publish(key: string): Promise<void> } } }).demoEditor.api
+          .publish("pages/stack")
+          .catch(() => undefined),
+      );
+      await page.locator(".cms-toast").getByRole("button", { name: "Review changes" }).click();
+      await expect(page.locator(".cms-sheet")).toBeVisible();
+      await twoFrames(page);
+      const sheet = await page.locator(".cms-sheet").boundingBox();
+      if (!sheet) throw new Error("no sheet box");
+      // Two controls and a gap up (2 × 44 + 24), plus no inset term at 1280 × 800 (as on main).
+      expect(Math.abs(sheet.y + sheet.height - (800 - 112))).toBeLessThan(1);
+    });
   });
 
   test.describe("at 390 x 844", () => {

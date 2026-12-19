@@ -8,7 +8,8 @@
 // - What is dressed is decided from the markup (`data-edit-list-layout="stack"`), never from layout. Layout decides
 //   nothing here: the frame's place is CSS over the list's own box.
 // - Host markup. On the list: `cms-list cms-list--stack`; on each item: `cms-item cms-item--stacked`, and
-//   `cms-item--current` on the current one. `cms-item--stacked` is the one hook chrome.css's stack rules select items
+//   `cms-item--current` on the current one: the first item whose id is current, and only it (F5, review round 10
+//   finding 3). A later item with the same `_key` is never current: no choice can name it apart, so it stays hidden. `cms-item--stacked` is the one hook chrome.css's stack rules select items
 //   by (review round 8 finding 1): a list nested in a slide is matched by its own rules only, never through a
 //   descendant combinator from the stack. A list item's field rules skip a stacked item's fields with plain
 //   zero-specificity selectors (`.cms-item:not(.cms-item--stacked) .cms-field`, F2), no @scope (review round 9
@@ -103,11 +104,12 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
   };
   const show = (id: string | undefined) => {
     currentId = id !== undefined && ids.includes(id) ? id : undefined;
-    for (const item of items) {
-      if (stackId(item) === currentId) addHostClass(item.element, "cms-item--current");
-      else removeHostClass(item.element, "cms-item--current");
-    }
+    // F5: the first item with the id, only: a duplicate `_key` after it stays hidden.
     const item = itemOf(currentId);
+    for (const each of items) {
+      if (each === item) addHostClass(each.element, "cms-item--current");
+      else removeHostClass(each.element, "cms-item--current");
+    }
     if (item) hostHides(item);
   };
 

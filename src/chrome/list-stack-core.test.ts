@@ -529,3 +529,30 @@ describe("invariants over random event sequences", () => {
     20_000,
   );
 });
+
+describe("review round 10 finding 3, F5: duplicate ids, the first match wins", () => {
+  const DUPS = ["a", "a", "b"];
+
+  test("Edit on a list with a duplicate id lands on it once: current is the id, which the shell resolves to its first item", () => {
+    const next = run(initialStack, { type: "edit", ids: DUPS });
+    expect(next.state.current).toBe("a");
+    expect(next.effects).toEqual([{ type: "show", id: "a" }]);
+  });
+
+  test("Switch to the duplicate's id from another item makes the id current (its first item); to itself, no choice", () => {
+    const next = run(at("b", DUPS), { type: "switch", id: "a" });
+    expect(next.state.current).toBe("a");
+    const again = run(next.state, { type: "switch", id: "a" });
+    expect(again.effects).toEqual([]);
+    expect(again.state.epoch).toBe(next.state.epoch);
+  });
+
+  test("Remove of the current id's first item: the next item, the duplicate, is current by the same id", () => {
+    const next = run(at("a", DUPS), { type: "removed", ids: ["a", "b"], id: "a" });
+    expect(next.state.current).toBe("a");
+  });
+
+  test("a re-dress that drops the duplicate keeps current on its id", () => {
+    expect(run(at("a", DUPS), { type: "dress", ids: ["a", "b"] }).state.current).toBe("a");
+  });
+});
