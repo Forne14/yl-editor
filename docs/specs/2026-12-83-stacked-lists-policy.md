@@ -311,3 +311,45 @@ D2, D6, the epoch), T1 on the phone, chips, Add, Undo, tools, Q11's one Tab stop
   current on its key else the nearest (P21–P23); F4 for Add, Duplicate, Undo. A never-published list emptied by
   Discard is undressed and leaves the row (Q9). A width flip re-renders the row and closes the phone tools (D1). A save
   after `destroy()` writes content only (existing rule).
+
+### D7 plan review (14 items, 0 false positives on the lead's spot checks) and rulings (Yassine, 2026-12-19)
+
+Rulings:
+
+- **B10 Frame is the list's box (review 6).** The frame is the list's own box inset by the pad (P13 radius rule); it
+  scrolls with the page. No viewport or bar clamp, no scroll listener, no bar subscription, no probe. Supersedes D4's
+  "cut to the viewport less the safe area, above the bar" for the frame.
+- **B11 Undo keeps the row (review 9).** While a removal from list X can be undone, the row stays on X: B2 doesn't
+  switch away and B3 doesn't hide it. It moves on once Undo expires or is used.
+- **B12 Typing on a phone (review 10, WCAG 2.4.11).** On the phone layout the row hides while a text field has focus
+  and returns when it loses focus.
+- **B13 Always name the list (review 14).** The row always starts with the list's own label. Supersedes B7/N6.
+
+Rules the lead adds:
+
+- **B14 Free focus (review 1).** For F4, focus inside the row while it shows list X counts as free for X.
+- **B15 Focused button gone (review 2).** When a `render()` makes the focused row button unreachable, focus goes to the
+  row's S3 stop, else the bar's first action. One rule replaces `focusStrip` and the stack branches of `focusTools`.
+- **B16 Drag across a swap (review 3).** A dress of the dragged list cancels the chip drag and announces `listBusy`. Row
+  handlers resolve the live record by id when they fire, never a captured one.
+- **B17 Done (review 4).** Done empties the row (chips, roving stop, ring, drag) and disconnects B3's observer; the bar
+  is hidden, not removed. The next Edit refills it. `destroy()` removes it.
+- **B18 Sheets (review 5).** Mount writes `--cms-bar-h` from its bar ResizeObserver; `.cms-sheet` and any other surface
+  that sits above the bar use it. The schedule line's existing gap is listed as pre-existing.
+- **B19 B3 measure (review 7).** On screen means against the full viewport (the bar doesn't count). The threshold is a
+  fraction of min(list height, viewport height). Copies use the highest ratio.
+- **B20 Engagement (review 8).** Focus in the row or in the open widget of a field in X counts as X's. B2 is sticky: only
+  a focus or click inside another stacked list changes it; "most on screen" only picks when nothing has been engaged.
+- **B21 Skip button (review 11).** Absolutely positioned inside the frame's box, never in flow; not rendered when the row
+  would have no button; its accessible copy uses `{noun}` (proposed: "Go to {noun} index"). It is a list child: its
+  `:last-child` effect is documented.
+- **B22 Esc and return (review 12).** Esc closes the phone tools first. The return target is held only when focus
+  entered through the skip button; if its item isn't current, focus goes to the current item's first field. No
+  Shift+Tab override.
+- **B23 Hide and compact (review 13).** Hiding the row closes the tools. Compact comes from `matchMedia` of the bar's
+  breakpoint, never from the row's geometry.
+- **B24 Deletions (review 14).** The persistent row makes the tools-hold unnecessary: delete `held`, `toolsPress` and
+  `toolsWritten` (a dress no longer closes the tools). Delete `placeStrip`, `chooseDock`, `topClear`, `fieldBoxes`,
+  `data-dock`, the `--cms-strip-*` variables and positioning CSS, the strip's ResizeObserver, `WIDE_FALLBACK`,
+  `chipsSize`/`painted`/`layout()`, and with B10 the frame's `frameArea` viewport/bar parts and its probe. Kept:
+  `chipCues`, `scrollDelta`, `stackStep` (minus the hold events), `hostHides`.
