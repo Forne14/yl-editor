@@ -9,8 +9,10 @@
 //   nothing here: the frame's place is CSS over the list's own box.
 // - Host markup. On the list: `cms-list cms-list--stack`; on each item: `cms-item cms-item--stacked`, and
 //   `cms-item--current` on the current one. `cms-item--stacked` is the one hook chrome.css's stack rules select items
-//   by (review round 8 finding 1): a list nested in a slide, or a stack nested in a plain list's item, is matched by
-//   its own rules only, never through a descendant combinator from the other list. Children added, appended last: the frame (with the tag, `aria-hidden`), then the skip button's plain
+//   by (review round 8 finding 1): a list nested in a slide is matched by its own rules only, never through a
+//   descendant combinator from the stack. A list item's field rules skip a stacked item's fields with plain
+//   zero-specificity selectors (`.cms-item:not(.cms-item--stacked) .cms-field`, F2), no @scope (review round 9
+//   finding 1). Children added, appended last: the frame (with the tag, `aria-hidden`), then the skip button's plain
 //   role-less `li`/`div` while the row would have a button (`skip(on)`, B21). It is the list's last child: a host
 //   `:last-child` rule on items no longer matches the last item while editing (as with the frame). The frame carries
 //   `data-chosen` (the ring, B2) while the bar's row shows this list. All of it comes off in `detach`, through
@@ -19,7 +21,8 @@
 //   absolutely positioned in the list by CSS (chrome.css, stacked lists), so it scrolls with the page: nothing reads the
 //   window, the safe area, the bar or any ancestor, and nothing listens to scroll. The one number written is
 //   `--cms-stack-round` (`roundInset` of the list's computed corners, in the list's own px: no scale to divide out), on
-//   the frame and the skip button, which CSS places at the frame's top inline start, inside its box (B21).
+//   the frame and the skip button, which CSS places at the frame's top inline start (`inset-inline-start`, so in RTL
+//   it never sits on the tag at the inline end), inside its box (B21).
 // - A frame with no area (the list smaller than twice its inset, or no box) draws nothing (`data-undrawn` on the frame
 //   and the skip button), read from the frame's own client box after the property is written; read again when the
 //   list resizes.

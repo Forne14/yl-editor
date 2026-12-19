@@ -412,6 +412,13 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   }
   /** Removals that Undo puts back, newest last. */
   const removals: Removal[] = [];
+  /**
+   * Per list id, the Undo writes on their way (review round 9 finding 3): the list stays in the row core's `undoable`
+   * (B11) until each settles, so the row neither switches lists nor hides (nor B15 moves focus) mid-restore. Claimed in
+   * `undoRemoval` once its removal leaves `removals`, released in its `finally` whatever the write's outcome; an entry
+   * at 0 is deleted. Bound: one entry per list with an Undo write in flight.
+   */
+  const undoing = new Map<string, number>();
   let active: ActiveWidget | null = null;
   /**
    * Per slot, the element whose widget last opened on it: the copy of a field shown more than once that was edited. One
@@ -1482,7 +1489,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   //   click on a non-focusable area leaves it. A focusout naming where focus goes is half a move whose focusin follows,
   //   and the browser runs microtasks between them with focus on the body: synced there, the core would see "no list,
   //   not typing" for an instant (review round 7 finding 1)); a press in a
-  //   stacked list (B20); the undoable lists (B11, from `syncUndoButtons`); the bar's breakpoint (B23, `matchMedia`).
+  //   stacked list (B20); the undoable lists (B11, from `syncUndoButtons`: a list with a removal in its window, or with
+  //   an Undo write on its way, `undoing`, claimed before the write and released in its `finally`, so the row never
+  //   lets go of a list mid-restore: review round 9 finding 3); the bar's breakpoint (B23, `matchMedia`).
   //   Its one effect: the row moved off list `was`, whose phone tools close (B23).
   // - `syncRow` is the row's one feeder: it hands the row a view of the shown list's first dressed copy (its live
   //   record, the core's current item and tools, the layout), rings that list's frames and no other (B2), and offers the
@@ -3242,8 +3251,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       if (list.undoButton.hidden === hidden) continue;
       list.undoButton.hidden = hidden;
     }
-    // A stacked list's Undo is in the bar's row (B11 keeps the row on a list with an undoable removal).
-    const undoable = [...new Set(removals.map((removal) => removal.listId))];
+    // A stacked list's Undo is in the bar's row (B11 keeps the row on a list with an undoable removal, and on one whose
+    // Undo is still being written).
+    const undoable = [...new Set([...removals.map((removal) => removal.listId), ...undoing.keys()])];
     if (undoable.join("\n") !== rowState.undoable.join("\n")) rowDispatch({ type: "undoable", ids: undoable });
     else syncRow();
   }
@@ -3272,6 +3282,28 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const epoch = stackEpoch(list);
     removals.splice(at, 1);
     if (last.toast !== undefined) toast.hideIf(last.toast);
+    // B11: the row stays on this list until the restore is written (or refused), released in the finally.
+    const held = last.listId;
+    undoing.set(held, (undoing.get(held) ?? 0) + 1);
+    try {
+      await restoreRemoval(last, list, copy, itemKey, at, epoch);
+    } finally {
+      const left = (undoing.get(held) ?? 1) - 1;
+      if (left > 0) undoing.set(held, left);
+      else undoing.delete(held);
+      syncUndoButtons();
+    }
+  }
+
+  /** `undoRemoval`'s write and what follows it, with its list held in the row (B11). */
+  async function restoreRemoval(
+    last: Removal,
+    list: ListRecord,
+    copy: number,
+    itemKey: string,
+    at: number,
+    epoch: number,
+  ): Promise<void> {
     syncUndoButtons();
     const outcome = await listWriteAndSettle(
       list,

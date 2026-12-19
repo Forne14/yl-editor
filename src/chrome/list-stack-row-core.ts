@@ -14,7 +14,8 @@
 //   focus (focus inside it, in the row while the row shows it, or in the open widget of one of its fields: the mount
 //   decides which list a focus belongs to, B20).
 // - Chosen (B2, B20, B11), the list the row is about:
-//   * held: the list chosen now, while a removal from it can be undone, stays chosen whatever else happens (B11);
+//   * held: the list chosen now, while a removal from it can be undone or its Undo is being written (the mount keeps it
+//     in `undoable` until the write settles), stays chosen whatever else happens (B11);
 //   * else the engaged list, the last one the editor focused or pressed inside, while it is eligible: sticky, only a
 //     focus or a press in another stacked list changes `engaged`;
 //   * else (nothing engaged, or the engaged list not eligible: scrolled under `LEAVE_UNDER` with focus outside it) the
