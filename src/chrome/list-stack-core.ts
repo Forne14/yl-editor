@@ -6,7 +6,8 @@
 // - What decides current. Only the editor's choices (Edit, a chip, Go to field) and a handful of landings do:
 //   * Edit: the item holding a focused field, else the first (Q2). It moves `epoch` on, like a chip does.
 //   * Switch: the chosen item, if the list holds it. It moves `epoch` on, closes an open widget (P18), closes the
-//     phone's tools and announces (P28).
+//     phone's tools and announces (P28). A switch to the item already current only closes the phone's tools: it is no
+//     choice, so `epoch` stays and a write pressed before it still lands (F4, review round 5 finding 3).
 //   * Add, Duplicate and Undo landing: the new item, only when focus is free and `epoch` is the one the press saw (F4):
 //     a write never takes the item from under the editor. No announcement (the action's own says where the item is).
 //   * Remove of the current item: the next item, else the previous, else none. Always (F4).
@@ -18,7 +19,7 @@
 //   while a write pressed in them is held (`held`); every other re-dress (Discard, Restore, catch-up, swap, refresh)
 //   closes them, and so does a layout flip (`flip`, compact to wide or back). Nothing about the chips' scroll is kept:
 //   the shell scrolls the current chip in after each rebuild.
-// - Claims and releases. `epoch` is claimed by Edit and Switch and never given back: it only grows, for the mount's
+// - Claims and releases. `epoch` is claimed by Edit and by a Switch that changes the item, and never given back: it only grows, for the mount's
 //   lifetime, so a write captured in one editing session can't match an epoch of the next (F4, review round 4). Done
 //   resets every other field (`started` false, no current, tools closed, no hold) and keeps the epoch. The
 //   phone's tools are open only for a current item on a list that can act (S4, S5): `openTools` is refused otherwise,
@@ -55,7 +56,7 @@ export interface StackState {
   /** The item ids as the last event gave them, page order: what "the nearest index" is counted in. */
   ids: readonly string[];
   current: string | undefined;
-  /** Counts the editor's choices (Edit, Switch); a write that began before the last one never takes the item. */
+  /** Counts the editor's choices (Edit, a Switch to another item); a write that began before the last one never takes the item. */
   epoch: number;
   started: boolean;
   /** The phone's tools replace the chips in the strip (Q3, T1). */
@@ -156,8 +157,10 @@ export function stackStep(state: StackState, event: StackEvent): { state: StackS
       return { state: { ...state, held: false }, effects: [] };
     case "switch": {
       if (!state.started || !state.ids.includes(event.id)) return { state, effects: [] };
+      // Showing the item already current is no choice (review round 5 finding 3): the epoch stays, so an Add,
+      // Duplicate or Undo pressed before it still lands (F4). The phone's tools close, as on any chip.
+      if (event.id === state.current) return { state: { ...state, toolsOpen: false }, effects: [] };
       const next = { ...state, current: event.id, epoch: state.epoch + 1, toolsOpen: false };
-      if (event.id === state.current) return { state: next, effects: [] };
       return result(state, next, [{ type: "close-widget" }, { type: "announce", id: event.id }]);
     }
     default:

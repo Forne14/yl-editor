@@ -86,11 +86,16 @@ describe("what is current (P20 to P23, F4, F5, Q2)", () => {
     expect(run(at("a"), { type: "switch", id: "d" }).state.epoch).toBe(2);
   });
 
-  test("Switch to the current item changes nothing but the epoch", () => {
-    const next = run(at("b"), { type: "switch", id: "b" });
+  test("code review round 5 finding 3, F4: Switch to the current item is no choice: the epoch stays, and an Add pressed before it still lands", () => {
+    const next = run(at("b", IDS, { toolsOpen: true }), { type: "switch", id: "b" });
     expect(next.state.current).toBe("b");
     expect(next.effects).toEqual([]);
-    expect(next.state.epoch).toBe(2);
+    expect(next.state.epoch).toBe(1);
+    // Today's rest of it stays: the phone's tools close.
+    expect(next.state.toolsOpen).toBe(false);
+    const ids = [...IDS, "n"];
+    const landed = run(next.state, { type: "landed", kind: "add", ids, id: "n", epoch: 1, focusFree: true });
+    expect(landed.state.current).toBe("n");
   });
 
   test("Switch to an item the list doesn't hold is ignored", () => {
@@ -798,7 +803,9 @@ describe("invariants over random event sequences", () => {
       // Only editor choices move the epoch on, and nothing sends it back: Done resets all but the epoch (F4).
       if (event.type === "done") expect(state, label).toEqual({ ...initialStack, epoch: before.epoch });
       else if (event.type === "edit") expect(state.epoch, label).toBeGreaterThan(before.epoch);
-      else if (event.type === "switch") expect(state.epoch, label).toBeGreaterThanOrEqual(before.epoch);
+      // A switch moves it on exactly when it changes the item: showing the current one again is no choice (round 5).
+      else if (event.type === "switch")
+        expect(state.epoch, label).toBe(before.epoch + (state.current !== before.current ? 1 : 0));
       else expect(state.epoch, label).toBe(before.epoch);
       // A write that began before the editor's last choice, or with focus taken, never takes the item.
       if (event.type === "landed" && before.started && before.current !== undefined && before.ids.length > 0) {

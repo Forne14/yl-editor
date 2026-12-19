@@ -7,6 +7,8 @@
 // One test per screen size, each walking the whole story: every slide reachable, reorder, add, remove and undo, the
 // frame, the tag and the strip whole (hit-tested), the keyboard, and, on the phone, touch taps. Chrome tests run in
 // happy-dom (list-stack.test.ts); only here are geometry, focus order and touch proven.
+import AxeBuilder from "@axe-core/playwright";
+import { FIREFOX_AXE_SEGFAULT, WCAG_TAGS } from "./chrome-states.ts";
 import { expect, test, type Demo } from "./fixtures.ts";
 import type { Locator, Page } from "@playwright/test";
 
@@ -147,6 +149,26 @@ async function expectPaintedOnTop(page: Page): Promise<void> {
   expect(top?.centre.on, `the tag paints on top, not ${top?.centre.is}`).toBe(true);
 }
 
+/**
+ * axe over the host list as the chrome dresses it, not only the chrome's own nodes: what the chrome appends to a host
+ * `ul` must keep it a valid list (code review round 5 finding 1, axe `list`). Firefox is skipped (FIREFOX_AXE_SEGFAULT).
+ */
+async function expectListAxe(page: Page, browserName: string): Promise<void> {
+  if (browserName === "firefox") {
+    test.info().annotations.push({ type: "axe skipped", description: FIREFOX_AXE_SEGFAULT });
+    return;
+  }
+  const { violations } = await new AxeBuilder({ page })
+    .setLegacyMode()
+    .withTags(WCAG_TAGS)
+    .include("#hero-list")
+    .analyze();
+  const found = violations.flatMap((violation) =>
+    violation.nodes.map((node) => `${violation.id} on ${node.target.join(" ")}: ${violation.help}`),
+  );
+  expect(found).toEqual([]);
+}
+
 /** Exactly one slide shows: the one at `index`. */
 async function expectShowing(page: Page, index: number, name: string): Promise<void> {
   await expect(chips(page).nth(index)).toHaveAttribute("aria-current", "true");
@@ -183,7 +205,7 @@ async function closeTools(page: Page, phone: boolean): Promise<void> {
   await expect(strip(page)).not.toHaveAttribute("data-tools-open", "");
 }
 
-async function story(page: Page, demo: Demo, phone: boolean): Promise<void> {
+async function story(page: Page, demo: Demo, phone: boolean, browserName: string): Promise<void> {
   await demo.openEditor({ extra: "&stack=1" });
   await expect(strip(page)).toBeVisible();
   await expect(chips(page)).toHaveCount(5);
@@ -195,6 +217,13 @@ async function story(page: Page, demo: Demo, phone: boolean): Promise<void> {
   await expect(list(page).locator(".cms-item__tools, .cms-item__band, .cms-item__sep")).toHaveCount(0);
   await expect(list(page).locator(":scope > .cms-list__frame")).toHaveCount(1);
   await expectWhole(page);
+  // The dressed host list passes axe while editing, the phone's tools open too (round 5 finding 1).
+  await expectListAxe(page, browserName);
+  if (phone) {
+    await openTools(page, phone);
+    await expectListAxe(page, browserName);
+    await closeTools(page, phone);
+  }
 
   // Every slide is reachable: its chip shows it, and only it.
   for (const [index, name] of SLIDES.entries()) {
@@ -297,8 +326,8 @@ async function story(page: Page, demo: Demo, phone: boolean): Promise<void> {
 test.describe("a stacked hero at 1280 x 800", () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
-  test("every slide, reorder, add, remove, the frame whole, the keyboard", async ({ page, demo }) => {
-    await story(page, demo, false);
+  test("every slide, reorder, add, remove, the frame whole, the keyboard", async ({ page, demo, browserName }) => {
+    await story(page, demo, false, browserName);
     // S3: the Tab stop on a tool the strip hides when it turns compact (the window narrows) moves to a button it shows.
     await tool(page, "Move later").focus();
     await page.setViewportSize({ width: 390, height: 844 });
@@ -411,13 +440,99 @@ test.describe("a fixed stacked list inside a transformed clip at 1280 x 800", ()
 test.describe("a stacked hero at 390 x 844", () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 
-  test("every slide, the tools behind the chip, add, remove, the frame whole, touch", async ({ page, demo }) => {
-    await story(page, demo, true);
+  test("every slide, the tools behind the chip, add, remove, the frame whole, touch", async ({
+    page,
+    demo,
+    browserName,
+  }) => {
+    await story(page, demo, true, browserName);
     // The fade shows at a scrolled edge, and the strip kept its height with the tools open (T1).
     const before = await strip(page).boundingBox();
     await press(strip(page).locator(".cms-list__more"), true);
     const open = await strip(page).boundingBox();
     expect(Math.abs((open?.height ?? 0) - (before?.height ?? -1))).toBeLessThan(1);
     await press(tool(page, "Close actions"), true);
+  });
+});
+
+test.describe("the chips' row under a finger and a pen at 390 x 844", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  const row = (page: Page) => strip(page).locator(".cms-list__chips");
+  const scrolled = (page: Page) => row(page).evaluate((node) => Math.abs(node.scrollLeft));
+  const panOf = (page: Page) =>
+    chips(page)
+      .nth(1)
+      .evaluate((node) => getComputedStyle(node).touchAction);
+  /** A pointer event of `pointerType` on the second chip (a pen can't be driven from Playwright: only its events). */
+  const pointer = (page: Page, type: string, pointerType: string, buttons: number) =>
+    chips(page)
+      .nth(1)
+      .evaluate(
+        (node, init) => node.dispatchEvent(new PointerEvent(init.type, { ...init, bubbles: true, pointerId: 9 })),
+        { type, pointerType, buttons },
+      );
+  /** A real finger pan sideways from the second chip, through CDP's synthesized touch gesture (Chromium only). */
+  async function swipe(page: Page): Promise<void> {
+    const box = await chips(page).nth(1).boundingBox();
+    if (!box) throw new Error("the chip has no box");
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.synthesizeScrollGesture", {
+      x: Math.round(box.x + box.width / 2),
+      y: Math.round(box.y + box.height / 2),
+      xDistance: -100,
+      yDistance: 0,
+      gestureSourceType: "touch",
+      speed: 800,
+    });
+    await cdp.detach();
+  }
+  async function open(page: Page, demo: Demo): Promise<void> {
+    await demo.openEditor({ extra: "&stack=1" });
+    await expect(strip(page)).toHaveAttribute("data-compact", "");
+    await page.locator(".stack-hero").scrollIntoViewIfNeeded();
+    const overflow = await row(page).evaluate((node) => node.scrollWidth - node.clientWidth);
+    expect(overflow, "five chips overflow the phone's row").toBeGreaterThan(100);
+  }
+
+  test("code review round 5 finding 2, Q5: a pen over the chips turns their sideways pan off; a finger's press gives it back", async ({
+    page,
+    demo,
+  }) => {
+    await open(page, demo);
+    expect(await panOf(page)).not.toBe("pan-y");
+    await pointer(page, "pointerover", "pen", 0);
+    expect(await panOf(page)).toBe("pan-y");
+    await pointer(page, "pointerdown", "touch", 1);
+    expect(await panOf(page)).not.toBe("pan-y");
+  });
+
+  test("code review round 5 finding 2, Q5: a finger still scrolls the chips' row sideways, starting on a chip", async ({
+    page,
+    demo,
+    browserName,
+  }) => {
+    test.skip(browserName !== "chromium", "touch pan gestures are synthesized through CDP");
+    await open(page, demo);
+    const before = await scrolled(page);
+    await swipe(page);
+    await expect.poll(() => scrolled(page)).toBeGreaterThan(before + 10);
+  });
+
+  test("code review round 5 finding 2, Q5: while a pen is over the chips, a pan from a chip doesn't start (what cancelled the pen's drag)", async ({
+    page,
+    demo,
+    browserName,
+  }) => {
+    test.skip(browserName !== "chromium", "touch pan gestures are synthesized through CDP");
+    await open(page, demo);
+    await pointer(page, "pointerover", "pen", 0);
+    const before = await scrolled(page);
+    // The browser's pan is the same for a pen and a finger: with the chips' pan off, this one doesn't move the row.
+    // Its press is a finger's, so it gives the pan back (a documented limit: that first finger stroke is lost).
+    await swipe(page);
+    expect(await scrolled(page)).toBeLessThan(before + 2);
+    await swipe(page);
+    await expect.poll(() => scrolled(page)).toBeGreaterThan(before + 10);
   });
 });

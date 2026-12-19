@@ -56,6 +56,12 @@
 //   field. Focus after a re-dress (`focusStrip`, S7) goes to the same control: the same tool, the opposite one at an
 //   end, the dragged item's chip after a chip drag (the strip has no grip), else the current chip. A chip drag (mouse and pen only, Q5) moves chips, and calls `drop` on release. Only a press on a chip
 //   (`.cms-list__chip`) may start one: never the more button that shares its chipset.
+// - Pen and finger on the chips (Q5, review round 5 finding 2): `data-pen` on the chips' row (chips `touch-action:
+//   pan-y`) is on from a pen's hover or press until a finger's press or, for a pen seen hovering, until it leaves the
+//   row. Off, a finger scrolls the row both ways. Mouse never changes it. Only rows that can drag (manual, `canAct`).
+// - The strip handed to the host list is a plain `li`/`div` with no role, like the plain list's Add row, so a `ul`/`ol`
+//   holds only list items (axe `list`, review round 5 finding 1); its one child is the toolbar, which carries the role,
+//   the name and the arrow keys and holds every button.
 // - One drag per strip: `endDrag` is set exactly while one runs and clears itself first; its document listeners are
 //   removed whichever way it ends (up, cancel, Escape, detach).
 // - Click after a drag (S6): `swallow` names the chip a drag released on with a pointerup. Only that chip's next pointer
@@ -317,17 +323,15 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
     record.undoButton = undo;
   }
 
-  const strip: HTMLElement = element(
-    childTag,
-    {
-      class: "cms-root cms-list__index",
-      role: "toolbar",
-      "aria-label": format(strings.stackStrip, { label: info.label }),
-      "data-undrawn": "",
-    },
+  // The strip is a plain, role-less child of the host list (an `li` in a `ul`/`ol`, like the plain list's Add row), so the
+  // list keeps only list items (axe `list`, review round 5 finding 1). The toolbar, its name and its keys are inside it.
+  const toolbar = element(
+    "div",
+    { role: "toolbar", "aria-label": format(strings.stackStrip, { label: info.label }) },
     // Close before the tools: it sits at the start of the open row (T1), first in Tab and arrow order.
     [chipsNode, add, undo, close, toolsNode, tagCopy, reason],
   );
+  const strip: HTMLElement = element(childTag, { class: "cms-root cms-list__index", "data-undrawn": "" }, [toolbar]);
   list.append(frame, strip);
   added.push(frame, strip);
 
@@ -375,7 +379,7 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
     else focusChip();
   }
 
-  strip.addEventListener("keydown", (event) => {
+  toolbar.addEventListener("keydown", (event) => {
     // S6: a key pressed in the strip means the next click is the keyboard's, never a drag's.
     swallow = undefined;
     const target = event.target;
@@ -652,7 +656,27 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
     }
   };
   if (canAct && info.order === "manual") {
+    // Q5, review round 5 finding 2: a browser settles a press's pan when the press begins, before any listener runs,
+    // so a pen's chips lose their sideways pan (`data-pen`, chrome.css) ahead of its press: from its hover, or for a
+    // pen that doesn't hover, from its first press on (that first stroke may still pan). A pen seen hovering gives the
+    // pan back when it leaves the row; a finger's press gives it back at once (it has no chip drag, so it scrolls the
+    // row). Bound: one attribute and one boolean on the chips' row, no timer; they go with the strip.
+    let penHovers = false;
+    const pen = (event: PointerEvent) => {
+      if (event.pointerType === "pen") {
+        if (event.type === "pointerover") penHovers = event.buttons === 0;
+        flag(chipsNode, "data-pen", true);
+      } else if (event.pointerType === "touch") {
+        penHovers = false;
+        flag(chipsNode, "data-pen", false);
+      }
+    };
+    chipsNode.addEventListener("pointerover", pen);
+    chipsNode.addEventListener("pointerleave", (event) => {
+      if (event.pointerType === "pen" && penHovers) flag(chipsNode, "data-pen", false);
+    });
     chipsNode.addEventListener("pointerdown", (event) => {
+      pen(event);
       swallow = undefined;
       // Only a press on the chip itself: the chipset also holds the current chip's more button (Q5).
       const chip = (event.target as Element).closest(".cms-list__chip")?.closest<HTMLElement>(".cms-list__chipset");
