@@ -160,6 +160,14 @@ export function stackStep(state: StackState, event: StackEvent): { state: StackS
 
 // ---------- Placement ----------
 
+/** B10, P13: 0.3 of the list's largest corner radius, from its computed corners; a percentage is of the smaller side. */
+export function roundInset(corners: readonly string[], width: number, height: number): number {
+  void corners;
+  void width;
+  void height;
+  throw new Error("not implemented");
+}
+
 /** How far inside the list's box the frame is drawn: the pad, or 0.3 of the list's own radius when that is more (P13, D4). */
 export function frameInset(pad: number, radius: number): number {
   return Math.max(pad, 0.3 * radius);
