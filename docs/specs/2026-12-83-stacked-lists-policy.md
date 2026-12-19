@@ -274,3 +274,40 @@ Open, before any more fixes: Yassine asked for a hi-fi page explaining the scale
 rounds (6, 4, 6, 4, 5, 5) point at a product decision nobody ruled: **where the strip lives.** Today it is a node
 inside the host's list: host CSS reaches it (clips, transforms, scale, stacking, scrollbars), and every write's swap
 destroys it, so it must carry state across. Decision page: `docs/specs/artefacts/2026-12-stacked-lists-where-the-strip-lives.html`.
+
+## D7: the slide index lives in the editing bar (Yassine, 2026-12-19)
+
+Decision page: `docs/specs/artefacts/2026-12-stacked-lists-where-the-strip-lives.html` (P1 picked, N1–N7 as
+recommended). Six rounds traced most findings to the strip living inside the host's list. D7 moves it out.
+
+**Supersedes:** R2's "one strip docked at the bottom centre"; Q4 and D3's docking; Q6 and P14 pinning; P12–P14 and
+P15 for the strip; F3's focus-across-a-re-dress for the strip; S1–S7 where they assume the strip is rebuilt; P6's
+"children: the frame and one strip" (the list gets the frame and the N3 skip button only). R9 holds by construction.
+**Unchanged:** the frame and tag (Q8, D4, P13), the hide rule (R3), the core's current-item rules (P20–P23, F4, F5,
+D2, D6, the epoch), T1 on the phone, chips, Add, Undo, tools, Q11's one Tab stop inside the row, D5 mouse-only drag.
+
+- **B1 The row.** A row in the editing bar (owned by mount, never a child of a host list) holds the chips, Add, Undo
+  and the current item's tools, exactly as the strip did. Its node lives as long as the bar: a swap never rebuilds it;
+  only its chips are refreshed from the swapped-in list, and the pressed button keeps focus.
+- **B2 Which list (N1).** The row shows one stacked list: the one holding focus, else the one with the most of its box
+  on screen. Its frame gets a solid ring (proposed look on the board); others keep the dashed frame. Focusing or
+  clicking in another switches. Copies of one list count as one (D2).
+- **B3 When it shows (N2).** While at least 1/4 of a stacked list's box is on screen, or focus is inside it. It leaves
+  when under 1/10 is on screen and focus is outside. Two thresholds, so no flicker. No animation under reduced motion.
+  The current item is kept per list, so the row comes back on the same item.
+- **B4 Keyboard (N3).** After the current item's last field, a visually hidden "Go to slide index" button (proposed
+  copy, new string), shown on focus, in a plain role-less `li`/`div` child of the list. Enter moves focus to the
+  current chip. Esc, or Shift+Tab from the row's first stop, returns to the field it came from. Enter on the current
+  chip focuses its first field (Q11).
+- **B5 Frame (N4).** The frame and tag stay in the host list as built (D4).
+- **B6 Phone (N5).** The bar grows by the row's height (about 61 px) while the row shows. Accepted.
+- **B7 Name (N6).** The row starts with the list's own label as a chip-sized label only when the page has two or more
+  stacked lists.
+- **B8 Copy (N7).** `itemRemovedStack` becomes "{item} removed. {count} left. Undo: press {shortcut}, or find the Undo
+  button in the editing bar."
+- **B9 Lifecycle.** Edit: the row appears if a stacked list passes B3; current per Q2. Done and `destroy()`: the row
+  goes with the bar; frame, classes, skip button and hide rule come off the host list (P24); observers released. A swap
+  (Add, Move, Duplicate, Remove, Undo), Discard, Restore, catch-up, Take theirs, refresh: the row stays, chips refresh,
+  current on its key else the nearest (P21–P23); F4 for Add, Duplicate, Undo. A never-published list emptied by
+  Discard is undressed and leaves the row (Q9). A width flip re-renders the row and closes the phone tools (D1). A save
+  after `destroy()` writes content only (existing rule).
