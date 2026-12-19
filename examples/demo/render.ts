@@ -75,6 +75,8 @@ export interface RenderOptions {
    * the host's own CSS, and no autoplay or slide navigation runs. The chrome hides the slides that aren't current.
    */
   stack?: boolean;
+  /** With `stack`, render the hero twice (`?stack=2`): two copies of one stacked list, which share the bar's row (D2). */
+  stackTwice?: boolean;
   /** Render the project cards, a value list ordered by `pages/projects:project_order` (`?valuelist=1`). */
   valuelist?: boolean;
   /** Leave the pinned lead card (Lantern) out of the value list, so its first card is one the chrome orders (`?nolead=1`). */
@@ -328,7 +330,14 @@ export function renderPage(documents: PageDocuments, options: RenderOptions): st
           ? `
       <section class="stack-hero" aria-label="Slides">
         <ul class="stack-hero__slides" id="hero-list"${attributes(slideList)}>${slideItems}</ul>
+      </section>${
+        options.stackTwice
+          ? `
+      <section class="stack-hero" aria-label="Slides, again">
+        <ul class="stack-hero__slides" id="hero-list-2"${attributes(slideList)}>${slideItems}</ul>
       </section>`
+          : ""
+      }`
           : ""
       }${
         options.valuelist

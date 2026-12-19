@@ -42,7 +42,7 @@ export interface ListInfo {
   itemLabel: string | undefined;
   /** `"value"`: a value list (#68), whose items are unique strings named by `data-edit-item-value`. */
   keyBy: "value" | undefined;
-  /** `"stack"`: the items are stacked in one box (#83); chrome shows one at a time, with a strip. */
+  /** `"stack"`: the items are stacked in one box (#83); chrome shows one at a time, its index in the editing bar. */
   layout: "stack" | undefined;
   /** A `data-edit-list-layout` value the chrome doesn't know (`"track"` is reserved): ignored, with a warning. */
   badLayout: string | undefined;
@@ -131,18 +131,18 @@ export interface ListRecord {
   stack?: StackLive;
 }
 
-/** What the mount calls on a stacked list that is dressed (list-stack.ts). */
+/** What the mount calls on a stacked list that is dressed (list-stack.ts); its index is the bar's row (list-stack-row.ts). */
 export interface StackLive {
-  /** Makes `id` the current item (the classes, the chip, the tools); undefined when the list holds none. */
+  /** Makes `id` the current item (the items' classes); undefined when the list holds none. */
   show(id: string | undefined): void;
-  setToolsOpen(open: boolean): void;
-  /** The chips are read again: a label field rendered. */
-  refreshNames(): void;
-  /**
-   * Focuses `preferred`'s button in the strip, the opposite at an end, else the current chip. A `preferred` the strip
-   * has no tool for (the grip: a chip drag) is `chip`'s own chip, the control the editor pressed (S7).
-   */
-  focusStrip(preferred?: ItemAction, chip?: string): void;
+  /** The ring on the frame while the bar's row shows this list (B2). */
+  ring(on: boolean): void;
+  /** The skip button, rendered only while the row would have a button for this list (B21). */
+  skip(on: boolean): void;
+  /** Its items can be acted on (keyed, `actions`), as this dressing decided. */
+  canAct: boolean;
+  /** Add is offered (the host gave a `newItem`). */
+  canAdd: boolean;
 }
 
 /** What follows the list's path in an item's path: a key, or an index (which leaves the list without list chrome). */

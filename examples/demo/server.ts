@@ -236,7 +236,8 @@ async function renderHome(request: Request, tenant: Tenant): Promise<Response> {
   const read = (key: string) => tenant.store.get(key, { draft: editing, unvalidated: true, includeRetired: editing });
   const lists = url.searchParams.get("lists") === "1";
   const rowlist = url.searchParams.get("rowlist") === "1";
-  const stack = url.searchParams.get("stack") === "1";
+  const stackTwice = url.searchParams.get("stack") === "2";
+  const stack = url.searchParams.get("stack") === "1" || stackTwice;
   const valuelist = url.searchParams.get("valuelist") === "1";
   const nolead = url.searchParams.get("nolead") === "1";
   const groups = url.searchParams.get("groups") === "1";
@@ -283,6 +284,7 @@ async function renderHome(request: Request, tenant: Tenant): Promise<Response> {
         lists,
         rowlist,
         stack,
+        stackTwice,
         valuelist,
         nolead,
         groups,

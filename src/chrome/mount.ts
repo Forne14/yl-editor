@@ -68,6 +68,8 @@ import {
 } from "./lists.ts";
 import { attachStack, stackId, type StackHost } from "./list-stack.ts";
 import { initialStack, stackStep, type Rect, type StackEvent, type StackState } from "./list-stack-core.ts";
+import { initialRow, onScreen, rowStep, type RowEvent } from "./list-stack-row-core.ts";
+import { createStackRow, rowHasButton } from "./list-stack-row.ts";
 import { attachGroup, createOutlineWatch, createWarnings, scanGroups, type GroupRecord } from "./groups.ts";
 import {
   addressExists,
@@ -298,7 +300,24 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   const changesLine = element("small", { class: "cms-bar__changes" });
   const scheduleLine = element("div", { class: "cms-bar__schedule", hidden: true });
   const actions = element("div", { class: "cms-bar__actions" });
+  // The slide index of the stacked list the editor is on (#83, D7): built once, first in the bar, hidden until a
+  // stacked list shows. Its host is wired below, with the stacked lists (`rowHost`), which it calls only on a press.
+  const stackRow = createStackRow(strings, {
+    switchTo: (id, item) => rowHost.switchTo(id, item),
+    openTools: (id) => rowHost.openTools(id),
+    closeTools: (id) => rowHost.closeTools(id),
+    add: (id) => rowHost.add(id),
+    undo: (id) => rowHost.undo(id),
+    act: (id, item, action, pressed) => rowHost.act(id, item, action, pressed),
+    dragStart: (id) => rowHost.dragStart(id),
+    drop: (id, item, place) => rowHost.drop(id, item, place),
+    focusFirstField: (id, item) => rowHost.focusFirstField(id, item),
+    back: (id) => rowHost.back(id),
+    announce: (message) => toast.announce(message),
+    fallback: () => [...actions.querySelectorAll<HTMLButtonElement>("button")].find((node) => !node.hidden),
+  });
   const bar = element("div", { class: "cms-bar", role: "region", "aria-label": strings.editingRegion }, [
+    stackRow.node,
     element("div", { class: "cms-bar__state" }, [stateLine, changesLine, scheduleLine]),
     actions,
   ]);
@@ -431,6 +450,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           record.cleared = undefined;
           if (!TEXT_TYPES.has(record.info.type)) render(record, value);
         }
+        // A chip names its item from the label field: a saved text field of a stacked list renames it (F9).
+        if (recordsFor(slot).some((record) => inStack(record.element))) syncRow();
         // The draft moved: an open Publish sheet asks again about this document.
         readiness.dispatch({ type: "save", key: slot.key });
         if (slot.state === "saved") {
@@ -991,7 +1012,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           : String(value);
     }
     // A chip names its item from the label field's text: read again when any field of the list renders (F9).
-    for (const list of lists) if (list.stack && list.element.contains(target)) list.stack.refreshNames();
+    if (inStack(target)) syncRow();
     target.dispatchEvent(
       new CustomEvent("cms:change", { bubbles: true, detail: { key: record.info.key, path: record.info.path, value } }),
     );
@@ -1253,6 +1274,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       closeActive(true);
       toast.show(errorMessage(error, strings), "error");
     }
+    // A field edited in place takes text where focus already is: B12 reads it again.
+    queueFocusSync();
   }
 
   function setEditing(next: boolean): void {
@@ -1263,6 +1286,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       for (const record of fields) attachRecord(record);
       for (const list of lists) attachListRecord(list);
       attachGroups();
+      rowDispatch({ type: "edit", lists: [], focus: undefined, typing: false, compact: compactNow() });
+      syncRowLists();
       // After the dressing (review round 8): the rows it redraws resolve against dressed fields, so a sheet open
       // outside editing never shows a false Not on this page or spends the off-page warning.
       readiness.dispatch({ type: "edit" });
@@ -1291,6 +1316,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       // Done gives every stack back but its epoch: the next Edit starts on the item holding focus, else the first (Q2),
       // and a write pressed before Done never matches an epoch of the next session (F4).
       for (const [id, state] of stacks) stacks.set(id, stackStep(state, { type: "done" }).state);
+      // B17: the row is emptied (chips, Tab stop, ring, drag) and B3's observer let go; the bar is hidden, not removed.
+      rowDispatch({ type: "done" });
+      stopRatios();
+      rowReturn = undefined;
+      stackRow.update(undefined);
       // Not editing: this check watches nothing, so the watch lets go of every outline it held.
       outlines.check();
       enterButton.focus();
@@ -1411,31 +1441,42 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     console.warn(`[yl-editor] ${message}`);
   }
 
-  // ---------- Stacked lists (#83; the rules are list-stack-core.ts's, the drawing list-stack.ts's) ----------
+  // ---------- Stacked lists (#83; the rules are list-stack-core.ts's and list-stack-row-core.ts's, the drawing
+  // list-stack.ts's (the frame in the host list) and list-stack-row.ts's (the index in the bar)) ----------
   // Invariants:
   // - One core state per list, keyed by its id (`docKey:path`) only (D2): every dressed copy steps the same state, so a
-  //   choice in one copy is current in all of them, and the epoch a write captured is the list's. Nothing is kept per
-  //   copy, and nothing of the view (no scroll offset, D1). Done steps every state with `done`: all of it goes back but
-  //   the epoch, which only grows for the mount's lifetime (F4, review round 4), so an Add, Duplicate or Undo captured in
-  //   one editing session never takes the item in the next. Bound: one entry per list id the mount has dressed, kept
-  //   across Done and dropped with the mount. Not editing, nothing steps a state: a write that lands after Done finds no
-  //   dressed copy (`list.stack` unset), and a hold's release is a step that changes nothing.
+  //   choice in one copy is current in all of them, and the epoch a write captured is the list's. Done steps every
+  //   state with `done`: all of it goes back but the epoch, which only grows for the mount's lifetime (F4), so an Add,
+  //   Duplicate or Undo captured in one editing session never takes the item in the next. Bound: one entry per list id
+  //   the mount has dressed, kept across Done and dropped with the mount. Not editing, nothing steps a state.
   // - Every change of what is current goes through `stackDispatch`, which steps the core and carries out its effects:
-  //   `show` and the tools on every dressed copy's live shell (`list.stack`), the announcement and the widget once. No
-  //   other code decides it. A re-dress is a `dress` event, so Discard, Restore, catch-up, swap, refresh, Move and a
-  //   refused write all keep current on its key (P22, P23); it closes the phone's tools unless a write pressed in them
-  //   is held (D1).
-  // - The tools' hold (D1): `actOnItem` sends `toolsPress` once its press passed the inert and busy checks, and
-  //   `toolsWritten` in its `finally`, so every hold is released whatever the write came to. A document is busy while
-  //   its write runs, so at most one press holds a list.
-  // - The bar's box is read here once and handed to every stack list through one subscription (F8): one ResizeObserver
-  //   on the bar and one window resize listener, both released by the disposer.
-  // - Focus into a stacked item shows that item first (P17), and the item is the one of the very record focused: Go to
-  //   field takes readiness's `focusTarget` (exact path, dressed), never a looser match of its own (review round 3).
-  // - Focus after a re-dress goes to the same control in the strip (S7): `focusTools` hands the strip the item, so a
-  //   grip (a chip drag) is that item's chip, never the strip's first tool.
-  // - D4: a stack's frame and strip are drawn inside the list's own box, the window and the bar; nothing here reads or
-  //   watches the list's ancestors. D5: only a mouse drags a chip; a pen or a finger reorders with Earlier and Later.
+  //   `show` on every dressed copy, the announcement and the widget once, then `syncRow`. A re-dress is a `dress` event,
+  //   so Discard, Restore, catch-up, swap, refresh, Move and a refused write keep current on its key (P22, P23), and
+  //   the phone's tools as they were (B24: no tools-hold).
+  // - The row (B1): one node, made with the bar. Which list it shows is one row-core state (`rowState`), stepped only by
+  //   `rowDispatch`, from: Edit and Done; the dressed stacked lists (`syncRowLists`, after a dressing, coalesced in one
+  //   microtask and skipped in a refresh's undressed gap, so a swap's or a refresh's detach-then-dress never reads as
+  //   the list leaving); the ratios of one IntersectionObserver
+  //   (B3, B19: the highest of a list's copies, a copy not yet measured left out); focus (`syncFocus`, one coalesced
+  //   microtask per focus change or field open: the list holding it, B20, and whether it takes text, B12); a press in a
+  //   stacked list (B20); the undoable lists (B11, from `syncUndoButtons`); the bar's breakpoint (B23, `matchMedia`).
+  //   Its one effect: the row moved off list `was`, whose phone tools close (B23).
+  // - `syncRow` is the row's one feeder: it hands the row a view of the shown list's first dressed copy (its live
+  //   record, the core's current item and tools, the layout), rings that list's frames and no other (B2), and offers the
+  //   skip button on each copy only while the row would have a button for it (B21). Mid-swap, with no dressed copy of
+  //   the shown list, it leaves the row as drawn. O(lists + items).
+  // - The row calls back by ids (`rowHost`), resolved to a live record when the call comes (B16). A dress of the list a
+  //   chip drag runs in cancels the drag and says the list is busy (B16).
+  // - Focus: B14, focus in the row while it shows list X counts as free for X (`focusIsFree`). B15 is the row's own.
+  //   B22: `rowReturn` is held only from Enter on a skip button until focus leaves the row; Escape in the row goes to
+  //   the field it came from if its item is still current, else to the current item's first field.
+  // - Bounds: one IntersectionObserver (created at the first stacked dressing, disconnected by Done and the disposer),
+  //   one `ratios` entry per observed copy (deleted with its dressing), one focusin, one focusout and one pointerdown
+  //   listener on the document and one `change` listener on the media query, for the mount's lifetime.
+  // - The bar's box is read here once and handed to every stack list's frame through one subscription (F8).
+  // - Focus into a stacked item shows that item first (P17): Go to field takes readiness's `focusTarget` (exact path).
+  // - D4: a stack's frame is drawn inside the list's own box, the window and the bar; nothing here reads or watches the
+  //   list's ancestors. D5: only a mouse drags a chip; a pen or a finger reorders with Earlier and Later.
   const stacks = new Map<string, StackState>();
   const stackIds = (list: ListRecord) => list.items.map(stackId);
   const stackCurrent = (list: ListRecord) => stacks.get(list.id)?.current;
@@ -1446,11 +1487,15 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const copies = copiesOf(list.id).filter((copy) => copy.stack);
     return list.stack && !copies.includes(list) ? [list, ...copies] : copies;
   };
+  /** The first dressed copy of list `id`, live now. */
+  const liveStack = (id: string) => copiesOf(id).find((copy) => copy.stack);
+  /** Whether `node` is inside a dressed stacked list. */
+  const inStack = (node: Element) => lists.some((list) => list.stack && list.element.contains(node));
 
   function stackDispatch(list: ListRecord, event: StackEvent): void {
     const before = stacks.get(list.id) ?? initialStack;
     const { state, effects } = stackStep(before, event);
-    // A step that changes nothing stores nothing: a hold released after Done leaves the state as Done left it.
+    // A step that changes nothing stores nothing.
     if (state !== before) stacks.set(list.id, state);
     for (const effect of effects) {
       if (effect.type === "show") for (const copy of stackCopies(list)) copy.stack?.show(effect.id);
@@ -1468,9 +1513,240 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         }
       }
     }
-    if (before.toolsOpen !== state.toolsOpen)
-      for (const copy of stackCopies(list)) copy.stack?.setToolsOpen(state.toolsOpen);
+    syncRow();
   }
+
+  // ---------- The row: which list, and its view ----------
+  const compactQuery = typeof matchMedia === "function" ? matchMedia("(max-width: 40em)") : undefined;
+  const compactNow = () => compactQuery?.matches === true;
+  let rowState = rowStep(initialRow, {
+    type: "edit",
+    lists: [],
+    focus: undefined,
+    typing: false,
+    compact: compactNow(),
+  }).state;
+  /** B22: where Escape in the row returns, held from Enter on a skip button until focus leaves the row. */
+  let rowReturn: { list: string; from: HTMLElement | undefined } | undefined;
+
+  function rowDispatch(event: RowEvent): void {
+    const { state, effects } = rowStep(rowState, event);
+    rowState = state;
+    for (const effect of effects) {
+      // B23: the row moved off a list (hidden, or to another): that list's phone tools close.
+      const was = effect.was === undefined ? undefined : liveStack(effect.was);
+      if (was) stackDispatch(was, { type: "closeTools" });
+    }
+    syncRow();
+  }
+
+  function syncRow(): void {
+    if (destroyed) return;
+    const shown = rowState.shown;
+    for (const list of lists) {
+      if (!list.stack) continue;
+      list.stack.ring(list.id === shown);
+      list.stack.skip(
+        rowHasButton(
+          list,
+          list.stack.canAct,
+          list.stack.canAdd,
+          removals.some((removal) => removal.listId === list.id),
+        ),
+      );
+    }
+    if (shown === undefined) {
+      stackRow.update(undefined);
+      return;
+    }
+    const record = liveStack(shown);
+    // Mid-swap no copy is dressed: the row stays as drawn until the dressing ends.
+    if (!record?.stack) return;
+    const state = stacks.get(shown);
+    stackRow.update({
+      record,
+      canAct: record.stack.canAct,
+      canAdd: record.stack.canAdd,
+      canUndo: removals.some((removal) => removal.listId === shown),
+      current: state?.current,
+      toolsOpen: state?.toolsOpen ?? false,
+      compact: rowState.compact,
+    });
+  }
+
+  /** The dressed stacked lists, by id, in page order (copies once, D2). */
+  const stackedIds = () => [
+    ...new Set(
+      lists
+        .filter((list) => list.stack)
+        .sort(byPageOrder)
+        .map((list) => list.id),
+    ),
+  ];
+  let rowListsQueued = false;
+  function syncRowLists(): void {
+    rowListsQueued = false;
+    // A refresh's gap between its scan and its dress has no list dressed: its `dress()` syncs again (B1, no flicker).
+    if (destroyed || !editing || undressed) return;
+    const ids = stackedIds();
+    if (ids.join("\n") !== rowState.lists.join("\n")) rowDispatch({ type: "lists", lists: ids });
+    // Without an IntersectionObserver every list counts as on screen.
+    if (typeof IntersectionObserver === "undefined")
+      for (const id of ids) if (rowState.ratios[id] === undefined) rowDispatch({ type: "ratio", id, ratio: 1 });
+    syncFocus();
+  }
+  const queueRowLists = () => {
+    if (rowListsQueued) return;
+    rowListsQueued = true;
+    queueMicrotask(syncRowLists);
+  };
+
+  // B3, B19: one observer for every stacked list's copies.
+  let ratioObserver: IntersectionObserver | undefined;
+  const ratios = new Map<Element, number>();
+  const RATIO_STEPS = Array.from({ length: 101 }, (_, index) => index / 100);
+  function observeRatio(list: ListRecord): void {
+    if (typeof IntersectionObserver === "undefined") return;
+    ratioObserver ??= new IntersectionObserver(
+      (entries) => {
+        if (!editing || destroyed) return;
+        syncRowLists();
+        const touched = new Set<string>();
+        for (const entry of entries) {
+          const viewport = entry.rootBounds?.height ?? window.innerHeight;
+          ratios.set(entry.target, onScreen(entry.intersectionRect.height, entry.boundingClientRect.height, viewport));
+          const owner = lists.find((record) => record.element === entry.target);
+          if (owner) touched.add(owner.id);
+        }
+        for (const id of touched) {
+          const measured = copiesOf(id)
+            .map((copy) => ratios.get(copy.element))
+            .filter((value): value is number => value !== undefined);
+          if (measured.length > 0) rowDispatch({ type: "ratio", id, ratio: Math.max(...measured) });
+        }
+      },
+      { threshold: RATIO_STEPS },
+    );
+    ratioObserver.observe(list.element);
+  }
+  function unobserveRatio(list: ListRecord): void {
+    ratioObserver?.unobserve(list.element);
+    ratios.delete(list.element);
+  }
+  function stopRatios(): void {
+    ratioObserver?.disconnect();
+    ratioObserver = undefined;
+    ratios.clear();
+  }
+  disposer.add(stopRatios);
+
+  // B12, B20: which stacked list holds focus, and whether it takes text.
+  const TEXTLESS = new Set(["button", "checkbox", "radio", "submit", "reset", "file", "image", "range", "color"]);
+  const takesText = (node: Element | null) =>
+    node instanceof HTMLElement &&
+    (node.isContentEditable ||
+      node instanceof HTMLTextAreaElement ||
+      (node instanceof HTMLInputElement && !TEXTLESS.has(node.type)));
+  function syncFocus(): void {
+    focusQueued = false;
+    if (!editing || destroyed) return;
+    const focused = document.activeElement;
+    const inRow = focused !== null && stackRow.node.contains(focused);
+    if (!inRow) rowReturn = undefined;
+    let id: string | undefined;
+    if (inRow) id = stackRow.shows();
+    else if (focused && focused !== document.body) {
+      id = lists.find((list) => list.stack && list.element.contains(focused))?.id;
+      // B20: focus in the open widget of a field of a stacked list is that list's.
+      if (id === undefined && active && chrome.contains(focused))
+        id = lists.find((list) => list.stack && list.element.contains(active?.record.element ?? null))?.id;
+    }
+    const typing = takesText(focused);
+    if (id !== rowState.focus || typing !== rowState.typing) rowDispatch({ type: "focus", id, typing });
+  }
+  let focusQueued = false;
+  const queueFocusSync = () => {
+    if (focusQueued) return;
+    focusQueued = true;
+    queueMicrotask(syncFocus);
+  };
+  disposer.listen(document, "focusin", queueFocusSync, { capture: true });
+  disposer.listen(document, "focusout", queueFocusSync, { capture: true });
+  disposer.listen(
+    document,
+    "pointerdown",
+    (event) => {
+      if (!editing || !(event.target instanceof Element)) return;
+      const target = event.target;
+      const list = lists.find((record) => record.stack && record.element.contains(target));
+      if (list) rowDispatch({ type: "press", id: list.id });
+    },
+    { capture: true },
+  );
+  if (compactQuery)
+    disposer.listen(compactQuery, "change", () => {
+      if (!editing) return;
+      // D1: a flip between the phone's row and the wide row closes the phone's tools.
+      for (const id of stackedIds()) {
+        const list = liveStack(id);
+        if (list) stackDispatch(list, { type: "flip" });
+      }
+      rowDispatch({ type: "compact", on: compactNow() });
+    });
+
+  /** The row's presses, by ids; each resolves the live record when it comes (B16). */
+  const rowHost = {
+    switchTo(id: string, item: string) {
+      const list = liveStack(id);
+      if (list) stackDispatch(list, { type: "switch", id: item });
+    },
+    openTools(id: string) {
+      const list = liveStack(id);
+      if (list?.stack) stackDispatch(list, { type: "openTools", canAct: list.stack.canAct });
+    },
+    closeTools(id: string) {
+      const list = liveStack(id);
+      if (list) stackDispatch(list, { type: "closeTools" });
+    },
+    add(id: string) {
+      const list = liveStack(id);
+      if (list) void addItem(list);
+    },
+    undo(id: string) {
+      const list = liveStack(id);
+      if (list) void undoRemoval(id, undefined, list);
+    },
+    act(id: string, itemId: string, action: ItemAction, pressed: HTMLButtonElement) {
+      const list = liveStack(id);
+      const item = list?.items.find((entry) => stackId(entry) === itemId);
+      if (list && item) void actOnItem(list, item, action, pressed);
+    },
+    dragStart(id: string) {
+      const list = liveStack(id);
+      return list !== undefined && !refuseBusy(list.element);
+    },
+    async drop(id: string, itemId: string, place: DropPlace) {
+      const list = liveStack(id);
+      const item = list?.items.find((entry) => stackId(entry) === itemId);
+      if (!list || !item) return false;
+      return dropItem(list, item, place, () => true);
+    },
+    focusFirstField(id: string, itemId: string) {
+      const item = liveStack(id)?.items.find((entry) => stackId(entry) === itemId);
+      if (item) fields.find((record) => item.element.contains(record.element))?.element.focus();
+    },
+    back(id: string): boolean {
+      const held = rowReturn;
+      if (!held || held.list !== id) return false;
+      const list = liveStack(id);
+      const current = list?.items.find((entry) => stackId(entry) === stackCurrent(list));
+      if (!list || !current) return false;
+      const from = held.from;
+      if (from?.isConnected && current.element.contains(from)) from.focus();
+      else fields.find((record) => current.element.contains(record.element))?.element.focus();
+      return true;
+    },
+  };
 
   let barRect: Rect | undefined;
   let barRead = false;
@@ -1536,6 +1812,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       attachList(list, strings, handlers);
       return;
     }
+    // B16: a dress of the list a chip drag runs in ends the drag, and the editor hears why.
+    if (stackRow.dragging(list.id)) {
+      stackRow.cancelDrag();
+      toast.announce(strings.listBusy);
+    }
     const ids = stackIds(list);
     if (stacks.get(list.id)?.started) {
       stackDispatch(list, { type: "dress", ids });
@@ -1543,19 +1824,27 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       const focused = list.items.find((item) => item.element.contains(document.activeElement));
       stackDispatch(list, { type: "edit", ids, focused: focused && stackId(focused) });
     }
-    const entry = stacks.get(list.id);
     const host: StackHost = {
-      current: entry?.current,
-      toolsOpen: entry?.toolsOpen ?? false,
-      switchTo: (id) => stackDispatch(list, { type: "switch", id }),
-      openTools: () => stackDispatch(list, { type: "openTools", canAct: handlers.actions }),
-      closeTools: () => stackDispatch(list, { type: "closeTools" }),
-      flip: () => stackDispatch(list, { type: "flip" }),
-      focusFirstField: (item) => fields.find((record) => item.element.contains(record.element))?.element.focus(),
+      current: stacks.get(list.id)?.current,
+      toRow: (from) => {
+        // B4: only while the row shows this list (B11 may hold it on another).
+        if (stackRow.shows() !== list.id) return;
+        rowReturn = { list: list.id, from };
+        stackRow.focusStop();
+      },
       bar: barBox,
       warn: (kind, message) => warnList(list, kind, message),
     };
     attachStack(list, strings, handlers, host);
+    observeRatio(list);
+    const undress = list.detach;
+    list.detach = () => {
+      unobserveRatio(list);
+      undress?.();
+      queueRowLists();
+    };
+    syncRow();
+    queueRowLists();
   }
 
   /** An item a value list skips: `inert` itself or inside an `inert` element (the host's filter decides, markup only). */
@@ -2174,13 +2463,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    * last: Enter and Space do nothing on it.
    */
   function focusTools(item: ItemRecord | undefined, preferred?: ItemAction): void {
-    // A stacked list has one strip, not a toolbar per item: focus goes to the same tool in it, else the current chip (F3),
-    // and only when the re-dress dropped it to the body (S7). A grip (a chip drag) is the item's own chip.
-    const stacked = item && lists.find((list) => list.stack && list.items.includes(item));
-    if (item && stacked?.stack) {
-      if (focusLost()) stacked.stack.focusStrip(preferred, stackId(item));
-      return;
-    }
+    // A stacked item has no toolbar: its tools are in the bar's row, whose pressed button keeps focus (B1, B15).
     const tools = item?.element.querySelector<HTMLElement>(":scope > .cms-item__tools");
     if (!tools) return;
     const buttons = [...tools.querySelectorAll<HTMLButtonElement>("button[data-action]")];
@@ -2202,9 +2485,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     else target.focus();
   }
 
-  /** Focus fell to the body: the element that held it left the page (a re-dress replaced the pressed button). */
-  const focusLost = () => document.activeElement === null || document.activeElement === document.body;
-
   /**
    * Whether the chrome may move focus after a list operation: the editor hasn't opened another field or a sheet while
    * it ran, and focus isn't somewhere else they chose: it fell to the body with a replaced element, or is in that list.
@@ -2213,6 +2493,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     if (active || sheet.isOpen) return false;
     const focused = document.activeElement;
     if (focused === null || focused === document.body) return true;
+    // B14: focus in the bar's row while it shows this list is free for it.
+    if (list && stackRow.node.contains(focused) && stackRow.shows() === list.id) return true;
     return list?.element.contains(focused) === true;
   }
 
@@ -2223,11 +2505,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   async function openFirstField(list: ListRecord, item: ItemRecord): Promise<void> {
     // A new item that isn't the one the editor is on stays unopened: it is hidden, and the write never takes the item (F4).
     // That happens only when the editor chose another chip while the write ran (F4's epoch). Focus stays where they put
-    // it; when the swap replaced that chip, focus goes to its copy, the current chip, never to a tool (S7).
-    if (list.stack && stackCurrent(list) !== stackId(item)) {
-      if (focusLost()) list.stack.focusStrip();
-      return;
-    }
+    // it: the row is never rebuilt (B1).
+    if (list.stack && stackCurrent(list) !== stackId(item)) return;
     const wanted = options.lists?.[list.id]?.focusField;
     const candidates = fields.filter((record) => item.element.contains(record.element));
     const record =
@@ -2777,14 +3056,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       return;
     }
     if (refuseBusy(list.element)) return;
-    // D1: a press in the phone's open tools holds them open through the re-dresses its write causes, until it settles.
-    const stacked = list.stack !== undefined;
-    if (stacked) stackDispatch(list, { type: "toolsPress" });
-    try {
-      await runItemAction(list, item, action, pressed, focusOn);
-    } finally {
-      if (stacked) stackDispatch(list, { type: "toolsWritten" });
-    }
+    await runItemAction(list, item, action, pressed, focusOn);
   }
 
   /** What `actOnItem` does once the press passed its checks. */
@@ -2838,6 +3110,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       return;
     }
     const position = list.items.indexOf(item);
+    // Pressed in the bar's row: if it leaves the list empty, focus stays in the row (its Undo), not the bar's actions.
+    const fromRow = list.stack !== undefined && stackRow.node.contains(document.activeElement);
     let removed: { value: unknown; index: number; before: string | undefined; after: string | undefined } | undefined;
     // In every copy, where Undo puts the item back: before the next markup that is the host's (the chrome's own rows
     // come and go).
@@ -2910,8 +3184,19 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         }),
       );
     const next = fresh?.items[position] ?? fresh?.items[position - 1];
+    // A stacked list's Remove is in the bar's row: it keeps focus, or B15 moves it when the row takes it away. The
+    // last item gone, B15 ran before Undo was offered (the swap dresses before the removal is kept): the row's Tab
+    // stop, now Undo, takes focus back from the bar's actions.
+    if (fresh?.stack) {
+      const lost =
+        document.activeElement === null ||
+        document.activeElement === document.body ||
+        actions.contains(document.activeElement);
+      if (fromRow && !next && lost && may("written", "focus")) stackRow.focusStop();
+      return;
+    }
     if (!may("written", "focus") || !focusIsFree(fresh)) return;
-    if (next) focusTools(next, fresh?.stack ? "remove" : undefined);
+    if (next) focusTools(next);
     // No item left, and maybe no Add: focus goes to the list's Undo, so the keyboard user stays in the list.
     else (fresh?.addButton ?? fresh?.undoButton)?.focus();
   }
@@ -2948,9 +3233,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       const hidden = !removals.some((removal) => removal.listId === list.id);
       if (list.undoButton.hidden === hidden) continue;
       list.undoButton.hidden = hidden;
-      // A stacked list's strip derives its one Tab stop from what it offers (S3): Undo leaving can't take it along.
-      list.stack?.refreshNames();
     }
+    // A stacked list's Undo is in the bar's row (B11 keeps the row on a list with an undoable removal).
+    const undoable = [...new Set(removals.map((removal) => removal.listId))];
+    if (undoable.join("\n") !== rowState.undoable.join("\n")) rowDispatch({ type: "undoable", ids: undoable });
+    else syncRow();
   }
 
   /**
@@ -4594,6 +4881,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     if (editing) {
       for (const list of lists) attachListRecord(list);
       attachGroups();
+      // The stacked lists the refresh dressed, or no longer dresses, reach the row (B9, Q9).
+      queueRowLists();
     }
     updateBar();
     syncMediaChrome();
@@ -4716,6 +5005,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       for (const group of groups) group.detach?.();
       outlines.destroy();
       for (const removal of removals) clearTimeout(removal.timer);
+      stackRow.destroy();
       disposer.dispose();
       chrome.remove();
     },
