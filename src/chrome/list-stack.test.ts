@@ -668,17 +668,26 @@ describe("the phone's strip: tools replace the chips (Q3, T1)", () => {
     ]);
   });
 
-  test("touch has no chip drag (Q5)", async () => {
-    await mount();
-    const set = chips()[0]?.parentElement as HTMLElement;
-    const down = new Event("pointerdown", { bubbles: true }) as Event & Record<string, unknown>;
-    Object.assign(down, { pointerType: "touch", button: 0, pointerId: 1, clientX: 0, clientY: 0 });
-    chips()[0]?.dispatchEvent(down);
-    const move = new Event("pointermove", { bubbles: true }) as Event & Record<string, unknown>;
-    Object.assign(move, { pointerId: 1, clientX: 300, clientY: 0 });
-    document.dispatchEvent(move);
-    expect(set.hasAttribute("data-dragging")).toBe(false);
-  });
+  test.each(["touch", "pen"])(
+    "D5, Q5: a %s press on a chip that moves is no chip drag (only a mouse drags)",
+    async (kind) => {
+      await mount();
+      const set = chips()[1]?.parentElement as HTMLElement;
+      const down = new Event("pointerdown", { bubbles: true }) as Event & Record<string, unknown>;
+      Object.assign(down, { pointerType: kind, button: 0, pointerId: 1, clientX: 0, clientY: 0 });
+      chips()[1]?.dispatchEvent(down);
+      const move = new Event("pointermove", { bubbles: true }) as Event & Record<string, unknown>;
+      Object.assign(move, { pointerId: 1, clientX: 300, clientY: 0 });
+      document.dispatchEvent(move);
+      expect(set.hasAttribute("data-dragging")).toBe(false);
+      const up = new Event("pointerup", { bubbles: true }) as Event & Record<string, unknown>;
+      Object.assign(up, { pointerId: 1, clientX: 300, clientY: 0 });
+      document.dispatchEvent(up);
+      await settle();
+      expect(arrayCalls).toEqual([]);
+      expect(chipNames()[1]).toBe("2Harbour");
+    },
+  );
 });
 
 describe("what the shell owns, and gives back (bounds)", () => {
@@ -1017,19 +1026,75 @@ describe("placement is written as custom properties from the boxes read (P12 to 
     expect(strip().getAttribute("data-dock")).toBe("bottom");
   });
 
-  test("code review round 3 finding 1, P13: a list that clips with its own radius insets the frame by 0.3 of it", async () => {
+  /**
+   * The list at 100,100, 800 x 500, inside a 1280 x 800 window, so the window's margin never reaches the frame. `clip`:
+   * its parent clips (`overflow: hidden`) to a smaller box, which D4 no longer reads.
+   */
+  function layOutInset(clip?: DOMRect) {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
+    const el = list();
+    const parent = el.parentElement as HTMLElement;
+    const sizes = [
+      [el, 800, 500],
+      [parent, clip?.width ?? 1280, clip?.height ?? 800],
+    ] as const;
+    for (const [node, width, height] of sizes)
+      for (const [name, value] of [
+        ["clientWidth", width],
+        ["clientHeight", height],
+        ["offsetWidth", width],
+      ] as const)
+        Object.defineProperty(node, name, { configurable: true, get: () => value });
+    const real = Element.prototype.getBoundingClientRect;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this === el) return box(100, 100, 800, 500);
+      if (this === parent) return clip ?? box(0, 0, 1280, 800);
+      if (this.classList.contains("cms-list__index")) return box(0, 0, 600, 56);
+      if (this.classList.contains("cms-list__tag")) return box(0, 0, 100, 27);
+      return real.call(this);
+    });
+  }
+  const frameBox = () => {
+    const frame = list().querySelector<HTMLElement>(".cms-list__frame") as HTMLElement;
+    return ["left", "top", "width", "height"].map((name) => frame.style.getPropertyValue(`--cms-stack-${name}`));
+  };
+
+  test("D4: the frame is the list's own padding box inset by the pad, wherever the list sits in the window", async () => {
+    await mount();
+    layOutInset();
+    window.dispatchEvent(new Event("resize"));
+    await settle();
+    expect(frameBox()).toEqual(["12px", "12px", "776px", "476px"]);
+  });
+
+  test("D4: an ancestor that clips smaller than the list doesn't clamp the frame: the list's box is the slideshow", async () => {
     const style = document.createElement("style");
-    style.textContent = `[data-edit-list] { overflow: hidden; border-top-left-radius: 60px; border-top-right-radius: 60px;
+    style.textContent = "#page { overflow: hidden; }";
+    document.head.append(style);
+    try {
+      await mount();
+      layOutInset(box(300, 200, 200, 200));
+      window.dispatchEvent(new Event("resize"));
+      await settle();
+      expect(frameBox()).toEqual(["12px", "12px", "776px", "476px"]);
+      expect(strip().hasAttribute("data-undrawn")).toBe(false);
+    } finally {
+      style.remove();
+    }
+  });
+
+  test("D4, P13: the list's own radius insets the frame by 0.3 of it, whether or not the list clips", async () => {
+    const style = document.createElement("style");
+    style.textContent = `[data-edit-list] { border-top-left-radius: 60px; border-top-right-radius: 60px;
       border-bottom-right-radius: 60px; border-bottom-left-radius: 60px; }`;
     document.head.append(style);
     try {
       await mount();
-      layOut();
+      layOutInset();
       window.dispatchEvent(new Event("resize"));
       await settle();
-      const frame = list().querySelector<HTMLElement>(".cms-list__frame") as HTMLElement;
-      expect(frame.style.getPropertyValue("--cms-stack-left")).toBe("18px");
-      expect(frame.style.getPropertyValue("--cms-stack-width")).toBe("1244px");
+      expect(frameBox()).toEqual(["18px", "18px", "764px", "464px"]);
     } finally {
       style.remove();
     }
