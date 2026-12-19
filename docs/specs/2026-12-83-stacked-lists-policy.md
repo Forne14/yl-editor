@@ -359,3 +359,7 @@ Rules the lead adds:
 - **B25 Skip button follows the chosen list (round 8).** The skip button is rendered only on the list the row has
   chosen (B2, B11, B20), not on every stacked list. It uses the chosen list, not the shown one, so B12's phone hide
   while typing never takes it out of the Tab order.
+- **Known limit (round 9).** A stacked list nested in a plain list's item, with a list the editor can't edit between
+  them, is still dressed (only the nearest outer list counts). Its current item's fields then lose their own outline
+  (F2), because zero-specificity selectors can't tell the nearest item. Cosmetic, rare; accepted. `@scope` was tried
+  and removed: it reorders the field cascade for every list.
