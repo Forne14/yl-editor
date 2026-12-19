@@ -33,7 +33,9 @@ export const LEAVE_UNDER = 1 / 10;
 
 /** B19: how much of a list is on screen, its visible height over min(its height, the viewport's); 0 with no height. */
 export function onScreen(visible: number, height: number, viewport: number): number {
-  throw new Error("not implemented");
+  const of = Math.min(height, viewport);
+  if (!(of > 0) || !(visible > 0)) return 0;
+  return Math.min(visible / of, 1);
 }
 
 export interface RowState {
@@ -88,6 +90,85 @@ export const initialRow: RowState = {
   shown: undefined,
 };
 
-export function rowStep(_state: RowState, _event: RowEvent): { state: RowState; effects: RowEffect[] } {
-  throw new Error("not implemented");
+const eligible = (state: RowState, id: string) =>
+  state.lists.includes(id) && (state.near.includes(id) || state.focus === id);
+
+function choose(state: RowState, before: RowState): string | undefined {
+  if (!state.editing) return undefined;
+  const held = before.chosen;
+  if (held !== undefined && state.lists.includes(held) && state.undoable.includes(held)) return held;
+  if (state.engaged !== undefined) return eligible(state, state.engaged) ? state.engaged : undefined;
+  let best: string | undefined;
+  for (const id of state.lists) {
+    if (!eligible(state, id)) continue;
+    if (best === undefined || (state.ratios[id] ?? 0) > (state.ratios[best] ?? 0)) best = id;
+  }
+  return best;
+}
+
+function settle(before: RowState, next: RowState): { state: RowState; effects: RowEffect[] } {
+  const chosen = choose(next, before);
+  const shown = chosen !== undefined && !(next.compact && next.typing) ? chosen : undefined;
+  const state = { ...next, chosen, shown };
+  const effects: RowEffect[] = before.shown === shown ? [] : [{ type: "show", id: shown, was: before.shown }];
+  return { state, effects };
+}
+
+/** `engaged` and `focus` kept only for lists still dressed. */
+const within = (lists: readonly string[], id: string | undefined) =>
+  id !== undefined && lists.includes(id) ? id : undefined;
+
+export function rowStep(state: RowState, event: RowEvent): { state: RowState; effects: RowEffect[] } {
+  switch (event.type) {
+    case "edit": {
+      const focus = within(event.lists, event.focus);
+      return settle(state, {
+        ...initialRow,
+        editing: true,
+        lists: event.lists,
+        focus,
+        engaged: focus,
+        typing: event.typing,
+        compact: event.compact,
+        undoable: state.undoable,
+      });
+    }
+    case "done":
+      return settle(state, { ...initialRow, compact: state.compact, undoable: state.undoable });
+    case "lists": {
+      const ratios: Record<string, number> = {};
+      for (const id of event.lists) if (state.ratios[id] !== undefined) ratios[id] = state.ratios[id];
+      return settle(state, {
+        ...state,
+        lists: event.lists,
+        ratios,
+        near: state.near.filter((id) => event.lists.includes(id)),
+        engaged: within(event.lists, state.engaged),
+        focus: within(event.lists, state.focus),
+      });
+    }
+    case "ratio": {
+      if (!state.lists.includes(event.id)) return { state, effects: [] };
+      const ratios = { ...state.ratios, [event.id]: event.ratio };
+      const was = state.near.includes(event.id);
+      const now = event.ratio >= SHOW_AT || (was && event.ratio >= LEAVE_UNDER);
+      const near =
+        now === was ? state.near : now ? [...state.near, event.id] : state.near.filter((id) => id !== event.id);
+      return settle(state, { ...state, ratios, near });
+    }
+    case "focus": {
+      const focus = within(state.lists, event.id);
+      return settle(state, { ...state, focus, engaged: focus ?? state.engaged, typing: event.typing });
+    }
+    case "press": {
+      if (!state.lists.includes(event.id)) return { state, effects: [] };
+      return settle(state, { ...state, engaged: event.id });
+    }
+    case "undoable":
+      return settle(state, { ...state, undoable: event.ids });
+    case "compact":
+      return settle(state, { ...state, compact: event.on });
+    default:
+      return { state, effects: [] };
+  }
 }

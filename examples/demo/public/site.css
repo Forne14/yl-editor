@@ -108,7 +108,7 @@ body {
 /*
  * `?stack=1`: five slides stacked in one full-bleed `overflow: hidden` hero, the first on top, no autoplay and no slide
  * navigation (docs/chrome.md → Lists → Stacked: the editor markup contract). The rule selects the slides by their
- * class, never `> *`: the chrome adds its frame and strip to the list too.
+ * class, never `> *`: the chrome adds its frame and skip button to the list too.
  */
 body:has(.stack-hero) {
   overflow-x: clip;

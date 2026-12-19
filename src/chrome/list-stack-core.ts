@@ -1,5 +1,5 @@
-// The stacked list's rules (#83), pure: `(state, event) → { state, effects }`, and the placement of its frame and strip
-// as numbers. No DOM, no timers, no `fetch`: the shell (list-stack.ts, mount.ts) reads the boxes, hands them in, and
+// The stacked list's rules (#83), pure: `(state, event) → { state, effects }`, and the placement of its frame as
+// numbers. No DOM, no timers, no `fetch`: the shell (list-stack.ts, mount.ts) reads the boxes, hands them in, and
 // carries the effects out. Policy: docs/specs/2026-12-83-stacked-lists-policy.md.
 //
 // Invariants of the area:
@@ -15,29 +15,19 @@
 //     current stays on its key if the list still holds it, else the nearest index, clamped, else none (P22, P23). A
 //     list that had none and now has items starts on its first.
 //   * Current is keyed by `_key`, or the item path in an unkeyed list (F5): the shell hands ids, never positions.
-// - What survives a rebuild (D1): the current item, never the view. The phone's tools stay open across a re-dress only
-//   while a write pressed in them is held (`held`); every other re-dress (Discard, Restore, catch-up, swap, refresh)
-//   closes them, and so does a layout flip (`flip`, compact to wide or back). Nothing about the chips' scroll is kept:
-//   the shell scrolls the current chip in after each rebuild.
+// - What survives a re-dress (D1, B24): the current item, and the phone's tools as they were: the row that shows them
+//   lives in the editing bar and no re-dress rebuilds it, so a dress never closes them (the tools-hold is gone). A
+//   layout flip (`flip`, compact to wide or back) closes them; so does hiding the row (B23, the mount sends
+//   `closeTools`).
 // - Claims and releases. `epoch` is claimed by Edit and by a Switch that changes the item, and never given back: it only grows, for the mount's
 //   lifetime, so a write captured in one editing session can't match an epoch of the next (F4, review round 4). Done
-//   resets every other field (`started` false, no current, tools closed, no hold) and keeps the epoch. The
-//   phone's tools are open only for a current item on a list that can act (S4, S5): `openTools` is refused otherwise,
-//   and a switch, a flip, a re-dress with no held write, an empty list and Done close them. `held` is claimed by
-//   `toolsPress` only while the tools are open, and released by `toolsWritten` (the mount sends it in the press's
-//   `finally`, whatever the write came to), by Edit and by Done. A press while held claims nothing more: one boolean.
+//   resets every other field (`started` false, no current, tools closed) and keeps the epoch. The phone's tools are
+//   open only for a current item on a list that can act (S4, S5): `openTools` is refused otherwise, and a switch, a
+//   flip, `closeTools`, an empty list and Done close them.
 // - Bounds. One state per list, shared by all its dressed copies (D2: the mount keys it by `docKey:path`, so a choice
 //   in one copy is current in every copy and the epoch is per list). Every event is O(items); no effect repeats: `show`
 //   only when current changed (Edit always says where it landed), `release` only on Done.
-// - Placement is pure arithmetic over boxes the shell read: all in client coordinates, scale divided out by the shell
-//   (`scaleOf`, the list's own). D4: the frame is drawn inside the list's own padding box, inset by `frameInset` (the
-//   pad, or 0.3 x the list's own radius when that is more, P13). No ancestor is read: no clipping-ancestor detection, no
-//   containing-block rules, no other element's radius or scale. Host contract: the list's box is the visible slideshow
-//   (it fills the box that clips it); a list larger than its clip gets a cut frame and strip (a known limit). The
-//   visible area is that frame ∩ the window less its margins ∩ the side of the bar the window's centre is not on. A
-//   box with no area draws nothing and is read again next paint (F7).
-// - The strip pinned to the area lies inside it: a gap at each end, and the tag's clearance under it when docked at the
-//   top (review round 4 finding 4). Not pinned, it sits at the list's own edge and goes away with the list.
+// - The frame's placement is pure arithmetic over boxes the shell read (D4, P13): `frameInset`, `scaleOf`, `frameArea`.
 // - The fade (`chipCues`, on the chips' row and the phone's open tools, D3): an edge shows its cue only while more than
 //   the threshold of the row is scrolled out past it, counted from the row's start in either direction; a row that fits
 //   shows none.
@@ -56,10 +46,8 @@ export interface StackState {
   /** Counts the editor's choices (Edit, a Switch to another item); a write that began before the last one never takes the item. */
   epoch: number;
   started: boolean;
-  /** The phone's tools replace the chips in the strip (Q3, T1). */
+  /** The phone's tools replace the chips in the bar's row (Q3, T1). */
   toolsOpen: boolean;
-  /** A write pressed in the open tools is running: the re-dresses it causes keep the tools open (D1). */
-  held: boolean;
 }
 
 export type StackEvent =
@@ -81,11 +69,8 @@ export type StackEvent =
   /** `canAct`: the list's items can be acted on (keyed, `actions`); without it there are no tools to open (S4). */
   | { type: "openTools"; canAct: boolean }
   | { type: "closeTools" }
-  /** The strip turned compact or wide (D1): the phone's tools close. */
+  /** The row turned compact or wide (D1): the phone's tools close. */
   | { type: "flip" }
-  /** A tool was pressed and its write is starting; `toolsWritten` when it has settled, whatever it came to (D1). */
-  | { type: "toolsPress" }
-  | { type: "toolsWritten" }
   | { type: "done" };
 
 export type StackEffect =
@@ -100,7 +85,6 @@ export const initialStack: StackState = {
   epoch: 0,
   started: false,
   toolsOpen: false,
-  held: false,
 };
 
 /** Current after the list became `ids`: its key if still there, else the nearest index (clamped), else none. */
@@ -125,7 +109,7 @@ function result(
 
 function start(state: StackState, ids: readonly string[], focused: string | undefined) {
   const current = focused !== undefined && ids.includes(focused) ? focused : ids[0];
-  const next: StackState = { ids, current, epoch: state.epoch + 1, started: true, toolsOpen: false, held: false };
+  const next: StackState = { ids, current, epoch: state.epoch + 1, started: true, toolsOpen: false };
   return { state: next, effects: [{ type: "show", id: current } satisfies StackEffect] };
 }
 
@@ -145,13 +129,6 @@ export function stackStep(state: StackState, event: StackEvent): { state: StackS
     case "flip":
       // D1: the phone's row and the wide row are different views; a flip between them closes the tools.
       return result(state, { ...state, toolsOpen: false });
-    case "toolsPress":
-      // D1: only a press in the open tools holds them open through the write's re-dresses.
-      if (!state.started || !state.toolsOpen) return { state, effects: [] };
-      return { state: { ...state, held: true }, effects: [] };
-    case "toolsWritten":
-      if (!state.held) return { state, effects: [] };
-      return { state: { ...state, held: false }, effects: [] };
     case "switch": {
       if (!state.started || !state.ids.includes(event.id)) return { state, effects: [] };
       // Showing the item already current is no choice (review round 5 finding 3): the epoch stays, so an Add,
@@ -177,10 +154,8 @@ export function stackStep(state: StackState, event: StackEvent): { state: StackS
     const free = event.epoch === state.epoch && event.focusFree && ids.includes(event.id);
     return result(state, { ...state, ids, current: free ? event.id : settle(state, ids) });
   }
-  // D1: a re-dress keeps the phone's tools open only while a write pressed in them is held (Discard, Restore, catch-up,
-  // swap and refresh close them). The write's own landing keeps whatever its re-dresses left.
-  const toolsOpen = event.type === "dress" ? state.toolsOpen && state.held : state.toolsOpen;
-  return result(state, { ...state, ids, current: settle(state, ids), toolsOpen });
+  // B24: a re-dress keeps the phone's tools as they were (only an empty list closes them, in `result`).
+  return result(state, { ...state, ids, current: settle(state, ids) });
 }
 
 // ---------- Placement ----------
@@ -204,7 +179,7 @@ const meet = (a: Rect, b: Rect): Rect => ({
 });
 
 /**
- * Where the frame is drawn (D4). `home`: the list's padding box inset by `frameInset` (what the strip falls back to when
+ * Where the frame is drawn (D4). `home`: the list's padding box inset by `frameInset` (where the frame falls back to when
  * the list is mostly scrolled away). `area`: `home` inside the window, less `margin` (max(gap, safe area) per edge), and
  * on the side of the bar the window's centre is not on. Undefined when the inset box has no area.
  */
@@ -236,51 +211,6 @@ export function frameArea(input: {
     else area = { ...area, t: Math.max(area.t, bar.b + input.gap) };
   }
   return { area: empty(area) ? home : area, home };
-}
-
-export type Dock = "bottom" | "top";
-
-/**
- * Where the strip sits (R2, Q4, Q6): centred in the visible area, `gap` from its bottom edge (D3: its top edge, below
- * the tag's `topClear`). When the visible part is shorter than the strip it sits at the frame's own edge, and goes
- * away with the list. `maxWidth` is what the strip may take; a wider strip starts at the area's edge.
- */
-export function placeStrip(input: {
-  area: Rect;
-  home: Rect;
-  strip: { w: number; h: number };
-  gap: number;
-  dock: Dock;
-  topClear: number;
-}): { left: number; top: number; maxWidth: number; pinned: boolean } {
-  const { area, home, strip, gap } = input;
-  const maxWidth = Math.max(area.r - area.l - 2 * gap, 0);
-  const width = Math.min(strip.w, maxWidth);
-  const left = area.l + (area.r - area.l - width) / 2;
-  // Docked at the top the strip starts below the tag: pinned only when the area holds that clearance too (finding 4).
-  const clear = input.dock === "top" ? input.topClear : 0;
-  const pinned = area.b - area.t >= strip.h + 2 * gap + clear;
-  const frame = pinned ? area : home;
-  const top = input.dock === "bottom" ? frame.b - gap - strip.h : frame.t + gap + input.topClear;
-  return { left, top, maxWidth, pinned };
-}
-
-const overlaps = (a: Rect, b: Rect) =>
-  Math.min(a.r, b.r) - Math.max(a.l, b.l) > 1 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 1;
-
-/**
- * D3, decided once per list from every item's fields (not per item, so the strip never jumps between items): the top
- * when the strip at the bottom would cover a field and at the top it covers none. Covered at both ends keeps the
- * bottom (a documented limit). Placement only: it never changes what is dressed.
- */
-export function chooseDock(bottom: Rect, top: Rect, fields: readonly Rect[]): Dock {
-  const covers = (strip: Rect) => fields.some((field) => overlaps(strip, field));
-  return covers(bottom) && !covers(top) ? "top" : "bottom";
-}
-
-/** The strip is compact (the phone's: chips, then tools in their place) on touch or when its full row doesn't fit. */
-export function isCompact(areaWidth: number, wideWidth: number, touch: boolean): boolean {
-  return touch || areaWidth < wideWidth;
 }
 
 /**

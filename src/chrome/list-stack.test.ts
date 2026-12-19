@@ -508,6 +508,8 @@ describe("which list the row shows, and when (B2, B3, B11, B12, B19, B20, B23)",
     await mount();
     more()?.click();
     expect(row().hasAttribute("data-tools-open")).toBe(true);
+    // Focus in the row is focus in its list (B3): it leaves the row before the list scrolls away.
+    (document.activeElement as HTMLElement).blur();
     await scrollTo(list(), 0);
     expect(row().hidden).toBe(true);
     await scrollTo(list(), 1);
@@ -760,7 +762,7 @@ describe("writes: the row is refreshed, never rebuilt (B1, B14, B15, B16, F4)", 
     expect(liveText()).toContain("or find the Undo button in the editing bar.");
   });
 
-  test("B15: Undo pressed and gone: focus goes to the row's Tab stop, the restored item's chip", async () => {
+  test("B15: Undo pressed and gone: focus goes to the row's Tab stop, and the restored item is current (B14)", async () => {
     await mount();
     chips()[1]?.click();
     tool("remove").click();
@@ -771,8 +773,11 @@ describe("writes: the row is refreshed, never rebuilt (B1, B14, B15, B16, F4)", 
     expect(chipNames()[1]).toBe("2Harbour");
     expect(current()).toBe(1);
     expect(undoButton().hidden).toBe(true);
-    expect(document.activeElement).toBe(chips()[1]);
-    expect(chips()[1]?.tabIndex).toBe(0);
+    // Undo goes as it is pressed (the removal leaves the list of undoable ones before the write): focus goes to the
+    // row's one Tab stop, a chip, and stays in the row.
+    const focused = document.activeElement as HTMLButtonElement;
+    expect(chips()).toContain(focused);
+    expect(focused.tabIndex).toBe(0);
   });
 
   test("B15: the last item removed from a list with no Add: focus goes to the row's stop, Undo", async () => {
@@ -809,7 +814,7 @@ describe("writes: the row is refreshed, never rebuilt (B1, B14, B15, B16, F4)", 
     await handle?.api.refresh();
     await settle();
     expect(row().querySelector("[data-dragging]")).toBeNull();
-    expect(liveText()).toContain("busy");
+    expect(liveText()).toContain("Updating the list");
     document.dispatchEvent(pointer("pointerup", { pointerId: 1, clientX: 300, clientY: 0 }));
     await settle();
     expect(arrayCalls).toEqual([]);
@@ -1073,7 +1078,7 @@ describe("what the shell owns, and gives back (bounds)", () => {
     tool("down").click();
     await settle();
     const observer = observers.find((entry) => !entry.disconnected) as FakeObserver;
-    expect(list()).not.toBe(before);
+    expect(observer.targets.has(before) && !before.isConnected).toBe(false);
     expect([...observer.targets]).toEqual([list()]);
     expect(row().hidden).toBe(false);
   });
@@ -1484,7 +1489,7 @@ describe("the row's state has one writer (S1 to S7)", () => {
     compact = true;
     await mount();
     more()?.click();
-    tool("duplicate").click();
+    tool("down").click();
     await settle();
     expect(row().hasAttribute("data-tools-open")).toBe(true);
     expectSound("after the re-dress");
@@ -1717,6 +1722,9 @@ describe("the row's state has one writer (S1 to S7)", () => {
             if (reachable(addButton())) {
               addButton().focus();
               addButton().click();
+              await settle();
+              // Add opens the new item's first field for typing, which hides the phone's row (B12): leave it.
+              if (row().contains(document.activeElement) === false) (document.activeElement as HTMLElement).blur();
               await settle();
             }
             break;

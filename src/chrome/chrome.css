@@ -1334,29 +1334,29 @@
   font-size: var(--cms-size-sm);
 }
 
-/* ---------- Stacked lists (#83: docs/specs/2026-12-83-stacked-lists-policy.md, board option A1) ----------
- * A list declared `data-edit-list-layout="stack"` has its items stacked in one box: one frame, one strip, no per-item
- * tools, bands or separators. Invariants:
+/* ---------- Stacked lists (#83: docs/specs/2026-12-83-stacked-lists-policy.md, board option A1, D7) ----------
+ * A list declared `data-edit-list-layout="stack"` has its items stacked in one box: one frame in the list, and its
+ * index (chips, Add, Undo, the current item's tools) as a row in the editing bar (D7), never a node of the host list.
+ * Invariants:
  * - The chrome hides the items that aren't current (R3), with zero specificity so a host's own rule wins; the host's
  *   contract (docs/chrome.md) is to render every item paintable while editing. The current item keeps its fields' own
  *   outlines (F2: the per-item field rules above skip a stack).
  * - The frame is inside the list's own box (D4), inset and cut to the window by the chrome (--cms-stack-*), its border
- *   drawn inside that area (border-box): nothing of it lies past the area the chrome measured. The strip is placed by --cms-strip-left and
- *   --cms-strip-top inside the list, never fixed, so a transformed ancestor can't move it. Both are visibility hidden
- *   until the chrome has measured a box for them ([data-undrawn]).
- * - The strip is one row. Wide: chips, Add, Undo, then the tools. Compact (touch, or a frame narrower than the full
- *   row, [data-compact]): chips and Add; the current chip's more button swaps the row for a close control at the start
- *   and the tools ([data-tools-open]), so the strip never grows and never covers the item's fields (T1). Every button
- *   it shows lies inside it: a row that doesn't fit scrolls in itself (the chips, the tools), never past the strip.
- * - A fade at each scrolled edge of the chips (Q7) and of the phone's open tools (D3), set from the chrome's
- *   [data-cue-left] and [data-cue-right].
+ *   drawn inside that area (border-box). The ring (B2, [data-chosen]) makes it solid while the bar's row shows the
+ *   list. The skip button (B21, [data-skip]) sits absolutely at the frame's top inline start, from the same custom
+ *   properties, never in flow, visually hidden until focused. Both wait for the chrome's first measure
+ *   ([data-undrawn]).
+ * - The row (.cms-list__index, first in the bar) is one line the bar's whole width, ruled off from the bar's text
+ *   under it. Wide: the list's label, the chips, Add, Undo, then the tools. Compact (the bar's breakpoint,
+ *   [data-compact]): the label, the chips and Add; the current chip's more button swaps the chips for a close control
+ *   at the start and the tools ([data-tools-open]), so the row keeps its height (T1). A row that doesn't fit scrolls
+ *   in itself (the chips, the phone's tools), with a fade at each scrolled edge (Q7, D3) set from [data-cue-left] and
+ *   [data-cue-right].
  * - The halo is a hairline outside the dashed frame, on stacked lists only: `--cms-list-halo`, the page's background
  *   by default, so a mark over a photograph stays legible.
  * - Stacking (inside the list's own context, see the list invariants above): the frame, its halo and its tag paint
- *   above every item, at --cms-z less 1, whatever z-index the host gives its slides (the frame is inset inside them, so
- *   under an opaque slide it would not be seen at all). The strip stays above it at --cms-z, later in the tree. The
- *   frame takes no pointer, so a field under it is still pressed; a field's own controls (badge, toolbar, popovers)
- *   live in the chrome's root on <body>, outside the list's context, so the frame never covers them. */
+ *   above every item, at --cms-z less 1, whatever z-index the host gives its slides; the skip button above them. The
+ *   frame takes no pointer. */
 
 :where(.cms-root[data-undrawn]) {
   visibility: hidden;
@@ -1378,6 +1378,12 @@
   outline-offset: 0;
 }
 
+/* B2: the frame of the list the bar's row shows. */
+:where(.cms-list--stack > .cms-root.cms-list__frame[data-chosen]) {
+  border-style: solid;
+  border-width: medium;
+}
+
 :where(.cms-list--stack .cms-list__tag) {
   top: var(--cms-space-2);
   inset-inline-end: var(--cms-space-2);
@@ -1385,43 +1391,62 @@
   transform: none;
 }
 
-/* Never drawn: the chrome reads the lengths a token leaves unresolved (the pad, the gap, the safe area, the full row)
- * from this element's computed style. */
+/* Never drawn: the chrome reads the lengths a token leaves unresolved (the pad, the gap, the safe area) from this
+ * element's computed style. */
 :where(.cms-root.cms-list__probe) {
   display: none;
   top: 0;
   left: var(--cms-list-pad);
   height: var(--cms-space-3);
-  min-width: 44rem;
   padding: max(var(--cms-space-3), env(safe-area-inset-top)) max(var(--cms-space-3), env(safe-area-inset-right))
     max(var(--cms-space-3), env(safe-area-inset-bottom)) max(var(--cms-space-3), env(safe-area-inset-left));
 }
 
-/* The strip is a plain item of the host list (an `li` in a `ul`); its one child is the toolbar that lays the row out. */
-:where(.cms-root.cms-list__index) {
+/* B4, B21: the skip button, a plain item of the host list, absolute inside the frame's box. */
+:where(.cms-list--stack > .cms-root[data-skip]) {
   position: absolute;
-  top: var(--cms-strip-top, 0);
-  left: var(--cms-strip-left, 0);
+  top: calc(var(--cms-stack-top, 0%) + var(--cms-space-2));
+  left: calc(var(--cms-stack-left, 0%) + var(--cms-space-2));
   z-index: var(--cms-z);
-  box-sizing: border-box;
-  display: block;
-  width: max-content;
-  max-width: var(--cms-strip-max, 100%);
   margin: 0;
-  padding: var(--cms-space-2);
+  padding: 0;
   list-style: none;
-  border-radius: var(--cms-radius);
-  background: var(--cms-bg);
-  color: var(--cms-fg);
-  box-shadow: var(--cms-shadow);
+}
+
+:where(.cms-list--stack > .cms-root[data-skip] > .cms-btn:not(:focus)) {
+  position: absolute;
+  inline-size: 1em;
+  block-size: 1em;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The row: first in the bar, its whole width, ruled off from the bar's text. */
+:where(.cms-root .cms-list__index) {
+  flex: 1 0 100%;
+  min-width: 0;
+  padding-bottom: var(--cms-space-2);
+  border-bottom: thin solid var(--cms-border);
   font-size: var(--cms-size-sm);
 }
 
-:where(.cms-root.cms-list__index > [role="toolbar"]) {
+:where(.cms-root .cms-list__index > [role="toolbar"]) {
   display: flex;
   align-items: center;
   gap: var(--cms-space-2);
   min-width: 0;
+}
+
+:where(.cms-root .cms-list__index [data-list-label]) {
+  flex: none;
+  max-width: 8rem;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 :where(.cms-root .cms-list__chips) {
@@ -1435,7 +1460,7 @@
 }
 
 /* The fade at a scrolled edge (Q7): the chips, and the phone's open tools when they scroll (D3). */
-:where(.cms-root .cms-list__chips, .cms-root[data-compact] .cms-list__tools) {
+:where(.cms-root .cms-list__chips, .cms-root .cms-list__index[data-compact] .cms-list__tools) {
   --cms-cue-left: 0%;
   --cms-cue-right: 0%;
   mask-image: linear-gradient(
@@ -1447,11 +1472,17 @@
   );
 }
 
-:where(.cms-root .cms-list__chips[data-cue-left], .cms-root[data-compact] .cms-list__tools[data-cue-left]) {
+:where(
+  .cms-root .cms-list__chips[data-cue-left],
+  .cms-root .cms-list__index[data-compact] .cms-list__tools[data-cue-left]
+) {
   --cms-cue-left: calc(var(--cms-space-4) + var(--cms-space-1));
 }
 
-:where(.cms-root .cms-list__chips[data-cue-right], .cms-root[data-compact] .cms-list__tools[data-cue-right]) {
+:where(
+  .cms-root .cms-list__chips[data-cue-right],
+  .cms-root .cms-list__index[data-compact] .cms-list__tools[data-cue-right]
+) {
   --cms-cue-right: calc(var(--cms-space-4) + var(--cms-space-1));
 }
 
@@ -1499,7 +1530,7 @@
   display: none;
 }
 
-:where(.cms-root .cms-list__tools) {
+:where(.cms-root .cms-list__index .cms-list__tools) {
   display: flex;
   flex: none;
   gap: var(--cms-space-1);
@@ -1511,27 +1542,26 @@
   color: var(--cms-danger);
 }
 
-:where(.cms-root.cms-list__index .cms-list__add-button, .cms-root.cms-list__index .cms-list__undo) {
+:where(.cms-root .cms-list__index .cms-list__add-button, .cms-root .cms-list__index .cms-list__undo) {
   flex: none;
 }
 
-:where(.cms-root[data-compact] .cms-list__more) {
+:where(.cms-root .cms-list__index[data-compact] .cms-list__more) {
   display: inline-flex;
 }
 
-:where(.cms-root[data-compact] .cms-list__tool-word) {
+:where(.cms-root .cms-list__index[data-compact] .cms-list__tool-word) {
   display: inline;
 }
 
-:where(.cms-root[data-compact]:not([data-tools-open]) .cms-list__tools) {
+:where(.cms-root .cms-list__index[data-compact]:not([data-tools-open]) .cms-list__tools) {
   display: none;
 }
 
 /* T1 as approved (docs/specs/artefacts/2026-12-stacked-lists-addendum.html): Close actions at the start, then the four
- * tools sharing the row, each its icon over its word, so the row fits the strip at 390. A frame too narrow even for that
- * scrolls the tools inside their own row, like the chips: no button ever lies past the strip, where a tap or a focus
- * would scroll the host's clip (and the frame and strip with it). */
-:where(.cms-root[data-compact] .cms-list__tools) {
+ * tools sharing the row, each its icon over its word. A row too narrow even for that scrolls the tools inside their
+ * own row, like the chips. */
+:where(.cms-root .cms-list__index[data-compact] .cms-list__tools) {
   flex: 1 1 auto;
   min-width: 0;
   overflow-x: auto;
@@ -1541,7 +1571,7 @@
   border-inline-start: 0;
 }
 
-:where(.cms-root[data-compact] .cms-list__tool) {
+:where(.cms-root .cms-list__index[data-compact] .cms-list__tool) {
   flex: 1 0 auto;
   flex-direction: column;
   gap: 0;
@@ -1549,15 +1579,15 @@
   font-size: 0.6875rem;
 }
 
-:where(.cms-root[data-compact][data-tools-open] .cms-list__close) {
+:where(.cms-root .cms-list__index[data-compact][data-tools-open] .cms-list__close) {
   display: inline-flex;
   flex: none;
 }
 
 :where(
-  .cms-root[data-compact][data-tools-open] .cms-list__chips,
-  .cms-root[data-compact][data-tools-open] .cms-list__add-button,
-  .cms-root[data-compact][data-tools-open] .cms-list__undo
+  .cms-root .cms-list__index[data-compact][data-tools-open] .cms-list__chips,
+  .cms-root .cms-list__index[data-compact][data-tools-open] .cms-list__add-button,
+  .cms-root .cms-list__index[data-compact][data-tools-open] .cms-list__undo
 ) {
   display: none;
 }
