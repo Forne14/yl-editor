@@ -457,6 +457,7 @@ test.describe("the stack's rules and nested lists at 1280 x 800", () => {
         <div class="cms-list">
           <div class="cms-item">
             <p class="cms-field" id="t-b-own">Row</p>
+            <p class="cms-field cms-field--drop" id="t-b-drop">Dropping</p>
             <div class="cms-list cms-list--stack">
               <div class="cms-item cms-item--stacked cms-item--current"><p class="cms-field" id="t-b-field">Slide</p></div>
             </div>
@@ -474,6 +475,7 @@ test.describe("the stack's rules and nested lists at 1280 x 800", () => {
         stackTag: style("t-a-tag").transform,
         plainOwnField: style("t-b-own").outlineStyle,
         nestedStackField: style("t-b-field").outlineStyle,
+        plainDropField: style("t-b-drop").outlineStyle,
       };
       host.remove();
       return result;
@@ -490,6 +492,8 @@ test.describe("the stack's rules and nested lists at 1280 x 800", () => {
     // A stack nested in a plain list's item: the plain item's field loses its outline, the stack's keeps it (F2).
     expect(found.plainOwnField).toBe("none");
     expect(found.nestedStackField).toBe(found.reference);
+    // The list's field rules are scoped, so the drop outline is too: it still wins over them in a list item.
+    expect(found.plainDropField).toBe("solid");
   });
 });
 

@@ -1063,51 +1063,52 @@
   border-top: var(--cms-list-line);
 }
 
-:where(.cms-list:not(.cms-list--stack) .cms-item .cms-field) {
-  outline: none;
-}
+/* A field in a list's item: no outline of its own, solid inset states (the list frame's look). F2: a stacked list's items
+ * keep their fields' own outlines. The scope is the field's nearest dressed item (review round 8 finding 1): a plain
+ * item's fields, never those of a stack nested in it, and a plain list's item nested in a stack's slide still. A scoped
+ * rule beats an unscoped one of equal specificity whatever their order (scope proximity, CSS Cascade 6): a later field
+ * rule meant to win over these is scoped the same way (`.cms-field--drop`). An engine without @scope drops the block,
+ * and list fields keep their own outlines. */
+@scope (.cms-item:not(.cms-item--stacked)) to (.cms-item--stacked) {
+  :where(.cms-field) {
+    outline: none;
+  }
 
-:where(.cms-list:not(.cms-list--stack) .cms-item .cms-field:hover) {
-  outline: thin solid var(--cms-fg);
-  outline-offset: calc(-1 * var(--cms-space-1) / 4);
-}
+  :where(.cms-field:hover) {
+    outline: thin solid var(--cms-fg);
+    outline-offset: calc(-1 * var(--cms-space-1) / 4);
+  }
 
-:where(
-  .cms-list:not(.cms-list--stack) .cms-item .cms-field--editing,
-  .cms-list:not(.cms-list--stack) .cms-item .cms-field--saving,
-  .cms-list:not(.cms-list--stack) .cms-item .cms-field--failed
-) {
-  outline: medium solid var(--cms-accent);
-  outline-offset: calc(-1 * var(--cms-space-1) / 2);
-}
+  :where(.cms-field--editing, .cms-field--saving, .cms-field--failed) {
+    outline: medium solid var(--cms-accent);
+    outline-offset: calc(-1 * var(--cms-space-1) / 2);
+  }
 
-:where(.cms-list:not(.cms-list--stack) .cms-item .cms-field--saving) {
-  outline-color: var(--cms-warning);
-}
+  :where(.cms-field--saving) {
+    outline-color: var(--cms-warning);
+  }
 
-:where(.cms-list:not(.cms-list--stack) .cms-item .cms-field--failed) {
-  outline-color: var(--cms-danger);
-}
+  :where(.cms-field--failed) {
+    outline-color: var(--cms-danger);
+  }
 
-:where(.cms-list:not(.cms-list--stack) .cms-item .cms-field:focus-visible) {
-  outline: medium solid var(--cms-accent);
-  outline-offset: calc(-3 * var(--cms-space-1) / 4);
-}
+  :where(.cms-field:focus-visible) {
+    outline: medium solid var(--cms-accent);
+    outline-offset: calc(-3 * var(--cms-space-1) / 4);
+  }
 
-:where(.cms-list:not(.cms-list--stack) .cms-item .cms-field--saving:focus-visible) {
-  outline-color: var(--cms-warning);
-}
+  :where(.cms-field--saving:focus-visible) {
+    outline-color: var(--cms-warning);
+  }
 
-:where(.cms-list:not(.cms-list--stack) .cms-item .cms-field--failed:focus-visible) {
-  outline-color: var(--cms-danger);
-}
+  :where(.cms-field--failed:focus-visible) {
+    outline-color: var(--cms-danger);
+  }
 
-:where(
-  .cms-list:not(.cms-list--stack) .cms-item .cms-field[data-cms-state="ready"],
-  .cms-list:not(.cms-list--stack) .cms-item .cms-field[data-cms-state="ready"]:focus-visible
-) {
-  outline: medium solid var(--cms-success);
-  outline-offset: calc(-1 * var(--cms-space-1) / 2);
+  :where(.cms-field[data-cms-state="ready"], .cms-field[data-cms-state="ready"]:focus-visible) {
+    outline: medium solid var(--cms-success);
+    outline-offset: calc(-1 * var(--cms-space-1) / 2);
+  }
 }
 
 /* A group (#44): the list frame's look for plain fields inside a [data-edit-group] wrapper. One dashed outline, the
@@ -1341,9 +1342,14 @@
  * A list declared `data-edit-list-layout="stack"` has its items stacked in one box: one frame in the list, and its
  * index (chips, Add, Undo, the current item's tools) as a row in the editing bar (D7), never a node of the host list.
  * Invariants:
+ * - Every rule here reaches the stack's own nodes only (review round 8 finding 1): its items by `cms-item--stacked`,
+ *   which the stack shell puts on the items it dresses, its frame, tag and skip button as children of the list
+ *   (`.cms-list--stack > .cms-root`). Never a descendant combinator from `.cms-list--stack` to a class another list
+ *   also carries, so a list nested in a slide, or a stack nested in another list's item, keeps its own look.
  * - The chrome hides the items that aren't current (R3), with zero specificity so a host's own rule wins; the host's
  *   contract (docs/chrome.md) is to render every item paintable while editing. The current item keeps its fields' own
- *   outlines (F2: the per-item field rules above skip a stack).
+ *   outlines (F2: the per-item field rules above are scoped to the field's nearest dressed item, and stop at a
+ *   stacked one).
  * - The frame is the list's own padding box inset by max(--cms-list-pad, --cms-stack-round), the chrome writing only
  *   the second (0.3 of the list's own radius, B10, P13), its border drawn inside that area (border-box). It is
  *   positioned in the list, so it scrolls with the page: no window, safe area or bar clamp. The ring (B2,
@@ -1366,7 +1372,7 @@
   visibility: hidden;
 }
 
-:where(.cms-list--stack .cms-item:not(.cms-item--current)) {
+:where(.cms-item--stacked:not(.cms-item--current)) {
   visibility: hidden;
 }
 
@@ -1386,7 +1392,7 @@
   border-width: medium;
 }
 
-:where(.cms-list--stack .cms-list__tag) {
+:where(.cms-list--stack > .cms-root.cms-list__frame .cms-list__tag) {
   top: var(--cms-space-2);
   inset-inline-end: var(--cms-space-2);
   max-width: calc(100% - 2 * var(--cms-space-2));
@@ -1762,6 +1768,16 @@
   outline-style: solid;
   outline-color: var(--cms-accent);
   outline-offset: calc(var(--cms-space-1) * -1);
+}
+
+/* In a list item too: the list's field rules are scoped (see there), so this one is scoped the same way to win by order
+   again. */
+@scope (.cms-item:not(.cms-item--stacked)) to (.cms-item--stacked) {
+  :where(.cms-field--drop) {
+    outline-style: solid;
+    outline-color: var(--cms-accent);
+    outline-offset: calc(var(--cms-space-1) * -1);
+  }
 }
 
 /* Progress over a field while its upload goes on with the popover closed: in the chrome's root, placed from the field's

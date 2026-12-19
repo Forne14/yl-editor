@@ -858,6 +858,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const specs: VeilSpec[] = [];
     for (const record of fields) {
       if (!isMedia(record) || record.detach === undefined || !record.element.isConnected) continue;
+      // A field in a slide the stack hides gets no veil over the slide shown in its place (review round 8 finding 3).
+      if (hiddenInStack(record.element)) continue;
       const entry = tasks.get(record.id);
       const task = entry ? tasks.task(entry) : undefined;
       if (!entry || !task || tasks.phase(entry) !== "running" || popoverOn(record.id)) continue;
@@ -1486,6 +1488,16 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   //   record, the core's current item and tools, the layout), rings that list's frames and no other (B2), and offers the
   //   skip button on each copy only while the row would have a button for it (B21). Mid-swap, with no dressed copy of
   //   the shown list, it leaves the row as drawn. O(lists + items).
+  // - The skip button (review round 8 finding 2) is rendered only on the copies of the list the row is about
+  //   (`rowState.chosen`), so its Enter always lands (B4): it comes and goes with B2, B3, B11 and B20 through `syncRow`,
+  //   which every row step ends in. `chosen` and not `shown`: B12 hides the row while a phone's text field has focus,
+  //   and Tab from that field must still reach the button (focus on it ends the typing, so the row shows again).
+  // - Nothing of the chrome's root stays over a field in an item the stack hides (review round 8 finding 3): every
+  //   change of current (`show`) asks the veils again (`queueVeils`, one microtask) and `syncVeils` skips such fields;
+  //   the badge on one is hidden. The open widget is closed by a switch (P18); every other change of current takes
+  //   its item away (Remove, a re-dress without it) or lands only with no widget open (F4). A field in a hidden item
+  //   can't be hovered, focused or dragged over (visibility: hidden takes no pointer and no focus), so nothing else
+  //   places a chrome-root overlay from its rect.
   // - The row calls back by ids (`rowHost`), resolved to a live record when the call comes (B16). A dress of the list a
   //   chip drag runs in cancels the drag and says the list is busy (B16).
   // - Focus: B14, focus in the row while it shows list X counts as free for X (`focusIsFree`). B15 is the row's own.
@@ -1513,6 +1525,15 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   const liveStack = (id: string) => copiesOf(id).find((copy) => copy.stack);
   /** Whether `node` is inside a dressed stacked list. */
   const inStack = (node: Element) => lists.some((list) => list.stack && list.element.contains(node));
+  /** Whether `node` is inside an item of a dressed stacked list that isn't current: the chrome hides it (R3). */
+  function hiddenInStack(node: Element): boolean {
+    return lists.some(
+      (list) =>
+        list.stack !== undefined &&
+        list.element.contains(node) &&
+        list.items.some((item) => item.element.contains(node) && stackId(item) !== stackCurrent(list)),
+    );
+  }
 
   function stackDispatch(list: ListRecord, event: StackEvent): void {
     const before = stacks.get(list.id) ?? initialStack;
@@ -1520,8 +1541,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     // A step that changes nothing stores nothing.
     if (state !== before) stacks.set(list.id, state);
     for (const effect of effects) {
-      if (effect.type === "show") for (const copy of stackCopies(list)) copy.stack?.show(effect.id);
-      else if (effect.type === "close-widget") closeActive(false, true);
+      if (effect.type === "show") {
+        for (const copy of stackCopies(list)) copy.stack?.show(effect.id);
+        // Review round 8 finding 3: nothing of the chrome's root stays painted over a field the switch hid.
+        queueVeils();
+        if (badgeShown && hiddenInStack(badgeShown.element)) hideBadge();
+      } else if (effect.type === "close-widget") closeActive(false, true);
       else if (effect.type === "announce") {
         const item = list.items.find((entry) => stackId(entry) === effect.id);
         if (item) {
@@ -1568,13 +1593,15 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     for (const list of lists) {
       if (!list.stack) continue;
       list.stack.ring(list.id === shown);
+      // Review round 8 finding 2: the skip button only on the list the row is about, so its Enter always lands (B4).
       list.stack.skip(
-        rowHasButton(
-          list,
-          list.stack.canAct,
-          list.stack.canAdd,
-          removals.some((removal) => removal.listId === list.id),
-        ),
+        list.id === rowState.chosen &&
+          rowHasButton(
+            list,
+            list.stack.canAct,
+            list.stack.canAdd,
+            removals.some((removal) => removal.listId === list.id),
+          ),
       );
     }
     if (shown === undefined) {
