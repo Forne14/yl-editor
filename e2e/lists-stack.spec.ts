@@ -38,7 +38,7 @@ async function press(node: Locator, phone: boolean): Promise<void> {
 const twoFrames = (page: Page) =>
   page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 
-/** The frame and the tag whole inside the hero and above the bar; the row whole inside the bar, every button in it. */
+/** The frame the hero's box less the pad (B10), the tag inside it; the row whole inside the bar, every button in it. */
 async function expectWhole(page: Page): Promise<void> {
   await twoFrames(page);
   const found = await page.evaluate(() => {
@@ -87,12 +87,11 @@ async function expectWhole(page: Page): Promise<void> {
   expect(found.row.r).toBeLessThanOrEqual(found.bar.r + slack);
   expect(found.row.t).toBeGreaterThanOrEqual(found.bar.t - slack);
   expect(found.row.b).toBeLessThanOrEqual(found.bar.b + slack);
-  // The frame is inside the window and the hero the list fills (D4), and above the bar.
-  expect(found.frame.l).toBeGreaterThanOrEqual(Math.max(0, found.hero.l) - slack);
-  expect(found.frame.t).toBeGreaterThanOrEqual(Math.max(0, found.hero.t) - slack);
-  expect(found.frame.r).toBeLessThanOrEqual(Math.min(found.width, found.hero.r) + slack);
-  expect(found.frame.b).toBeLessThanOrEqual(Math.min(found.height, found.hero.b) + slack);
-  expect(found.frame.b).toBeLessThanOrEqual(found.bar.t + slack);
+  // B10: the frame is the hero the list fills, inset by the pad (12px): no window or bar clamp.
+  expect(Math.abs(found.frame.l - (found.hero.l + 12))).toBeLessThanOrEqual(slack);
+  expect(Math.abs(found.frame.t - (found.hero.t + 12))).toBeLessThanOrEqual(slack);
+  expect(Math.abs(found.frame.r - (found.hero.r - 12))).toBeLessThanOrEqual(slack);
+  expect(Math.abs(found.frame.b - (found.hero.b - 12))).toBeLessThanOrEqual(slack);
   // The tag is inside the frame, near its top.
   expect(found.tag.l).toBeGreaterThanOrEqual(found.frame.l - slack);
   expect(found.tag.r).toBeLessThanOrEqual(found.frame.r + slack);
@@ -398,15 +397,15 @@ test.describe("a chip drag cancelled at 1280 x 800", () => {
 test.describe("a stacked list with its own radius at 1280 x 800", () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
-  test("D4, P13: the frame, its border included, is inset by 0.3 of the list's own radius", async ({ page, demo }) => {
+  test("B10, P13: the frame, its border included, is inset by 0.3 of the list's own radius", async ({ page, demo }) => {
     await demo.openEditor({ extra: "&stack=1" });
     await page.locator(".stack-hero").scrollIntoViewIfNeeded();
     await expect(row(page)).toBeVisible();
-    await page.evaluate(() => {
-      const host = document.querySelector<HTMLElement>("#hero-list");
-      host?.style.setProperty("border-radius", "80px");
-      window.dispatchEvent(new Event("resize"));
-    });
+    await page.evaluate(() =>
+      document.querySelector<HTMLElement>("#hero-list")?.style.setProperty("border-radius", "80px"),
+    );
+    // The list's own ResizeObserver reads its radius again (B10: no window listener): resize the hero it fills.
+    await page.setViewportSize({ width: 1270, height: 800 });
     await twoFrames(page);
     const found = await page.evaluate(() => {
       const host = document.querySelector<HTMLElement>("#hero-list");
@@ -474,5 +473,107 @@ test.describe("a stacked hero at 390 x 844", () => {
     await page.keyboard.press("Escape");
     await page.locator("body").evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await expect(row(page)).toBeVisible();
+  });
+});
+
+test.describe("the frame scrolls with the page at 1280 x 800", () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  test("B10: the frame is the list's box less the pad, and moves with the page in the same frame (no listener)", async ({
+    page,
+    demo,
+  }) => {
+    await demo.openEditor({ extra: "&stack=1" });
+    await page.locator(".stack-hero").scrollIntoViewIfNeeded();
+    await expect(row(page)).toBeVisible();
+    await twoFrames(page);
+    const found = await page.evaluate(() => {
+      const host = document.querySelector<HTMLElement>("#hero-list");
+      const frame = host?.querySelector(":scope > .cms-list__frame");
+      if (!host || !frame) return undefined;
+      // Room to scroll either way (CSSOM, which CSP allows).
+      document.body.style.setProperty("padding-bottom", "200vh");
+      const inset = () => {
+        const box = host.getBoundingClientRect();
+        const f = frame.getBoundingClientRect();
+        const l = box.left + host.clientLeft;
+        const t = box.top + host.clientTop;
+        return {
+          top: f.top,
+          insets: [f.left - l, f.top - t, l + host.clientWidth - f.right, t + host.clientHeight - f.bottom],
+        };
+      };
+      const before = inset();
+      // Read in the same task as the scroll: a frame placed by a scroll listener would lag until the next frame.
+      window.scrollBy(0, 150);
+      const after = inset();
+      return { before, after, scrolled: before.top - after.top };
+    });
+    expect(found).toBeDefined();
+    if (!found) return;
+    expect(found.scrolled).toBeGreaterThan(100);
+    for (const edge of [...found.before.insets, ...found.after.insets]) expect(Math.abs(edge - 12)).toBeLessThan(1);
+  });
+});
+
+test.describe("the sheet above the taller bar (B18)", () => {
+  async function openPublishWithRow(page: Page, demo: Demo): Promise<void> {
+    await demo.openEditor({ extra: "&stack=1" });
+    await page.locator(".stack-hero").scrollIntoViewIfNeeded();
+    await expect(row(page)).toBeVisible();
+    await page.locator(".cms-bar").getByRole("button", { name: "Publish" }).click();
+    await expect(page.locator(".cms-sheet")).toBeVisible();
+    await twoFrames(page);
+  }
+
+  test.describe("at 1280 x 800", () => {
+    test.use({ viewport: { width: 1280, height: 800 } });
+
+    test("B18: with the row shown, the Publish sheet's bottom edge is above the bar's top", async ({ page, demo }) => {
+      await openPublishWithRow(page, demo);
+      await expect(row(page)).toBeVisible();
+      const sheet = await page.locator(".cms-sheet").boundingBox();
+      const bar = await page.locator(".cms-bar").boundingBox();
+      if (!sheet || !bar) throw new Error("no sheet or bar box");
+      expect(sheet.y + sheet.height).toBeLessThanOrEqual(bar.y);
+      expect(sheet.y).toBeGreaterThanOrEqual(0);
+    });
+  });
+
+  test.describe("at 390 x 844", () => {
+    test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+    test("B18: on the phone the Publish sheet is a bottom sheet over the bar: on top and whole", async ({
+      page,
+      demo,
+    }) => {
+      await openPublishWithRow(page, demo);
+      const found = await page.evaluate(() => {
+        const sheet = document.querySelector(".cms-sheet");
+        if (!sheet) return undefined;
+        const box = sheet.getBoundingClientRect();
+        const inset = 4;
+        const points = [
+          [box.left + inset, box.top + inset],
+          [box.right - inset, box.top + inset],
+          [box.left + inset, box.bottom - inset],
+          [box.right - inset, box.bottom - inset],
+          [(box.left + box.right) / 2, (box.top + box.bottom) / 2],
+        ];
+        return {
+          covered: points.filter(([x, y]) => !sheet.contains(document.elementFromPoint(x ?? 0, y ?? 0))).length,
+          box: { t: box.top, b: box.bottom, l: box.left, r: box.right },
+          width: window.innerWidth,
+          height: window.innerHeight,
+        };
+      });
+      expect(found).toBeDefined();
+      if (!found) return;
+      expect(found.covered, "nothing paints over the sheet").toBe(0);
+      expect(found.box.t).toBeGreaterThanOrEqual(0);
+      expect(found.box.l).toBeGreaterThanOrEqual(0);
+      expect(found.box.r).toBeLessThanOrEqual(found.width + 1);
+      expect(found.box.b).toBeLessThanOrEqual(found.height + 1);
+    });
   });
 });

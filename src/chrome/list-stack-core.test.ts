@@ -3,10 +3,8 @@
 import { describe, expect, test } from "vitest";
 import {
   chipCues,
-  frameInset,
-  frameArea,
   initialStack,
-  scaleOf,
+  roundInset,
   scrollDelta,
   stackStep,
   type Rect,
@@ -310,54 +308,20 @@ describe("copies share one current item (D2)", () => {
 });
 
 describe("placement math", () => {
-  test("the frame's inset is the list pad, or 0.3 of the list's own radius when that is more (P13, D4)", () => {
-    expect(frameInset(12, 0)).toBe(12);
-    expect(frameInset(12, 20)).toBe(12);
-    expect(frameInset(12, 60)).toBe(18);
+  // B10: the frame is the list's box inset by max(pad, 0.3 × the list's own radius). CSS takes the max with the pad
+  // token; the chrome hands it 0.3 of the largest corner radius, read from the list's computed corners.
+  test("B10, P13: 0.3 of the list's largest corner radius, in px", () => {
+    expect(roundInset(["60px", "0px", "20px 40px", "0px"], 800, 500)).toBe(18);
+    expect(roundInset(["0px", "0px", "0px", "0px"], 800, 500)).toBe(0);
   });
 
-  test("a scaled box is divided out by rect.width over offsetWidth, and a zero box divides by nothing (F7)", () => {
-    expect(scaleOf(500, 1000)).toBe(0.5);
-    expect(scaleOf(0, 0)).toBe(1);
-    expect(scaleOf(10, 0)).toBe(1);
+  test("B10, P13: a percentage radius is of the list's smaller side", () => {
+    expect(roundInset(["10%", "0px", "0px", "0px"], 800, 500)).toBe(15);
   });
 
-  const viewport = rect(0, 0, 1280, 800);
-  const margin = rect(12, 12, 12, 12);
-  const base = { pad: 12, radius: 0, viewport, margin, gap: 12 };
-
-  test("D4: a full-bleed hero: the frame is the list's box less the pad, the margin and the bar", () => {
-    const got = frameArea({ ...base, list: rect(0, 0, 1280, 800), bar: rect(240, 724, 1040, 788) });
-    expect(got?.area).toEqual(rect(12, 12, 1268, 712));
-    // Without the viewport and the bar: where the strip sits when the list is mostly scrolled away.
-    expect(got?.home).toEqual(rect(12, 12, 1268, 788));
-  });
-
-  test("D4: a list inside the window is inset by the pad from its own box, the margin not reaching it", () => {
-    const got = frameArea({ ...base, list: rect(100, 100, 900, 600), bar: undefined });
-    expect(got?.home).toEqual(rect(112, 112, 888, 588));
-    expect(got?.area).toEqual(rect(112, 112, 888, 588));
-  });
-
-  test("a hero taller than the window is clamped to the window (Q6)", () => {
-    const got = frameArea({ ...base, list: rect(0, -480, 1280, 1320), bar: rect(240, 724, 1040, 788) });
-    expect(got?.area).toEqual(rect(12, 12, 1268, 712));
-    expect(got?.home).toEqual(rect(12, -468, 1268, 1308));
-  });
-
-  test("a bar at the top of the window pushes the frame down (the bar's side is read from its place)", () => {
-    const got = frameArea({ ...base, list: viewport, bar: rect(240, 12, 1040, 76) });
-    expect(got?.area).toEqual(rect(12, 88, 1268, 788));
-  });
-
-  test("D4, P13: the list's own radius insets the frame by 0.3 of it", () => {
-    const got = frameArea({ ...base, list: rect(100, 100, 900, 700), radius: 60, bar: undefined });
-    expect(got?.home).toEqual(rect(118, 118, 882, 682));
-  });
-
-  test("a list with no box, or none left inside its inset, draws nothing, measured again on the next paint (F7)", () => {
-    expect(frameArea({ ...base, list: rect(0, 0, 0, 0), bar: undefined })).toBeUndefined();
-    expect(frameArea({ ...base, list: rect(0, 0, 20, 20), bar: undefined })).toBeUndefined();
+  test("B10: a corner the engine gives no length for counts as 0, and a box with no size divides by nothing", () => {
+    expect(roundInset(["", "auto", "0px", "0px"], 800, 500)).toBe(0);
+    expect(roundInset(["50%", "0px", "0px", "0px"], 0, 0)).toBe(0);
   });
 
   test("the current chip is scrolled in with the previous one peeking out, in either direction (Q7)", () => {
@@ -460,55 +424,61 @@ function randomEvent(next: () => number, state: StackState): StackEvent {
 }
 
 describe("invariants over random event sequences", () => {
-  test.each(Array.from({ length: 40 }, (_, index) => index + 1))("seed %i: 300 events keep every invariant", (seed) => {
-    const next = random(seed);
-    let state = initialStack;
-    for (let step = 0; step < 300; step += 1) {
-      const event = randomEvent(next, state);
-      const before = state;
-      const result = stackStep(state, event);
-      state = result.state;
-      const label = `${JSON.stringify(event)} from ${JSON.stringify(before)}`;
-      // Current is one of the ids, and only an empty list has none (once the stack has started).
-      if (state.started) {
-        expect(state.current === undefined, label).toBe(state.ids.length === 0);
-        if (state.current !== undefined) expect(state.ids, label).toContain(state.current);
+  // A seed runs in milliseconds; the explicit timeout is for a machine loaded by parallel suites (one seed once took 11s).
+  test.each(Array.from({ length: 40 }, (_, index) => index + 1))(
+    "seed %i: 300 events keep every invariant",
+    (seed) => {
+      const next = random(seed);
+      let state = initialStack;
+      for (let step = 0; step < 300; step += 1) {
+        const event = randomEvent(next, state);
+        const before = state;
+        const result = stackStep(state, event);
+        state = result.state;
+        // Cheap on purpose (no JSON per step): the seed and the step replay the sequence.
+        const label = `seed ${seed}, step ${step}: ${event.type}`;
+        // Current is one of the ids, and only an empty list has none (once the stack has started).
+        if (state.started) {
+          expect(state.current === undefined, label).toBe(state.ids.length === 0);
+          if (state.current !== undefined) expect(state.ids, label).toContain(state.current);
+        }
+        // The tools are open only for an item, and never opened on a list without canAct (S4).
+        if (state.toolsOpen) expect(state.current, label).toBeDefined();
+        // D1: a flip closes the tools. B24: a re-dress never does; only an empty list leaves none open.
+        if (event.type === "flip") expect(state.toolsOpen, label).toBe(false);
+        if (event.type === "dress" && before.started)
+          expect(state.toolsOpen, label).toBe(before.toolsOpen && state.current !== undefined);
+        // A refused openTools changes nothing.
+        if (event.type === "openTools" && (!event.canAct || before.current === undefined))
+          expect(state, label).toEqual(before);
+        // A show effect says exactly that current changed (an Edit always says where it landed).
+        const shown = result.effects.filter((effect) => effect.type === "show");
+        if (event.type === "edit") expect(shown, label).toHaveLength(1);
+        else if (event.type !== "done") expect(shown.length > 0, label).toBe(before.current !== state.current);
+        // Only editor choices move the epoch on, and nothing sends it back: Done resets all but the epoch (F4).
+        if (event.type === "done") expect(state, label).toEqual({ ...initialStack, epoch: before.epoch });
+        else if (event.type === "edit") expect(state.epoch, label).toBeGreaterThan(before.epoch);
+        // A switch moves it on exactly when it changes the item: showing the current one again is no choice (round 5).
+        else if (event.type === "switch")
+          expect(state.epoch, label).toBe(before.epoch + (state.current !== before.current ? 1 : 0));
+        else expect(state.epoch, label).toBe(before.epoch);
+        // A write that began before the editor's last choice, or with focus taken, never takes the item.
+        if (event.type === "landed" && before.started && before.current !== undefined && before.ids.length > 0) {
+          const stale = event.epoch !== before.epoch || !event.focusFree;
+          if (stale && event.ids.includes(before.current)) expect(state.current, label).toBe(before.current);
+        }
+        // A re-dress, move or refusal never changes which item is current while its key is still there.
+        if ((event.type === "dress" || event.type === "moved" || event.type === "refused") && before.started) {
+          if (before.current !== undefined && event.ids.includes(before.current))
+            expect(state.current, label).toBe(before.current);
+        }
+        // Every effect names an id the list holds, or says there is none.
+        for (const effect of result.effects) {
+          if (effect.type === "announce") expect(state.ids, label).toContain(effect.id);
+          if (effect.type === "show" && effect.id !== undefined) expect(state.ids, label).toContain(effect.id);
+        }
       }
-      // The tools are open only for an item, and never opened on a list without canAct (S4).
-      if (state.toolsOpen) expect(state.current, label).toBeDefined();
-      // D1: a flip closes the tools. B24: a re-dress never does; only an empty list leaves none open.
-      if (event.type === "flip") expect(state.toolsOpen, label).toBe(false);
-      if (event.type === "dress" && before.started)
-        expect(state.toolsOpen, label).toBe(before.toolsOpen && state.current !== undefined);
-      // A refused openTools changes nothing.
-      if (event.type === "openTools" && (!event.canAct || before.current === undefined))
-        expect(state, label).toEqual(before);
-      // A show effect says exactly that current changed (an Edit always says where it landed).
-      const shown = result.effects.filter((effect) => effect.type === "show");
-      if (event.type === "edit") expect(shown, label).toHaveLength(1);
-      else if (event.type !== "done") expect(shown.length > 0, label).toBe(before.current !== state.current);
-      // Only editor choices move the epoch on, and nothing sends it back: Done resets all but the epoch (F4).
-      if (event.type === "done") expect(state, label).toEqual({ ...initialStack, epoch: before.epoch });
-      else if (event.type === "edit") expect(state.epoch, label).toBeGreaterThan(before.epoch);
-      // A switch moves it on exactly when it changes the item: showing the current one again is no choice (round 5).
-      else if (event.type === "switch")
-        expect(state.epoch, label).toBe(before.epoch + (state.current !== before.current ? 1 : 0));
-      else expect(state.epoch, label).toBe(before.epoch);
-      // A write that began before the editor's last choice, or with focus taken, never takes the item.
-      if (event.type === "landed" && before.started && before.current !== undefined && before.ids.length > 0) {
-        const stale = event.epoch !== before.epoch || !event.focusFree;
-        if (stale && event.ids.includes(before.current)) expect(state.current, label).toBe(before.current);
-      }
-      // A re-dress, move or refusal never changes which item is current while its key is still there.
-      if ((event.type === "dress" || event.type === "moved" || event.type === "refused") && before.started) {
-        if (before.current !== undefined && event.ids.includes(before.current))
-          expect(state.current, label).toBe(before.current);
-      }
-      // Every effect names an id the list holds, or says there is none.
-      for (const effect of result.effects) {
-        if (effect.type === "announce") expect(state.ids, label).toContain(effect.id);
-        if (effect.type === "show" && effect.id !== undefined) expect(state.ids, label).toContain(effect.id);
-      }
-    }
-  });
+    },
+    20_000,
+  );
 });

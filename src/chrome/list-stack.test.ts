@@ -231,6 +231,38 @@ const pointer = (type: string, init: Record<string, unknown>) => {
   return event;
 };
 
+/** A ResizeObserver that records what it watches and can be fired by hand (happy-dom's never reports). */
+interface ResizeRecord {
+  observed: Element[];
+  disconnected: boolean;
+  fire(): void;
+}
+function captureResizeObservers(): ResizeRecord[] {
+  const records: ResizeRecord[] = [];
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      record: ResizeRecord;
+      constructor(callback: ResizeObserverCallback) {
+        this.record = {
+          observed: [],
+          disconnected: false,
+          fire: () => callback([], this as unknown as ResizeObserver),
+        };
+        records.push(this.record);
+      }
+      observe(node: Element) {
+        this.record.observed.push(node);
+      }
+      unobserve() {}
+      disconnect() {
+        this.record.disconnected = true;
+      }
+    },
+  );
+  return records;
+}
+
 beforeEach(() => {
   slides = ["Salt flats", "Harbour", "Kiln room", "Market", "Lisbon"].map((title, index) => ({
     _key: `s${index + 1}`,
@@ -1029,34 +1061,31 @@ describe("the phone's row: tools replace the chips (Q3, T1)", () => {
 });
 
 describe("what the shell owns, and gives back (bounds)", () => {
-  test("one ResizeObserver per list (the list only: no strip), one capture scroll listener, all released by Done", async () => {
-    const resize: { observed: Element[]; disconnected: boolean }[] = [];
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        record = { observed: [] as Element[], disconnected: false };
-        constructor() {
-          resize.push(this.record);
-        }
-        observe(node: Element) {
-          this.record.observed.push(node);
-        }
-        unobserve() {}
-        disconnect() {
-          this.record.disconnected = true;
-        }
-      },
-    );
+  test("B10: one ResizeObserver on the list, released by Done; no scroll listener: the frame scrolls with the page", async () => {
+    const resize = captureResizeObservers();
     const added = vi.spyOn(document, "addEventListener");
-    const removed = vi.spyOn(document, "removeEventListener");
+    const addedOnWindow = vi.spyOn(window, "addEventListener");
     await mount();
     const scroll = (calls: unknown[][]) => calls.filter((call) => call[0] === "scroll");
-    expect(scroll(added.mock.calls)).toHaveLength(1);
+    // The document's capture listener was the clamp's; the window's one scroll listener is the badge's (mount), not the stack's.
+    expect(scroll(added.mock.calls)).toHaveLength(0);
+    expect(scroll(addedOnWindow.mock.calls)).toHaveLength(1);
     const listObservers = resize.filter((entry) => entry.observed.includes(list()));
     expect(listObservers.map((entry) => entry.observed)).toEqual([[list()]]);
     clickDone();
-    expect(scroll(removed.mock.calls)).toHaveLength(1);
     expect(listObservers.every((entry) => entry.disconnected)).toBe(true);
+  });
+
+  test("B10: a stacked list adds no window resize listener: as many as a page with no stacked list", async () => {
+    document.body.innerHTML = `<main id="page"><p>No list here</p></main>`;
+    const plain = vi.spyOn(window, "addEventListener");
+    await mount();
+    const without = plain.mock.calls.filter((call) => call[0] === "resize").length;
+    handle?.destroy();
+    plain.mockClear();
+    document.body.innerHTML = `<main id="page">${render()}</main>`;
+    await mount();
+    expect(plain.mock.calls.filter((call) => call[0] === "resize").length).toBe(without);
   });
 
   test("B3: one IntersectionObserver for every stacked list, watching each copy, let go by Done", async () => {
@@ -1083,25 +1112,47 @@ describe("what the shell owns, and gives back (bounds)", () => {
     expect(row().hidden).toBe(false);
   });
 
-  test("the bar is watched once for every stack list: one observer on the bar, not one per list", async () => {
+  test("B18: the bar is watched once for the mount, with or without a stacked list: one observer on the bar", async () => {
     document.body.innerHTML = `<main id="page">${render()}${render()}</main>`;
-    const seen: Element[][] = [];
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        nodes: Element[] = [];
-        constructor() {
-          seen.push(this.nodes);
-        }
-        observe(node: Element) {
-          this.nodes.push(node);
-        }
-        unobserve() {}
-        disconnect() {}
-      },
-    );
+    const resize = captureResizeObservers();
     await mount();
-    expect(seen.filter((nodes) => nodes.includes(bar()))).toHaveLength(1);
+    expect(resize.filter((entry) => entry.observed.includes(bar()))).toHaveLength(1);
+    handle?.destroy();
+    document.body.innerHTML = `<main id="page"><p>No list here</p></main>`;
+    resize.length = 0;
+    await mount();
+    expect(resize.filter((entry) => entry.observed.includes(bar()) && !entry.disconnected)).toHaveLength(1);
+  });
+
+  test("B18: the chrome root carries the bar's height as --cms-bar-h, rewritten when the bar grows with the row", async () => {
+    const resize = captureResizeObservers();
+    let height = 60;
+    const real = Element.prototype.getBoundingClientRect;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this.classList.contains("cms-bar"))
+        return {
+          left: 16,
+          top: 0,
+          width: 1248,
+          height,
+          right: 1264,
+          bottom: height,
+          x: 16,
+          y: 0,
+          toJSON() {},
+        } as DOMRect;
+      return real.call(this);
+    });
+    await mount();
+    const root = bar().parentElement as HTMLElement;
+    const fire = () => {
+      for (const entry of resize) if (entry.observed.includes(bar()) && !entry.disconnected) entry.fire();
+    };
+    fire();
+    expect(root.style.getPropertyValue("--cms-bar-h")).toBe("60px");
+    height = 121;
+    fire();
+    expect(root.style.getPropertyValue("--cms-bar-h")).toBe("121px");
   });
 });
 
@@ -1146,123 +1197,48 @@ describe("console warnings, once per kind per list (P29, F11)", () => {
   });
 });
 
-describe("the frame's placement is written as custom properties from the boxes read (D4, P13)", () => {
-  const box = (l: number, t: number, w: number, h: number) =>
-    ({ left: l, top: t, width: w, height: h, right: l + w, bottom: t + h, x: l, y: t, toJSON() {} }) as DOMRect;
-
-  /** The list fills a 1280 x 800 window. */
-  function layOut() {
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
-    Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
-    const el = list();
-    for (const [name, value] of [
-      ["clientWidth", 1280],
-      ["clientHeight", 800],
-      ["offsetWidth", 1280],
-    ] as const)
-      Object.defineProperty(el, name, { configurable: true, get: () => value });
-    const real = Element.prototype.getBoundingClientRect;
-    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-      if (this === el) return box(0, 0, 1280, 800);
-      if (this.classList.contains("cms-list__tag")) return box(0, 0, 100, 27);
-      return real.call(this);
-    });
-  }
-
-  test("the frame is the list's box inside the pad, and the skip button is drawn at the frame's corner (B21)", async () => {
-    await mount();
-    layOut();
-    window.dispatchEvent(new Event("resize"));
-    await settle();
-    const frame = frameOf(list());
-    expect(frame.hasAttribute("data-undrawn")).toBe(false);
-    expect(frame.style.getPropertyValue("--cms-stack-left")).toBe("12px");
-    expect(frame.style.getPropertyValue("--cms-stack-width")).toBe("1256px");
-    const skip = skipOf(list()) as HTMLElement;
-    expect(skip.style.getPropertyValue("--cms-stack-left")).toBe("12px");
-    expect(skip.style.getPropertyValue("--cms-stack-top")).toBe("12px");
-  });
-
-  test("code review round 6 finding 2, D4: the window is its client box, so a classic scrollbar doesn't cover the frame", async () => {
-    await mount();
-    layOut();
-    const root = document.documentElement;
-    Object.defineProperty(root, "clientWidth", { configurable: true, get: () => 1265 });
-    Object.defineProperty(root, "clientHeight", { configurable: true, get: () => 785 });
-    try {
-      window.dispatchEvent(new Event("resize"));
-      await settle();
-      const frame = frameOf(list());
-      expect(frame.style.getPropertyValue("--cms-stack-left")).toBe("12px");
-      expect(frame.style.getPropertyValue("--cms-stack-width")).toBe("1241px");
-      expect(frame.style.getPropertyValue("--cms-stack-height")).toBe("761px");
-    } finally {
-      delete (root as unknown as Record<string, unknown>).clientWidth;
-      delete (root as unknown as Record<string, unknown>).clientHeight;
-    }
-  });
-
-  function layOutInset(clip?: DOMRect) {
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
-    Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
-    const el = list();
-    const parent = el.parentElement as HTMLElement;
-    const sizes = [
-      [el, 800, 500],
-      [parent, clip?.width ?? 1280, clip?.height ?? 800],
-    ] as const;
-    for (const [node, width, height] of sizes)
-      for (const [name, value] of [
-        ["clientWidth", width],
-        ["clientHeight", height],
-        ["offsetWidth", width],
-      ] as const)
-        Object.defineProperty(node, name, { configurable: true, get: () => value });
-    const real = Element.prototype.getBoundingClientRect;
-    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-      if (this === el) return box(100, 100, 800, 500);
-      if (this === parent) return clip ?? box(0, 0, 1280, 800);
-      if (this.classList.contains("cms-list__tag")) return box(0, 0, 100, 27);
-      return real.call(this);
-    });
-  }
-  const frameBox = () =>
-    ["left", "top", "width", "height"].map((name) => frameOf(list()).style.getPropertyValue(`--cms-stack-${name}`));
-
-  test("D4: the frame is the list's own padding box inset by the pad, wherever the list sits in the window", async () => {
-    await mount();
-    layOutInset();
-    window.dispatchEvent(new Event("resize"));
-    await settle();
-    expect(frameBox()).toEqual(["12px", "12px", "776px", "476px"]);
-  });
-
-  test("D4: an ancestor that clips smaller than the list doesn't clamp the frame: the list's box is the slideshow", async () => {
+describe("the frame is the list's own box, inset by CSS (B10, P13)", () => {
+  const radiusStyle = (value: string) => {
     const style = document.createElement("style");
-    style.textContent = "#page { overflow: hidden; }";
+    style.textContent = `[data-edit-list] { border-top-left-radius: ${value}; border-top-right-radius: ${value};
+      border-bottom-right-radius: ${value}; border-bottom-left-radius: ${value}; }`;
     document.head.append(style);
+    return style;
+  };
+
+  test("B10, P13: the frame and the skip button take 0.3 of the list's own radius; nothing of the window or the bar", async () => {
+    const style = radiusStyle("60px");
     try {
       await mount();
-      layOutInset(box(300, 200, 200, 200));
-      window.dispatchEvent(new Event("resize"));
-      await settle();
-      expect(frameBox()).toEqual(["12px", "12px", "776px", "476px"]);
+      const frame = frameOf(list());
+      const skip = skipOf(list()) as HTMLElement;
+      expect(frame.style.getPropertyValue("--cms-stack-round")).toBe("18px");
+      expect(skip.style.getPropertyValue("--cms-stack-round")).toBe("18px");
+      for (const name of ["left", "top", "width", "height"])
+        expect(frame.style.getPropertyValue(`--cms-stack-${name}`)).toBe("");
     } finally {
       style.remove();
     }
   });
 
-  test("D4, P13: the list's own radius insets the frame by 0.3 of it, whether or not the list clips", async () => {
-    const style = document.createElement("style");
-    style.textContent = `[data-edit-list] { border-top-left-radius: 60px; border-top-right-radius: 60px;
-      border-bottom-right-radius: 60px; border-bottom-left-radius: 60px; }`;
-    document.head.append(style);
+  test("B10: a list with no radius: the pad alone insets the frame", async () => {
+    await mount();
+    expect(frameOf(list()).style.getPropertyValue("--cms-stack-round")).toBe("0px");
+  });
+
+  test("B10: no probe: the frame holds only its tag", async () => {
+    await mount();
+    expect(frameOf(list()).querySelector(".cms-list__probe")).toBeNull();
+    expect(frameOf(list()).children).toHaveLength(1);
+  });
+
+  test("B10: the list's resize reads its radius again (a percentage radius follows the box)", async () => {
+    const resize = captureResizeObservers();
+    await mount();
+    const style = radiusStyle("100px");
     try {
-      await mount();
-      layOutInset();
-      window.dispatchEvent(new Event("resize"));
-      await settle();
-      expect(frameBox()).toEqual(["18px", "18px", "764px", "464px"]);
+      for (const entry of resize) if (entry.observed.includes(list())) entry.fire();
+      expect(frameOf(list()).style.getPropertyValue("--cms-stack-round")).toBe("30px");
     } finally {
       style.remove();
     }
@@ -1270,9 +1246,6 @@ describe("the frame's placement is written as custom properties from the boxes r
 
   test("no inline style but custom properties (CSP), in the host list and in the row", async () => {
     await mount();
-    layOut();
-    window.dispatchEvent(new Event("resize"));
-    await settle();
     const styled = [...document.querySelectorAll<HTMLElement>("[style]")].filter(
       (node) => list().contains(node) || row().contains(node),
     );
@@ -1280,13 +1253,16 @@ describe("the frame's placement is written as custom properties from the boxes r
     for (const node of styled) expect(node.getAttribute("style")).toMatch(/^(\s*--[\w-]+:[^;]+;?)+\s*$/);
   });
 
-  test("a list with no box draws no frame and is measured again on the next paint (F7)", async () => {
+  test("a frame with no area draws nothing, and is read again when the list resizes (F7)", async () => {
+    const resize = captureResizeObservers();
     await mount();
     expect(frameOf(list()).hasAttribute("data-undrawn")).toBe(true);
-    layOut();
-    window.dispatchEvent(new Event("resize"));
-    await settle();
-    expect(frameOf(list()).hasAttribute("data-undrawn")).toBe(false);
+    const frame = frameOf(list());
+    for (const name of ["clientWidth", "clientHeight"])
+      Object.defineProperty(frame, name, { configurable: true, get: () => 100 });
+    for (const entry of resize) if (entry.observed.includes(list())) entry.fire();
+    expect(frame.hasAttribute("data-undrawn")).toBe(false);
+    expect(skipOf(list())?.hasAttribute("data-undrawn")).toBe(false);
   });
 });
 

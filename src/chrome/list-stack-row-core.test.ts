@@ -128,10 +128,56 @@ describe("which list (B2, B20)", () => {
     expect(state.shown).toBe("x");
   });
 
-  test("B20: sticky: the engaged list scrolled away hides the row, even with another on screen", () => {
-    const state = run([edit(["x", "y"]), focus("x"), focus(undefined), ratio("x", 0.05), ratio("y", 1)]).state;
+  test("B20: the engaged list scrolled away, focus outside: the row falls back to the most visible list passing B3", () => {
+    const { state, effects } = run([
+      edit(["x", "y", "z"]),
+      ratio("x", 1),
+      focus("x"),
+      focus(undefined),
+      ratio("y", 0.3),
+      ratio("z", 0.6),
+      ratio("x", 0.05),
+    ]);
+    expect(state.shown).toBe("z");
+    expect(state.engaged).toBe("x");
+    expect(effects.at(-1)).toEqual({ type: "show", id: "z", was: "x" });
+  });
+
+  test("B20: the engaged list scrolled away and no other list passing B3: the row hides", () => {
+    const state = run([edit(["x", "y"]), focus("x"), focus(undefined), ratio("y", 0.2), ratio("x", 0.05)]).state;
     expect(state.shown).toBeUndefined();
     expect(state.engaged).toBe("x");
+  });
+
+  test("B20: the engaged list scrolled away keeps the row while focus is inside it", () => {
+    const state = run([edit(["x", "y"]), focus("x"), ratio("y", 1), ratio("x", 0)]).state;
+    expect(state.shown).toBe("x");
+  });
+
+  test("B20: the engaged list passing B3 again takes the row back: sticky to the last list engaged", () => {
+    const state = run([
+      edit(["x", "y"]),
+      focus("x"),
+      focus(undefined),
+      ratio("y", 1),
+      ratio("x", 0.05),
+      ratio("x", 0.3),
+    ]).state;
+    expect(state.shown).toBe("x");
+  });
+
+  test("B20: after the fall back, a press in the list shown engages it", () => {
+    const state = run([
+      edit(["x", "y"]),
+      focus("x"),
+      focus(undefined),
+      ratio("y", 1),
+      ratio("x", 0.05),
+      { type: "press", id: "y" },
+      ratio("x", 1),
+    ]).state;
+    expect(state.engaged).toBe("y");
+    expect(state.shown).toBe("y");
   });
 
   test("B20: focus moving out of every list (to the page, the bar) keeps the engaged list", () => {
@@ -164,7 +210,7 @@ describe("an undoable removal keeps the row (B11)", () => {
     expect(moved.effects.at(-1)).toEqual({ type: "show", id: "y", was: "x" });
   });
 
-  test("B11: an undoable removal in a list the row doesn't show holds nothing", () => {
+  test("B11: an undoable removal in a list the row doesn't show holds nothing: the row falls back to it as to any (B20)", () => {
     const state = run([
       edit(["x", "y"]),
       ratio("x", 1),
@@ -173,7 +219,8 @@ describe("an undoable removal keeps the row (B11)", () => {
       { type: "undoable", ids: ["y"] },
     ]).state;
     expect(state.shown).toBe("x");
-    expect(run([focus(undefined), ratio("x", 0)], state).state.shown).toBeUndefined();
+    expect(run([focus(undefined), ratio("x", 0)], state).state.shown).toBe("y");
+    expect(run([focus(undefined), ratio("y", 0), ratio("x", 0)], state).state.shown).toBeUndefined();
   });
 });
 
@@ -304,30 +351,43 @@ describe("invariants over random sequences", () => {
         const before = state;
         const result = rowStep(state, event);
         state = result.state;
-        const label = `${JSON.stringify(event)} from ${JSON.stringify(before)}`;
+        // Cheap on purpose (no JSON per step): the seed and the step replay the sequence.
+        const label = () => `seed ${seed}, step ${step}: ${event.type}`;
         const { shown } = state;
         if (shown !== undefined) {
           // One dressed list, while editing, never on the phone while a text field has focus (B12).
-          expect(state.lists, label).toContain(shown);
-          expect(state.editing, label).toBe(true);
-          expect(state.compact && state.typing, label).toBe(false);
+          expect(state.lists, label()).toContain(shown);
+          expect(state.editing, label()).toBe(true);
+          expect(state.compact && state.typing, label()).toBe(false);
           // Never a list under a tenth with no focus, unless a removal from it can be undone and it was chosen (B11).
           const off = (state.ratios[shown] ?? 0) < LEAVE_UNDER && state.focus !== shown;
           if (off) {
-            expect(state.undoable, label).toContain(shown);
-            expect(before.chosen, label).toBe(shown);
+            expect(state.undoable, label()).toContain(shown);
+            expect(before.chosen, label()).toBe(shown);
           }
-          // Sticky (B20): with a list engaged, it is the one shown unless Undo holds another.
-          if (state.engaged !== undefined && !state.undoable.includes(shown)) expect(shown, label).toBe(state.engaged);
         }
-        if (!state.editing) expect(shown, label).toBeUndefined();
+        // B20: unless Undo holds the list shown (B11), the engaged list while it passes B3 (near or focused), else the
+        // most visible list passing B3 (the first in page order on a tie), else none; and never while not editing.
+        const held = shown !== undefined && state.undoable.includes(shown) && before.chosen === shown;
+        if (state.editing && !held && !(state.compact && state.typing)) {
+          const passes = (id: string) => state.near.includes(id) || state.focus === id;
+          const eligible = state.lists.filter(passes);
+          let best: string | undefined;
+          for (const id of eligible)
+            if (best === undefined || (state.ratios[id] ?? 0) > (state.ratios[best] ?? 0)) best = id;
+          const engaged = state.engaged !== undefined && eligible.includes(state.engaged) ? state.engaged : undefined;
+          expect(shown, label()).toBe(engaged ?? best);
+        }
+        if (!state.editing) expect(shown, label()).toBeUndefined();
         // The one effect says exactly that what shows changed, and from what.
-        expect(result.effects, label).toEqual(
+        expect(result.effects, label()).toEqual(
           before.shown === shown ? [] : [{ type: "show", id: shown, was: before.shown }],
         );
         if (event.type === "done")
-          expect(state, label).toEqual({ ...initialRow, compact: before.compact, undoable: before.undoable });
+          expect(state, label()).toEqual({ ...initialRow, compact: before.compact, undoable: before.undoable });
       }
     },
+    // A seed runs in milliseconds; the margin is for a machine loaded by parallel suites (one seed once took 11s).
+    20_000,
   );
 });
