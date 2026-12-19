@@ -6,6 +6,9 @@
 // listeners (one each), the frame's placement as custom properties. The rules themselves are list-stack-core.test.ts's
 // and list-stack-row-core.test.ts's; geometry, focus order and touch in a real browser are e2e/lists-stack.spec.ts's
 // (happy-dom proves none of them).
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { editable, itemPath, type EditableListAttrs } from "../editable.ts";
 import { applyArrayOp, parsePath } from "../path.ts";
@@ -31,6 +34,9 @@ let arrayCalls: { op: ArrayOp }[];
 let arrayGate: Promise<void> | undefined;
 let handle: EditorHandle | undefined;
 let checkAnswer: unknown = { ready: true };
+/** A document the editor may read but not edit, listed beside the page when set: a list of it is never dressed. */
+const LOCKED = "pages/locked";
+let lockedListed: boolean;
 
 const attrs = (record: Record<string, string>) =>
   Object.entries(record)
@@ -87,6 +93,19 @@ function installFetch(): void {
               publishedAt: null,
               access: { edit: true, publish: true },
             },
+            ...(lockedListed
+              ? {
+                  [LOCKED]: {
+                    key: LOCKED,
+                    type: "page",
+                    version: 1,
+                    isDraft: false,
+                    draftUpdatedAt: null,
+                    publishedAt: null,
+                    access: { edit: false, publish: false },
+                  },
+                }
+              : {}),
           },
         });
       }
@@ -341,6 +360,7 @@ beforeEach(() => {
   arrayCalls = [];
   arrayGate = undefined;
   checkAnswer = { ready: true };
+  lockedListed = false;
   pageHtml = () => render();
   sessionStorage.clear();
   document.body.innerHTML = `<main id="page">${render()}</main>`;
@@ -1843,4 +1863,175 @@ describe("the row's state has one writer (S1 to S7)", () => {
     },
     20_000,
   );
+});
+
+describe("review round 8: the stack's hooks, its skip button and the overlays over its hidden items", () => {
+  const sheet = () => {
+    const style = document.createElement("style");
+    style.dataset.test = "";
+    style.textContent = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "chrome.css"), "utf8");
+    document.head.append(style);
+  };
+  afterEach(() => {
+    for (const style of document.head.querySelectorAll("style[data-test]")) style.remove();
+  });
+  const quotes: EditableListAttrs = { label: "Quotes", noun: "quote", plural: "quotes", itemLabel: "title" };
+  /** `inner` inside the one item of a list of the locked document: a list in it is top-level, so it is dressed. */
+  const lockedWrapper = (inner: string) => {
+    const edit = editable(LOCKED);
+    return `<div${attrs(edit.list("rows", { label: "Rows", noun: "row" }))}><div${attrs(edit.item("rows", { _key: "r1" }, 0))}>${inner}</div></div>`;
+  };
+  const ownItems = (node: HTMLElement) => [...node.querySelectorAll<HTMLElement>(":scope > [data-edit-item]")];
+  const tagOf = (node: HTMLElement) =>
+    node.querySelector<HTMLElement>(":scope > .cms-list__frame .cms-list__tag") as HTMLElement;
+
+  test("finding 1: a keyed list nested in a slide keeps its items visible and its tag where its own frame puts it", async () => {
+    lockedListed = true;
+    document.body.innerHTML = `<main id="page">${render()}</main>`;
+    ownItems(list())[0]?.insertAdjacentHTML("beforeend", lockedWrapper(renderList("extra", extraSlides, quotes)));
+    sheet();
+    await mount();
+    const inner = extraList();
+    expect(inner.classList.contains("cms-list")).toBe(true);
+    expect(inner.classList.contains("cms-list--stack")).toBe(false);
+    for (const item of ownItems(inner)) expect(getComputedStyle(item).visibility).not.toBe("hidden");
+    expect(ownItems(list()).map((item) => getComputedStyle(item).visibility === "hidden")).toEqual([
+      false,
+      true,
+      true,
+      true,
+      true,
+    ]);
+    // The stack's tag sits inside its frame (B5); the nested list's keeps a plain list's place on its outline.
+    expect(getComputedStyle(tagOf(list())).transform).toBe("none");
+    expect(getComputedStyle(tagOf(inner)).transform).toBe("translateY(-50%)");
+    // The stack marks only the items it dresses; the nested list's items are a plain list's.
+    expect(ownItems(list()).every((item) => item.classList.contains("cms-item--stacked"))).toBe(true);
+    expect(ownItems(inner).some((item) => item.classList.contains("cms-item--stacked"))).toBe(false);
+  });
+
+  test("finding 1, F2: a stack nested in a plain list's item: only the stack's own items carry its hook", async () => {
+    lockedListed = true;
+    document.body.innerHTML = `<main id="page">${renderList("extra", extraSlides, quotes)}</main>`;
+    ownItems(extraList())[0]?.insertAdjacentHTML("beforeend", lockedWrapper(render()));
+    sheet();
+    const before = document.body.querySelector("main")?.innerHTML;
+    await mount();
+    expect(list().classList.contains("cms-list--stack")).toBe(true);
+    expect(ownItems(list()).every((item) => item.classList.contains("cms-item--stacked"))).toBe(true);
+    expect(ownItems(extraList()).some((item) => item.classList.contains("cms-item--stacked"))).toBe(false);
+    for (const item of ownItems(extraList())) expect(getComputedStyle(item).visibility).not.toBe("hidden");
+    // The field outlines F2 keeps are a selector happy-dom can't match (@scope): e2e/lists-stack.spec.ts proves them.
+    clickDone();
+    expect(document.body.querySelector("main")?.innerHTML).toBe(before);
+  });
+
+  test("finding 2, B11, B21: the skip button is only on the list the row is about, and follows it", async () => {
+    pageHtml = () => `${render()}${renderExtra()}`;
+    document.body.innerHTML = `<main id="page">${pageHtml()}</main>`;
+    await mount();
+    expect(skipOf(list())).not.toBeNull();
+    expect(skipOf(extraList())).toBeNull();
+    tool("remove").click();
+    await settle();
+    // Held on the slides (B11): the quotes list engaged by focus gets no skip button its Enter couldn't honour.
+    extraList().querySelector<HTMLElement>("h2")?.focus();
+    await settle();
+    expect(toolbar().getAttribute("aria-label")).toBe("Slides");
+    expect(skipOf(extraList())).toBeNull();
+    expect(skipOf(list())).not.toBeNull();
+    undoButton().click();
+    await settle();
+    expect(toolbar().getAttribute("aria-label")).toBe("Quotes");
+    expect(skipOf(extraList())).not.toBeNull();
+    expect(skipOf(list())).toBeNull();
+  });
+
+  test("finding 2, B12, B4: on the phone a text field hides the row but keeps the skip button where Tab reaches it", async () => {
+    compact = true;
+    await mount();
+    const field = document.createElement("input");
+    ownItems(list())[0]?.append(field);
+    field.focus();
+    await settle();
+    expect(row().hidden).toBe(true);
+    expect(skipOf(list())).not.toBeNull();
+    field.remove();
+  });
+
+  describe("finding 3: chrome-root overlays of a field in an item that isn't current", () => {
+    class SilentXhr {
+      status = 0;
+      responseText = "";
+      upload = { addEventListener() {} };
+      addEventListener() {}
+      open() {}
+      setRequestHeader() {}
+      getResponseHeader() {
+        return null;
+      }
+      send() {}
+      abort() {}
+    }
+    const dropFile = (target: Element) => {
+      const file = new File([new Uint8Array([1, 2, 3])], "buns.png", { type: "image/png" });
+      const data = {
+        types: ["Files"],
+        files: [file],
+        items: [{ kind: "file", webkitGetAsEntry: () => ({ isDirectory: false, isFile: true }) }],
+        dropEffect: "none",
+        getData: () => "",
+        setData() {},
+      };
+      for (const type of ["dragenter", "drop"]) {
+        const event = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperty(event, "dataTransfer", { value: data });
+        target.dispatchEvent(event);
+      }
+    };
+    const media = () => ownItems(list()).map((item) => item.querySelector<HTMLElement>("[data-edit-type='media']"));
+    beforeEach(() => {
+      vi.stubGlobal("XMLHttpRequest", SilentXhr);
+      captureResizeObservers();
+      const edit = editable(KEY);
+      ownItems(list()).forEach((item, index) =>
+        item.insertAdjacentHTML(
+          "beforeend",
+          `<div${attrs(edit(`${itemPath("hero", slides[index] as Slide, index)}.image`, "media", { label: "Image" }))}><img src="/a.jpg" alt="A"></div>`,
+        ),
+      );
+    });
+
+    test("the veil of an upload in a slide goes when the slide is hidden, and comes back with it", async () => {
+      const outside = document.createElement("input");
+      document.body.append(outside);
+      await mount();
+      dropFile(media()[0] as HTMLElement);
+      await settle();
+      // Leave the popover: the upload goes on in the background, under its veil.
+      outside.focus();
+      await settle();
+      expect(document.querySelectorAll(".cms-root .cms-media-veil")).toHaveLength(1);
+      chips()[1]?.click();
+      await settle();
+      expect(document.querySelectorAll(".cms-media-veil")).toHaveLength(0);
+      chips()[0]?.click();
+      await settle();
+      expect(document.querySelectorAll(".cms-root .cms-media-veil")).toHaveLength(1);
+    });
+
+    test("the badge of a hovered field in a slide goes when the slide is hidden", async () => {
+      await mount();
+      const badge = () => document.querySelector<HTMLElement>(".cms-badge:not(.cms-badge--warning)") as HTMLElement;
+      media()[0]?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      expect(badge().hidden).toBe(false);
+      // A switch from the keyboard: the pointer never left the field, so no mouseout hides the badge.
+      chips()[1]?.focus();
+      press(chips()[1] as HTMLButtonElement, "Enter");
+      chips()[1]?.click();
+      await settle();
+      expect(current()).toBe(1);
+      expect(badge().hidden).toBe(true);
+    });
+  });
 });
