@@ -1,8 +1,11 @@
 // @vitest-environment happy-dom
-// The stacked list's shell (#83), one test per kind of effect: the classes and nodes it adds and gives back, the chip's
-// aria-current, focus after a re-dress (F3), the warnings (once per kind), the observers and listeners (one each), the
-// placement it writes as custom properties. The rules themselves are list-stack-core.test.ts's; geometry, focus order
-// and touch in a real browser are e2e/lists-stack.spec.ts's (happy-dom proves none of them).
+// The stacked list's shell (#83, D7), one test per kind of effect: the classes and nodes it adds to the host list and
+// gives back (the frame, the skip button), the row in the editing bar (built once, refreshed, never rebuilt; emptied by
+// Done), focus when the row takes a button away (B15), a chip drag a dress cancels (B16), what the mount feeds the row's
+// core (the observer's ratios, focus, presses, the phone layout), the warnings (once per kind), the observers and
+// listeners (one each), the frame's placement as custom properties. The rules themselves are list-stack-core.test.ts's
+// and list-stack-row-core.test.ts's; geometry, focus order and touch in a real browser are e2e/lists-stack.spec.ts's
+// (happy-dom proves none of them).
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { editable, itemPath, type EditableListAttrs } from "../editable.ts";
 import { applyArrayOp, parsePath } from "../path.ts";
@@ -18,7 +21,10 @@ interface Slide {
 
 const KEY = "pages/home";
 const LIST = `${KEY}:hero`;
+const EXTRA = `${KEY}:extra`;
 let slides: Slide[];
+/** A second stacked list in the same document, rendered by `renderExtra`. */
+let extraSlides: Slide[];
 let version: number;
 let listAttrs: EditableListAttrs;
 let arrayCalls: { op: ArrayOp }[];
@@ -31,23 +37,27 @@ const attrs = (record: Record<string, string>) =>
     .map(([name, value]) => ` ${name}="${value}"`)
     .join("");
 
-function render(): string {
+function renderList(path: string, entries: readonly Slide[], extra: EditableListAttrs = listAttrs): string {
   const edit = editable(KEY);
-  const items = slides
+  const items = entries
     .map(
       (slide, index) =>
-        `<li${attrs(edit.item("hero", slide, index))}><h2${attrs(edit(`${itemPath("hero", slide, index)}.title`, "text"))}>${slide.title}</h2><p${attrs(edit(`${itemPath("hero", slide, index)}.caption`, "text"))}>${slide.caption}</p></li>`,
+        `<li${attrs(edit.item(path, slide, index))}><h2${attrs(edit(`${itemPath(path, slide, index)}.title`, "text"))}>${slide.title}</h2><p${attrs(edit(`${itemPath(path, slide, index)}.caption`, "text"))}>${slide.caption}</p></li>`,
     )
     .join("");
-  return `<ul${attrs(edit.list("hero", listAttrs))}>${items}</ul>`;
+  return `<ul${attrs(edit.list(path, extra))}>${items}</ul>`;
 }
+const render = () => renderList("hero", slides);
+const renderExtra = () => renderList("extra", extraSlides, { ...listAttrs, label: "Quotes", noun: "quote" });
+/** What the server renders: the hero, and the second list when the page holds one. */
+let pageHtml = () => render();
 
 const wireDocument = () => ({
   id: 1,
   key: KEY,
   type: "page",
   slug: "home",
-  payload: { hero: slides },
+  payload: { hero: slides, extra: extraSlides },
   isDraft: true,
   publishedAt: null,
   draftUpdatedAt: null,
@@ -86,7 +96,12 @@ function installFetch(): void {
         await arrayGate;
         const body = JSON.parse(String(init.body)) as { op: ArrayOp; path: string };
         arrayCalls.push({ op: body.op });
-        slides = applyArrayOp({ hero: slides }, parsePath(body.path), body.op).hero as Slide[];
+        const next = applyArrayOp({ hero: slides, extra: extraSlides }, parsePath(body.path), body.op) as {
+          hero: Slide[];
+          extra: Slide[];
+        };
+        slides = next.hero;
+        extraSlides = next.extra;
         version += 1;
         return json({ document: wireDocument() });
       }
@@ -96,7 +111,7 @@ function installFetch(): void {
         return json({ document: wireDocument() });
       }
       if (route.startsWith("GET ") && !url.pathname.startsWith("/api/")) {
-        return new Response(`<!doctype html><html><body><main id="page">${render()}</main></body></html>`);
+        return new Response(`<!doctype html><html><body><main id="page">${pageHtml()}</main></body></html>`);
       }
       return json({ error: { code: "not_found", message: "none" } }, 404);
     }),
@@ -107,31 +122,125 @@ async function settle(): Promise<void> {
   for (let round = 0; round < 12; round += 1) await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+// ---------- The browser parts happy-dom lacks: an IntersectionObserver that reports, and the bar's media query ----------
+
+/** How much of each element is on screen (0 to 1), as the fake observer reports it: all of it by default. */
+let onScreen: WeakMap<Element, number>;
+const observers: FakeObserver[] = [];
+class FakeObserver {
+  readonly targets = new Set<Element>();
+  disconnected = false;
+  constructor(readonly callback: IntersectionObserverCallback) {
+    observers.push(this);
+  }
+  observe(target: Element) {
+    this.targets.add(target);
+    // A real observer reports a new target after the next frame, never inside `observe`.
+    setTimeout(() => this.report(target), 0);
+  }
+  unobserve(target: Element) {
+    this.targets.delete(target);
+  }
+  disconnect() {
+    this.targets.clear();
+    this.disconnected = true;
+  }
+  takeRecords() {
+    return [];
+  }
+  /** A 500px list in an 800px window, `fraction` of it visible. */
+  report(target: Element) {
+    if (!this.targets.has(target)) return;
+    const fraction = onScreen.get(target) ?? 1;
+    const entry = {
+      target,
+      intersectionRect: { height: 500 * fraction },
+      boundingClientRect: { height: 500 },
+      rootBounds: { height: 800 },
+      intersectionRatio: fraction,
+      isIntersecting: fraction > 0,
+    };
+    this.callback([entry as unknown as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+  }
+}
+/** Scrolls `node` so `fraction` of it is on screen: the observer reports it. */
+async function scrollTo(node: Element, fraction: number): Promise<void> {
+  onScreen.set(node, fraction);
+  for (const observer of observers) observer.report(node);
+  await settle();
+}
+
+/** The bar's breakpoint (B23), `(max-width: 40em)`: the phone's layout while true. */
+let compact: boolean;
+const mediaListeners = new Set<(event: { matches: boolean }) => void>();
+async function setCompact(on: boolean): Promise<void> {
+  compact = on;
+  for (const listener of mediaListeners) listener({ matches: on });
+  await settle();
+}
+
 async function mount(extra: EditorOptions = {}): Promise<void> {
-  handle = mountEditor({ lists: { [LIST]: { newItem: () => ({ title: "New slide", caption: "" }) } }, ...extra });
+  handle = mountEditor({
+    lists: {
+      [LIST]: { newItem: () => ({ title: "New slide", caption: "" }) },
+      [EXTRA]: { newItem: () => ({ title: "New quote", caption: "" }) },
+    },
+    ...extra,
+  });
   await handle.ready;
+  await settle();
 }
 
 const list = () => document.querySelector<HTMLElement>(`[data-edit-list="${LIST}"]`) as HTMLElement;
+const extraList = () => document.querySelector<HTMLElement>(`[data-edit-list="${EXTRA}"]`) as HTMLElement;
 const items = () => [...list().querySelectorAll<HTMLElement>("[data-edit-item]")];
-const strip = () => list().querySelector<HTMLElement>(":scope > .cms-list__index") as HTMLElement;
-const toolbar = () => strip().querySelector<HTMLElement>(':scope > [role="toolbar"]') as HTMLElement;
-const chips = () => [...strip().querySelectorAll<HTMLButtonElement>(".cms-list__chip")];
+const bar = () => document.querySelector<HTMLElement>(".cms-bar") as HTMLElement;
+/** The row in the editing bar: the slide index (B1). */
+const row = () => bar().querySelector<HTMLElement>(":scope > .cms-list__index") as HTMLElement;
+const toolbar = () => row().querySelector<HTMLElement>(':scope > [role="toolbar"]') as HTMLElement;
+const chips = () => [...row().querySelectorAll<HTMLButtonElement>(".cms-list__chip")];
 const chipNames = () => chips().map((chip) => chip.textContent);
 const current = () => chips().findIndex((chip) => chip.getAttribute("aria-current") === "true");
 const tool = (action: string) =>
-  strip().querySelector<HTMLButtonElement>(`[data-action="${action}"]`) as HTMLButtonElement;
-const addButton = () => strip().querySelector<HTMLButtonElement>(".cms-list__add-button") as HTMLButtonElement;
+  row().querySelector<HTMLButtonElement>(`[data-action="${action}"]`) as HTMLButtonElement;
+const addButton = () => row().querySelector<HTMLButtonElement>(".cms-list__add-button") as HTMLButtonElement;
+const undoButton = () => row().querySelector<HTMLButtonElement>(".cms-list__undo") as HTMLButtonElement;
+const more = () => row().querySelector<HTMLButtonElement>(".cms-list__more");
+const close = () => row().querySelector<HTMLButtonElement>(".cms-list__close") as HTMLButtonElement;
+const frameOf = (node: HTMLElement) => node.querySelector<HTMLElement>(":scope > .cms-list__frame") as HTMLElement;
+const skipOf = (node: HTMLElement) => node.querySelector<HTMLElement>(":scope > [data-skip]");
 const liveText = () => document.querySelector(".cms-live")?.textContent ?? "";
 const currentItems = () => items().filter((item) => item.classList.contains("cms-item--current"));
-const press = (node: Element, key: string) =>
-  node.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+const press = (node: Element, key: string, init: KeyboardEventInit = {}) => {
+  const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+  node.dispatchEvent(event);
+  return event;
+};
+const clickDone = () =>
+  [...document.querySelectorAll<HTMLButtonElement>(".cms-bar button")]
+    .find((node) => node.textContent === "Done")
+    ?.click();
+const clickEdit = async () => {
+  document.querySelector<HTMLButtonElement>(".cms-enter")?.click();
+  await settle();
+};
+/** A pointer event happy-dom can carry the fields of. */
+const pointer = (type: string, init: Record<string, unknown>) => {
+  const event = new Event(type, { bubbles: true }) as Event & Record<string, unknown>;
+  Object.assign(event, init);
+  return event;
+};
 
 beforeEach(() => {
   slides = ["Salt flats", "Harbour", "Kiln room", "Market", "Lisbon"].map((title, index) => ({
     _key: `s${index + 1}`,
     title,
     caption: `Caption ${index + 1}`,
+  }));
+  extraSlides = ["Quote one", "Quote two"].map((title, index) => ({
+    _key: `q${index + 1}`,
+    title,
+    caption: `Said ${index + 1}`,
   }));
   version = 4;
   listAttrs = {
@@ -146,9 +255,26 @@ beforeEach(() => {
   arrayCalls = [];
   arrayGate = undefined;
   checkAnswer = { ready: true };
+  pageHtml = () => render();
   sessionStorage.clear();
   document.body.innerHTML = `<main id="page">${render()}</main>`;
   installFetch();
+  onScreen = new WeakMap();
+  observers.length = 0;
+  vi.stubGlobal("IntersectionObserver", FakeObserver);
+  compact = false;
+  mediaListeners.clear();
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    get matches() {
+      return query === "(max-width: 40em)" && compact;
+    },
+    media: query,
+    addEventListener: (_type: string, listener: (event: { matches: boolean }) => void) => {
+      if (query === "(max-width: 40em)") mediaListeners.add(listener);
+    },
+    removeEventListener: (_type: string, listener: (event: { matches: boolean }) => void) =>
+      mediaListeners.delete(listener),
+  }));
 });
 
 afterEach(() => {
@@ -158,13 +284,18 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("a stacked list while editing (R1, R2, P6)", () => {
-  test("gets one frame and one strip, the strip last, and the current item's class", async () => {
+describe("a stacked list while editing (R1, P6, B1, B5)", () => {
+  test("B1: the index is a row in the editing bar; the host list gets only the frame and the skip button", async () => {
     await mount();
     expect(list().classList.contains("cms-list--stack")).toBe(true);
-    expect(list().querySelectorAll(":scope > .cms-list__frame")).toHaveLength(1);
-    expect(list().querySelectorAll(":scope > .cms-list__index")).toHaveLength(1);
-    expect(list().lastElementChild).toBe(strip());
+    expect(list().querySelector(".cms-list__index, .cms-list__chip")).toBeNull();
+    expect([...list().querySelectorAll(":scope > .cms-root")].map((node) => node.className)).toEqual([
+      "cms-root cms-list__frame",
+      "cms-root",
+    ]);
+    expect(skipOf(list())).toBe(list().lastElementChild);
+    expect(bar().firstElementChild).toBe(row());
+    expect(row().hidden).toBe(false);
     expect(items().every((item) => item.classList.contains("cms-item"))).toBe(true);
     expect(currentItems()).toEqual([items()[0]]);
   });
@@ -181,29 +312,28 @@ describe("a stacked list while editing (R1, R2, P6)", () => {
     expect(items().some((item) => item.hasAttribute("aria-current"))).toBe(false);
   });
 
-  test("the tag sits inside the frame", async () => {
+  test("the tag sits inside the frame (B5)", async () => {
     await mount();
-    const frame = list().querySelector(".cms-list__frame");
-    expect(frame?.querySelector(".cms-list__tag")?.textContent).toBe("Slides · 5 of 8");
+    expect(frameOf(list()).querySelector(".cms-list__tag")?.textContent).toBe("Slides · 5 of 8");
   });
 
-  test("the strip is one toolbar named by the list's label, with the tools named for the current item", async () => {
+  test("B13: the row is one toolbar named by the list's label, starting with the label; the tools are named for the current item", async () => {
     await mount();
     expect(toolbar().getAttribute("aria-label")).toBe("Slides");
-    expect(strip().querySelector('[role="group"]')?.getAttribute("aria-label")).toBe("Salt flats, 1 of 5: actions");
+    expect(toolbar().firstElementChild?.textContent).toBe("Slides");
+    expect(toolbar().firstElementChild?.hasAttribute("data-list-label")).toBe(true);
+    expect(row().querySelector('[role="group"]')?.getAttribute("aria-label")).toBe("Salt flats, 1 of 5: actions");
     expect(tool("up").getAttribute("aria-disabled")).toBe("true");
     expect(tool("down").getAttribute("aria-label")).toBe("Move later");
   });
 
-  test("code review round 5 finding 1: every child the chrome adds to a host `ul` is a plain `li`, the toolbar inside the strip (axe `list`)", async () => {
+  test("code review round 5 finding 1: every child the chrome adds to a host `ul` is a plain `li` (axe `list`)", async () => {
     await mount();
     for (const child of list().children) {
       expect(child.tagName).toBe("LI");
       expect(child.getAttribute("role")).toBeNull();
     }
-    expect(strip().hasAttribute("aria-label")).toBe(false);
-    // The toolbar holds every button the strip shows, so it is the one Tab stop and the arrows' range.
-    expect(toolbar().querySelectorAll("button")).toHaveLength(strip().querySelectorAll("button").length);
+    expect(toolbar().querySelectorAll("button")).toHaveLength(row().querySelectorAll("button").length);
     expect(toolbar().querySelectorAll('button[tabindex="0"]')).toHaveLength(1);
   });
 
@@ -215,53 +345,186 @@ describe("a stacked list while editing (R1, R2, P6)", () => {
     expect(current()).toBe(3);
   });
 
-  test("a stacked list with no keys gets the frame and the strip, and no tools, Add or drag (P2)", async () => {
+  test("a stacked list with no keys gets the frame and the row, and no tools, Add or drag (P2)", async () => {
     slides = slides.map(({ title, caption }) => ({ title, caption }));
     document.body.innerHTML = `<main id="page">${render()}</main>`;
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     await mount();
     expect(chips()).toHaveLength(5);
-    expect(strip().querySelector("[data-action], .cms-list__add-button")).toBeNull();
+    expect(row().querySelector("[data-action]:not([hidden]), .cms-list__add-button:not([hidden])")).toBeNull();
   });
 
   test("order data has no Earlier or Later, and no chip drag (P3)", async () => {
     listAttrs = { ...listAttrs, order: "data" };
     document.body.innerHTML = `<main id="page">${render()}</main>`;
     await mount();
-    expect(tool("up")).toBeNull();
-    expect(tool("down")).toBeNull();
-    expect(tool("remove")).not.toBeNull();
+    expect(tool("up").hidden).toBe(true);
+    expect(tool("down").hidden).toBe(true);
+    expect(tool("remove").hidden).toBe(false);
   });
 });
 
-describe("Done and destroy give the host its markup back (P24)", () => {
-  test("destroy leaves the page as it was", async () => {
+describe("Done and destroy (P24, B9, B17)", () => {
+  test("destroy leaves the page as it was, and the row goes with the bar", async () => {
     const before = document.body.querySelector("main")?.innerHTML;
     await mount();
     handle?.destroy();
     handle = undefined;
     expect(document.body.querySelector("main")?.innerHTML).toBe(before);
+    expect(document.querySelector(".cms-list__index")).toBeNull();
   });
 
   test("Done leaves the page as it was, a class attribute the host never had included", async () => {
     const before = document.body.querySelector("main")?.innerHTML;
     await mount();
-    [...document.querySelectorAll<HTMLButtonElement>(".cms-bar button")]
-      .find((node) => node.textContent === "Done")
-      ?.click();
+    clickDone();
     expect(document.body.querySelector("main")?.innerHTML).toBe(before);
     expect(list().hasAttribute("class")).toBe(false);
   });
 
-  test("the next Edit starts afresh on the first item", async () => {
+  test("B17: Done empties the row (chips, Tab stop, ring) and lets the observer go; the bar is hidden, not removed", async () => {
     await mount();
+    const node = row();
+    expect(frameOf(list()).hasAttribute("data-chosen")).toBe(true);
+    clickDone();
+    expect(bar().hidden).toBe(true);
+    expect(row()).toBe(node);
+    expect(node.hidden).toBe(true);
+    expect(node.querySelectorAll(".cms-list__chip")).toHaveLength(0);
+    expect(node.querySelectorAll('[tabindex="0"]')).toHaveLength(0);
+    expect(observers.every((observer) => observer.disconnected || observer.targets.size === 0)).toBe(true);
+  });
+
+  test("B9: the next Edit refills the same row, afresh on the first item", async () => {
+    await mount();
+    const node = row();
     chips()[2]?.click();
     expect(current()).toBe(2);
-    [...document.querySelectorAll<HTMLButtonElement>(".cms-bar button")]
-      .find((node) => node.textContent === "Done")
-      ?.click();
-    document.querySelector<HTMLButtonElement>(".cms-enter")?.click();
+    clickDone();
+    await clickEdit();
+    expect(row()).toBe(node);
+    expect(node.hidden).toBe(false);
     expect(current()).toBe(0);
+  });
+});
+
+describe("which list the row shows, and when (B2, B3, B11, B12, B19, B20, B23)", () => {
+  test("B3: the row shows a list once a quarter of it is on screen, and leaves under a tenth", async () => {
+    onScreen = new WeakMap([[list(), 0.2]]);
+    await mount();
+    expect(row().hidden).toBe(true);
+    await scrollTo(list(), 0.3);
+    expect(row().hidden).toBe(false);
+    expect(chips()).toHaveLength(5);
+    await scrollTo(list(), 0.15);
+    expect(row().hidden).toBe(false);
+    await scrollTo(list(), 0.05);
+    expect(row().hidden).toBe(true);
+    expect(frameOf(list()).hasAttribute("data-chosen")).toBe(false);
+  });
+
+  test("B3: focus inside the list shows the row however little of it is on screen", async () => {
+    onScreen = new WeakMap([[list(), 0]]);
+    await mount();
+    expect(row().hidden).toBe(true);
+    items()[0]?.querySelector<HTMLElement>("h2")?.focus();
+    await settle();
+    expect(row().hidden).toBe(false);
+  });
+
+  test("B2, B20: two stacked lists: the row shows the one engaged, rings its frame, and a press in the other switches", async () => {
+    pageHtml = () => `${render()}${renderExtra()}`;
+    document.body.innerHTML = `<main id="page">${pageHtml()}</main>`;
+    await mount();
+    // Nothing engaged, both whole on screen: the first in page order.
+    expect(toolbar().getAttribute("aria-label")).toBe("Slides");
+    expect(frameOf(list()).hasAttribute("data-chosen")).toBe(true);
+    expect(frameOf(extraList()).hasAttribute("data-chosen")).toBe(false);
+    extraList()
+      .querySelector("li")
+      ?.dispatchEvent(pointer("pointerdown", { pointerType: "mouse", button: 0 }));
+    await settle();
+    expect(toolbar().getAttribute("aria-label")).toBe("Quotes");
+    expect(chipNames()).toEqual(["1Quote one", "2Quote two"]);
+    expect(frameOf(list()).hasAttribute("data-chosen")).toBe(false);
+    expect(frameOf(extraList()).hasAttribute("data-chosen")).toBe(true);
+    // Sticky: the first list scrolled more on screen doesn't take the row back; a focus in it does.
+    await scrollTo(extraList(), 0.5);
+    expect(toolbar().getAttribute("aria-label")).toBe("Quotes");
+    items()[1]?.querySelector<HTMLElement>("h2")?.focus();
+    await settle();
+    expect(toolbar().getAttribute("aria-label")).toBe("Slides");
+  });
+
+  test("B19: copies of one list count as one, at the highest ratio of the copies", async () => {
+    document.body.innerHTML = `<main id="page">${render()}${render()}</main>`;
+    const [first, second] = [...document.querySelectorAll<HTMLElement>(`[data-edit-list="${LIST}"]`)];
+    onScreen = new WeakMap([
+      [first as Element, 0],
+      [second as Element, 0],
+    ]);
+    await mount();
+    expect(row().hidden).toBe(true);
+    await scrollTo(second as HTMLElement, 0.3);
+    expect(row().hidden).toBe(false);
+    expect(row().querySelectorAll(".cms-list__chip")).toHaveLength(5);
+    // The first copy still reads 0: the row stays on the copy at 0.3.
+    await scrollTo(first as HTMLElement, 0);
+    expect(row().hidden).toBe(false);
+  });
+
+  test("B11: while a removal can be undone the row stays on its list, whatever else is engaged", async () => {
+    pageHtml = () => `${render()}${renderExtra()}`;
+    document.body.innerHTML = `<main id="page">${pageHtml()}</main>`;
+    await mount();
+    tool("remove").click();
+    await settle();
+    expect(undoButton().hidden).toBe(false);
+    extraList().querySelector<HTMLElement>("h2")?.focus();
+    await settle();
+    expect(toolbar().getAttribute("aria-label")).toBe("Slides");
+    undoButton().click();
+    await settle();
+    expect(toolbar().getAttribute("aria-label")).toBe("Quotes");
+  });
+
+  test("B12: on the phone the row hides while a text field has focus, and comes back when it loses it", async () => {
+    compact = true;
+    await mount();
+    expect(row().hidden).toBe(false);
+    const field = document.createElement("input");
+    items()[0]?.append(field);
+    field.focus();
+    await settle();
+    expect(row().hidden).toBe(true);
+    field.blur();
+    await settle();
+    expect(row().hidden).toBe(false);
+    field.remove();
+  });
+
+  test("B23: hiding the row closes the phone's tools", async () => {
+    compact = true;
+    await mount();
+    more()?.click();
+    expect(row().hasAttribute("data-tools-open")).toBe(true);
+    await scrollTo(list(), 0);
+    expect(row().hidden).toBe(true);
+    await scrollTo(list(), 1);
+    expect(row().hidden).toBe(false);
+    expect(row().hasAttribute("data-tools-open")).toBe(false);
+  });
+
+  test("B23: compact comes from the bar's breakpoint, and a flip closes the phone's tools (D1)", async () => {
+    await mount();
+    expect(row().hasAttribute("data-compact")).toBe(false);
+    await setCompact(true);
+    expect(row().hasAttribute("data-compact")).toBe(true);
+    more()?.click();
+    expect(row().hasAttribute("data-tools-open")).toBe(true);
+    await setCompact(false);
+    expect(row().hasAttribute("data-tools-open")).toBe(false);
+    expect(more()?.getAttribute("aria-expanded")).toBe("false");
   });
 });
 
@@ -279,7 +542,7 @@ describe("choosing an item", () => {
     await mount();
     chips()[1]?.click();
     expect(tool("up").hasAttribute("aria-disabled")).toBe(false);
-    expect(strip().querySelector('[role="group"]')?.getAttribute("aria-label")).toBe("Harbour, 2 of 5: actions");
+    expect(row().querySelector('[role="group"]')?.getAttribute("aria-label")).toBe("Harbour, 2 of 5: actions");
   });
 
   test("a field of a hidden item opened by the editor shows its item first (P17)", async () => {
@@ -289,9 +552,6 @@ describe("choosing an item", () => {
   });
 
   test("code review round 3 finding 3, P17: Go to field shows the item of the field readiness focuses, in its own copy", async () => {
-    // Two copies of the list. The first renders a field under each caption (`caption.note`), the second the caption
-    // itself. The issue is on the second item's caption: readiness focuses the second copy's caption, exactly, so that
-    // copy's item must be the one shown, not the first copy's whose path only starts with it.
     const edit = editable(KEY);
     const copy = (field: string) =>
       `<ul${attrs(edit.list("hero", listAttrs))}>${slides
@@ -311,7 +571,6 @@ describe("choosing an item", () => {
       [...(copyOf?.querySelectorAll<HTMLElement>("[data-edit-item]") ?? [])].findIndex((item) =>
         item.classList.contains("cms-item--current"),
       );
-    // A change this session, so the document is listed in the Publish sheet.
     const title = first?.querySelector<HTMLElement>("h2") as HTMLElement;
     title.click();
     title.textContent = "Salt flats at dawn";
@@ -330,30 +589,22 @@ describe("choosing an item", () => {
     const caption = second?.querySelector<HTMLElement>('[data-edit-field="pages/home:hero[_key=s2].caption"]');
     expect(document.activeElement).toBe(caption);
     expect(currentIn(second)).toBe(1);
-    // D2: copies share one current item, so the first copy shows it too.
     expect(currentIn(first)).toBe(1);
   });
 
-  test("D2: choosing an item in one copy shows it in every copy, and the switch is announced", async () => {
+  test("D2: copies share the one row: a chip shows its item in every copy, and the switch is announced", async () => {
     document.body.innerHTML = `<main id="page">${render()}${render()}</main>`;
     await mount();
     const copies = [...document.querySelectorAll<HTMLElement>(`[data-edit-list="${LIST}"]`)];
-    const chipsOf = (copy: HTMLElement | undefined) => [
-      ...(copy?.querySelectorAll<HTMLButtonElement>(":scope > .cms-list__index .cms-list__chip") ?? []),
-    ];
     const currentOf = (copy: HTMLElement | undefined) =>
       [...(copy?.querySelectorAll<HTMLElement>("[data-edit-item]") ?? [])].findIndex((item) =>
         item.classList.contains("cms-item--current"),
       );
-    chipsOf(copies[0])[3]?.click();
+    expect(document.querySelectorAll(".cms-list__index")).toHaveLength(1);
+    chips()[3]?.click();
     expect(currentOf(copies[0])).toBe(3);
     expect(currentOf(copies[1])).toBe(3);
-    expect(chipsOf(copies[1])[3]?.getAttribute("aria-current")).toBe("true");
     expect(liveText()).toBe("Market, 4 of 5");
-    // And back from the second copy.
-    chipsOf(copies[1])[0]?.click();
-    expect(currentOf(copies[0])).toBe(0);
-    expect(currentOf(copies[1])).toBe(0);
   });
 
   test("a switch closes the open widget of the old item the way an outside click does (P18)", async () => {
@@ -367,39 +618,53 @@ describe("choosing an item", () => {
 
   test("Enter on the current chip focuses its first field; Enter on another chip only shows it (Q11)", async () => {
     await mount();
-    const second = chips()[1] as HTMLButtonElement;
-    press(second, "Enter");
+    press(chips()[1] as HTMLButtonElement, "Enter");
     expect(document.activeElement).not.toBe(items()[1]?.querySelector("h2"));
     press(chips()[0] as HTMLButtonElement, "Enter");
     expect(document.activeElement).toBe(items()[0]?.querySelector("h2"));
   });
 });
 
-describe("writes: the item follows its key, and a write never takes the item from the editor (F4)", () => {
-  test("Later moves the item and it stays current; focus returns to Later (F3)", async () => {
+describe("writes: the row is refreshed, never rebuilt (B1, B14, B15, B16, F4)", () => {
+  test("B1: Later moves the item, it stays current, and the pressed button is the same node, still focused", async () => {
     await mount();
+    const node = row();
     chips()[1]?.click();
-    tool("down").focus();
-    tool("down").click();
+    const later = tool("down");
+    later.focus();
+    later.click();
     await settle();
     expect(arrayCalls.map((call) => call.op)).toEqual([{ kind: "move", from: 1, to: 2 }]);
     expect(chipNames()).toEqual(["1Salt flats", "2Kiln room", "3Harbour", "4Market", "5Lisbon"]);
     expect(current()).toBe(2);
     expect(currentItems()).toEqual([items()[2]]);
-    expect(document.activeElement).toBe(tool("down"));
+    expect(row()).toBe(node);
+    expect(tool("down")).toBe(later);
+    expect(document.activeElement).toBe(later);
   });
 
-  test("at the end, focus goes to the opposite tool (F3)", async () => {
+  test("B1: a chip the swap keeps is the same node: a focused chip keeps its focus", async () => {
+    await mount();
+    const kiln = chips()[2] as HTMLButtonElement;
+    kiln.focus();
+    tool("down").click();
+    await settle();
+    expect(chips()[2]).toBe(kiln);
+    expect(document.activeElement).toBe(kiln);
+  });
+
+  test("B15: at the end the pressed tool keeps focus, inert: focus moves only off a button the row takes away", async () => {
     await mount();
     chips()[3]?.click();
     tool("down").focus();
     tool("down").click();
     await settle();
     expect(current()).toBe(4);
-    expect(document.activeElement).toBe(tool("up"));
+    expect(tool("down").getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(tool("down"));
   });
 
-  test("Add: the new item becomes current when the editor hasn't acted since", async () => {
+  test("B14: Add pressed in the row: focus in the row is free for its list, so the new item becomes current", async () => {
     await mount();
     addButton().focus();
     addButton().click();
@@ -416,11 +681,24 @@ describe("writes: the item follows its key, and a write never takes the item fro
     });
     addButton().click();
     await settle();
+    chips()[1]?.focus();
     chips()[1]?.click();
     release();
     await settle();
     expect(chips()).toHaveLength(6);
     expect(current()).toBe(1);
+    expect(document.activeElement).toBe(chips()[1]);
+  });
+
+  test("Add at the list's max is refused with its reason, nothing written", async () => {
+    listAttrs = { ...listAttrs, max: 5 };
+    document.body.innerHTML = `<main id="page">${render()}</main>`;
+    await mount();
+    expect(addButton().getAttribute("aria-disabled")).toBe("true");
+    addButton().click();
+    await settle();
+    expect(arrayCalls).toEqual([]);
+    expect(liveText()).toContain("5");
   });
 
   test("code review round 4 finding 1, F4: an Add pressed before Done and landing after the next Edit doesn't take the item", async () => {
@@ -431,15 +709,12 @@ describe("writes: the item follows its key, and a write never takes the item fro
     });
     addButton().click();
     await settle();
-    [...document.querySelectorAll<HTMLButtonElement>(".cms-bar button")]
-      .find((node) => node.textContent === "Done")
-      ?.click();
-    document.querySelector<HTMLButtonElement>(".cms-enter")?.click();
+    clickDone();
+    await clickEdit();
     expect(current()).toBe(0);
     release();
     await settle();
     expect(chips()).toHaveLength(6);
-    // The new session's Edit is an editor choice after the press: current stays where Edit put it.
     expect(current()).toBe(0);
   });
 
@@ -452,15 +727,14 @@ describe("writes: the item follows its key, and a write never takes the item fro
     });
     addButton().click();
     await settle();
-    [...document.querySelectorAll<HTMLButtonElement>(".cms-bar button")]
-      .find((node) => node.textContent === "Done")
-      ?.click();
+    clickDone();
     release();
     await settle();
     expect(list().querySelector(".cms-root")).toBeNull();
     expect(list().hasAttribute("class")).toBe(false);
     expect(items().some((item) => item.hasAttribute("class"))).toBe(false);
-    document.querySelector<HTMLButtonElement>(".cms-enter")?.click();
+    expect(row().querySelectorAll(".cms-list__chip")).toHaveLength(0);
+    await clickEdit();
     expect(chips()).toHaveLength(6);
     expect(current()).toBe(0);
   });
@@ -474,27 +748,72 @@ describe("writes: the item follows its key, and a write never takes the item fro
     expect(chipNames()[2]).toBe("3Harbour");
   });
 
-  test("Remove of the current item: the next one is current, the strip offers Undo and says where (Q10)", async () => {
+  test("B8: Remove of the current item: the next one is current, the row offers Undo and the announcement says where", async () => {
     await mount();
     chips()[1]?.click();
     tool("remove").click();
     await settle();
     expect(chipNames()).toEqual(["1Salt flats", "2Kiln room", "3Market", "4Lisbon"]);
     expect(current()).toBe(1);
-    expect(strip().querySelector<HTMLElement>(".cms-list__undo")?.hidden).toBe(false);
+    expect(undoButton().hidden).toBe(false);
     expect(liveText()).toContain("Harbour removed. 4 left. Undo: press");
-    expect(liveText()).toContain("find the Undo button in the strip.");
+    expect(liveText()).toContain("or find the Undo button in the editing bar.");
   });
 
-  test("Undo of a remove makes the restored item current", async () => {
+  test("B15: Undo pressed and gone: focus goes to the row's Tab stop, the restored item's chip", async () => {
     await mount();
     chips()[1]?.click();
     tool("remove").click();
     await settle();
-    strip().querySelector<HTMLButtonElement>(".cms-list__undo")?.click();
+    undoButton().focus();
+    undoButton().click();
     await settle();
     expect(chipNames()[1]).toBe("2Harbour");
     expect(current()).toBe(1);
+    expect(undoButton().hidden).toBe(true);
+    expect(document.activeElement).toBe(chips()[1]);
+    expect(chips()[1]?.tabIndex).toBe(0);
+  });
+
+  test("B15: the last item removed from a list with no Add: focus goes to the row's stop, Undo", async () => {
+    slides = slides.slice(0, 1);
+    document.body.innerHTML = `<main id="page">${render()}</main>`;
+    await mount({ lists: {} });
+    tool("remove").focus();
+    tool("remove").click();
+    await settle();
+    expect(chips()).toHaveLength(0);
+    expect(document.activeElement).toBe(undoButton());
+  });
+
+  test("B15: a list undressed with focus in its row: the row hides and focus goes to the bar's first action", async () => {
+    await mount();
+    chips()[0]?.focus();
+    // The list leaves the page (a host's own script, or a swap that brings none back): the row has nothing left.
+    list().remove();
+    await handle?.api.refresh();
+    await settle();
+    expect(row().hidden).toBe(true);
+    expect(bar().querySelector(".cms-bar__actions")?.contains(document.activeElement)).toBe(true);
+  });
+
+  test("B16: a dress of the list a chip drag runs in cancels the drag and says the list is busy", async () => {
+    await mount();
+    const set = chips()[3]?.parentElement as HTMLElement;
+    chips()[3]?.dispatchEvent(
+      pointer("pointerdown", { pointerType: "mouse", button: 0, pointerId: 1, clientX: 0, clientY: 0 }),
+    );
+    document.dispatchEvent(pointer("pointermove", { pointerId: 1, clientX: 300, clientY: 0 }));
+    expect(set.hasAttribute("data-dragging")).toBe(true);
+    // A refresh dresses the list again while the pointer is still down.
+    await handle?.api.refresh();
+    await settle();
+    expect(row().querySelector("[data-dragging]")).toBeNull();
+    expect(liveText()).toContain("busy");
+    document.dispatchEvent(pointer("pointerup", { pointerId: 1, clientX: 300, clientY: 0 }));
+    await settle();
+    expect(arrayCalls).toEqual([]);
+    expect(chipNames()).toEqual(["1Salt flats", "2Harbour", "3Kiln room", "4Market", "5Lisbon"]);
   });
 
   test("a refused write puts the order back and current stays on its key (P22)", async () => {
@@ -529,15 +848,13 @@ describe("writes: the item follows its key, and a write never takes the item fro
   });
 });
 
-describe("keyboard (Q11)", () => {
-  test("the strip is one Tab stop, on the current chip", async () => {
+describe("keyboard (Q11, B4, B21, B22)", () => {
+  test("the row is one Tab stop, on the current chip", async () => {
     await mount();
-    const stops = [...strip().querySelectorAll<HTMLButtonElement>("button")].filter((node) => node.tabIndex === 0);
-    expect(stops).toEqual([chips()[0]]);
+    const stops = () => [...row().querySelectorAll<HTMLButtonElement>("button")].filter((node) => node.tabIndex === 0);
+    expect(stops()).toEqual([chips()[0]]);
     chips()[2]?.click();
-    expect([...strip().querySelectorAll<HTMLButtonElement>("button")].filter((node) => node.tabIndex === 0)).toEqual([
-      chips()[0],
-    ]);
+    expect(stops()).toEqual([chips()[0]]);
   });
 
   test("arrows move between the buttons, Home and End go to the ends, and the Tab stop follows focus", async () => {
@@ -557,7 +874,6 @@ describe("keyboard (Q11)", () => {
 
   test("in RTL the arrows are mirrored", async () => {
     await mount();
-    list().setAttribute("dir", "rtl");
     vi.spyOn(window, "getComputedStyle").mockImplementation(
       () =>
         ({
@@ -571,55 +887,122 @@ describe("keyboard (Q11)", () => {
     press(chips()[0] as HTMLElement, "ArrowLeft");
     expect(document.activeElement).toBe(chips()[1]);
   });
+
+  test("B21: the skip button is a plain li, the list's last child, named for the list's noun and drawn in the frame's box", async () => {
+    await mount();
+    const skip = skipOf(list()) as HTMLElement;
+    expect(skip.tagName).toBe("LI");
+    expect(skip.getAttribute("role")).toBeNull();
+    expect(skip.classList.contains("cms-root")).toBe(true);
+    expect(skip.querySelector("button")?.textContent).toBe("Go to slide index");
+    expect(list().lastElementChild).toBe(skip);
+  });
+
+  test("B4, B22: Enter on the skip button goes to the current chip; Escape returns to the field it came from", async () => {
+    await mount();
+    chips()[2]?.click();
+    const caption = items()[2]?.querySelector<HTMLElement>("p") as HTMLElement;
+    caption.focus();
+    await settle();
+    const skip = skipOf(list())?.querySelector("button") as HTMLButtonElement;
+    skip.focus();
+    // The focus Tab makes, from the caption: happy-dom's own focus() carries no relatedTarget.
+    skip.dispatchEvent(new FocusEvent("focus", { relatedTarget: caption }));
+    skip.click();
+    await settle();
+    expect(document.activeElement).toBe(chips()[2]);
+    press(chips()[2] as HTMLButtonElement, "Escape");
+    expect(document.activeElement).toBe(caption);
+  });
+
+  test("B22: Escape closes the phone's tools first; with the field's item no longer current, it goes to the current item's first field", async () => {
+    compact = true;
+    await mount();
+    const caption = items()[0]?.querySelector<HTMLElement>("p") as HTMLElement;
+    caption.focus();
+    await settle();
+    const skip = skipOf(list())?.querySelector("button") as HTMLButtonElement;
+    skip.focus();
+    // The focus Tab makes, from the caption: happy-dom's own focus() carries no relatedTarget.
+    skip.dispatchEvent(new FocusEvent("focus", { relatedTarget: caption }));
+    skip.click();
+    await settle();
+    more()?.click();
+    expect(row().hasAttribute("data-tools-open")).toBe(true);
+    press(tool("down"), "Escape");
+    expect(row().hasAttribute("data-tools-open")).toBe(false);
+    expect(document.activeElement).toBe(more());
+    // Another item is chosen in the row: the caption's item is no longer current.
+    chips()[1]?.focus();
+    chips()[1]?.click();
+    expect(current()).toBe(1);
+    press(chips()[1] as HTMLButtonElement, "Escape");
+    expect(document.activeElement).toBe(items()[1]?.querySelector("h2"));
+  });
+
+  test("B22: focus that entered the row any other way has no return: Escape does nothing", async () => {
+    await mount();
+    chips()[1]?.focus();
+    const escape = press(chips()[1] as HTMLButtonElement, "Escape");
+    expect(escape.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(chips()[1]);
+  });
+
+  test("B21: no skip button when the row would have no button (an empty list with no Add)", async () => {
+    slides = [];
+    document.body.innerHTML = `<main id="page">${render()}</main>`;
+    await mount({ lists: {} });
+    expect(list().classList.contains("cms-list--stack")).toBe(true);
+    expect(skipOf(list())).toBeNull();
+  });
 });
 
-describe("the phone's strip: tools replace the chips (Q3, T1)", () => {
+describe("the phone's row: tools replace the chips (Q3, T1)", () => {
   beforeEach(() => {
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: query === "(hover: none)",
-      media: query,
-      addEventListener() {},
-      removeEventListener() {},
-    }));
+    compact = true;
   });
 
   test("the more button opens the tools; Close actions and Escape bring the chips back", async () => {
     await mount();
-    expect(strip().hasAttribute("data-compact")).toBe(true);
-    const more = strip().querySelector<HTMLButtonElement>(".cms-list__more") as HTMLButtonElement;
-    expect(more.parentElement).toBe(chips()[0]?.parentElement);
-    more.click();
-    expect(strip().hasAttribute("data-tools-open")).toBe(true);
+    expect(row().hasAttribute("data-compact")).toBe(true);
+    const button = more() as HTMLButtonElement;
+    expect(button.parentElement).toBe(chips()[0]?.parentElement);
+    button.click();
+    expect(row().hasAttribute("data-tools-open")).toBe(true);
     expect(document.activeElement).toBe(tool("down"));
-    const close = strip().querySelector<HTMLButtonElement>(".cms-list__close") as HTMLButtonElement;
-    expect(close.getAttribute("aria-label")).toBe("Close actions");
-    close.click();
-    expect(strip().hasAttribute("data-tools-open")).toBe(false);
-    expect(document.activeElement).toBe(more);
-    more.click();
+    expect(close().getAttribute("aria-label")).toBe("Close actions");
+    close().click();
+    expect(row().hasAttribute("data-tools-open")).toBe(false);
+    expect(document.activeElement).toBe(button);
+    button.click();
     press(tool("down"), "Escape");
-    expect(strip().hasAttribute("data-tools-open")).toBe(false);
+    expect(row().hasAttribute("data-tools-open")).toBe(false);
   });
 
   test("with the tools open, Close actions is at the start: Home reaches it, End the last tool (T1, Q11)", async () => {
     await mount();
-    strip().querySelector<HTMLButtonElement>(".cms-list__more")?.click();
-    const close = strip().querySelector<HTMLButtonElement>(".cms-list__close") as HTMLButtonElement;
+    more()?.click();
     press(tool("down"), "Home");
-    expect(document.activeElement).toBe(close);
-    press(close, "ArrowRight");
+    expect(document.activeElement).toBe(close());
+    press(close(), "ArrowRight");
     expect(document.activeElement).toBe(tool("up"));
     press(tool("up"), "End");
     expect(document.activeElement).toBe(tool("remove"));
   });
 
-  test("the tools stay open through the re-dress a write causes, and focus returns to the tool (F3)", async () => {
+  test("B24, D1: the tools stay open through the re-dress a write causes, Earlier three times, focus on the tool", async () => {
     await mount();
-    strip().querySelector<HTMLButtonElement>(".cms-list__more")?.click();
-    tool("down").click();
-    await settle();
-    expect(strip().hasAttribute("data-tools-open")).toBe(true);
-    expect(document.activeElement).toBe(tool("down"));
+    chips()[3]?.click();
+    more()?.click();
+    for (const expected of [2, 1, 0]) {
+      tool("up").focus();
+      tool("up").click();
+      await settle();
+      expect(current()).toBe(expected);
+      expect(row().hasAttribute("data-tools-open")).toBe(true);
+      expect(more()?.getAttribute("aria-expanded")).toBe("true");
+      expect(document.activeElement).toBe(tool("up"));
+    }
   });
 
   test.each(["touch", "pen"])(
@@ -627,16 +1010,12 @@ describe("the phone's strip: tools replace the chips (Q3, T1)", () => {
     async (kind) => {
       await mount();
       const set = chips()[1]?.parentElement as HTMLElement;
-      const down = new Event("pointerdown", { bubbles: true }) as Event & Record<string, unknown>;
-      Object.assign(down, { pointerType: kind, button: 0, pointerId: 1, clientX: 0, clientY: 0 });
-      chips()[1]?.dispatchEvent(down);
-      const move = new Event("pointermove", { bubbles: true }) as Event & Record<string, unknown>;
-      Object.assign(move, { pointerId: 1, clientX: 300, clientY: 0 });
-      document.dispatchEvent(move);
+      chips()[1]?.dispatchEvent(
+        pointer("pointerdown", { pointerType: kind, button: 0, pointerId: 1, clientX: 0, clientY: 0 }),
+      );
+      document.dispatchEvent(pointer("pointermove", { pointerId: 1, clientX: 300, clientY: 0 }));
       expect(set.hasAttribute("data-dragging")).toBe(false);
-      const up = new Event("pointerup", { bubbles: true }) as Event & Record<string, unknown>;
-      Object.assign(up, { pointerId: 1, clientX: 300, clientY: 0 });
-      document.dispatchEvent(up);
+      document.dispatchEvent(pointer("pointerup", { pointerId: 1, clientX: 300, clientY: 0 }));
       await settle();
       expect(arrayCalls).toEqual([]);
       expect(chipNames()[1]).toBe("2Harbour");
@@ -645,14 +1024,14 @@ describe("the phone's strip: tools replace the chips (Q3, T1)", () => {
 });
 
 describe("what the shell owns, and gives back (bounds)", () => {
-  test("one ResizeObserver per list, one capture scroll listener, all released by Done", async () => {
-    const observers: { observed: Element[]; disconnected: boolean }[] = [];
+  test("one ResizeObserver per list (the list only: no strip), one capture scroll listener, all released by Done", async () => {
+    const resize: { observed: Element[]; disconnected: boolean }[] = [];
     vi.stubGlobal(
       "ResizeObserver",
       class {
         record = { observed: [] as Element[], disconnected: false };
         constructor() {
-          observers.push(this.record);
+          resize.push(this.record);
         }
         observe(node: Element) {
           this.record.observed.push(node);
@@ -668,63 +1047,56 @@ describe("what the shell owns, and gives back (bounds)", () => {
     await mount();
     const scroll = (calls: unknown[][]) => calls.filter((call) => call[0] === "scroll");
     expect(scroll(added.mock.calls)).toHaveLength(1);
-    expect(scroll(added.mock.calls)[0]?.[2]).toMatchObject({ capture: true, passive: true });
-    const listObservers = observers.filter((entry) => entry.observed.includes(list()));
-    expect(listObservers).toHaveLength(1);
-    [...document.querySelectorAll<HTMLButtonElement>(".cms-bar button")]
-      .find((node) => node.textContent === "Done")
-      ?.click();
+    const listObservers = resize.filter((entry) => entry.observed.includes(list()));
+    expect(listObservers.map((entry) => entry.observed)).toEqual([[list()]]);
+    clickDone();
     expect(scroll(removed.mock.calls)).toHaveLength(1);
-    const bar = document.querySelector(".cms-bar");
-    expect(
-      observers
-        .filter((entry) => entry.observed.includes(list()) || (bar && entry.observed.includes(bar)))
-        .every((entry) => entry.disconnected),
-    ).toBe(true);
+    expect(listObservers.every((entry) => entry.disconnected)).toBe(true);
   });
 
-  test("the list's one observer watches the list and the strip, no ancestor (D4): a strip that changes width is centred again (R2)", async () => {
-    const observers: Element[][] = [];
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        seen: Element[] = [];
-        constructor() {
-          observers.push(this.seen);
-        }
-        observe(node: Element) {
-          this.seen.push(node);
-        }
-        unobserve() {}
-        disconnect() {}
-      },
-    );
+  test("B3: one IntersectionObserver for every stacked list, watching each copy, let go by Done", async () => {
+    document.body.innerHTML = `<main id="page">${render()}${render()}</main>`;
     await mount();
-    const mine = observers.filter((seen) => seen.includes(list()));
-    expect(mine).toHaveLength(1);
-    expect(mine[0]).toEqual([list(), strip()]);
+    const copies = [...document.querySelectorAll<HTMLElement>(`[data-edit-list="${LIST}"]`)];
+    const live = observers.filter((observer) => !observer.disconnected);
+    expect(live).toHaveLength(1);
+    expect([...(live[0]?.targets ?? [])]).toEqual(copies);
+    clickDone();
+    expect(observers.every((observer) => observer.disconnected)).toBe(true);
+    await clickEdit();
+    expect(observers.filter((observer) => !observer.disconnected)).toHaveLength(1);
+  });
+
+  test("B1: a write's swap observes the swapped-in list and lets the old one go", async () => {
+    await mount();
+    const before = list();
+    tool("down").click();
+    await settle();
+    const observer = observers.find((entry) => !entry.disconnected) as FakeObserver;
+    expect(list()).not.toBe(before);
+    expect([...observer.targets]).toEqual([list()]);
+    expect(row().hidden).toBe(false);
   });
 
   test("the bar is watched once for every stack list: one observer on the bar, not one per list", async () => {
     document.body.innerHTML = `<main id="page">${render()}${render()}</main>`;
-    const observers: Element[][] = [];
+    const seen: Element[][] = [];
     vi.stubGlobal(
       "ResizeObserver",
       class {
-        seen: Element[] = [];
+        nodes: Element[] = [];
         constructor() {
-          observers.push(this.seen);
+          seen.push(this.nodes);
         }
         observe(node: Element) {
-          this.seen.push(node);
+          this.nodes.push(node);
         }
         unobserve() {}
         disconnect() {}
       },
     );
     await mount();
-    const bar = document.querySelector(".cms-bar") as Element;
-    expect(observers.filter((seen) => seen.includes(bar))).toHaveLength(1);
+    expect(seen.filter((nodes) => nodes.includes(bar()))).toHaveLength(1);
   });
 });
 
@@ -735,6 +1107,7 @@ describe("console warnings, once per kind per list (P29, F11)", () => {
     await mount();
     expect(list().classList.contains("cms-list--stack")).toBe(false);
     expect(list().querySelector(".cms-item__tools")).not.toBeNull();
+    expect(row().hidden).toBe(true);
     expect(warn.mock.calls.filter((call) => String(call[0]).includes("layout"))).toHaveLength(1);
   });
 
@@ -768,12 +1141,12 @@ describe("console warnings, once per kind per list (P29, F11)", () => {
   });
 });
 
-describe("placement is written as custom properties from the boxes read (D4, P13, P14, D3)", () => {
+describe("the frame's placement is written as custom properties from the boxes read (D4, P13)", () => {
   const box = (l: number, t: number, w: number, h: number) =>
     ({ left: l, top: t, width: w, height: h, right: l + w, bottom: t + h, x: l, y: t, toJSON() {} }) as DOMRect;
 
-  /** The list fills a 1280 x 800 window: its box, its client box and the strip's own size are what the shell reads. */
-  function layOut(fields: Record<string, DOMRect> = {}) {
+  /** The list fills a 1280 x 800 window. */
+  function layOut() {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
     Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
     const el = list();
@@ -786,212 +1159,35 @@ describe("placement is written as custom properties from the boxes read (D4, P13
     const real = Element.prototype.getBoundingClientRect;
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
       if (this === el) return box(0, 0, 1280, 800);
-      if (this.classList.contains("cms-list__index")) return box(0, 0, 600, 56);
       if (this.classList.contains("cms-list__tag")) return box(0, 0, 100, 27);
-      const address = this.getAttribute("data-edit-field") ?? "";
-      const found = fields[address.slice(address.indexOf(":") + 1)];
-      return found ?? real.call(this);
-    });
-  }
-
-  /**
-   * A laid-out strip whose rows scroll: each chip 100px wide, the chips' row 300px wide once paint has capped the strip
-   * (`--cms-strip-max`), and as wide as all its chips before (a strip not yet sized is max-content). `scrollLeft` is
-   * clamped to the row as a browser clamps it. The tools' row is `tools` px of content in 200. Matched by class, so a
-   * re-dress's new nodes are laid out too.
-   */
-  function layOutRows(tools = 200): () => void {
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
-    Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
-    const scrolled = new WeakMap<Element, number>();
-    const sized = (node: Element) =>
-      (node.closest(".cms-list__index") as HTMLElement | null)?.style.getPropertyValue("--cms-strip-max") !== "";
-    const count = (node: Element) => node.querySelectorAll(".cms-list__chip").length;
-    const content = (node: Element): number | undefined =>
-      node.classList.contains("cms-list__chips")
-        ? count(node) * 100
-        : node.classList.contains("cms-list__tools")
-          ? tools
-          : undefined;
-    const width = (node: Element): number | undefined => {
-      if (node.matches("[data-edit-list]")) return 1280;
-      if (node.classList.contains("cms-list__chips")) return sized(node) ? 300 : count(node) * 100;
-      if (node.classList.contains("cms-list__tools")) return 200;
-      return undefined;
-    };
-    const lookup = (name: string) => {
-      for (let proto: object | null = HTMLElement.prototype; proto; proto = Object.getPrototypeOf(proto)) {
-        const found = Object.getOwnPropertyDescriptor(proto, name);
-        if (found) return found;
-      }
-      return undefined;
-    };
-    const originals = new Map<string, PropertyDescriptor | undefined>();
-    const own = new Map<string, PropertyDescriptor | undefined>();
-    const define = (
-      name: string,
-      get: (node: HTMLElement) => number | undefined,
-      set?: (node: HTMLElement, v: number) => boolean,
-    ) => {
-      const original = lookup(name);
-      originals.set(name, original);
-      own.set(name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name));
-      Object.defineProperty(HTMLElement.prototype, name, {
-        configurable: true,
-        get(this: HTMLElement) {
-          return get(this) ?? original?.get?.call(this);
-        },
-        set(this: HTMLElement, value: number) {
-          if (!set?.(this, value)) original?.set?.call(this, value);
-        },
-      });
-    };
-    const max = (node: HTMLElement) => Math.max((content(node) ?? 0) - (width(node) ?? 0), 0);
-    define("clientWidth", width);
-    define("offsetWidth", (node) => (node.matches("[data-edit-list]") ? 1280 : undefined));
-    define("clientHeight", (node) => (node.matches("[data-edit-list]") ? 800 : undefined));
-    define("scrollWidth", content);
-    define(
-      "scrollLeft",
-      (node) => (content(node) === undefined ? undefined : Math.min(scrolled.get(node) ?? 0, max(node))),
-      (node, value) => {
-        if (content(node) === undefined) return false;
-        scrolled.set(node, Math.min(Math.max(value, 0), max(node)));
-        return true;
-      },
-    );
-    const real = Element.prototype.getBoundingClientRect;
-    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-      if (this.matches("[data-edit-list]")) return box(0, 0, 1280, 800);
-      if (this.classList.contains("cms-list__index")) return box(0, 0, 600, 56);
-      if (this.classList.contains("cms-list__tag")) return box(0, 0, 100, 27);
-      if (this.classList.contains("cms-list__chips")) return box(0, 0, width(this) ?? 0, 40);
-      if (this.classList.contains("cms-list__chip")) {
-        const row = this.closest(".cms-list__chips") as HTMLElement;
-        const index = [...row.querySelectorAll(".cms-list__chip")].indexOf(this);
-        return box(index * 100 - row.scrollLeft, 0, 100, 40);
-      }
       return real.call(this);
     });
-    return () => {
-      for (const [name, descriptor] of own) {
-        if (descriptor) Object.defineProperty(HTMLElement.prototype, name, descriptor);
-        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name];
-      }
-    };
   }
-  const chipRow = () => strip().querySelector<HTMLElement>(".cms-list__chips") as HTMLElement;
 
-  test("D1, Q7: after a rebuild the current chip is scrolled in with the previous one peeking, once paint has sized the strip", async () => {
-    await mount();
-    const restore = layOutRows();
-    try {
-      window.dispatchEvent(new Event("resize"));
-      await settle();
-      chips()[1]?.click();
-      tool("down").click();
-      await settle();
-      expect(current()).toBe(2);
-      // The third chip starts at 200: scrolled so it starts 46px in, the second chip peeking before it.
-      expect(chipRow().scrollLeft).toBe(200 - 46);
-    } finally {
-      restore();
-    }
-  });
-
-  test("D1, Q7: a paint that changes the chips' size scrolls the current chip in again; one that doesn't leaves the editor's scroll", async () => {
-    await mount();
-    const restore = layOutRows();
-    try {
-      window.dispatchEvent(new Event("resize"));
-      await settle();
-      chips()[3]?.click();
-      await settle();
-      const shown = chipRow().scrollLeft;
-      expect(shown).toBe(200);
-      // The editor scrolls the chips back: a paint with the same sizes keeps their scroll.
-      chipRow().scrollLeft = 0;
-      chipRow().dispatchEvent(new Event("scroll"));
-      await settle();
-      expect(chipRow().scrollLeft).toBe(0);
-    } finally {
-      restore();
-    }
-  });
-
-  test("D3: the phone's open tools row, when it scrolls, has the chips' fade at its scrolled edges (Q7)", async () => {
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: query === "(hover: none)",
-      media: query,
-      addEventListener() {},
-      removeEventListener() {},
-    }));
-    await mount();
-    const restore = layOutRows(400);
-    try {
-      strip().querySelector<HTMLButtonElement>(".cms-list__more")?.click();
-      window.dispatchEvent(new Event("resize"));
-      await settle();
-      const row = strip().querySelector<HTMLElement>(".cms-list__tools") as HTMLElement;
-      expect(row.hasAttribute("data-cue-left")).toBe(false);
-      expect(row.hasAttribute("data-cue-right")).toBe(true);
-      row.scrollLeft = 200;
-      row.dispatchEvent(new Event("scroll"));
-      await settle();
-      expect(row.hasAttribute("data-cue-left")).toBe(true);
-      expect(row.hasAttribute("data-cue-right")).toBe(false);
-    } finally {
-      restore();
-    }
-  });
-
-  test("D3: tools that fit their row have no fade", async () => {
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: query === "(hover: none)",
-      media: query,
-      addEventListener() {},
-      removeEventListener() {},
-    }));
-    await mount();
-    const restore = layOutRows(200);
-    try {
-      strip().querySelector<HTMLButtonElement>(".cms-list__more")?.click();
-      window.dispatchEvent(new Event("resize"));
-      await settle();
-      const row = strip().querySelector<HTMLElement>(".cms-list__tools") as HTMLElement;
-      expect(row.hasAttribute("data-cue-left")).toBe(false);
-      expect(row.hasAttribute("data-cue-right")).toBe(false);
-    } finally {
-      restore();
-    }
-  });
-
-  test("the frame is the list's box inside the pad, and the strip sits at the bottom centre", async () => {
+  test("the frame is the list's box inside the pad, and the skip button is drawn at the frame's corner (B21)", async () => {
     await mount();
     layOut();
-    list().ownerDocument.defaultView?.dispatchEvent(new Event("resize"));
+    window.dispatchEvent(new Event("resize"));
     await settle();
-    const frame = list().querySelector<HTMLElement>(".cms-list__frame") as HTMLElement;
+    const frame = frameOf(list());
     expect(frame.hasAttribute("data-undrawn")).toBe(false);
     expect(frame.style.getPropertyValue("--cms-stack-left")).toBe("12px");
     expect(frame.style.getPropertyValue("--cms-stack-width")).toBe("1256px");
-    expect(strip().style.getPropertyValue("--cms-strip-left")).toBe("340px");
-    expect(strip().style.getPropertyValue("--cms-strip-top")).toBe("720px");
-    expect(strip().getAttribute("data-dock")).toBe("bottom");
+    const skip = skipOf(list()) as HTMLElement;
+    expect(skip.style.getPropertyValue("--cms-stack-left")).toBe("12px");
+    expect(skip.style.getPropertyValue("--cms-stack-top")).toBe("12px");
   });
 
-  test("code review round 6 finding 2, D4: the window is its client box, so a classic scrollbar doesn't cover the frame or the strip", async () => {
+  test("code review round 6 finding 2, D4: the window is its client box, so a classic scrollbar doesn't cover the frame", async () => {
     await mount();
     layOut();
-    // A 15px scrollbar on each axis: innerWidth/innerHeight count it, the root's client box doesn't.
     const root = document.documentElement;
     Object.defineProperty(root, "clientWidth", { configurable: true, get: () => 1265 });
     Object.defineProperty(root, "clientHeight", { configurable: true, get: () => 785 });
     try {
       window.dispatchEvent(new Event("resize"));
       await settle();
-      const frame = list().querySelector<HTMLElement>(".cms-list__frame") as HTMLElement;
-      // 12px in from the client box's right edge (1265 - 12), and its bottom (785 - 12).
+      const frame = frameOf(list());
       expect(frame.style.getPropertyValue("--cms-stack-left")).toBe("12px");
       expect(frame.style.getPropertyValue("--cms-stack-width")).toBe("1241px");
       expect(frame.style.getPropertyValue("--cms-stack-height")).toBe("761px");
@@ -1001,10 +1197,6 @@ describe("placement is written as custom properties from the boxes read (D4, P13
     }
   });
 
-  /**
-   * The list at 100,100, 800 x 500, inside a 1280 x 800 window, so the window's margin never reaches the frame. `clip`:
-   * its parent clips (`overflow: hidden`) to a smaller box, which D4 no longer reads.
-   */
   function layOutInset(clip?: DOMRect) {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
     Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
@@ -1025,15 +1217,12 @@ describe("placement is written as custom properties from the boxes read (D4, P13
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
       if (this === el) return box(100, 100, 800, 500);
       if (this === parent) return clip ?? box(0, 0, 1280, 800);
-      if (this.classList.contains("cms-list__index")) return box(0, 0, 600, 56);
       if (this.classList.contains("cms-list__tag")) return box(0, 0, 100, 27);
       return real.call(this);
     });
   }
-  const frameBox = () => {
-    const frame = list().querySelector<HTMLElement>(".cms-list__frame") as HTMLElement;
-    return ["left", "top", "width", "height"].map((name) => frame.style.getPropertyValue(`--cms-stack-${name}`));
-  };
+  const frameBox = () =>
+    ["left", "top", "width", "height"].map((name) => frameOf(list()).style.getPropertyValue(`--cms-stack-${name}`));
 
   test("D4: the frame is the list's own padding box inset by the pad, wherever the list sits in the window", async () => {
     await mount();
@@ -1053,7 +1242,6 @@ describe("placement is written as custom properties from the boxes read (D4, P13
       window.dispatchEvent(new Event("resize"));
       await settle();
       expect(frameBox()).toEqual(["12px", "12px", "776px", "476px"]);
-      expect(strip().hasAttribute("data-undrawn")).toBe(false);
     } finally {
       style.remove();
     }
@@ -1075,89 +1263,194 @@ describe("placement is written as custom properties from the boxes read (D4, P13
     }
   });
 
-  test("D3: a field under the bottom strip, in any item, docks the strip at the top for the whole list", async () => {
-    await mount();
-    layOut({ "hero[_key=s4].caption": box(40, 740, 400, 40) });
-    list().ownerDocument.defaultView?.dispatchEvent(new Event("resize"));
-    await settle();
-    expect(strip().getAttribute("data-dock")).toBe("top");
-    chips()[1]?.click();
-    await settle();
-    expect(strip().getAttribute("data-dock")).toBe("top");
-  });
-
-  test("no inline style but custom properties (CSP)", async () => {
+  test("no inline style but custom properties (CSP), in the host list and in the row", async () => {
     await mount();
     layOut();
     window.dispatchEvent(new Event("resize"));
     await settle();
-    const styled = [...document.querySelectorAll<HTMLElement>("[style]")].filter((node) => list().contains(node));
+    const styled = [...document.querySelectorAll<HTMLElement>("[style]")].filter(
+      (node) => list().contains(node) || row().contains(node),
+    );
     expect(styled.length).toBeGreaterThan(0);
     for (const node of styled) expect(node.getAttribute("style")).toMatch(/^(\s*--[\w-]+:[^;]+;?)+\s*$/);
   });
 
-  test("a list with no box draws nothing and is measured again on the next paint (F7)", async () => {
+  test("a list with no box draws no frame and is measured again on the next paint (F7)", async () => {
     await mount();
-    expect(strip().hasAttribute("data-undrawn")).toBe(true);
+    expect(frameOf(list()).hasAttribute("data-undrawn")).toBe(true);
     layOut();
-    list().ownerDocument.defaultView?.dispatchEvent(new Event("resize"));
+    window.dispatchEvent(new Event("resize"));
     await settle();
-    expect(strip().hasAttribute("data-undrawn")).toBe(false);
+    expect(frameOf(list()).hasAttribute("data-undrawn")).toBe(false);
+  });
+});
+
+describe("the chips' scroll and fade (Q7, D1, D3)", () => {
+  const box = (l: number, t: number, w: number, h: number) =>
+    ({ left: l, top: t, width: w, height: h, right: l + w, bottom: t + h, x: l, y: t, toJSON() {} }) as DOMRect;
+
+  /**
+   * The row's rows scroll: each chip 100px wide in a 300px chips' row, the tools' row `tools` px of content in 200.
+   * `scrollLeft` is clamped as a browser clamps it. Matched by class.
+   */
+  function layOutRows(tools = 200): () => void {
+    const scrolled = new WeakMap<Element, number>();
+    const count = (node: Element) => node.querySelectorAll(".cms-list__chip").length;
+    const content = (node: Element): number | undefined =>
+      node.classList.contains("cms-list__chips")
+        ? count(node) * 100
+        : node.classList.contains("cms-list__tools")
+          ? tools
+          : undefined;
+    const width = (node: Element): number | undefined =>
+      node.classList.contains("cms-list__chips") ? 300 : node.classList.contains("cms-list__tools") ? 200 : undefined;
+    const lookup = (name: string) => {
+      for (let proto: object | null = HTMLElement.prototype; proto; proto = Object.getPrototypeOf(proto)) {
+        const found = Object.getOwnPropertyDescriptor(proto, name);
+        if (found) return found;
+      }
+      return undefined;
+    };
+    const own = new Map<string, PropertyDescriptor | undefined>();
+    const define = (
+      name: string,
+      get: (node: HTMLElement) => number | undefined,
+      set?: (node: HTMLElement, v: number) => boolean,
+    ) => {
+      const original = lookup(name);
+      own.set(name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name));
+      Object.defineProperty(HTMLElement.prototype, name, {
+        configurable: true,
+        get(this: HTMLElement) {
+          return get(this) ?? original?.get?.call(this);
+        },
+        set(this: HTMLElement, value: number) {
+          if (!set?.(this, value)) original?.set?.call(this, value);
+        },
+      });
+    };
+    const max = (node: HTMLElement) => Math.max((content(node) ?? 0) - (width(node) ?? 0), 0);
+    define("clientWidth", width);
+    define("scrollWidth", content);
+    define(
+      "scrollLeft",
+      (node) => (content(node) === undefined ? undefined : Math.min(scrolled.get(node) ?? 0, max(node))),
+      (node, value) => {
+        if (content(node) === undefined) return false;
+        scrolled.set(node, Math.min(Math.max(value, 0), max(node)));
+        return true;
+      },
+    );
+    const real = Element.prototype.getBoundingClientRect;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this.classList.contains("cms-list__chips")) return box(0, 0, width(this) ?? 0, 40);
+      if (this.classList.contains("cms-list__chip")) {
+        const chipsRow = this.closest(".cms-list__chips") as HTMLElement;
+        const index = [...chipsRow.querySelectorAll(".cms-list__chip")].indexOf(this);
+        return box(index * 100 - chipsRow.scrollLeft, 0, 100, 40);
+      }
+      return real.call(this);
+    });
+    return () => {
+      for (const [name, descriptor] of own) {
+        if (descriptor) Object.defineProperty(HTMLElement.prototype, name, descriptor);
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name];
+      }
+    };
+  }
+  const chipRow = () => row().querySelector<HTMLElement>(".cms-list__chips") as HTMLElement;
+
+  test("D1, Q7: a switch scrolls the current chip in with the previous one peeking; a write keeps that", async () => {
+    const restore = layOutRows();
+    try {
+      await mount();
+      chips()[3]?.click();
+      // The fourth chip starts at 300: scrolled so it starts 46px in, the third peeking before it (clamped at 200).
+      expect(chipRow().scrollLeft).toBe(200);
+      chips()[1]?.click();
+      tool("down").click();
+      await settle();
+      expect(current()).toBe(2);
+      expect(chipRow().scrollLeft).toBe(200 - 46);
+    } finally {
+      restore();
+    }
+  });
+
+  test("B1, Q7: a refresh that changes nothing leaves the editor's own scroll of the chips", async () => {
+    const restore = layOutRows();
+    try {
+      await mount();
+      chipRow().scrollLeft = 120;
+      chipRow().dispatchEvent(new Event("scroll"));
+      await handle?.api.refresh();
+      await settle();
+      expect(chipRow().scrollLeft).toBe(120);
+    } finally {
+      restore();
+    }
+  });
+
+  test("Q7: the chips' row fades at a scrolled edge only", async () => {
+    const restore = layOutRows();
+    try {
+      await mount();
+      expect(chipRow().hasAttribute("data-cue-left")).toBe(false);
+      expect(chipRow().hasAttribute("data-cue-right")).toBe(true);
+      chipRow().scrollLeft = 200;
+      chipRow().dispatchEvent(new Event("scroll"));
+      expect(chipRow().hasAttribute("data-cue-left")).toBe(true);
+      expect(chipRow().hasAttribute("data-cue-right")).toBe(false);
+    } finally {
+      restore();
+    }
+  });
+
+  test("D3: the phone's open tools row, when it scrolls, has the chips' fade at its scrolled edges; one that fits has none", async () => {
+    compact = true;
+    const restore = layOutRows(400);
+    try {
+      await mount();
+      more()?.click();
+      const tools = row().querySelector<HTMLElement>(".cms-list__tools") as HTMLElement;
+      expect(tools.hasAttribute("data-cue-left")).toBe(false);
+      expect(tools.hasAttribute("data-cue-right")).toBe(true);
+      tools.scrollLeft = 200;
+      tools.dispatchEvent(new Event("scroll"));
+      expect(tools.hasAttribute("data-cue-left")).toBe(true);
+      expect(tools.hasAttribute("data-cue-right")).toBe(false);
+    } finally {
+      restore();
+    }
   });
 });
 
 describe("a chip's name is read again when its label field changes (F9)", () => {
-  test("a label field edited on the page shows in its chip at the next paint", async () => {
+  test("a label field rendered on the page shows in its chip", async () => {
     await mount();
     const title = items()[2]?.querySelector("h2") as HTMLElement;
+    title.click();
     title.textContent = "Brick kiln";
-    window.dispatchEvent(new Event("resize"));
+    title.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     await settle();
     expect(chipNames()[2]).toBe("3Brick kiln");
   });
 });
 
-describe("the strip's state has one writer (S1 to S7, code review round 1)", () => {
-  let touch: boolean;
-  /** The list's box: laid out, so every paint is drawn and its layout (not a guess) decides compact. */
-  let listBox: DOMRect;
-  const box = (l: number, t: number, w: number, h: number) =>
-    ({ left: l, top: t, width: w, height: h, right: l + w, bottom: t + h, x: l, y: t, toJSON() {} }) as DOMRect;
-  beforeEach(() => {
-    touch = false;
-    listBox = box(0, 0, 1280, 800);
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
-    Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
-    const real = Element.prototype.getBoundingClientRect;
-    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-      if (this.matches("[data-edit-list]")) return listBox;
-      if (this.classList.contains("cms-list__index")) return box(0, 0, 600, 56);
-      if (this.classList.contains("cms-list__tag")) return box(0, 0, 100, 27);
-      return real.call(this);
-    });
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: query === "(hover: none)" && touch,
-      media: query,
-      addEventListener() {},
-      removeEventListener() {},
-    }));
-  });
-
-  const buttons = () => [...strip().querySelectorAll<HTMLButtonElement>("button")];
+describe("the row's state has one writer (S1 to S7)", () => {
+  const buttons = () => [...row().querySelectorAll<HTMLButtonElement>("button")];
   const stops = () => buttons().filter((node) => node.tabIndex === 0);
-  const more = () => strip().querySelector<HTMLButtonElement>(".cms-list__more");
-  const close = () => strip().querySelector<HTMLButtonElement>(".cms-list__close") as HTMLButtonElement;
-  const toolsGroup = () => strip().querySelector<HTMLElement>('[role="group"]') as HTMLElement;
-  /** S2, read from what the strip shows: which buttons a Tab stop or an arrow may reach now. */
+  const toolsGroup = () => row().querySelector<HTMLElement>('[role="group"]') as HTMLElement;
+  /** S2, read from what the row shows: which buttons a Tab stop or an arrow may reach now. */
   const reachable = (node: HTMLButtonElement): boolean => {
-    if (!strip().contains(node) || node.closest("[hidden]")) return false;
-    const compact = strip().hasAttribute("data-compact");
-    const open = strip().hasAttribute("data-tools-open");
+    if (!row().contains(node) || node.closest("[hidden]")) return false;
+    const isCompact = row().hasAttribute("data-compact");
+    const open = row().hasAttribute("data-tools-open");
     const hasCurrent = current() >= 0;
-    if (node.classList.contains("cms-list__more")) return compact && !open && hasCurrent;
-    if (node.classList.contains("cms-list__close")) return compact && open;
-    if (node.classList.contains("cms-list__tool")) return hasCurrent && (!compact || open);
-    return !(compact && open);
+    if (node.classList.contains("cms-list__more")) return isCompact && !open && hasCurrent;
+    if (node.classList.contains("cms-list__close")) return isCompact && open;
+    if (node.classList.contains("cms-list__tool")) return hasCurrent && (!isCompact || open);
+    return !(isCompact && open);
   };
   /** S3 and S1: exactly one Tab stop, reachable, and `aria-expanded` saying what `data-tools-open` says. */
   const expectSound = (label = "") => {
@@ -1166,103 +1459,46 @@ describe("the strip's state has one writer (S1 to S7, code review round 1)", () 
     const node = more();
     if (node)
       expect(node.getAttribute("aria-expanded"), `${label}: aria-expanded`).toBe(
-        String(strip().hasAttribute("data-tools-open")),
+        String(row().hasAttribute("data-tools-open")),
       );
   };
-  const flipCompact = async (on: boolean) => {
-    touch = on;
-    window.dispatchEvent(new Event("resize"));
-    await settle();
-  };
 
-  test("finding 1, S3: the Tab stop on a tool moves to the current chip when the strip turns compact", async () => {
+  test("finding 1, S3: the Tab stop on a tool moves to the current chip when the row turns compact", async () => {
     await mount();
     tool("down").focus();
     expect(stops()).toEqual([tool("down")]);
-    await flipCompact(true);
-    expect(strip().hasAttribute("data-compact")).toBe(true);
+    await setCompact(true);
+    expect(row().hasAttribute("data-compact")).toBe(true);
     expectSound("compact");
     expect(stops()).toEqual([chips()[0]]);
   });
 
-  test("finding 1, S3: a re-dress with the phone's tools open puts the Tab stop where the open row is, not on a hidden chip", async () => {
-    touch = true;
+  test("B15: the focused tool the phone layout hides gives focus to the row's Tab stop", async () => {
+    await mount();
+    tool("down").focus();
+    await setCompact(true);
+    expect(document.activeElement).toBe(chips()[0]);
+  });
+
+  test("finding 1, S3: a re-dress with the phone's tools open keeps the Tab stop where the open row is", async () => {
+    compact = true;
     await mount();
     more()?.click();
     tool("duplicate").click();
     await settle();
-    expect(strip().hasAttribute("data-tools-open")).toBe(true);
+    expect(row().hasAttribute("data-tools-open")).toBe(true);
     expectSound("after the re-dress");
-  });
-
-  test("D1: a layout flip closes the phone's tools, so after widening Escape is no longer swallowed", async () => {
-    touch = true;
-    await mount();
-    more()?.click();
-    expect(strip().hasAttribute("data-tools-open")).toBe(true);
-    await flipCompact(false);
-    expect(strip().hasAttribute("data-tools-open")).toBe(false);
-    expect(more()?.getAttribute("aria-expanded")).toBe("false");
-    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
-    tool("down").dispatchEvent(escape);
-    expect(escape.defaultPrevented).toBe(false);
-    // And back to compact: the tools stay closed, the chips show.
-    await flipCompact(true);
-    expect(strip().hasAttribute("data-tools-open")).toBe(false);
-    expectSound("compact again");
-  });
-
-  test("code review round 4 finding 2, D1: a paint that draws nothing keeps the layout, so a narrow window's open tools stay open", async () => {
-    // No touch: a frame narrower than the strip's full row is what makes the strip compact.
-    listBox = box(0, 0, 400, 800);
-    await mount();
-    expect(strip().hasAttribute("data-compact")).toBe(true);
-    more()?.click();
-    expect(strip().hasAttribute("data-tools-open")).toBe(true);
-    // The list loses its box (a carousel hides it, a tab panel closes): the paint draws nothing, and is no flip.
-    listBox = box(0, 0, 0, 0);
-    window.dispatchEvent(new Event("resize"));
-    await settle();
-    expect(strip().hasAttribute("data-undrawn")).toBe(true);
-    expect(strip().hasAttribute("data-compact")).toBe(true);
-    expect(strip().hasAttribute("data-tools-open")).toBe(true);
-    // Drawn again at the same width: still the same layout, the tools still open.
-    listBox = box(0, 0, 400, 800);
-    window.dispatchEvent(new Event("resize"));
-    await settle();
-    expect(strip().hasAttribute("data-undrawn")).toBe(false);
-    expect(strip().hasAttribute("data-tools-open")).toBe(true);
-    expectSound("drawn again");
-  });
-
-  test("D1: a write pressed in the phone's tools keeps them open, Earlier three times in a row", async () => {
-    touch = true;
-    await mount();
-    chips()[3]?.click();
-    more()?.click();
-    for (const expected of [2, 1, 0]) {
-      tool("up").focus();
-      tool("up").click();
-      await settle();
-      expect(current()).toBe(expected);
-      expect(strip().hasAttribute("data-tools-open")).toBe(true);
-      expectSound(`at ${expected}`);
-    }
   });
 
   test("finding 2, S6: a drag that ends with no click doesn't swallow the next keyboard activation of a chip", async () => {
     await mount();
     const set = chips()[3]?.parentElement as HTMLElement;
-    const down = new Event("pointerdown", { bubbles: true }) as Event & Record<string, unknown>;
-    Object.assign(down, { pointerType: "mouse", button: 0, pointerId: 1, clientX: 0, clientY: 0 });
-    chips()[3]?.dispatchEvent(down);
-    const move = new Event("pointermove", { bubbles: true }) as Event & Record<string, unknown>;
-    Object.assign(move, { pointerId: 1, clientX: 300, clientY: 0 });
-    document.dispatchEvent(move);
+    chips()[3]?.dispatchEvent(
+      pointer("pointerdown", { pointerType: "mouse", button: 0, pointerId: 1, clientX: 0, clientY: 0 }),
+    );
+    document.dispatchEvent(pointer("pointermove", { pointerId: 1, clientX: 300, clientY: 0 }));
     expect(set.hasAttribute("data-dragging")).toBe(true);
-    // Escape ends the drag; no pointer click follows on the chip.
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-    // A keyboard activation: the button's click with detail 0.
     chips()[1]?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 0 }));
     expect(current()).toBe(1);
   });
@@ -1270,36 +1506,13 @@ describe("the strip's state has one writer (S1 to S7, code review round 1)", () 
   test("S6: the pointer click a drag's release makes on its chip is still swallowed", async () => {
     await mount();
     const chip = chips()[3] as HTMLButtonElement;
-    const down = new Event("pointerdown", { bubbles: true }) as Event & Record<string, unknown>;
-    Object.assign(down, { pointerType: "mouse", button: 0, pointerId: 1, clientX: 0, clientY: 0 });
-    chip.dispatchEvent(down);
-    const move = new Event("pointermove", { bubbles: true }) as Event & Record<string, unknown>;
-    Object.assign(move, { pointerId: 1, clientX: 300, clientY: 0 });
-    document.dispatchEvent(move);
-    const up = new Event("pointerup", { bubbles: true }) as Event & Record<string, unknown>;
-    Object.assign(up, { pointerId: 1, clientX: 300, clientY: 0 });
-    document.dispatchEvent(up);
+    chip.dispatchEvent(
+      pointer("pointerdown", { pointerType: "mouse", button: 0, pointerId: 1, clientX: 0, clientY: 0 }),
+    );
+    document.dispatchEvent(pointer("pointermove", { pointerId: 1, clientX: 300, clientY: 0 }));
+    document.dispatchEvent(pointer("pointerup", { pointerId: 1, clientX: 300, clientY: 0 }));
     chip.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
     expect(current()).toBe(0);
-  });
-
-  test("code review round 3 finding 2, S7: after a chip drag, focus lost to the re-dress goes to the moved item's chip, not a tool", async () => {
-    await mount();
-    const down = new Event("pointerdown", { bubbles: true }) as Event & Record<string, unknown>;
-    Object.assign(down, { pointerType: "mouse", button: 0, pointerId: 1, clientX: 0, clientY: 0 });
-    chips()[1]?.dispatchEvent(down);
-    const move = new Event("pointermove", { bubbles: true }) as Event & Record<string, unknown>;
-    Object.assign(move, { pointerId: 1, clientX: 300, clientY: 0 });
-    document.dispatchEvent(move);
-    const up = new Event("pointerup", { bubbles: true }) as Event & Record<string, unknown>;
-    Object.assign(up, { pointerId: 1, clientX: 300, clientY: 0 });
-    document.dispatchEvent(up);
-    await settle();
-    expect(arrayCalls).toHaveLength(1);
-    // The drag moved "Harbour" to the end; the first item stays current (a drop never switches).
-    expect(chipNames()).toEqual(["1Salt flats", "2Kiln room", "3Market", "4Lisbon", "5Harbour"]);
-    expect(current()).toBe(0);
-    expect(document.activeElement).toBe(chips()[4]);
   });
 
   /**
@@ -1307,24 +1520,28 @@ describe("the strip's state has one writer (S1 to S7, code review round 1)", () 
    * browser (focus falls to the body); happy-dom doesn't, so the blur is made here. e2e proves it in Chromium.
    */
   const dragChip = (chip: HTMLButtonElement, ...xs: number[]) => {
-    const down = new Event("pointerdown", { bubbles: true }) as Event & Record<string, unknown>;
-    Object.assign(down, { pointerType: "mouse", button: 0, pointerId: 1, clientX: 0, clientY: 0 });
     chip.focus();
-    chip.dispatchEvent(down);
-    for (const clientX of xs) {
-      const move = new Event("pointermove", { bubbles: true }) as Event & Record<string, unknown>;
-      Object.assign(move, { pointerId: 1, clientX, clientY: 0 });
-      document.dispatchEvent(move);
-    }
+    chip.dispatchEvent(
+      pointer("pointerdown", { pointerType: "mouse", button: 0, pointerId: 1, clientX: 0, clientY: 0 }),
+    );
+    for (const clientX of xs) document.dispatchEvent(pointer("pointermove", { pointerId: 1, clientX, clientY: 0 }));
     expect(chip.parentElement?.hasAttribute("data-dragging")).toBe(true);
     chip.blur();
     expect(document.activeElement).toBe(document.body);
   };
-  const pointer = (type: string, clientX: number) => {
-    const event = new Event(type, { bubbles: true }) as Event & Record<string, unknown>;
-    Object.assign(event, { pointerId: 1, clientX, clientY: 0 });
-    document.dispatchEvent(event);
-  };
+  const release = (type: string, clientX: number) =>
+    document.dispatchEvent(pointer(type, { pointerId: 1, clientX, clientY: 0 }));
+
+  test("code review round 3 finding 2, S7: after a written chip drag, focus lost to the body goes to the moved item's chip", async () => {
+    await mount();
+    dragChip(chips()[1] as HTMLButtonElement, 300);
+    release("pointerup", 300);
+    await settle();
+    expect(arrayCalls).toHaveLength(1);
+    expect(chipNames()).toEqual(["1Salt flats", "2Kiln room", "3Market", "4Lisbon", "5Harbour"]);
+    expect(current()).toBe(0);
+    expect(document.activeElement).toBe(chips()[4]);
+  });
 
   test("code review round 6 finding 1, S7: a chip drag cancelled by Escape gives focus back to the dragged chip", async () => {
     await mount();
@@ -1339,16 +1556,15 @@ describe("the strip's state has one writer (S1 to S7, code review round 1)", () 
     await mount();
     const chip = chips()[3] as HTMLButtonElement;
     dragChip(chip, 300);
-    pointer("pointercancel", 300);
+    release("pointercancel", 300);
     expect(document.activeElement).toBe(chip);
   });
 
   test("code review round 6 finding 1, S7: a chip dropped where it started writes nothing and keeps focus on it", async () => {
     await mount();
     const chip = chips()[0] as HTMLButtonElement;
-    // To the end, then back to the start: the order is the one it began with.
     dragChip(chip, 300, -10);
-    pointer("pointerup", -10);
+    release("pointerup", -10);
     await settle();
     expect(arrayCalls).toEqual([]);
     expect(document.activeElement).toBe(chip);
@@ -1363,7 +1579,7 @@ describe("the strip's state has one writer (S1 to S7, code review round 1)", () 
         : real(input, init),
     );
     dragChip(chips()[1] as HTMLButtonElement, 300);
-    pointer("pointerup", 300);
+    release("pointerup", 300);
     await settle();
     expect(chipNames()).toEqual(["1Salt flats", "2Harbour", "3Kiln room", "4Market", "5Lisbon"]);
     expect(document.activeElement).toBe(chips()[1]);
@@ -1385,69 +1601,36 @@ describe("the strip's state has one writer (S1 to S7, code review round 1)", () 
     const set = chips()[0]?.parentElement as HTMLElement;
     const button = more() as HTMLButtonElement;
     expect(button.parentElement).toBe(set);
-    const down = new Event("pointerdown", { bubbles: true }) as Event & Record<string, unknown>;
-    Object.assign(down, { pointerType: "mouse", button: 0, pointerId: 1, clientX: 0, clientY: 0 });
-    button.dispatchEvent(down);
-    const move = new Event("pointermove", { bubbles: true }) as Event & Record<string, unknown>;
-    Object.assign(move, { pointerId: 1, clientX: 300, clientY: 0 });
-    document.dispatchEvent(move);
+    button.dispatchEvent(
+      pointer("pointerdown", { pointerType: "mouse", button: 0, pointerId: 1, clientX: 0, clientY: 0 }),
+    );
+    release("pointermove", 300);
     expect(set.hasAttribute("data-dragging")).toBe(false);
-    const up = new Event("pointerup", { bubbles: true }) as Event & Record<string, unknown>;
-    Object.assign(up, { pointerId: 1, clientX: 300, clientY: 0 });
-    document.dispatchEvent(up);
+    release("pointerup", 300);
     await settle();
     expect(arrayCalls).toEqual([]);
     expect(chipNames()[0]).toBe("1Salt flats");
-  });
-
-  test("finding 3, S1: aria-expanded on the more button follows data-tools-open through the re-dress a write causes", async () => {
-    touch = true;
-    await mount();
-    more()?.click();
-    tool("down").click();
-    await settle();
-    expect(strip().hasAttribute("data-tools-open")).toBe(true);
-    expect(more()?.getAttribute("aria-expanded")).toBe("true");
   });
 
   test("finding 4, S4: a list without canAct has no more button, so the phone's tools can't open", async () => {
     slides = slides.map(({ title, caption }) => ({ title, caption }));
     document.body.innerHTML = `<main id="page">${render()}</main>`;
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    touch = true;
+    compact = true;
     await mount();
-    expect(strip().hasAttribute("data-compact")).toBe(true);
+    expect(row().hasAttribute("data-compact")).toBe(true);
     const node = more();
     expect(node === null || node.closest("[hidden]") !== null).toBe(true);
     node?.click();
-    expect(strip().hasAttribute("data-tools-open")).toBe(false);
+    expect(row().hasAttribute("data-tools-open")).toBe(false);
     expectSound("no canAct");
-  });
-
-  test("finding 5, S7: an Add that lands while the editor is on another chip gives focus back to that chip, not to a tool", async () => {
-    await mount();
-    let release: () => void = () => undefined;
-    arrayGate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    addButton().focus();
-    addButton().click();
-    await settle();
-    // The editor chooses the second item while the Add is on its way; the swap replaces the chip they are on.
-    chips()[1]?.focus();
-    chips()[1]?.click();
-    release();
-    await settle();
-    expect(chips()).toHaveLength(6);
-    expect(current()).toBe(1);
-    expect(document.activeElement).toBe(chips()[1]);
   });
 
   test("S7: focus the editor put outside the list stays there when an Add lands on another item", async () => {
     await mount();
-    let release: () => void = () => undefined;
+    let open: () => void = () => undefined;
     arrayGate = new Promise<void>((resolve) => {
-      release = resolve;
+      open = resolve;
     });
     addButton().click();
     await settle();
@@ -1455,13 +1638,13 @@ describe("the strip's state has one writer (S1 to S7, code review round 1)", () 
     const outside = document.createElement("button");
     document.body.append(outside);
     outside.focus();
-    release();
+    open();
     await settle();
     expect(document.activeElement).toBe(outside);
     outside.remove();
   });
 
-  test("finding 6, S5: with no item left the tools are hidden and unreachable, and the strip says it is empty", async () => {
+  test("finding 6, S5: with no item left the tools are hidden and unreachable, and the row says it is empty", async () => {
     slides = slides.slice(0, 1);
     document.body.innerHTML = `<main id="page">${render()}</main>`;
     await mount();
@@ -1470,8 +1653,8 @@ describe("the strip's state has one writer (S1 to S7, code review round 1)", () 
     await settle();
     expect(chips()).toHaveLength(0);
     expect(toolsGroup().closest("[hidden]")).not.toBeNull();
-    expect(strip().hasAttribute("data-empty")).toBe(true);
-    expect(strip().hasAttribute("data-tools-open")).toBe(false);
+    expect(row().hasAttribute("data-empty")).toBe(true);
+    expect(row().hasAttribute("data-tools-open")).toBe(false);
     expectSound("empty");
   });
 
@@ -1514,9 +1697,8 @@ describe("the strip's state has one writer (S1 to S7, code review round 1)", () 
             if (reachable(close())) close().click();
             break;
           case "compact":
-            await flipCompact(!touch);
-            // D1: a layout flip closes the phone's tools.
-            expect(strip().hasAttribute("data-tools-open"), `seed ${seed}: closed after a flip`).toBe(false);
+            await setCompact(!compact);
+            expect(row().hasAttribute("data-tools-open"), `seed ${seed}: closed after a flip`).toBe(false);
             break;
           case "focus":
             pick(buttons().filter(reachable))?.focus();
@@ -1532,7 +1714,6 @@ describe("the strip's state has one writer (S1 to S7, code review round 1)", () 
             }
             break;
           case "redress":
-            // Every write detaches and dresses the list again (F3): Add is the one that works on an empty list too.
             if (reachable(addButton())) {
               addButton().focus();
               addButton().click();
@@ -1544,6 +1725,9 @@ describe("the strip's state has one writer (S1 to S7, code review round 1)", () 
         }
         await settle();
         expectSound(`seed ${seed}: ${steps.join(", ")}`);
+        // B15: focus in the row is on a button it shows, never lost to the body by the row's own render.
+        if (row().contains(document.activeElement))
+          expect(reachable(document.activeElement as HTMLButtonElement), `seed ${seed}: focus reachable`).toBe(true);
       }
     },
     20_000,

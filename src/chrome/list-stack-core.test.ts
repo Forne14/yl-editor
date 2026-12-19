@@ -3,12 +3,9 @@
 import { describe, expect, test } from "vitest";
 import {
   chipCues,
-  chooseDock,
   frameInset,
   frameArea,
   initialStack,
-  isCompact,
-  placeStrip,
   scaleOf,
   scrollDelta,
   stackStep,
@@ -23,7 +20,7 @@ const rect = (l: number, t: number, r: number, b: number): Rect => ({ l, t, r, b
 
 /** A started stack on `current`, with the epoch the editor has reached. */
 function at(current: string | undefined, ids: readonly string[] = IDS, extra: Partial<StackState> = {}): StackState {
-  return { ids, current, epoch: 1, started: true, toolsOpen: false, held: false, ...extra };
+  return { ...initialStack, ids, current, epoch: 1, started: true, toolsOpen: false, ...extra };
 }
 
 function run(state: StackState, event: StackEvent): { state: StackState; effects: StackEffect[] } {
@@ -261,81 +258,35 @@ describe("what survives a rebuild: the item, not the view (D1)", () => {
   });
 
   test.each([
+    ["a write's swap", ["a", "b", "d", "c", "e"]],
     ["Discard", IDS],
     ["Restore", ["a", "c", "e"]],
     ["catch-up", ["c", "a"]],
-    ["swap", IDS],
     ["refresh", ["e", "d", "c", "b", "a"]],
-  ])("D1: %s re-dresses the list with no write from the tools: the tools close, the item stays", (_name, ids) => {
+  ])("B24: %s re-dresses the list and the phone's tools stay as they were: the row is never rebuilt", (_name, ids) => {
     const next = run(open(), { type: "dress", ids });
-    expect(next.state.toolsOpen).toBe(false);
+    expect(next.state.toolsOpen).toBe(true);
     expect(next.state.current).toBe("c");
+    expect(run(at("c"), { type: "dress", ids }).state.toolsOpen).toBe(false);
   });
 
-  test("D1: a write pressed in the open tools keeps them open through its re-dresses (Earlier three times)", () => {
+  test("B24, D1: Earlier three times from the open tools keeps them open through every re-dress", () => {
     let state = open("d");
     for (const ids of [
       ["a", "b", "d", "c", "e"],
       ["a", "d", "b", "c", "e"],
       ["d", "a", "b", "c", "e"],
     ]) {
-      state = run(state, { type: "toolsPress" }).state;
-      expect(state.held).toBe(true);
-      // Every copy of the list is dressed again: each re-dress keeps them.
       state = run(state, { type: "dress", ids }).state;
-      state = run(state, { type: "dress", ids }).state;
+      state = run(state, { type: "moved", ids }).state;
       expect(state.toolsOpen).toBe(true);
       expect(state.current).toBe("d");
-      state = run(state, { type: "toolsWritten" }).state;
-      expect(state.held).toBe(false);
-      expect(state.toolsOpen).toBe(true);
     }
   });
 
-  test("D1: Remove and Duplicate pressed in the tools keep them open on the item they land on", () => {
-    let state = run(open("b"), { type: "toolsPress" }).state;
-    state = run(state, { type: "dress", ids: ["a", "c", "d", "e"] }).state;
-    state = run(state, { type: "removed", ids: ["a", "c", "d", "e"], id: "b" }).state;
-    expect(state.current).toBe("c");
-    expect(state.toolsOpen).toBe(true);
-    state = run(run(state, { type: "toolsWritten" }).state, { type: "toolsPress" }).state;
-    const ids = ["a", "c", "n", "d", "e"];
-    state = run(state, { type: "dress", ids }).state;
-    state = run(state, { type: "landed", kind: "duplicate", ids, id: "n", epoch: state.epoch, focusFree: true }).state;
-    expect(state.current).toBe("n");
-    expect(state.toolsOpen).toBe(true);
-  });
-
-  test("D1: a write that has settled holds nothing: the next re-dress closes the tools", () => {
-    let state = run(open(), { type: "toolsPress" }).state;
-    state = run(state, { type: "toolsWritten" }).state;
-    expect(run(state, { type: "dress", ids: IDS }).state.toolsOpen).toBe(false);
-  });
-
-  test("D1: a press with the tools closed (the wide strip) holds nothing and opens nothing", () => {
-    const next = run(at("c"), { type: "toolsPress" });
-    expect(next.state.held).toBe(false);
-    expect(run(next.state, { type: "dress", ids: IDS }).state.toolsOpen).toBe(false);
-  });
-
-  test("D1: the editor closes the tools or flips the layout while the write runs: its re-dress leaves them closed", () => {
-    const held = run(open(), { type: "toolsPress" }).state;
-    for (const event of [{ type: "closeTools" }, { type: "flip" }, { type: "switch", id: "a" }] as const) {
-      const closed = run(held, event).state;
-      expect(run(closed, { type: "dress", ids: IDS }).state.toolsOpen, event.type).toBe(false);
-    }
-  });
-
-  test("D1: a settled write on a list not started yet (after Done) changes nothing", () => {
-    expect(run(initialStack, { type: "toolsWritten" })).toEqual({ state: initialStack, effects: [] });
-    expect(run(initialStack, { type: "toolsPress" })).toEqual({ state: initialStack, effects: [] });
-  });
-
-  test("D1: Done lets go of a held write with everything else", () => {
-    expect(run(run(open(), { type: "toolsPress" }).state, { type: "done" }).state).toEqual({
-      ...initialStack,
-      epoch: 1,
-    });
+  test("B24: the tools-hold is gone: the state has no `held`", () => {
+    expect(Object.keys(run(open(), { type: "dress", ids: IDS }).state)).not.toContain("held");
+    expect(Object.keys(initialStack)).not.toContain("held");
   });
 });
 
@@ -409,106 +360,6 @@ describe("placement math", () => {
     expect(frameArea({ ...base, list: rect(0, 0, 20, 20), bar: undefined })).toBeUndefined();
   });
 
-  const strip = { w: 600, h: 56 };
-  test("the strip sits at the bottom centre of the visible frame, 12px above its edge (R2)", () => {
-    const placed = placeStrip({
-      area: rect(12, 12, 1268, 712),
-      home: rect(12, 12, 1268, 788),
-      strip,
-      gap: 12,
-      dock: "bottom",
-      topClear: 0,
-    });
-    expect(placed).toEqual({ left: 340, top: 644, maxWidth: 1232, pinned: true });
-  });
-
-  test("D3: docked at the top it clears the tag (Q4)", () => {
-    const placed = placeStrip({
-      area: rect(12, 12, 1268, 712),
-      home: rect(12, 12, 1268, 788),
-      strip,
-      gap: 12,
-      dock: "top",
-      topClear: 27,
-    });
-    expect(placed.top).toBe(12 + 12 + 27);
-  });
-
-  test("a strip wider than the frame is capped to it and starts at its edge", () => {
-    const placed = placeStrip({
-      area: rect(0, 0, 400, 600),
-      home: rect(0, 0, 400, 600),
-      strip: { w: 900, h: 56 },
-      gap: 12,
-      dock: "bottom",
-      topClear: 0,
-    });
-    expect(placed.left).toBe(12);
-    expect(placed.maxWidth).toBe(376);
-  });
-
-  test("when the visible part is shorter than the strip it sits at the list's own edge and scrolls away with it (P14, Q6)", () => {
-    const placed = placeStrip({
-      area: rect(12, 12, 1268, 60),
-      home: rect(12, -400, 1268, 300),
-      strip,
-      gap: 12,
-      dock: "bottom",
-      topClear: 0,
-    });
-    expect(placed).toEqual({ left: 340, top: 232, maxWidth: 1232, pinned: false });
-  });
-
-  // Code review round 4 finding 4, D3: docked at the top the strip starts `topClear` below the area's top, so it is
-  // pinned to the area only when the area holds the tag's clearance, the strip and a gap at each end. Area 12..(12 + h).
-  test.each([
-    { dock: "bottom", height: 80, pinned: true },
-    { dock: "bottom", height: 79, pinned: false },
-    { dock: "top", height: 107, pinned: true },
-    { dock: "top", height: 106, pinned: false },
-    { dock: "top", height: 80, pinned: false },
-  ] as const)(
-    "$dock dock in an area $height tall (strip 56, gap 12, topClear 27): pinned $pinned",
-    ({ dock, height, pinned }) => {
-      const placed = placeStrip({
-        area: rect(12, 12, 1268, 12 + height),
-        home: rect(12, -400, 1268, 300),
-        strip,
-        gap: 12,
-        dock,
-        topClear: 27,
-      });
-      expect(placed.pinned).toBe(pinned);
-      if (pinned) {
-        // Pinned, the strip and its gaps lie inside the area.
-        expect(placed.top).toBeGreaterThanOrEqual(12 + 12);
-        expect(placed.top + strip.h).toBeLessThanOrEqual(12 + height - 12);
-      }
-    },
-  );
-
-  test("D3 decides once per list from every item's fields: any field under the bottom strip docks it at the top", () => {
-    const bottom = rect(340, 644, 940, 700);
-    const top = rect(340, 49, 940, 105);
-    const caption = rect(40, 650, 400, 690);
-    const heading = rect(40, 100, 400, 140);
-    expect(chooseDock(bottom, top, [caption])).toBe("top");
-    expect(chooseDock(bottom, top, [])).toBe("bottom");
-    expect(chooseDock(bottom, top, [rect(40, 300, 400, 340)])).toBe("bottom");
-    // Covered at both ends: the bottom is kept (a documented limit).
-    expect(chooseDock(bottom, top, [caption, heading])).toBe("bottom");
-  });
-
-  test("a field only touching the strip's edge is not covered", () => {
-    expect(chooseDock(rect(0, 100, 100, 200), rect(0, 0, 100, 50), [rect(0, 50, 100, 100)])).toBe("bottom");
-  });
-
-  test("the strip is compact on touch, or when the frame is narrower than the strip's full row", () => {
-    expect(isCompact(1232, 900, false)).toBe(false);
-    expect(isCompact(390, 900, false)).toBe(true);
-    expect(isCompact(1232, 900, true)).toBe(true);
-  });
-
   test("the current chip is scrolled in with the previous one peeking out, in either direction (Q7)", () => {
     expect(scrollDelta(rect(300, 0, 400, 40), rect(10, 0, 380, 56), 46, false)).toBe(244);
     expect(scrollDelta(rect(10, 0, 100, 40), rect(10, 0, 380, 56), 46, false)).toBe(-46);
@@ -576,8 +427,6 @@ function randomEvent(next: () => number, state: StackState): StackEvent {
     "openTools",
     "closeTools",
     "flip",
-    "toolsPress",
-    "toolsWritten",
     "done",
   ] as const);
   switch (kind) {
@@ -627,12 +476,10 @@ describe("invariants over random event sequences", () => {
       }
       // The tools are open only for an item, and never opened on a list without canAct (S4).
       if (state.toolsOpen) expect(state.current, label).toBeDefined();
-      // D1: a flip closes the tools; a re-dress keeps them only while a write pressed in them is held.
+      // D1: a flip closes the tools. B24: a re-dress never does; only an empty list leaves none open.
       if (event.type === "flip") expect(state.toolsOpen, label).toBe(false);
-      if (event.type === "dress" && before.started && !before.held) expect(state.toolsOpen, label).toBe(false);
-      // Only a press in the open tools holds a write, and only its settling (or Done, or Edit) lets go.
-      if (state.held && !before.held) expect(event.type === "toolsPress" && before.toolsOpen, label).toBe(true);
-      if (event.type === "toolsWritten") expect(state.held, label).toBe(false);
+      if (event.type === "dress" && before.started)
+        expect(state.toolsOpen, label).toBe(before.toolsOpen && state.current !== undefined);
       // A refused openTools changes nothing.
       if (event.type === "openTools" && (!event.canAct || before.current === undefined))
         expect(state, label).toEqual(before);
