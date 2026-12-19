@@ -67,7 +67,7 @@ import {
   type ListRecord,
 } from "./lists.ts";
 import { attachStack, stackId, type StackHost } from "./list-stack.ts";
-import { initialStack, stackStep, type Rect, type StackEvent, type StackState } from "./list-stack-core.ts";
+import { initialStack, stackStep, type StackEvent, type StackState } from "./list-stack-core.ts";
 import { initialRow, onScreen, rowStep, type RowEvent } from "./list-stack-row-core.ts";
 import { createStackRow, rowHasButton } from "./list-stack-row.ts";
 import { attachGroup, createOutlineWatch, createWarnings, scanGroups, type GroupRecord } from "./groups.ts";
@@ -335,6 +335,21 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     live,
     descriptions,
   ]);
+
+  // B18: the bar's height, px, as `--cms-bar-h` on the chrome root, so a surface above the bar (the sheet) clears it
+  // when the row or the schedule line makes it taller. One ResizeObserver on the bar, watching it while editing (the
+  // mount and Edit observe, Done lets go: not editing, the bar is hidden and nothing reads it); the disposer
+  // disconnects it.
+  const barObserver =
+    typeof ResizeObserver === "undefined"
+      ? undefined
+      : new ResizeObserver(() => {
+          const height = Math.round(bar.getBoundingClientRect().height * 100) / 100;
+          chrome.style.setProperty("--cms-bar-h", `${height}px`);
+        });
+  // The mount starts editing (`editing` is true until Done), so the bar is watched from here.
+  barObserver?.observe(bar);
+  disposer.add(() => barObserver?.disconnect());
 
   let fields: FieldRecord[] = [];
   let byElement = new Map<HTMLElement, FieldRecord>();
@@ -1282,6 +1297,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     editing = next;
     bar.hidden = !next;
     enterButton.hidden = next;
+    if (next) barObserver?.observe(bar);
+    else barObserver?.unobserve(bar);
     if (next) {
       for (const record of fields) attachRecord(record);
       for (const list of lists) attachListRecord(list);
@@ -1473,10 +1490,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   // - Bounds: one IntersectionObserver (created at the first stacked dressing, disconnected by Done and the disposer),
   //   one `ratios` entry per observed copy (deleted with its dressing), one focusin, one focusout and one pointerdown
   //   listener on the document and one `change` listener on the media query, for the mount's lifetime.
-  // - The bar's box is read here once and handed to every stack list's frame through one subscription (F8).
+  // - B18: one ResizeObserver on the bar for the mount's lifetime writes its height as `--cms-bar-h` on the chrome root
+  //   (the sheet clears a taller bar). No stack list reads the bar (B10): its frame is CSS over the list's own box.
   // - Focus into a stacked item shows that item first (P17): Go to field takes readiness's `focusTarget` (exact path).
-  // - D4: a stack's frame is drawn inside the list's own box, the window and the bar; nothing here reads or watches the
-  //   list's ancestors. D5: only a mouse drags a chip; a pen or a finger reorders with Earlier and Later.
+  // - B10: a stack's frame is the list's own box inset by the pad; nothing here reads or watches the list's ancestors,
+  //   the window or the bar for it. D5: only a mouse drags a chip; a pen or a finger reorders with Earlier and Later.
   const stacks = new Map<string, StackState>();
   const stackIds = (list: ListRecord) => list.items.map(stackId);
   const stackCurrent = (list: ListRecord) => stacks.get(list.id)?.current;
@@ -1748,55 +1766,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     },
   };
 
-  let barRect: Rect | undefined;
-  let barRead = false;
-  const barWatchers = new Set<() => void>();
-  const readBar = () => {
-    barRead = true;
-    const box = bar.getBoundingClientRect();
-    barRect =
-      bar.hidden || box.width <= 0 || box.height <= 0
-        ? undefined
-        : { l: box.left, t: box.top, r: box.right, b: box.bottom };
-  };
-  const barChanged = () => {
-    readBar();
-    for (const watcher of barWatchers) watcher();
-  };
-  // Held only while a stack list is dressed: the observer and the listener go with the last one (Done leaves none).
-  let barObserver: ResizeObserver | undefined;
-  let barWatching = false;
-  const startBarWatch = () => {
-    barWatching = true;
-    if (typeof ResizeObserver !== "undefined") {
-      barObserver = new ResizeObserver(barChanged);
-      barObserver.observe(bar);
-    }
-    window.addEventListener("resize", barChanged);
-  };
-  const stopBarWatch = () => {
-    if (!barWatching) return;
-    barWatching = false;
-    barObserver?.disconnect();
-    barObserver = undefined;
-    window.removeEventListener("resize", barChanged);
-  };
-  disposer.add(stopBarWatch);
-  const barBox = {
-    box: () => {
-      if (!barRead) readBar();
-      return barRect;
-    },
-    subscribe: (callback: () => void) => {
-      if (barWatchers.size === 0) startBarWatch();
-      barWatchers.add(callback);
-      return () => {
-        if (!barWatchers.delete(callback)) return;
-        if (barWatchers.size === 0) stopBarWatch();
-      };
-    },
-  };
-
   /** A field of a stacked list's item the editor is about to reach by Go to field or an open: its item shows first (P17). */
   function revealStacked(element: HTMLElement): void {
     for (const list of lists) {
@@ -1832,7 +1801,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         rowReturn = { list: list.id, from };
         stackRow.focusStop();
       },
-      bar: barBox,
       warn: (kind, message) => warnList(list, kind, message),
     };
     attachStack(list, strings, handlers, host);

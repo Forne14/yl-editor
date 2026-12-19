@@ -1,5 +1,5 @@
-// The stacked list's rules (#83), pure: `(state, event) → { state, effects }`, and the placement of its frame as
-// numbers. No DOM, no timers, no `fetch`: the shell (list-stack.ts, mount.ts) reads the boxes, hands them in, and
+// The stacked list's rules (#83), pure: `(state, event) → { state, effects }`, and the radius share of its frame's
+// inset. No DOM, no timers, no `fetch`: the shell (list-stack.ts, mount.ts) reads the boxes, hands them in, and
 // carries the effects out. Policy: docs/specs/2026-12-83-stacked-lists-policy.md.
 //
 // Invariants of the area:
@@ -27,7 +27,8 @@
 // - Bounds. One state per list, shared by all its dressed copies (D2: the mount keys it by `docKey:path`, so a choice
 //   in one copy is current in every copy and the epoch is per list). Every event is O(items); no effect repeats: `show`
 //   only when current changed (Edit always says where it landed), `release` only on Done.
-// - The frame's placement is pure arithmetic over boxes the shell read (D4, P13): `frameInset`, `scaleOf`, `frameArea`.
+// - The frame's placement (B10): the list's own box inset by max(pad, 0.3 × its own radius). CSS insets it in the list
+//   and takes the max; the one number the chrome hands it is `roundInset`, from the list's computed corners.
 // - The fade (`chipCues`, on the chips' row and the phone's open tools, D3): an edge shows its cue only while more than
 //   the threshold of the row is scrolled out past it, counted from the row's start in either direction; a row that fits
 //   shows none.
@@ -160,65 +161,25 @@ export function stackStep(state: StackState, event: StackEvent): { state: StackS
 
 // ---------- Placement ----------
 
-/** B10, P13: 0.3 of the list's largest corner radius, from its computed corners; a percentage is of the smaller side. */
-export function roundInset(corners: readonly string[], width: number, height: number): number {
-  void corners;
-  void width;
-  void height;
-  throw new Error("not implemented");
-}
-
-/** How far inside the list's box the frame is drawn: the pad, or 0.3 of the list's own radius when that is more (P13, D4). */
-export function frameInset(pad: number, radius: number): number {
-  return Math.max(pad, 0.3 * radius);
-}
-
-/** A box's scale, from its rendered width over its layout width; a box with no width is unscaled (F7). */
-export function scaleOf(rectWidth: number, offsetWidth: number): number {
-  return rectWidth > 0 && offsetWidth > 0 ? rectWidth / offsetWidth : 1;
-}
-
-const empty = (box: Rect) => box.r - box.l <= 0 || box.b - box.t <= 0;
-const meet = (a: Rect, b: Rect): Rect => ({
-  l: Math.max(a.l, b.l),
-  t: Math.max(a.t, b.t),
-  r: Math.min(a.r, b.r),
-  b: Math.min(a.b, b.b),
-});
+/** P13: the frame's inset is at least this share of the list's own largest corner radius. */
+const ROUND_SHARE = 0.3;
 
 /**
- * Where the frame is drawn (D4). `home`: the list's padding box inset by `frameInset` (where the frame falls back to when
- * the list is mostly scrolled away). `area`: `home` inside the window, less `margin` (max(gap, safe area) per edge), and
- * on the side of the bar the window's centre is not on. Undefined when the inset box has no area.
+ * B10, P13: 0.3 of the list's largest corner radius, from its four computed `border-*-radius` values as the engine gives
+ * them (`60px`, `20px 40px`, `10%`). A percentage is of the list's smaller side (`width`, `height`: its border box, in
+ * its own px); a value with no length, or a box with no size under a percentage, counts as 0. CSS takes the max of this
+ * and the pad (chrome.css, stacked lists), so the pad token is never parsed.
  */
-export function frameArea(input: {
-  list: Rect;
-  /** The list pad as the browser resolved it. */
-  pad: number;
-  /** The list's own largest corner radius, in px. */
-  radius: number;
-  viewport: Rect;
-  margin: Rect;
-  gap: number;
-  bar: Rect | undefined;
-}): { area: Rect; home: Rect } | undefined {
-  const by = frameInset(input.pad, input.radius);
-  const { list } = input;
-  const home = { l: list.l + by, t: list.t + by, r: list.r - by, b: list.b - by };
-  if (empty(home)) return undefined;
-  const { viewport, margin, bar } = input;
-  let area = meet(home, {
-    l: viewport.l + margin.l,
-    t: viewport.t + margin.t,
-    r: viewport.r - margin.r,
-    b: viewport.b - margin.b,
-  });
-  if (bar && !empty(bar)) {
-    const centre = (viewport.t + viewport.b) / 2;
-    if ((bar.t + bar.b) / 2 > centre) area = { ...area, b: Math.min(area.b, bar.t - input.gap) };
-    else area = { ...area, t: Math.max(area.t, bar.b + input.gap) };
+export function roundInset(corners: readonly string[], width: number, height: number): number {
+  let largest = 0;
+  for (const corner of corners) {
+    const value = corner.trim().split(/\s+/)[0] ?? "";
+    const parsed = Number.parseFloat(value);
+    if (!Number.isFinite(parsed)) continue;
+    const side = Math.min(width, height);
+    largest = Math.max(largest, value.endsWith("%") ? (side > 0 ? (parsed / 100) * side : 0) : parsed);
   }
-  return { area: empty(area) ? home : area, home };
+  return ROUND_SHARE * largest;
 }
 
 /**

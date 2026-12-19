@@ -1067,8 +1067,9 @@ describe("what the shell owns, and gives back (bounds)", () => {
     const addedOnWindow = vi.spyOn(window, "addEventListener");
     await mount();
     const scroll = (calls: unknown[][]) => calls.filter((call) => call[0] === "scroll");
+    // The document's capture listener was the clamp's; the window's one scroll listener is the badge's (mount), not the stack's.
     expect(scroll(added.mock.calls)).toHaveLength(0);
-    expect(scroll(addedOnWindow.mock.calls)).toHaveLength(0);
+    expect(scroll(addedOnWindow.mock.calls)).toHaveLength(1);
     const listObservers = resize.filter((entry) => entry.observed.includes(list()));
     expect(listObservers.map((entry) => entry.observed)).toEqual([[list()]]);
     clickDone();

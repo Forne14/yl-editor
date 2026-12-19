@@ -399,9 +399,12 @@
 :where(.cms-sheet) {
   position: fixed;
   right: max(var(--cms-space-4), env(safe-area-inset-right));
-  /* It rises by what the inset lifts the bar. Its height then stops at the top inset: the same sum, from 100%. */
+  /* Two controls and a gap up, or the bar's height (--cms-bar-h, from the chrome, B18) and a gap each side when the
+   * bar is taller (the slide index row, the schedule line), then what the inset lifts the bar. Its height then stops
+   * at the top inset: the same sum, from 100%. */
   bottom: calc(
-    var(--cms-control-h) * 2 + var(--cms-space-5) + max(0rem, env(safe-area-inset-bottom) - var(--cms-space-4))
+    max(var(--cms-control-h) * 2 + var(--cms-space-5), var(--cms-bar-h, 0rem) + 2 * var(--cms-space-4)) +
+      max(0rem, env(safe-area-inset-bottom) - var(--cms-space-4))
   );
   z-index: var(--cms-z);
   width: min(
@@ -410,8 +413,8 @@
   );
   max-height: min(
     var(--cms-sheet-max-h),
-    100% - var(--cms-control-h) * 2 - var(--cms-space-5) - max(0rem, env(safe-area-inset-bottom) - var(--cms-space-4)) -
-      env(safe-area-inset-top)
+    100% - max(var(--cms-control-h) * 2 + var(--cms-space-5), var(--cms-bar-h, 0rem) + 2 * var(--cms-space-4)) -
+      max(0rem, env(safe-area-inset-bottom) - var(--cms-space-4)) - env(safe-area-inset-top)
   );
   overflow: auto;
   padding: var(--cms-space-4);
@@ -1341,11 +1344,12 @@
  * - The chrome hides the items that aren't current (R3), with zero specificity so a host's own rule wins; the host's
  *   contract (docs/chrome.md) is to render every item paintable while editing. The current item keeps its fields' own
  *   outlines (F2: the per-item field rules above skip a stack).
- * - The frame is inside the list's own box (D4), inset and cut to the window by the chrome (--cms-stack-*), its border
- *   drawn inside that area (border-box). The ring (B2, [data-chosen]) makes it solid while the bar's row shows the
- *   list. The skip button (B21, [data-skip]) sits absolutely at the frame's top inline start, from the same custom
- *   properties, never in flow, visually hidden until focused. Both wait for the chrome's first measure
- *   ([data-undrawn]).
+ * - The frame is the list's own padding box inset by max(--cms-list-pad, --cms-stack-round), the chrome writing only
+ *   the second (0.3 of the list's own radius, B10, P13), its border drawn inside that area (border-box). It is
+ *   positioned in the list, so it scrolls with the page: no window, safe area or bar clamp. The ring (B2,
+ *   [data-chosen]) makes it solid while the bar's row shows the list. The skip button (B21, [data-skip]) sits
+ *   absolutely at the frame's top inline start, from the same inset, never in flow, visually hidden until focused. A
+ *   frame with no area hides both ([data-undrawn]).
  * - The row (.cms-list__index, first in the bar) is one line the bar's whole width, ruled off from the bar's text
  *   under it. Wide: the list's label, the chips, Add, Undo, then the tools. Compact (the bar's breakpoint,
  *   [data-compact]): the label, the chips and Add; the current chip's more button swaps the chips for a close control
@@ -1369,11 +1373,9 @@
 :where(.cms-list--stack > .cms-root.cms-list__frame) {
   z-index: calc(var(--cms-z) - 1);
   box-sizing: border-box;
-  top: var(--cms-stack-top, 0);
-  right: auto;
-  left: var(--cms-stack-left, 0);
-  width: var(--cms-stack-width, 100%);
-  height: var(--cms-stack-height, 100%);
+  inset: max(var(--cms-list-pad), var(--cms-stack-round, 0rem));
+  width: auto;
+  height: auto;
   outline: thin solid var(--cms-list-halo, color-mix(in srgb, var(--cms-bg) 85%, transparent));
   outline-offset: 0;
 }
@@ -1391,22 +1393,11 @@
   transform: none;
 }
 
-/* Never drawn: the chrome reads the lengths a token leaves unresolved (the pad, the gap, the safe area) from this
- * element's computed style. */
-:where(.cms-root.cms-list__probe) {
-  display: none;
-  top: 0;
-  left: var(--cms-list-pad);
-  height: var(--cms-space-3);
-  padding: max(var(--cms-space-3), env(safe-area-inset-top)) max(var(--cms-space-3), env(safe-area-inset-right))
-    max(var(--cms-space-3), env(safe-area-inset-bottom)) max(var(--cms-space-3), env(safe-area-inset-left));
-}
-
 /* B4, B21: the skip button, a plain item of the host list, absolute inside the frame's box. */
 :where(.cms-list--stack > .cms-root[data-skip]) {
   position: absolute;
-  top: calc(var(--cms-stack-top, 0%) + var(--cms-space-2));
-  left: calc(var(--cms-stack-left, 0%) + var(--cms-space-2));
+  top: calc(max(var(--cms-list-pad), var(--cms-stack-round, 0rem)) + var(--cms-space-2));
+  left: calc(max(var(--cms-list-pad), var(--cms-stack-round, 0rem)) + var(--cms-space-2));
   z-index: var(--cms-z);
   margin: 0;
   padding: 0;

@@ -1,45 +1,36 @@
 // A stacked keyed list's chrome in the host list (#83, D7): one frame on the list's box with its tag, the skip button
 // (B4, B21), and the host's items shown one at a time. The slide index (chips, Add, Undo, tools) is a row in the editing
-// bar (list-stack-row.ts), never a node of the host list. The rules are list-stack-core.ts's; this file reads the page's
-// boxes, draws the frame, and takes it all back out. It borrows the host's elements as lists.ts does: classes and
-// `.cms-root` children only, positions only through custom properties (CSP-safe), `detach` gives every one back.
+// bar (list-stack-row.ts), never a node of the host list. The rules are list-stack-core.ts's; this file reads the list's
+// radius, hands it to the frame, and takes it all back out. It borrows the host's elements as lists.ts does: classes and
+// `.cms-root` children only, lengths only through custom properties (CSP-safe), `detach` gives every one back.
 //
 // Invariants of the area:
-// - What is dressed is decided from the markup (`data-edit-list-layout="stack"`), never from layout. Layout decides only
-//   where the frame (and the skip button inside its box) is drawn (`frameArea`).
+// - What is dressed is decided from the markup (`data-edit-list-layout="stack"`), never from layout. Layout decides
+//   nothing here: the frame's place is CSS over the list's own box.
 // - Host markup. On the list: `cms-list cms-list--stack`; on each item: `cms-item`, and `cms-item--current` on the
-//   current one. Children added, appended last: the frame (with the tag and a probe, `aria-hidden`), then the skip
-//   button's plain role-less `li`/`div` while the row would have a button (`skip(on)`, B21). It is the list's last
-//   child: a host `:last-child` rule on items no longer matches the last item while editing (as with the frame).
-//   The frame carries `data-chosen` (the ring, B2) while the bar's row shows this list. All of it comes off in
-//   `detach`, through `addHostClass`/`removeHostClass` and `remove()`.
-// - Geometry is read from rendered boxes only, the list's and the window's (its client box,
-//   `documentElement.clientWidth`/`clientHeight`, which a classic scrollbar is not part of; `innerWidth`/`innerHeight`
-//   only where the engine gives the root no box, review round 6 finding 2): the list's padding box through
-//   `clientLeft`/`clientWidth`, its own scale divided out (`scaleOf`), its own radius, and lengths a custom property
-//   would leave unresolved (the pad, the gap, the safe area) from a probe element whose real properties the browser
-//   resolves. A box with no area draws nothing (`data-undrawn`), read again next paint.
-// - D4: the frame is drawn inside the list's own box (`frameArea`), whatever its ancestors clip: no ancestor is read or
-//   observed. The window less its safe area and the bar is cut to once, in `frameArea`. All is read again each paint.
-//   The skip button takes the frame's top-left from the same paint (B21: inside the frame's box, never in flow).
+//   current one. Children added, appended last: the frame (with the tag, `aria-hidden`), then the skip button's plain
+//   role-less `li`/`div` while the row would have a button (`skip(on)`, B21). It is the list's last child: a host
+//   `:last-child` rule on items no longer matches the last item while editing (as with the frame). The frame carries
+//   `data-chosen` (the ring, B2) while the bar's row shows this list. All of it comes off in `detach`, through
+//   `addHostClass`/`removeHostClass` and `remove()`.
+// - B10: the frame is the list's own padding box inset by max(--cms-list-pad, 0.3 × the list's own largest radius),
+//   absolutely positioned in the list by CSS (chrome.css, stacked lists), so it scrolls with the page: nothing reads the
+//   window, the safe area, the bar or any ancestor, and nothing listens to scroll. The one number written is
+//   `--cms-stack-round` (`roundInset` of the list's computed corners, in the list's own px: no scale to divide out), on
+//   the frame and the skip button, which CSS places at the frame's top inline start, inside its box (B21).
+// - A frame with no area (the list smaller than twice its inset, or no box) draws nothing (`data-undrawn` on the frame
+//   and the skip button), read from the frame's own client box after the property is written; read again when the
+//   list resizes.
 // - Paint order: the frame, its halo and its tag above every item whatever the host's z-index (chrome.css, stacked
 //   lists). The frame takes no pointer.
 // - B4, B22: the skip button remembers the field focus came from (`relatedTarget` of its focus, when inside the list)
 //   and hands it to the mount on Enter, which holds it as the row's return target.
-// - One paint per animation frame (`schedule`). Bounds, per list: one ResizeObserver (the list, D4: no ancestor), one
-//   capture scroll listener on the document, one window resize listener, one subscription to the bar's box (the mount
-//   owns the bar and reads it once, F8). `detach` releases all four, the frame request and every node and class, and
-//   runs at most once per attach.
+// - Bounds, per list: one ResizeObserver on the list (a percentage radius follows its box; a host radius that changes
+//   with a breakpoint comes with a resize), painting in its callback, no frame request. `detach` releases it and every
+//   node and class, and runs at most once per attach.
 import { addHostClass, element, removeHostClass } from "./dom.ts";
-import {
-  buildListTag,
-  computedPixels,
-  FRAME_PAD,
-  type ItemRecord,
-  type ListHandlers,
-  type ListRecord,
-} from "./lists.ts";
-import { frameArea, scaleOf, type Rect } from "./list-stack-core.ts";
+import { buildListTag, type ItemRecord, type ListHandlers, type ListRecord } from "./lists.ts";
+import { roundInset } from "./list-stack-core.ts";
 import { format, type Strings } from "./strings.ts";
 
 /** What names an item in the stack: its `_key`, or its path when it has none (F5). */
@@ -51,33 +42,8 @@ export interface StackHost {
   current: string | undefined;
   /** B4: Enter on the skip button. `from`: the element focus came to it from, inside the list. */
   toRow(from: HTMLElement | undefined): void;
-  /** The bar's box, read once by the mount; `subscribe` returns what releases the subscription. */
-  bar: { box(): Rect | undefined; subscribe(callback: () => void): () => void };
   /** A console warning, once per kind per list per mount (the mount decides). */
   warn(kind: string, message: string): void;
-}
-
-function paddingRect(node: HTMLElement): { box: Rect; scale: number } {
-  const rect = node.getBoundingClientRect();
-  const scale = scaleOf(rect.width, node.offsetWidth);
-  if (node.clientWidth === 0 && node.clientHeight === 0)
-    return { box: { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom }, scale };
-  const l = rect.left + node.clientLeft * scale;
-  const t = rect.top + node.clientTop * scale;
-  return { box: { l, t, r: l + node.clientWidth * scale, b: t + node.clientHeight * scale }, scale };
-}
-
-/** The list's largest corner radius in px (P13, D4): 0 where the engine gives none; a percentage is of the smaller side. */
-function radiusOf(node: HTMLElement, box: Rect): number {
-  const style = getComputedStyle(node);
-  let largest = 0;
-  for (const corner of ["top-left", "top-right", "bottom-right", "bottom-left"]) {
-    const value = style.getPropertyValue(`border-${corner}-radius`).trim().split(/\s+/)[0] ?? "";
-    const parsed = Number.parseFloat(value);
-    if (!Number.isFinite(parsed)) continue;
-    largest = Math.max(largest, value.endsWith("%") ? (parsed / 100) * Math.min(box.r - box.l, box.b - box.t) : parsed);
-  }
-  return largest;
 }
 
 export function attachStack(record: ListRecord, strings: Strings, handlers: ListHandlers, host: StackHost): void {
@@ -96,12 +62,10 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
     dressed.push(item.element);
   }
 
-  // The frame, with the tag (inside, at its top inline end, P15) and the probe that resolves the lengths tokens hold.
+  // The frame, with the tag inside, at its top inline end (P15).
   const tag = buildListTag(info, strings, items.length, false);
-  const probe = element("span", { class: "cms-root cms-list__probe", "aria-hidden": "true" });
   const frame = element(childTag, { class: "cms-root cms-list__frame", "aria-hidden": "true", "data-undrawn": "" }, [
     tag,
-    probe,
   ]);
   list.append(frame);
 
@@ -140,64 +104,24 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
     }
     const item = itemOf(currentId);
     if (item) hostHides(item);
-    schedule();
   };
 
-  // ---------- The painter (the frame, and the skip button inside its box) ----------
-  const px = (value: number) => `${Math.round(value * 100) / 100}px`;
+  // ---------- The painter (B10: the radius share of the inset; CSS does the rest) ----------
   const paint = () => {
-    const origin = paddingRect(list);
-    const k = origin.scale;
-    const style = getComputedStyle(probe);
-    const pad = computedPixels(style, "left", FRAME_PAD) * k;
-    const gap = computedPixels(style, "height", FRAME_PAD) * k;
-    const side = (name: string) => Math.max(computedPixels(style, `padding-${name}`, 0) * k, gap);
-    const placed = frameArea({
-      list: origin.box,
-      pad,
-      radius: radiusOf(list, origin.box) * k,
-      // The window's client box: a classic scrollbar is not part of it (innerWidth/innerHeight count it). An engine
-      // that gives the root no box (0) falls back to the inner size.
-      viewport: {
-        l: 0,
-        t: 0,
-        r: document.documentElement.clientWidth || window.innerWidth,
-        b: document.documentElement.clientHeight || window.innerHeight,
-      },
-      margin: { l: side("left"), t: side("top"), r: side("right"), b: side("bottom") },
-      gap,
-      bar: host.bar.box(),
-    });
-    if (!placed) {
-      frame.setAttribute("data-undrawn", "");
-      skip.setAttribute("data-undrawn", "");
-      return;
-    }
-    frame.removeAttribute("data-undrawn");
-    skip.removeAttribute("data-undrawn");
-    const { area } = placed;
-    const local = (value: number, from: number) => px((value - from) / k);
+    const style = getComputedStyle(list);
+    const corners = ["top-left", "top-right", "bottom-right", "bottom-left"].map((corner) =>
+      style.getPropertyValue(`border-${corner}-radius`),
+    );
+    const round = `${Math.round(roundInset(corners, list.offsetWidth, list.offsetHeight) * 100) / 100}px`;
+    for (const node of [frame, skip]) node.style.setProperty("--cms-stack-round", round);
+    const drawn = frame.clientWidth > 0 && frame.clientHeight > 0;
     for (const node of [frame, skip]) {
-      node.style.setProperty("--cms-stack-left", local(area.l, origin.box.l));
-      node.style.setProperty("--cms-stack-top", local(area.t, origin.box.t));
+      if (drawn) node.removeAttribute("data-undrawn");
+      else node.setAttribute("data-undrawn", "");
     }
-    frame.style.setProperty("--cms-stack-width", px((area.r - area.l) / k));
-    frame.style.setProperty("--cms-stack-height", px((area.b - area.t) / k));
   };
-  let frameRequest: number | undefined;
-  const schedule = () => {
-    if (frameRequest !== undefined) return;
-    frameRequest = requestAnimationFrame(() => {
-      frameRequest = undefined;
-      paint();
-    });
-  };
-  const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(schedule);
+  const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => paint());
   observer?.observe(list);
-  // Any scroll in the document moves the window's view of the list (P14).
-  document.addEventListener("scroll", schedule, { capture: true, passive: true });
-  window.addEventListener("resize", schedule);
-  const releaseBar = host.bar.subscribe(schedule);
 
   record.paint = paint;
   // A chip drag runs in the bar's row; the mount asks the row (B16).
@@ -223,10 +147,6 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
 
   record.detach = () => {
     observer?.disconnect();
-    document.removeEventListener("scroll", schedule, { capture: true });
-    window.removeEventListener("resize", schedule);
-    releaseBar();
-    if (frameRequest !== undefined) cancelAnimationFrame(frameRequest);
     frame.remove();
     skip.remove();
     for (const node of dressed) removeHostClass(node, "cms-item", "cms-item--current");

@@ -131,6 +131,7 @@ describe("which list (B2, B20)", () => {
   test("B20: the engaged list scrolled away, focus outside: the row falls back to the most visible list passing B3", () => {
     const { state, effects } = run([
       edit(["x", "y", "z"]),
+      ratio("x", 1),
       focus("x"),
       focus(undefined),
       ratio("y", 0.3),
@@ -209,7 +210,7 @@ describe("an undoable removal keeps the row (B11)", () => {
     expect(moved.effects.at(-1)).toEqual({ type: "show", id: "y", was: "x" });
   });
 
-  test("B11: an undoable removal in a list the row doesn't show holds nothing", () => {
+  test("B11: an undoable removal in a list the row doesn't show holds nothing: the row falls back to it as to any (B20)", () => {
     const state = run([
       edit(["x", "y"]),
       ratio("x", 1),
@@ -218,7 +219,8 @@ describe("an undoable removal keeps the row (B11)", () => {
       { type: "undoable", ids: ["y"] },
     ]).state;
     expect(state.shown).toBe("x");
-    expect(run([focus(undefined), ratio("x", 0)], state).state.shown).toBeUndefined();
+    expect(run([focus(undefined), ratio("x", 0)], state).state.shown).toBe("y");
+    expect(run([focus(undefined), ratio("y", 0), ratio("x", 0)], state).state.shown).toBeUndefined();
   });
 });
 

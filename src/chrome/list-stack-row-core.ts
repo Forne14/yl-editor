@@ -15,9 +15,11 @@
 //   decides which list a focus belongs to, B20).
 // - Chosen (B2, B20, B11), the list the row is about:
 //   * held: the list chosen now, while a removal from it can be undone, stays chosen whatever else happens (B11);
-//   * else the engaged list, the last one the editor focused or pressed inside, sticky: only a focus or a press in
-//     another stacked list changes it. It is chosen only while eligible; when it isn't, nothing is (the row hides);
-//   * else, nothing engaged, the eligible list with the highest ratio, the first in page order on a tie.
+//   * else the engaged list, the last one the editor focused or pressed inside, while it is eligible: sticky, only a
+//     focus or a press in another stacked list changes `engaged`;
+//   * else (nothing engaged, or the engaged list not eligible: scrolled under `LEAVE_UNDER` with focus outside it) the
+//     eligible list with the highest ratio, the first in page order on a tie, else none (B20 as clarified). Falling
+//     back doesn't engage: the engaged list passing B3 again takes the row back.
 // - Shown: the chosen list, unless the phone layout (`compact`) has a text field focused (B12), and never while not
 //   editing. At most one list is shown; one with a ratio under `LEAVE_UNDER` and no focus is shown only while held
 //   (B11).
@@ -97,7 +99,7 @@ function choose(state: RowState, before: RowState): string | undefined {
   if (!state.editing) return undefined;
   const held = before.chosen;
   if (held !== undefined && state.lists.includes(held) && state.undoable.includes(held)) return held;
-  if (state.engaged !== undefined) return eligible(state, state.engaged) ? state.engaged : undefined;
+  if (state.engaged !== undefined && eligible(state, state.engaged)) return state.engaged;
   let best: string | undefined;
   for (const id of state.lists) {
     if (!eligible(state, id)) continue;
