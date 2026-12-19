@@ -1,0 +1,1158 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Stacked lists: where the strip lives (#83)</title>
+    <meta
+      name="claude:search"
+      content="A decision board for an in-page editor library: after six code review rounds on the slideshow editing strip, it shows the scaled-list bug in a real browser, counts the findings by cause, draws three homes for the strip (inside the host list as built, in the editing bar, or a floating chrome-owned node), recommends one, and lists the product questions its build needs answered."
+    />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: light-dark(#fff, #12151b);
+        --ink: light-dark(#121212, #eef0f3);
+        --mute: light-dark(#555, #a8adb6);
+        --red: light-dark(#e3120b, #ff6a5f);
+        --slate: light-dark(#2e6f8e, #7fb6d1);
+        --teal: light-dark(#007a62, #3ed0aa);
+        --panel: light-dark(#e3ecf0, #1c2630);
+        --line: light-dark(#cfd9de, #2c3842);
+      }
+      :root[data-theme="light"] {
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          16px/1.55 Inter,
+          system-ui,
+          sans-serif;
+        overflow-x: clip;
+      }
+      main {
+        max-width: 1100px;
+        margin: 0 auto;
+        padding: 24px 16px 64px;
+      }
+      .tab {
+        display: inline-block;
+        background: var(--red);
+        color: #fff;
+        font-weight: 700;
+        padding: 4px 10px;
+        font-size: 14px;
+      }
+      h1 {
+        font:
+          600 clamp(30px, 4.6vw, 46px) / 1.08 "Source Serif 4",
+          Georgia,
+          serif;
+        margin: 14px 0 10px;
+      }
+      h2 {
+        font:
+          600 26px/1.15 "Source Serif 4",
+          Georgia,
+          serif;
+        margin: 0 0 8px;
+      }
+      h3 {
+        margin: 18px 0 6px;
+        font-size: 18px;
+      }
+      p,
+      li {
+        max-width: 78ch;
+      }
+      .lede {
+        font-size: 18px;
+        color: var(--mute);
+      }
+      section {
+        border-top: 1px solid var(--ink);
+        padding-top: 18px;
+        margin-top: 44px;
+      }
+      code {
+        font-size: 14px;
+        overflow-wrap: anywhere;
+      }
+      .today,
+      .note {
+        background: var(--panel);
+        padding: 10px 14px;
+        margin: 10px 0 14px;
+      }
+      .rec-tag {
+        color: var(--slate);
+        font-weight: 700;
+        font-size: 14px;
+      }
+      .prop {
+        font-size: 13px;
+        color: var(--mute);
+        font-style: italic;
+      }
+      .shots {
+        display: grid;
+        gap: 12px;
+        margin: 12px 0;
+      }
+      .shots--2 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .shots--3 {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      .shots--4 {
+        grid-template-columns: repeat(2, minmax(0, 300px));
+      }
+      figure {
+        margin: 0;
+      }
+      figure.ph {
+        max-width: 340px;
+      }
+      figure img {
+        display: block;
+        width: 100%;
+        height: auto;
+        border: 1px solid var(--line);
+      }
+      figcaption {
+        font-size: 13px;
+        color: var(--mute);
+        margin-top: 4px;
+      }
+      @media (max-width: 860px) {
+        .shots--2,
+        .shots--3 {
+          grid-template-columns: 1fr;
+        }
+        .shots--4 {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+      .legend {
+        list-style: none;
+        padding: 0;
+        margin: 8px 0 14px;
+      }
+      .legend li {
+        display: flex;
+        gap: 10px;
+        align-items: baseline;
+        margin: 4px 0;
+      }
+      .dot {
+        flex: none;
+        display: inline-block;
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        background: #d6204b;
+        color: #fff;
+        font-weight: 700;
+        font-size: 14px;
+        line-height: 24px;
+        text-align: center;
+      }
+      .dot.ok {
+        background: #00a884;
+      }
+      .bars {
+        display: grid;
+        gap: 12px;
+        margin: 16px 0;
+      }
+      .bar-row {
+        display: grid;
+        grid-template-columns: 56px 1fr;
+        gap: 12px;
+        align-items: start;
+      }
+      .bar-row b {
+        font-size: 30px;
+        line-height: 1;
+        color: var(--ink);
+      }
+      .bar-track {
+        height: 16px;
+        background: var(--line);
+        margin-bottom: 6px;
+      }
+      .bar-fill {
+        height: 100%;
+      }
+      .bar-fill.geo {
+        background: var(--red);
+      }
+      .bar-fill.state {
+        background: var(--slate);
+      }
+      .bar-fill.other {
+        background: var(--mute);
+      }
+      .bar-row p {
+        margin: 0;
+      }
+      .opt {
+        border: 1px solid var(--line);
+        padding: 4px 16px 16px;
+        margin: 18px 0;
+      }
+      .opt.rec {
+        border: 2px solid var(--slate);
+      }
+      .facts {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+        gap: 10px;
+        margin: 10px 0;
+      }
+      .facts > div {
+        background: var(--panel);
+        padding: 8px 12px;
+        font-size: 15px;
+      }
+      .facts b {
+        display: block;
+        font-size: 13px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--mute);
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 14px;
+        margin: 12px 0;
+      }
+      th,
+      td {
+        border: 1px solid var(--line);
+        padding: 6px 8px;
+        text-align: left;
+        vertical-align: top;
+      }
+      th {
+        background: var(--panel);
+      }
+      .scroll {
+        overflow-x: auto;
+      }
+      .g {
+        color: var(--teal);
+        font-weight: 700;
+      }
+      .s {
+        color: var(--red);
+        font-weight: 700;
+      }
+      .flow {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+        margin: 10px 0;
+        font-size: 14px;
+      }
+      .flow span {
+        border: 1px solid var(--line);
+        padding: 4px 10px;
+        background: var(--panel);
+      }
+      .flow i {
+        font-style: normal;
+        color: var(--mute);
+      }
+      .q {
+        border-top: 1px solid var(--line);
+        padding-top: 4px;
+        margin-top: 18px;
+      }
+      .q ul {
+        margin: 4px 0;
+      }
+      .q .pick {
+        color: var(--slate);
+        font-weight: 700;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <span class="tab">yl-editor · #83 · PR #104</span>
+      <h1>Where the stacked list's strip lives: inside the host's list, or somewhere the host can't reach</h1>
+      <p class="lede">
+        Six review rounds (6, 4, 6, 4, 5, 5 findings, none false) kept finding the same two kinds of bug. Both come from
+        one choice nobody ruled: the strip is a node <em>inside the host's own list</em>. This page shows the bug in a
+        real browser, counts the rounds by cause, draws three homes for the strip, and asks what the recommended one
+        still needs from you. Every picture is a real Chromium render at 1280 × 800 or 390 × 844 (Ink bar theme, the
+        five-slide hero, editor on slide 3 of 5). Today's pictures and section 1 are the real built chrome on the demo
+        (<code>?edit=1&amp;stack=1</code>). P1 and P2 are mocks: the real chrome's own strip moved to its proposed home
+        by a script, with the real <code>chrome.css</code>, not a build.
+      </p>
+
+      <section>
+        <h2>1 · The scaled-list bug, shown</h2>
+        <div class="today">
+          <b>Setup:</b> one CSS rule on the host's list, <code>transform: scale(…)</code> and
+          <code>border-radius: 10%</code>, nothing else. The red marks and numbers are drawn on the render; the green
+          dashed boxes are where the same strip should sit, at its real size (60 px tall, 44 px chips), measured from
+          the strip's unscaled box.
+        </div>
+
+        <h3>Scaled to half (<code>scale(0.5)</code>), 1280 × 800</h3>
+        <figure class="wide">
+          <a href="2026-12-stacked-lists-where-scaled-half-1280.png"
+            ><img
+              src="2026-12-stacked-lists-where-scaled-half-1280.png"
+              width="1280"
+              height="800"
+              alt="The stacked hero scaled to half size in the middle of the page; the strip is drawn at half size at its bottom, a red mark on it and a green dashed box above it at real size"
+              loading="lazy"
+          /></a>
+          <figcaption>Real built chrome. The hero is half size, so is the strip.</figcaption>
+        </figure>
+        <ul class="legend">
+          <li>
+            <span class="dot">1</span
+            ><span
+              >The strip is drawn inside the list, so it is scaled with it: chips 22 px tall (real size 44) and type
+              about 6 px. 22 px is under the 24 px minimum touch and click target in WCAG 2.2 AA.</span
+            >
+          </li>
+          <li>
+            <span class="dot ok">2</span
+            ><span
+              >Where a real-size strip would sit. It is 828 px wide against a 640 px list, so it would need the phone
+              row.</span
+            >
+          </li>
+        </ul>
+
+        <h3>Scaled up (<code>scale(1.5)</code>), 1280 × 800</h3>
+        <figure class="">
+          <a href="2026-12-stacked-lists-where-scaled-big-1280.png"
+            ><img
+              src="2026-12-stacked-lists-where-scaled-big-1280.png"
+              width="1280"
+              height="800"
+              alt="The stacked hero scaled to one and a half times, wider than the window; the strip is drawn too large and docked at the top, with a red mark on it and a green dashed box below at real size"
+              loading="lazy"
+          /></a>
+          <figcaption>Real built chrome. The strip is 90 px tall instead of 60; chips 66 px.</figcaption>
+        </figure>
+        <ul class="legend">
+          <li>
+            <span class="dot">1</span
+            ><span
+              >The strip grew with the list: 90 px tall, its chips 66 px. It also docked at the top because the list is
+              bigger than the window, and covers the frame's tag.</span
+            >
+          </li>
+          <li><span class="dot ok">2</span><span>A real-size strip, for comparison.</span></li>
+        </ul>
+
+        <h3>A phone with a top safe-area inset (47 px) and <code>scale(1.25)</code>, 390 × 844</h3>
+        <figure class="ph">
+          <a href="2026-12-stacked-lists-where-scaled-safe-area-390.png"
+            ><img
+              src="2026-12-stacked-lists-where-scaled-safe-area-390.png"
+              width="780"
+              height="1688"
+              alt="A phone-sized hero scaled up by a quarter with a simulated top safe area; the frame starts 12 px below the safe-area line, the strip is too large"
+              loading="lazy"
+          /></a>
+          <figcaption>
+            Real built chrome. The safe area is Chromium's own override (47 px top, 34 px bottom); a real device is
+            unproven (a known limit).
+          </figcaption>
+        </figure>
+        <ul class="legend">
+          <li>
+            <span class="dot ok">2</span
+            ><span>The top safe-area inset: 47 px. The frame should start here (green line).</span>
+          </li>
+          <li>
+            <span class="dot">1</span
+            ><span
+              >The frame starts at 58.7 px, which is 47 × 1.25: the chrome reads the inset from a probe inside the list,
+              so the list's scale multiplies it.</span
+            >
+          </li>
+          <li><span class="dot">3</span><span>The strip is 75 px tall instead of 60, with 55 px chips.</span></li>
+          <li><span class="dot ok">4</span><span>A real-size strip.</span></li>
+        </ul>
+
+        <p>
+          <b>Why real slideshows rarely do this:</b> they size and clip their box with layout and move the slides, not
+          the list, so a transform on the list itself appears only in zoom-on-hover or fit-to-screen effects; but
+          nothing in the contract forbids it, and each such host costs a review round to find.
+        </p>
+      </section>
+
+      <section>
+        <h2>2 · Why six rounds</h2>
+        <p>
+          The counts are the review lead's tally across rounds 1 to 6 (30 findings). The examples are from the fix
+          commits in the PR.
+        </p>
+        <div class="bars">
+          <div class="bar-row">
+            <b>13</b>
+            <div>
+              <div class="bar-track"><div class="bar-fill geo" style="width: 43%"></div></div>
+              <p>
+                <b style="font-size: 16px">Geometry against host CSS.</b> The host's CSS reaches the strip and the
+                frame. Example: round 2 found the frame painted under an opaque slide; round 5 found radii read on a
+                scaled box; the picture above is the same class (scale multiplied the safe area).
+              </p>
+            </div>
+          </div>
+          <div class="bar-row">
+            <b>11</b>
+            <div>
+              <div class="bar-track"><div class="bar-fill state" style="width: 37%"></div></div>
+              <p>
+                <b style="font-size: 16px">Strip state lost across a rebuild.</b> Every Add, Move, Duplicate and Remove
+                swaps the host's list for server HTML, which destroys the strip. Example: round 1 found the tab stop and
+                <code>aria-expanded</code> out of step after a write; round 3 found the phone tools still open after the
+                window widened.
+              </p>
+            </div>
+          </div>
+          <div class="bar-row">
+            <b>6</b>
+            <div>
+              <div class="bar-track"><div class="bar-fill other" style="width: 20%"></div></div>
+              <p>
+                <b style="font-size: 16px">Late writes, copies, host-markup accessibility.</b> Example: round 4 found
+                the "do not take the item from under the editor" epoch outliving Done; round 5 found the strip's
+                <code>li role="toolbar"</code> sitting inside the host's <code>ul</code>.
+              </p>
+            </div>
+          </div>
+        </div>
+        <div class="today">
+          <b>Conclusion: two causes, one root.</b> 24 of the 30 are the first two bars: the host's CSS can reach the
+          strip, and the host's list swap can destroy it. Both are true only because the strip is a node inside the
+          host's markup. Moving it out removes the first two bars by construction, and the markup finding in the third.
+          The late-write and copy rules (epoch, D2, D6) are logic that stays under any option.
+        </div>
+      </section>
+
+      <section>
+        <h2>3 · The decision: where the strip lives</h2>
+        <p>
+          Each option below is drawn at both sizes and both themes. For the table of what each removes, see the end of
+          this section.
+        </p>
+
+        <div class="opt">
+          <h3>TODAY · The strip is a node inside the host's list (as built)</h3>
+
+          <div class="shots shots--2">
+            <figure class="">
+              <a href="2026-12-stacked-lists-where-today-1280-light.png"
+                ><img
+                  src="2026-12-stacked-lists-where-today-1280-light.png"
+                  width="1280"
+                  height="800"
+                  alt="Today's strip inside the host list at 1280 by 800, light theme, editor on slide 3 of 5"
+                  loading="lazy"
+              /></a>
+              <figcaption>1280 × 800, light</figcaption>
+            </figure>
+            <figure class="">
+              <a href="2026-12-stacked-lists-where-today-1280-dark.png"
+                ><img
+                  src="2026-12-stacked-lists-where-today-1280-dark.png"
+                  width="1280"
+                  height="800"
+                  alt="Today's strip inside the host list at 1280 by 800, dark theme, editor on slide 3 of 5"
+                  loading="lazy"
+              /></a>
+              <figcaption>1280 × 800, dark</figcaption>
+            </figure>
+          </div>
+          <div class="shots shots--4">
+            <figure class="ph">
+              <a href="2026-12-stacked-lists-where-today-390-light.png"
+                ><img
+                  src="2026-12-stacked-lists-where-today-390-light.png"
+                  width="780"
+                  height="1688"
+                  alt="Today's strip inside the host list at 390 by 844, light theme"
+                  loading="lazy"
+              /></a>
+              <figcaption>390 × 844, light</figcaption>
+            </figure>
+            <figure class="ph">
+              <a href="2026-12-stacked-lists-where-today-390-dark.png"
+                ><img
+                  src="2026-12-stacked-lists-where-today-390-dark.png"
+                  width="780"
+                  height="1688"
+                  alt="Today's strip inside the host list at 390 by 844, dark theme"
+                  loading="lazy"
+              /></a>
+              <figcaption>390 × 844, dark</figcaption>
+            </figure>
+          </div>
+          <div class="facts">
+            <div>
+              <b>Editor sees</b>A strip docked at the bottom centre of the hero, above the bar, with the frame and its
+              tag.
+            </div>
+            <div>
+              <b>Site developer must</b>Keep the list unscaled and filling the box that clips it (D4), select slides by
+              class not <code>&gt; *</code>, render every slide in editor markup (Q1), no autoplay.
+            </div>
+            <div><b>Cost</b>None now. Each new host CSS case is another round; each write rebuilds the strip.</div>
+          </div>
+        </div>
+
+        <div class="opt rec">
+          <span class="rec-tag">Recommended</span>
+          <h3>P1 · The index lives in the editing bar</h3>
+          <p>
+            When a stacked list is on screen (or the editor's focus is in it), the bar gains a row above its text: a
+            chip per item (number and name), Add slide, Undo while a removal can be undone, and the current item's tools
+            (Earlier, Later, Duplicate, Remove). On the phone the T1 ruling holds: the tools replace the chips and a ×
+            ("Close actions") returns. The hero shows only the frame and its tag. The only chrome-owned node left in the
+            host's list is the frame.
+          </p>
+
+          <div class="shots shots--2">
+            <figure class="">
+              <a href="2026-12-stacked-lists-where-p1-1280-light.png"
+                ><img
+                  src="2026-12-stacked-lists-where-p1-1280-light.png"
+                  width="1280"
+                  height="800"
+                  alt="P1: the index in the editing bar at 1280 by 800, light theme, editor on slide 3 of 5"
+                  loading="lazy"
+              /></a>
+              <figcaption>1280 × 800, light</figcaption>
+            </figure>
+            <figure class="">
+              <a href="2026-12-stacked-lists-where-p1-1280-dark.png"
+                ><img
+                  src="2026-12-stacked-lists-where-p1-1280-dark.png"
+                  width="1280"
+                  height="800"
+                  alt="P1: the index in the editing bar at 1280 by 800, dark theme, editor on slide 3 of 5"
+                  loading="lazy"
+              /></a>
+              <figcaption>1280 × 800, dark</figcaption>
+            </figure>
+          </div>
+          <div class="shots shots--4">
+            <figure class="ph">
+              <a href="2026-12-stacked-lists-where-p1-390-light.png"
+                ><img
+                  src="2026-12-stacked-lists-where-p1-390-light.png"
+                  width="780"
+                  height="1688"
+                  alt="P1: the index in the editing bar at 390 by 844, light theme"
+                  loading="lazy"
+              /></a>
+              <figcaption>390 × 844, light</figcaption>
+            </figure>
+            <figure class="ph">
+              <a href="2026-12-stacked-lists-where-p1-390-dark.png"
+                ><img
+                  src="2026-12-stacked-lists-where-p1-390-dark.png"
+                  width="780"
+                  height="1688"
+                  alt="P1: the index in the editing bar at 390 by 844, dark theme"
+                  loading="lazy"
+              /></a>
+              <figcaption>390 × 844, dark</figcaption>
+            </figure>
+          </div>
+          <div class="shots shots--2">
+            <figure class="">
+              <a href="2026-12-stacked-lists-where-p1-scaled-1280.png"
+                ><img
+                  src="2026-12-stacked-lists-where-p1-scaled-1280.png"
+                  width="1280"
+                  height="800"
+                  alt="P1 on the half-scaled hero: the chips row in the bar at full size"
+                  loading="lazy"
+              /></a>
+              <figcaption>P1 on the half-scaled hero of section 1: full-size chips, in the bar.</figcaption>
+            </figure>
+            <figure class="ph">
+              <a href="2026-12-stacked-lists-where-p1-phone-tools-390-dark.png"
+                ><img
+                  src="2026-12-stacked-lists-where-p1-phone-tools-390-dark.png"
+                  width="780"
+                  height="1688"
+                  alt="P1 on a phone with the current slide's tools open in the bar, replacing the chips, with a close cross at the start"
+                  loading="lazy"
+              /></a>
+              <figcaption>P1 phone, T1: Earlier, Later, Duplicate, Remove replace the chips.</figcaption>
+            </figure>
+          </div>
+          <div class="facts">
+            <div>
+              <b>Editor sees</b>The same chips and tools, in the bar they already use for Done and Publish. A hero with
+              nothing laid over it but its frame. On a 1280 window the row sits within about 20 px of where the strip
+              sat, just above the bar's text. On the phone the bar is 61 px taller (163 to 224) and the frame ends
+              higher by about the same.
+            </div>
+            <div>
+              <b>Site developer must</b>Nothing for the strip. The contract shrinks to what the frame needs (D4) and
+              what slides need (Q1). The "keep the list unscaled" worry goes away for the strip.
+            </div>
+            <div>
+              <b>Cost</b>Medium. Deletes the strip's placement (<code>placeStrip</code>, <code>chooseDock</code>,
+              <code>scaleOf</code> for the strip, the per-list paint of it). Adds a bar slot owned by mount that lists
+              publish their state to, and a small "which list" rule. The chips code moves; the state machine
+              (<code>stackStep</code>) stays.
+            </div>
+          </div>
+          <h3>Findings that disappear by construction</h3>
+          <ul>
+            <li>
+              <b>Geometry (about 11 of 13):</b> the strip clipped by an ancestor (round 2 body overflow, round 3 and 4
+              the list's own clip, round 5 content-visibility), by a containing block (round 4 transforms), scaled with
+              the list (above), radii on scaled boxes, the scrollbar in <code>innerWidth</code>, the strip under an
+              opaque slide's z-order, the safe area scaled with the list, top-dock clearance (D3 itself goes), a paint
+              that was never drawn (round 4). Stays: the frame's own cosmetic cases (its inset scales with the list),
+              and the RTL fade cue, which moves with the chips.
+            </li>
+            <li>
+              <b>State lost across a rebuild (about 9 of 11):</b> the bar and its row are not part of the swapped list,
+              so the tab stop, <code>aria-expanded</code>, open tools, empty tools and focus after a write (round 1, S1
+              to S7, F3) are no longer rebuilt, and the saved scroll offset (round 3) is never lost. Stays: a width flip
+              between the phone row and the wide row still re-renders the row (D1).
+            </li>
+            <li>
+              <b>Markup (1 of 6):</b> the <code>li role="toolbar"</code> inside the host's <code>ul</code> (round 5)
+              goes. The epoch, copies and pen rules stay.
+            </li>
+          </ul>
+          <h3>What it raises</h3>
+          <ul>
+            <li>Two stacked lists on screen: which one the bar shows (N1 below).</li>
+            <li>The row appears and disappears as the hero scrolls (N2): pictures below.</li>
+            <li>The frame still lives in the host list; does it move too (N4)?</li>
+            <li>Keyboard: the row is no longer next to the fields in Tab order (N3).</li>
+            <li>
+              A hero in the middle of a long page puts the chips far from the slide. The bar is always at the bottom, so
+              the distance is the window height at most.
+            </li>
+            <li>The Undo notice says "in the strip" (<code>itemRemovedStack</code>); it would need new wording.</li>
+          </ul>
+          <div class="shots shots--3">
+            <figure class="">
+              <a href="2026-12-stacked-lists-where-p1-scroll-part-1280.png"
+                ><img
+                  src="2026-12-stacked-lists-where-p1-scroll-part-1280.png"
+                  width="1280"
+                  height="800"
+                  alt="P1 with the hero scrolled mostly off the top: the bar still shows the chips row"
+                  loading="lazy"
+              /></a>
+              <figcaption>Hero partly off the top: the row stays.</figcaption>
+            </figure>
+            <figure class="">
+              <a href="2026-12-stacked-lists-where-p1-scroll-away-1280.png"
+                ><img
+                  src="2026-12-stacked-lists-where-p1-scroll-away-1280.png"
+                  width="1280"
+                  height="800"
+                  alt="P1 with the hero scrolled fully off: the bar is back to one row"
+                  loading="lazy"
+              /></a>
+              <figcaption>Hero off screen: the bar is the usual one row.</figcaption>
+            </figure>
+            <figure>
+              <a href="2026-12-stacked-lists-where-today-two-1280.png"
+                ><img
+                  src="2026-12-stacked-lists-where-today-two-1280.png"
+                  width="1280"
+                  height="800"
+                  alt="Today with the same stacked list twice on the page: each copy has its own strip over its hero"
+                  loading="lazy"
+              /></a>
+              <figcaption>Today, the same list twice: a strip in each copy (the bar shows nothing).</figcaption>
+            </figure>
+            <figure class="">
+              <a href="2026-12-stacked-lists-where-p1-two-1280.png"
+                ><img
+                  src="2026-12-stacked-lists-where-p1-two-1280.png"
+                  width="1280"
+                  height="800"
+                  alt="P1 with the same stacked list twice on the page: the bar shows one row, and the first hero's frame has a solid ring"
+                  loading="lazy"
+              /></a>
+              <figcaption>Two stacked heroes: one row, the active one's frame ringed (proposed look).</figcaption>
+            </figure>
+          </div>
+        </div>
+
+        <div class="opt">
+          <h3>P2 · A chrome-owned floating strip</h3>
+          <p>
+            The strip becomes a fixed node in the chrome root, like the popovers. It is placed from the list's on-screen
+            rectangle (<code>getBoundingClientRect</code>, which already includes transforms), clamped to the viewport,
+            above the bar. It is never a child of the host's list. The frame stays in the list.
+          </p>
+
+          <div class="shots shots--2">
+            <figure class="">
+              <a href="2026-12-stacked-lists-where-p2-1280-light.png"
+                ><img
+                  src="2026-12-stacked-lists-where-p2-1280-light.png"
+                  width="1280"
+                  height="800"
+                  alt="P2: a floating strip owned by the chrome at 1280 by 800, light theme, editor on slide 3 of 5"
+                  loading="lazy"
+              /></a>
+              <figcaption>1280 × 800, light</figcaption>
+            </figure>
+            <figure class="">
+              <a href="2026-12-stacked-lists-where-p2-1280-dark.png"
+                ><img
+                  src="2026-12-stacked-lists-where-p2-1280-dark.png"
+                  width="1280"
+                  height="800"
+                  alt="P2: a floating strip owned by the chrome at 1280 by 800, dark theme, editor on slide 3 of 5"
+                  loading="lazy"
+              /></a>
+              <figcaption>1280 × 800, dark</figcaption>
+            </figure>
+          </div>
+          <div class="shots shots--4">
+            <figure class="ph">
+              <a href="2026-12-stacked-lists-where-p2-390-light.png"
+                ><img
+                  src="2026-12-stacked-lists-where-p2-390-light.png"
+                  width="780"
+                  height="1688"
+                  alt="P2: a floating strip owned by the chrome at 390 by 844, light theme"
+                  loading="lazy"
+              /></a>
+              <figcaption>390 × 844, light</figcaption>
+            </figure>
+            <figure class="ph">
+              <a href="2026-12-stacked-lists-where-p2-390-dark.png"
+                ><img
+                  src="2026-12-stacked-lists-where-p2-390-dark.png"
+                  width="780"
+                  height="1688"
+                  alt="P2: a floating strip owned by the chrome at 390 by 844, dark theme"
+                  loading="lazy"
+              /></a>
+              <figcaption>390 × 844, dark</figcaption>
+            </figure>
+          </div>
+          <div class="shots shots--2">
+            <figure class="">
+              <a href="2026-12-stacked-lists-where-p2-scaled-1280.png"
+                ><img
+                  src="2026-12-stacked-lists-where-p2-scaled-1280.png"
+                  width="1280"
+                  height="800"
+                  alt="P2 on the half-scaled hero: a full-size strip floating over the hero's bottom"
+                  loading="lazy"
+              /></a>
+              <figcaption>P2 on the half-scaled hero of section 1: full-size strip.</figcaption>
+            </figure>
+            <div class="note">
+              <b>Reading the pictures.</b> On an ordinary host P2 looks the same as today, which is the point: the
+              boards' approved look is kept. The difference shows only on a host that scales, clips or transforms its
+              list.
+            </div>
+          </div>
+          <div class="facts">
+            <div>
+              <b>Editor sees</b>What the boards approved: the strip at the hero's bottom centre, next to the slide.
+            </div>
+            <div>
+              <b>Site developer must</b>Nothing for the strip. The chrome root must not sit under the host's own fixed
+              layers (the same need the bar and popovers already have).
+            </div>
+            <div>
+              <b>Cost</b>Smaller than P1. Keeps the placement rules (D3 docking, Q6 pinning, P14 re-measure, the 240 px
+              minimum) but over one rectangle and one viewport. The node must be owned by mount, not by the list, or it
+              is still destroyed by every swap.
+            </div>
+          </div>
+          <h3>Findings that disappear by construction</h3>
+          <ul>
+            <li>
+              <b>Geometry (about 9 of 13):</b> ancestor clips, containing blocks, the list's scale, the strip's radius
+              inset, z-order under an opaque slide, safe area scaled with the list. Stays: top-dock clearance (D3), the
+              scrollbar in <code>innerWidth</code> (smaller), the never-drawn paint, RTL cue, and the frame's cosmetic
+              cases.
+            </li>
+            <li>
+              <b>State lost across a rebuild (about 9 of 11):</b> the same as P1, if the strip's shell is owned by
+              mount.
+            </li>
+            <li><b>Markup (1 of 6):</b> the <code>li role="toolbar"</code> goes.</li>
+          </ul>
+          <h3>What it raises</h3>
+          <ul>
+            <li>
+              Two stacked lists: two strips, or one? Two strips on a page that fits both is fine; two in one clipping
+              box still collide (today's known limit, now over the viewport).
+            </li>
+            <li>
+              A fixed node placed by script lags a fast scroll on a phone, and drifts under pinch zoom. The strip is
+              pinned to the viewport edge, so the lag is only seen when the list's edge passes it.
+            </li>
+            <li>Tab order: the strip is in the chrome root, so it needs the same keyboard path as P1 (N3).</li>
+          </ul>
+        </div>
+
+        <div class="opt">
+          <h3>P3 · P1 on the phone, P2 on a wide window (not drawn)</h3>
+          <p>
+            On the phone the bar is already a sheet where a row fits without cost; on a wide window a floating strip
+            keeps the approved look. It is the union of the pictures above, not a new picture. It keeps both mechanisms
+            and both sets of questions, so it is the most code. I would not choose it unless you want the look of P2 on
+            desktop and the saving of P1 on the phone.
+          </p>
+        </div>
+
+        <h3>What each option removes</h3>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Cause</th>
+                <th>Finding (round)</th>
+                <th>Today</th>
+                <th>P1 bar</th>
+                <th>P2 floating</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td rowspan="6">Geometry</td>
+                <td>Strip clipped by an ancestor: body overflow (2), own clip (3, 4), content-visibility (5)</td>
+                <td class="s">open</td>
+                <td class="g">gone</td>
+                <td class="g">gone</td>
+              </tr>
+              <tr>
+                <td>Containing blocks from transforms (4)</td>
+                <td class="s">open</td>
+                <td class="g">gone</td>
+                <td class="g">gone</td>
+              </tr>
+              <tr>
+                <td>The list's scale; the safe area scaled with it; radii on scaled boxes (5, 6, section 1)</td>
+                <td class="s">open</td>
+                <td class="g">gone for the strip</td>
+                <td class="g">gone for the strip</td>
+              </tr>
+              <tr>
+                <td>Strip under an opaque slide's z-order (2)</td>
+                <td class="s">open</td>
+                <td class="g">gone</td>
+                <td class="g">gone</td>
+              </tr>
+              <tr>
+                <td>Scrollbar in <code>innerWidth</code>; top-dock clearance; paint never drawn (4, 6)</td>
+                <td class="s">open</td>
+                <td class="g">gone</td>
+                <td class="s">stays, smaller</td>
+              </tr>
+              <tr>
+                <td>The frame's own inset, tag and radius under a scaled list</td>
+                <td class="s">open</td>
+                <td class="s">stays (cosmetic)</td>
+                <td class="s">stays (cosmetic)</td>
+              </tr>
+              <tr>
+                <td rowspan="3">State</td>
+                <td>Tab stop, <code>aria-expanded</code>, empty tools, tools open, focus after a write (1)</td>
+                <td class="s">open</td>
+                <td class="g">gone</td>
+                <td class="g">gone</td>
+              </tr>
+              <tr>
+                <td>Saved scroll offset; the item and the view across a swap (3, D1)</td>
+                <td class="s">open</td>
+                <td class="g">gone</td>
+                <td class="g">gone</td>
+              </tr>
+              <tr>
+                <td>Phone tools still open after a width flip (3)</td>
+                <td class="s">open</td>
+                <td class="s">stays (a flip re-renders the row)</td>
+                <td class="s">stays</td>
+              </tr>
+              <tr>
+                <td rowspan="3">Other</td>
+                <td><code>li role="toolbar"</code> inside the host's <code>ul</code> (5)</td>
+                <td class="s">open</td>
+                <td class="g">gone</td>
+                <td class="g">gone</td>
+              </tr>
+              <tr>
+                <td>Epoch outliving Done; current chip keeps the epoch (4, 5)</td>
+                <td class="s">open</td>
+                <td class="s">stays</td>
+                <td class="s">stays</td>
+              </tr>
+              <tr>
+                <td>Copies share one item; copies render the same items (D2, D6); pen pan (5, D5)</td>
+                <td class="s">open</td>
+                <td class="s">stays</td>
+                <td class="s">stays</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="prop">
+          The table names what the fix commits name (rounds 1 to 5); round 6's five findings are in the review lead's
+          tally but not in the repository, so the totals above are the lead's, the rows are mine. About 24 of 30 go
+          under P1, about 21 under P2.
+        </p>
+
+        <div class="today">
+          <span class="rec-tag">Recommendation: P1</span>
+          <p>
+            It deletes the most (all of the strip's placement, so D3 docking, Q6 pinning and the 240 px minimum go with
+            it), and it makes the strip's state live where no host swap can reach it. Its price is a design change: the
+            strip moves from "over the hero" to "in the bar". The pictures show that on a full-height hero the strip was
+            already just above the bar, so on desktop it moves about 20 px; on the phone the bar is 61 px taller and the
+            frame ends 61 px higher, a real cost you should look at. If that cost is too high, P2 keeps the approved
+            look and still removes about 21 of the 30. Keep the frame in the host's list for now (N4): it has no state
+            and no focus, so what is left of it is cosmetic.
+          </p>
+        </div>
+      </section>
+
+      <section>
+        <h2>4 · Questions for P1, numbered N1 to N7 (so its build has no open product question)</h2>
+        <p>
+          Marked <span class="pick">Recommended</span> is my pick for each. Anything I add here as a visible word is
+          marked <span class="prop">proposed copy</span>; the chips, Add slide, Undo, Earlier, Later, Duplicate, Remove,
+          Close actions and "Slides · 5 of 8" are the boards' and the existing strings.
+        </p>
+
+        <div class="q">
+          <h3>N1 · Two stacked lists on screen: which one does the bar show?</h3>
+          <ul>
+            <li>
+              <b>A</b> The one holding the focus; else the one with the most of its box on screen. Its frame gets a
+              solid ring (picture above, proposed look); the other keeps its dashed frame. Clicking or focusing in the
+              other switches.
+            </li>
+            <li><b>B</b> The one nearest the centre of the window.</li>
+            <li><b>C</b> One row per visible list (the bar grows).</li>
+          </ul>
+          <p>
+            <span class="pick">Recommended: A.</span> It follows where the editor is working; B flips while scrolling; C
+            eats the screen. Copies of one list (D2) share one item, so they count as one list.
+          </p>
+        </div>
+
+        <div class="q">
+          <h3>N2 · Scrolling the hero off screen: when does the row appear and go?</h3>
+          <ul>
+            <li>
+              <b>A</b> Present while at least a quarter of a list's box is on screen, or the focus is inside it. Leaves
+              when under a tenth is on screen and the focus is outside (two thresholds, so it never flickers).
+            </li>
+            <li><b>B</b> Only while the focus is in the list or the strip.</li>
+            <li><b>C</b> Always, while the page has a stacked list.</li>
+          </ul>
+          <p>
+            <span class="pick">Recommended: A.</span> B hides the row from someone who only looks; C keeps a row with
+            nothing to act on. The bar is fixed, so the change moves no page content. With reduced motion there is no
+            animation.
+          </p>
+        </div>
+
+        <div class="q">
+          <h3>N3 · Keyboard path: from a field to the index and back</h3>
+          <p>
+            Today the strip sits after the items in the list, so Tab reaches it from the last field. In P1 the bar is at
+            the end of the page, so a path is needed (WCAG 2.1.1).
+          </p>
+          <div class="flow">
+            <span>Caption field</span><i>Tab →</i
+            ><span
+              >"Go to slide index" button, after the current item's last field
+              <em class="prop">(proposed copy)</em></span
+            ><i>Enter →</i><span>current chip</span><i>← → Home End</i
+            ><span>other chips, Add slide, Undo, tools (Q11, one Tab stop)</span><i>Esc →</i
+            ><span>back to the field you came from</span>
+          </div>
+          <ul>
+            <li>
+              <b>A</b> That button: a visually hidden, focusable list item after the current item, shown only on focus.
+              Enter moves to the row. Esc or Shift+Tab from the row's first stop returns to the field.
+            </li>
+            <li>
+              <b>B</b> A keyboard shortcut from any field in a stacked list. Needs a key chosen and documented, and it
+              can clash with the host's own keys.
+            </li>
+            <li><b>C</b> Nothing: the editor Tabs through the rest of the page to the bar.</li>
+          </ul>
+          <p>
+            <span class="pick">Recommended: A.</span> It follows Tab order with no new key. The button is a plain list
+            item with one button (no role, no <code>aria-hidden</code> conflict); the frame stays
+            <code>aria-hidden</code>. It is a second chrome node in the host's list, small and without state; if you
+            want nothing but the frame there, B or C is the only way. Enter on the current chip focuses its first field
+            (Q11 as ruled).
+          </p>
+        </div>
+
+        <div class="q">
+          <h3>N4 · Does the frame also leave the host's list?</h3>
+          <ul>
+            <li>
+              <b>A</b> No, it stays: it has no state, no focus and is <code>aria-hidden</code>. Its remaining cases (its
+              inset scales with a scaled list) are cosmetic.
+            </li>
+            <li>
+              <b>B</b> Yes: draw the frame as a fixed overlay from the list's rectangle. Removes the last host-CSS case,
+              but the outline then follows the list by script on every scroll, and lags it on a phone.
+            </li>
+          </ul>
+          <p>
+            <span class="pick">Recommended: A</span>, and revisit only if a round finds a frame bug that is not
+            cosmetic.
+          </p>
+        </div>
+
+        <div class="q">
+          <h3>N5 · The phone's bar is 61 px taller. Accept?</h3>
+          <ul>
+            <li>
+              <b>A</b> Accept it: the row replaces the strip that used to float over the hero, so the hero's visible
+              frame ends 61 px higher.
+            </li>
+            <li><b>B</b> Hide the bar's "No changes yet…" line while the row shows on a phone (about 36 px back).</li>
+            <li><b>C</b> Phone only: keep the floating strip (P3).</li>
+          </ul>
+          <p>
+            <span class="pick">Recommended: A.</span> B changes the bar's text for every list page; C keeps both
+            mechanisms.
+          </p>
+        </div>
+
+        <div class="q">
+          <h3>N6 · Does the row name its list?</h3>
+          <ul>
+            <li>
+              <b>A</b> Only when the page has two or more stacked lists: a first chip-sized label with the list's own
+              label ("Slides").
+            </li>
+            <li><b>B</b> Always.</li>
+            <li><b>C</b> Never; the ring on the frame says which.</li>
+          </ul>
+          <p>
+            <span class="pick">Recommended: A.</span> One list needs no name. Uses the host's list label, so no new
+            word.
+          </p>
+        </div>
+
+        <div class="q">
+          <h3>N7 · The Undo notice says "in the strip"</h3>
+          <p>
+            <code>itemRemovedStack</code> reads "…or find the Undo button in the strip." Under P1 the Undo button is in
+            the bar. <span class="pick">Recommended:</span> change it to "…or find the Undo button in the editing bar."
+            <span class="prop">proposed copy</span>. It is a visible-string change, so a minor release.
+          </p>
+        </div>
+
+        <h3>Lifecycle, as the build would do it (no question left open)</h3>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Event</th>
+                <th>What the row does</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Edit</td>
+                <td>
+                  The row appears if a stacked list passes N2. Current item: the one holding a focused field, else the
+                  first (Q2 as ruled).
+                </td>
+              </tr>
+              <tr>
+                <td>Done, <code>destroy()</code></td>
+                <td>
+                  The row is removed with the bar. The frame, classes and the hide rule come off the host's list as
+                  today (P24). Observers released.
+                </td>
+              </tr>
+              <tr>
+                <td>A swap (Add, Move, Duplicate, Remove, Undo)</td>
+                <td>
+                  The row's node stays. Its chips are refreshed from the swapped-in list; current stays on its key
+                  (P21); the pressed button keeps focus because it is not rebuilt. Add, Duplicate and Undo still take
+                  the new item only when focus is free and there was no switch since (F4).
+                </td>
+              </tr>
+              <tr>
+                <td>Discard, Restore, catch-up, Take theirs, refresh</td>
+                <td>
+                  As a swap: current on its key, else the nearest index (P23). A never-published list emptied by Discard
+                  is undressed and the row goes (Q9 as ruled).
+                </td>
+              </tr>
+              <tr>
+                <td>Two stacks, or copies</td>
+                <td>N1. Copies share one current item (D2).</td>
+              </tr>
+              <tr>
+                <td>Hero scrolled off screen</td>
+                <td>N2. Current item kept per list, so the row comes back on the same slide.</td>
+              </tr>
+              <tr>
+                <td>A save that lands after <code>destroy()</code></td>
+                <td>Writes content only, shows no toast (existing rule).</td>
+              </tr>
+              <tr>
+                <td>Width flip, phone and wide</td>
+                <td>The row re-renders; phone tools close (D1).</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Rulings this changes or makes moot</h3>
+        <ul>
+          <li>
+            <b>R2</b> "One strip docked at the bottom centre above the bar": the strip moves into the bar (the chips and
+            tools themselves are unchanged).
+          </li>
+          <li>
+            <b>Q4 (D3 docking), Q6 (pinning), P12 to P14 for the strip, P15 for the strip</b>: moot. The frame and its
+            tag (Q8) are unchanged, and so is D4 for the frame.
+          </li>
+          <li><b>R9</b> "Tools never cover the item's own fields": true by construction.</li>
+          <li><b>P6</b> "children: the frame and one strip": the list gets the frame only.</li>
+        </ul>
+      </section>
+    </main>
+  </body>
+</html>
