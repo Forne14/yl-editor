@@ -81,42 +81,19 @@ const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({
   body: match[2] ?? "",
 }));
 
-/**
- * A list item's field rules: the block scoped to the field's nearest plain item (F2, review round 8 finding 1), in
- * their order inside it. Its selectors read as a plain field's; the scope is what makes them a list item's.
- */
-const itemRules = (() => {
-  const start = css.indexOf("@scope (.cms-item:not(.cms-item--stacked)) to (.cms-item--stacked) {");
-  const open = css.indexOf("{", start);
-  let depth = 0;
-  let end = open;
-  for (let index = open; index < css.length; index += 1) {
-    if (css[index] === "{") depth += 1;
-    else if (css[index] === "}" && (depth -= 1) === 0) {
-      end = index;
-      break;
-    }
-  }
-  return [...css.slice(open + 1, end).matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({
-    selector: (match[1] ?? "").replace(/\s+/g, " ").trim(),
-    body: match[2] ?? "",
-  }));
-})();
-
 test("a ready field and its badge use the success colour, scoped, and keep it while focused", () => {
-  for (const [from, focusSelector, selector] of [
-    [rules, ".cms-field:focus-visible", '.cms-field[data-cms-state="ready"]:focus-visible'],
-    [itemRules, ".cms-field:focus-visible", '.cms-field[data-cms-state="ready"]:focus-visible'],
+  for (const [focusSelector, selector] of [
+    [".cms-field:focus-visible", '.cms-field[data-cms-state="ready"]:focus-visible'],
     [
-      rules,
-      ".cms-field[data-cms-member]:focus-visible",
-      '.cms-field[data-cms-state="ready"][data-cms-member]:focus-visible',
+      ".cms-item:not(.cms-item--stacked) .cms-field:focus-visible",
+      '.cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="ready"]:focus-visible',
     ],
+    [".cms-field[data-cms-member]:focus-visible", '.cms-field[data-cms-state="ready"][data-cms-member]:focus-visible'],
   ] as const) {
-    const focusAt = from.findIndex((rule) => rule.selector.includes(focusSelector) && /\boutline:/.test(rule.body));
-    const at = from.findIndex((rule) => rule.selector.includes(selector));
+    const focusAt = rules.findIndex((rule) => rule.selector.includes(focusSelector) && /\boutline:/.test(rule.body));
+    const at = rules.findIndex((rule) => rule.selector.includes(selector));
     expect(at, `${selector} rule`).toBeGreaterThan(focusAt);
-    expect(from[at]?.body).toMatch(/outline(-color)?: [^;]*var\(--cms-success\)/);
+    expect(rules[at]?.body).toMatch(/outline(-color)?: [^;]*var\(--cms-success\)/);
   }
   const badge = rules.find((rule) => rule.selector.includes(".cms-badge--ready"));
   expect(badge?.selector).toContain(".cms-root .cms-badge--ready");
@@ -124,25 +101,39 @@ test("a ready field and its badge use the success colour, scoped, and keep it wh
 });
 
 test.each([
-  ["a plain field", rules, ".cms-field:focus-visible", ".cms-field--%:focus-visible"],
-  ["a list item's field", itemRules, ".cms-field:focus-visible", ".cms-field--%:focus-visible"],
+  ["a plain field", ".cms-field:focus-visible", ".cms-field--%:focus-visible"],
   [
-    "a group member",
-    rules,
-    ".cms-field[data-cms-member]:focus-visible",
-    ".cms-field--%[data-cms-member]:focus-visible",
+    "a list item's field",
+    ".cms-item:not(.cms-item--stacked) .cms-field:focus-visible",
+    ".cms-item:not(.cms-item--stacked) .cms-field--%:focus-visible",
   ],
-])("%s keeps the saving and failed colours while focused", (_name, from, focusSelector, stateSelector) => {
-  const focusAt = from.findIndex((rule) => rule.selector.includes(focusSelector) && /\boutline:/.test(rule.body));
+  ["a group member", ".cms-field[data-cms-member]:focus-visible", ".cms-field--%[data-cms-member]:focus-visible"],
+])("%s keeps the saving and failed colours while focused", (_name, focusSelector, stateSelector) => {
+  const focusAt = rules.findIndex((rule) => rule.selector.includes(focusSelector) && /\boutline:/.test(rule.body));
   expect(focusAt).toBeGreaterThanOrEqual(0);
   for (const [state, token] of [
     ["saving", "warning"],
     ["failed", "danger"],
   ] as const) {
     const selector = stateSelector.replace("%", state);
-    const at = from.findIndex((rule) => rule.selector.includes(selector));
+    const at = rules.findIndex((rule) => rule.selector.includes(selector));
     expect(at, `${selector} rule`).toBeGreaterThan(focusAt);
-    expect(from[at]?.body).toContain(`outline-color: var(--cms-${token})`);
+    expect(rules[at]?.body).toContain(`outline-color: var(--cms-${token})`);
+  }
+});
+
+// Review round 9 finding 1: a scoped rule beats a later unscoped one of equal specificity (scope proximity), so @scope
+// would reorder the cascade for every field rule after it (a locked group member's hover in a list item lost to it).
+test("no @scope: every field rule wins by its order alone, at zero specificity", () => {
+  expect(css).not.toContain("@scope");
+});
+
+test("a list item's field rules are main's plus `:not(.cms-item--stacked)` only: a stacked item keeps its fields' own outlines (F2)", () => {
+  const itemRules = rules.filter((rule) => rule.selector.includes(".cms-item") && rule.selector.includes(".cms-field"));
+  expect(itemRules.length).toBeGreaterThan(0);
+  for (const rule of itemRules) {
+    expect(rule.selector).toMatch(/^:where\(/);
+    expect(rule.selector).not.toMatch(/\.cms-item(?!:not\(\.cms-item--stacked\)|--stacked)[ ]/);
   }
 });
 

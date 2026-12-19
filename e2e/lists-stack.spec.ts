@@ -432,7 +432,7 @@ test.describe("the stack's rules and nested lists at 1280 x 800", () => {
 
   // The demo can't nest a dressed list in a dressed one (that takes a document the editor can't edit between them), so
   // this renders the classes the chrome writes, beside the page while editing: what is proven is chrome.css's matching.
-  test("review round 8 finding 1: the stack's rules reach only its own items, tag and fields, nested either way", async ({
+  test("review round 8 finding 1: the stack's rules reach only its own items, tag and fields, and a plain list in a slide", async ({
     page,
     demo,
   }) => {
@@ -458,9 +458,6 @@ test.describe("the stack's rules and nested lists at 1280 x 800", () => {
           <div class="cms-item">
             <p class="cms-field" id="t-b-own">Row</p>
             <p class="cms-field cms-field--drop" id="t-b-drop">Dropping</p>
-            <div class="cms-list cms-list--stack">
-              <div class="cms-item cms-item--stacked cms-item--current"><p class="cms-field" id="t-b-field">Slide</p></div>
-            </div>
           </div>
         </div>`;
       document.body.append(host);
@@ -474,7 +471,6 @@ test.describe("the stack's rules and nested lists at 1280 x 800", () => {
         innerTag: style("t-a-inner-tag").transform,
         stackTag: style("t-a-tag").transform,
         plainOwnField: style("t-b-own").outlineStyle,
-        nestedStackField: style("t-b-field").outlineStyle,
         plainDropField: style("t-b-drop").outlineStyle,
       };
       host.remove();
@@ -489,11 +485,74 @@ test.describe("the stack's rules and nested lists at 1280 x 800", () => {
     expect(found.hiddenSlide).toBe("hidden");
     expect(found.stackTag).toBe("none");
     expect(found.stackOwnField).toBe(found.reference);
-    // A stack nested in a plain list's item: the plain item's field loses its outline, the stack's keeps it (F2).
+    // A plain list's item: its field loses its outline; the drop outline, a later rule, wins over that.
     expect(found.plainOwnField).toBe("none");
-    expect(found.nestedStackField).toBe(found.reference);
-    // The list's field rules are scoped, so the drop outline is too: it still wins over them in a list item.
     expect(found.plainDropField).toBe("solid");
+  });
+
+  test("review round 9 finding 1: a locked group member in a plain list's item hovers with the dashed muted outline", async ({
+    page,
+    demo,
+  }) => {
+    await demo.openEditor({ extra: "&stack=1" });
+    await page.evaluate(() => {
+      const host = document.createElement("div");
+      host.id = "t-host";
+      host.innerHTML = `
+        <div class="cms-list">
+          <div class="cms-item">
+            <div data-edit-group>
+              <p class="cms-field cms-field--locked" data-cms-member id="t-locked">Locked member</p>
+            </div>
+          </div>
+        </div>
+        <p class="cms-field cms-field--locked" id="t-muted">Muted</p>`;
+      document.body.prepend(host);
+    });
+    const locked = page.locator("#t-locked");
+    await locked.scrollIntoViewIfNeeded();
+    await locked.hover();
+    const found = await page.evaluate(() => {
+      const style = getComputedStyle(document.getElementById("t-locked") as HTMLElement);
+      const muted = getComputedStyle(document.getElementById("t-muted") as HTMLElement).outlineColor;
+      const result = { style: style.outlineStyle, color: style.outlineColor, muted };
+      document.getElementById("t-host")?.remove();
+      return result;
+    });
+    // As on main: the group's locked-member hover, a later rule than a list item's, wins over the item's hover.
+    expect(found.style).toBe("dashed");
+    expect(found.color).toBe(found.muted);
+  });
+});
+
+test.describe("the skip button in RTL at 1280 x 800", () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  test("review round 9 finding 2, B21: in RTL the focused skip button sits at the frame's top inline start, off the tag", async ({
+    page,
+    demo,
+  }) => {
+    await demo.openEditor({ extra: "&stack=1" });
+    await page.locator(".stack-hero").scrollIntoViewIfNeeded();
+    await expect(row(page)).toBeVisible();
+    await page.evaluate(() => document.querySelector("#hero-list")?.setAttribute("dir", "rtl"));
+    await skip(page).focus();
+    await expect(skip(page)).toBeFocused();
+    await twoFrames(page);
+    const skipBox = await skip(page).boundingBox();
+    const tagBox = await list(page).locator(":scope > .cms-list__frame .cms-list__tag").boundingBox();
+    const frameBox = await list(page).locator(":scope > .cms-list__frame").boundingBox();
+    expect(skipBox && tagBox && frameBox).toBeTruthy();
+    if (!skipBox || !tagBox || !frameBox) return;
+    const apart =
+      skipBox.x + skipBox.width <= tagBox.x ||
+      tagBox.x + tagBox.width <= skipBox.x ||
+      skipBox.y + skipBox.height <= tagBox.y ||
+      tagBox.y + tagBox.height <= skipBox.y;
+    expect(apart).toBe(true);
+    // Inline start in RTL is the frame's right: the button's right edge is near the frame's.
+    expect(skipBox.x + skipBox.width).toBeGreaterThan(frameBox.x + frameBox.width / 2);
+    expect(skipBox.x + skipBox.width).toBeLessThanOrEqual(frameBox.x + frameBox.width + 1);
   });
 });
 

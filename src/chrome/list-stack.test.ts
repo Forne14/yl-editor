@@ -594,6 +594,53 @@ describe("which list the row shows, and when (B2, B3, B11, B12, B19, B20, B23)",
     expect(toolbar().getAttribute("aria-label")).toBe("Quotes");
   });
 
+  test("review round 9 finding 3, B11: Undo holds the row on its list until the restore is written", async () => {
+    pageHtml = () => `${render()}${renderExtra()}`;
+    document.body.innerHTML = `<main id="page">${pageHtml()}</main>`;
+    await mount();
+    tool("remove").click();
+    await settle();
+    extraList().querySelector<HTMLElement>("h2")?.focus();
+    await settle();
+    let release = () => undefined as void;
+    arrayGate = new Promise<void>((resolve) => (release = resolve));
+    undoButton().click();
+    await settle();
+    // The write is on its way: the row stays on the slides, and its skip button with it.
+    expect(toolbar().getAttribute("aria-label")).toBe("Slides");
+    expect(skipOf(list())).not.toBeNull();
+    expect(skipOf(extraList())).toBeNull();
+    release();
+    await settle();
+    expect(items()).toHaveLength(5);
+    expect(toolbar().getAttribute("aria-label")).toBe("Quotes");
+  });
+
+  test("review round 9 finding 3, B11: a refused restore keeps the row on its list, held by the removal again", async () => {
+    pageHtml = () => `${render()}${renderExtra()}`;
+    document.body.innerHTML = `<main id="page">${pageHtml()}</main>`;
+    await mount();
+    tool("remove").click();
+    await settle();
+    extraList().querySelector<HTMLElement>("h2")?.focus();
+    await settle();
+    let release = () => undefined as void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+      if (new URL(input, location.href).pathname !== "/api/content/array") return real(input, init);
+      await gate;
+      return json({ error: { code: "internal", message: "down" } }, 500);
+    });
+    undoButton().click();
+    await settle();
+    expect(toolbar().getAttribute("aria-label")).toBe("Slides");
+    release();
+    await settle();
+    expect(toolbar().getAttribute("aria-label")).toBe("Slides");
+    expect(undoButton().hidden).toBe(false);
+  });
+
   test("B12: on the phone the row hides while a text field has focus, and comes back when it loses it", async () => {
     compact = true;
     await mount();
@@ -1922,7 +1969,9 @@ describe("review round 8: the stack's hooks, its skip button and the overlays ov
     expect(ownItems(list()).every((item) => item.classList.contains("cms-item--stacked"))).toBe(true);
     expect(ownItems(extraList()).some((item) => item.classList.contains("cms-item--stacked"))).toBe(false);
     for (const item of ownItems(extraList())) expect(getComputedStyle(item).visibility).not.toBe("hidden");
-    // The field outlines F2 keeps are a selector happy-dom can't match (@scope): e2e/lists-stack.spec.ts proves them.
+    // Here the stack is dressed: the list between them is one the editor can't edit, so it isn't nested (F6 counts only
+    // dressed lists). Its fields then take the plain item's field look: the per-item field rules are plain selectors
+    // (review round 9 finding 1), which can't tell the nearest item. A known limit, reported for a ruling.
     clickDone();
     expect(document.body.querySelector("main")?.innerHTML).toBe(before);
   });
