@@ -10,12 +10,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Stacked lists (#83, keyed lists on stacked, clipped or full-bleed hosts). `edit.list(path, { layout: "stack" })`
-  (`data-edit-list-layout="stack"`) dresses a slideshow or carousel as one frame inside its clipping ancestors, the
-  safe area and the bar, plus a docked strip with a chip per item, Add, Undo and the current item's tools; the chrome
-  shows one item at a time while editing. Hosts render every item reachable in the editor's render and pause autoplay
-  (`docs/chrome.md` → Lists → Stacked lists). New token `--cms-list-halo`. New `defaultStrings` keys:
-  `itemRemovedStack`, `stackStrip`, `stackEarlier`, `stackLater`, `stackMoveEarlier`, `stackMoveLater`,
-  `stackDuplicate`, `stackRemove`, `stackCloseActions`, `stackSwitched`.
+  (`data-edit-list-layout="stack"`) dresses a slideshow or carousel as one frame inside the list's own box, and puts
+  its index in the editing bar: a row with a chip per item, Add, Undo and the current item's tools, plus a
+  "Go to {noun} index" button after the current item for keyboard users. The chrome shows one item at a time while
+  editing. Hosts render every item reachable in the editor's render, pause autoplay, make the list fill the box that
+  clips it, and render the same items in every copy (`docs/chrome.md` → Lists → Stacked lists). New token
+  `--cms-list-halo`. New `defaultStrings` keys: `itemRemovedStack`, `stackSkip`, `stackStrip`, `stackEarlier`,
+  `stackLater`, `stackMoveEarlier`, `stackMoveLater`, `stackDuplicate`, `stackRemove`, `stackCloseActions`,
+  `stackSwitched`.
 - Publish-only rules (#84, store: publish-only rules). A `RegistryEntry` may declare `publishSchema`, a zod schema the
   whole payload must also pass to go live, so a draft can be incomplete while publishing checks more. `publish`,
   `publish({ at })`, `publishDue` and `publishPaths` refuse a failing payload with the new `PublishRuleError` (it

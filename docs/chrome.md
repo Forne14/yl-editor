@@ -439,65 +439,74 @@ chrome creates (see docs/paths.md).
 #### Stacked lists
 
 A slideshow, carousel or tabbed panel keeps its items stacked in one box, often full-bleed under `overflow: hidden`
-(#83, keyed lists on stacked, clipped or full-bleed hosts). Declare it, and the chrome draws one frame and a strip of
-items instead of per-item tools:
+(#83, keyed lists on stacked, clipped or full-bleed hosts). Declare it, and the chrome shows one item at a time and puts
+the list's index in the editing bar instead of per-item tools:
 
 ```astro
 <ul {...edit.list("hero", { label: "Slides", noun: "slide", itemLabel: "title", layout: "stack" })}>
 ```
 
 `layout: "stack"` writes `data-edit-list-layout="stack"`. Markup decides it: the chrome never guesses a stack from
-layout. Policy and rulings: `docs/specs/2026-12-83-stacked-lists-policy.md`; boards:
-`docs/specs/artefacts/2026-12-stacked-lists.html` and `2026-12-stacked-lists-addendum.html`.
+layout. Policy and rulings: `docs/specs/2026-12-83-stacked-lists-policy.md` (D7 and B1–B24 are the current design);
+boards: `docs/specs/artefacts/2026-12-stacked-lists.html`, `2026-12-stacked-lists-addendum.html` and
+`2026-12-stacked-lists-where-the-strip-lives.html`.
 
-**What the editor gets.** One dashed frame inside the list's own box (inset by `--cms-list-pad`, or more for a rounded list), cut to the
-screen's safe area and above the bar, with a hairline halo (`--cms-list-halo`) so it reads over a photo. The tag
-(`{label} · {count} of {max}`) sits inside the frame at its top inline end. A strip docked at the bottom, pinned to the
-part of the list on screen: a chip per item (its number and name, from `itemLabel`, else `{noun} {position}`), Add,
-Undo while a removal can be undone, and the current item's tools (earlier, later, duplicate, remove). If the strip would
-cover a field low in an item, it docks at the top instead, decided once per list. On a phone the chips scroll with a
-fade at each scrolled edge, and the current chip's `···` swaps the chips for the tools, each icon over its word, with × (Close actions) first; it brings them
-back. The chrome shows the current item and hides the others (`visibility: hidden`) while editing; only its fields are
-reachable.
+**What the editor gets.**
 
-**Keyboard and touch.** The strip is one Tab stop: arrows move between chips and tools (mirrored right to left),
-Home and End go to the ends, Enter or Space shows a chip's item, and Enter on the current chip focuses its first field.
-A mouse drags a chip to reorder it; with a finger or a pen, reorder with Earlier and Later.
+- **On the page:** one dashed frame inside the list's own box (inset by `--cms-list-pad`, more for a rounded list), with
+  a hairline halo (`--cms-list-halo`) so it reads over a photo, and the tag (`{label} · {count} of {max}`) inside it at
+  its top inline end. The frame scrolls with the page. The chrome shows the current item and hides the others
+  (`visibility: hidden`) while editing; only its fields are reachable.
+- **In the editing bar:** a row with the list's name, a chip per item (its number and name, from `itemLabel`, else
+  `{noun} {position}`), Add, Undo while a removal can be undone, and the current item's tools (earlier, later,
+  duplicate, remove). The row is part of the bar, so the host's CSS never reaches it and a write never rebuilds it. On a
+  phone the chips scroll with a fade at each scrolled edge, and the current chip's `···` swaps the chips for the tools,
+  each icon over its word, with × (Close actions) first.
+- **Which list the row shows:** the stacked list you last worked in (focus or a click inside it) while at least a
+  quarter of it is on screen; otherwise the one with the most of its box on screen. Its frame gets a solid ring. The row
+  appears when a quarter of a stacked list is on screen and leaves when less than a tenth is (and focus is outside). It
+  stays on a list while a removal from it can be undone. On a phone it hides while you type in a text field.
+
+**Keyboard and touch.** After the current item's last field, a "Go to {noun} index" button (visible on focus) moves
+focus to the current chip in the bar. The row is one Tab stop: arrows move between chips and tools (mirrored right to
+left), Home and End go to the ends, Enter or Space shows a chip's item, and Enter on the current chip focuses its first
+field. Esc closes the phone tools, then returns to the field you came from by the skip button. A mouse drags a chip to
+reorder it; with a finger or a pen, reorder with Earlier and Later.
 
 **What your page must do (the editor markup contract).** When the server renders for an editor:
 
 - render every item paintable and reachable: no `display: none`, `opacity: 0`, `visibility: hidden`,
   `pointer-events: none`, `inert` or `aria-hidden` on inactive items, and put the first item on top with your own CSS;
 - run no autoplay and no slide navigation of your own (pause the slideshow);
-- make the list fill the box that clips it (`position: absolute; inset: 0` inside the hero, for example): the chrome
-  draws inside the list's own box and never looks at its ancestors;
-- select items in your stacking rule by `[data-edit-item]` or your own class, never `> *`: the frame and strip are
-  children of the list too.
+- make the list fill the box that clips it (`position: absolute; inset: 0` inside the hero, for example): the frame is
+  drawn inside the list's own box;
+- render the same items in every copy of the list (a desktop and a mobile copy share one current item);
+- select items in your stacking rule by `[data-edit-item]` or your own class, never `> *`: the chrome adds children to
+  the list too.
 
 Add and Duplicate swap the list for fresh server markup, so this has to be the server's editor render, not a script
 that runs once. Visitors keep your slideshow unchanged.
 
-**What the chrome adds.** On the list: `cms-list cms-list--stack`, the frame and one strip appended last (a plain `li` in a
-`ul` or `ol`, else `div`, holding the `role="toolbar"`), so a `:last-child` rule on your last item stops matching while editing. On items:
-`cms-item`, and `cms-item--current` on the shown one. `aria-current` goes on the chip, never on your markup. Done and
+**What the chrome adds.** On the list: `cms-list cms-list--stack`, the frame, and the skip button's plain `li` (or
+`div`) appended last, so a `:last-child` rule on your last item stops matching while editing. On items: `cms-item`, and
+`cms-item--current` on the shown one. `aria-current` goes on the chip in the bar, never on your markup. Done and
 `destroy()` take all of it back, including a `class` attribute your item never had.
 
 **Lifecycle.** On Edit the current item is the one holding a focused field, else the first. Add, Duplicate and Undo
 show the new item only if you haven't switched or started typing since; removing the current item shows the next (else
 the previous). A move, a drop, a refused write, Discard, Restore, a catch-up, a swap or a refresh keeps the current item
-by its key, else the nearest one. Go to field on a field in a hidden item shows that item first. Discarding a
-never-published document undresses the list, as Done. The same list rendered twice on a page (say a desktop and a mobile copy) shares one
-current item: choosing it in one copy shows it in every copy. After any write the chips scroll back to the current
-chip; the phone's tools stay open across a write made from them, and close when the strip switches between the phone
-row and the wide row. A tools row too wide for a narrow frame scrolls, with the same fade as the chips.
+by its key, else the nearest one, and the row keeps its place and focus. Go to field on a field in a hidden item shows
+that item first. Discarding a never-published document undresses the list, as Done. Switching between the phone row and
+the wide row closes the phone tools. Done empties the row; the next Edit fills it again.
 
 **Warnings** (`console.warn`, once per kind per list per mount): a layout on a value list or an unknown layout value
 (ignored); the current item is hidden by your page (it breaks the contract above).
 
-**Known limits.** The iPhone notch and home indicator are unproven on a device. A list under about 240px can't hold
-the strip. A field in the frame's top inline corner sits under the tag. A list larger than the box that clips it gets a cut frame and strip. Two stacks in one clipping box collide. A list
-nested in an item stays undressed. A slider that moves a track by `transform` still gets the frame and strip, but
-showing the current item is yours. Chips carry names, not pictures.
+**Known limits.** The iPhone notch and home indicator are unproven on a device. A list larger than the box that clips
+it gets a cut frame. A list scaled by a CSS transform draws its frame at the scaled size. A field in the frame's top
+inline corner sits under the tag. A copy that renders different items may move the shared current item. A list nested
+in an item stays undressed. A slider that moves a track by `transform` still gets the frame and the row, but showing
+the current item is yours. Chips carry names, not pictures.
 
 #### Value lists
 
