@@ -10,7 +10,9 @@
 //   current one. `aria-current` goes on the chip, never on host markup (F1). Children added: the frame (with the tag and a
 //   probe) and the strip, appended last. No per-item tools, bands or separators. All of it comes off in `detach`, through
 //   `addHostClass`/`removeHostClass`.
-// - Geometry is read from rendered boxes only, the list's and the window's: the list's padding box through
+// - Geometry is read from rendered boxes only, the list's and the window's (its client box,
+//   `documentElement.clientWidth`/`clientHeight`, which a classic scrollbar is not part of; `innerWidth`/`innerHeight`
+//   only where the engine gives the root no box, review round 6 finding 2): the list's padding box through
 //   `clientLeft`/`clientWidth`, its own scale divided out (`scaleOf`), its own radius, and lengths a custom property
 //   would leave unresolved (the pad, the gap, the safe area) from a probe element whose real properties the browser
 //   resolves. A box with no area draws nothing (`data-undrawn`), read again next paint.
@@ -61,6 +63,10 @@
 //   the name and the arrow keys and holds every button.
 // - One drag per strip: `endDrag` is set exactly while one runs and clears itself first; its document listeners are
 //   removed whichever way it ends (up, cancel, Escape, detach).
+// - Focus after a chip drag (S7, review round 6 finding 1): moving the pressed chip's node blurs it. Every end of a drag
+//   that writes nothing (Escape, pointercancel, a drop in place, a refused drop) gives focus to the dragged item's chip
+//   (`focusChip`), once, only when focus is on the body and this strip is still on the page; a written drop leaves it to
+//   the mount's `focusStrip` after the re-dress, and a detach moves no focus.
 // - Click after a drag (S6): `swallow` names the chip a drag released on with a pointerup. Only that chip's next pointer
 //   click (`detail > 0`) is swallowed; a keyboard activation (`detail === 0`) never is. It is cleared by that click, any
 //   other chip click, any keydown in the strip and the next press on the chips. No timer.
@@ -532,7 +538,14 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
       list: origin.box,
       pad,
       radius: radiusOf(list, origin.box) * k,
-      viewport: { l: 0, t: 0, r: window.innerWidth, b: window.innerHeight },
+      // The window's client box: a classic scrollbar is not part of it (innerWidth/innerHeight count it). An engine
+      // that gives the root no box (0) falls back to the inner size.
+      viewport: {
+        l: 0,
+        t: 0,
+        r: document.documentElement.clientWidth || window.innerWidth,
+        b: document.documentElement.clientHeight || window.innerHeight,
+      },
       margin: { l: side("left"), t: side("top"), r: side("right"), b: side("bottom") },
       gap,
       bar,
@@ -605,7 +618,8 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
   const releaseBar = host.bar.subscribe(schedule);
 
   // ---------- Dragging a chip (a mouse only, D5) ----------
-  let endDrag: ((outcome: "drop" | "cancel") => void) | undefined;
+  /** `detach`: the chrome is leaving (a re-dress, Done), so the drag ends as a cancel and moves no focus. */
+  let endDrag: ((outcome: "drop" | "cancel" | "detach") => void) | undefined;
   const orderChips = () => {
     for (const item of items) {
       const set = chipsets.get(stackId(item));
@@ -678,13 +692,23 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
         const neighbour = to > 0 ? order[to - 1] : order[1];
         const place: DropPlace | undefined =
           neighbour === undefined ? undefined : to > 0 ? { after: neighbour } : { before: neighbour };
-        if (outcome === "cancel" || to === was || !place || !list.isConnected) {
+        // S7: moving the pressed chip's node blurred it. A drag that writes nothing gives focus back to the dragged
+        // item's chip, only when it fell to the body and this strip is still the one on the page (a written drop's
+        // re-dress focuses the chip through `focusStrip`; a detach leaves focus to whatever dresses the list next).
+        const refocus = () => {
+          const focused = document.activeElement;
+          if (outcome !== "detach" && (focused === null || focused === document.body) && strip.isConnected)
+            focusChip(stackId(item));
+        };
+        if (outcome !== "drop" || to === was || !place || !list.isConnected) {
           orderChips();
+          refocus();
           return;
         }
         // Nothing of the host's moves in a stack drag: there is nothing to put back.
         const restore = () => {
           if (list.isConnected) orderChips();
+          refocus();
         };
         void handlers
           .drop(item, place, () => true)
@@ -720,7 +744,7 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
   paint();
 
   record.detach = () => {
-    endDrag?.("cancel");
+    endDrag?.("detach");
     observer?.disconnect();
     document.removeEventListener("scroll", schedule, { capture: true });
     window.removeEventListener("resize", schedule);
