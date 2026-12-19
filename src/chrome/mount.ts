@@ -1693,7 +1693,16 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     queueMicrotask(syncFocus);
   };
   disposer.listen(document, "focusin", queueFocusSync, { capture: true });
-  disposer.listen(document, "focusout", queueFocusSync, { capture: true });
+  // A focusout naming where focus goes leaves the sync to that focusin (review round 7 finding 1); one to nowhere is
+  // focus leaving, with no focusin to follow.
+  disposer.listen(
+    document,
+    "focusout",
+    (event) => {
+      if ((event as FocusEvent).relatedTarget === null) queueFocusSync();
+    },
+    { capture: true },
+  );
   disposer.listen(
     document,
     "pointerdown",

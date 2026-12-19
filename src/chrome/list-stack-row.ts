@@ -391,6 +391,9 @@ export function createStackRow(strings: Strings, host: RowHost): StackRow {
       ? document.activeElement
       : undefined;
 
+  /** Focus fell to the body (or nowhere): what a browser leaves when it blurs a node that moved. */
+  const blurred = () => document.activeElement === null || document.activeElement === document.body;
+
   /** `focused`: the row's button that held focus before this update took nodes away (B15). */
   function render(focused = focusedButton()): void {
     flag(node, "hidden", view === undefined);
@@ -416,6 +419,10 @@ export function createStackRow(strings: Strings, host: RowHost): StackRow {
     if (focused && (!focused.isConnected || !reachable(focused))) {
       if (roving) roving.focus();
       else host.fallback()?.focus();
+    } else if (focused && document.activeElement !== focused && blurred()) {
+      // Review round 7 finding 3: the render moved the focused button (More into the new current chip's set) and the
+      // browser blurred it; it is still reachable, so it gets focus back where it now sits.
+      focused.focus({ preventScroll: true });
     }
   }
 
