@@ -1475,7 +1475,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   //   microtask and skipped in a refresh's undressed gap, so a swap's or a refresh's detach-then-dress never reads as
   //   the list leaving); the ratios of one IntersectionObserver
   //   (B3, B19: the highest of a list's copies, a copy not yet measured left out); focus (`syncFocus`, one coalesced
-  //   microtask per focus change or field open: the list holding it, B20, and whether it takes text, B12); a press in a
+  //   microtask per focus change or field open: the list holding it, B20, and whether it takes text, B12; read only
+  //   where focus has settled: on a focusin, or a focusout with no `relatedTarget`, focus gone nowhere, as Safari's
+  //   click on a non-focusable area leaves it. A focusout naming where focus goes is half a move whose focusin follows,
+  //   and the browser runs microtasks between them with focus on the body: synced there, the core would see "no list,
+  //   not typing" for an instant (review round 7 finding 1)); a press in a
   //   stacked list (B20); the undoable lists (B11, from `syncUndoButtons`); the bar's breakpoint (B23, `matchMedia`).
   //   Its one effect: the row moved off list `was`, whose phone tools close (B23).
   // - `syncRow` is the row's one feeder: it hands the row a view of the shown list's first dressed copy (its live
@@ -1689,7 +1693,16 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     queueMicrotask(syncFocus);
   };
   disposer.listen(document, "focusin", queueFocusSync, { capture: true });
-  disposer.listen(document, "focusout", queueFocusSync, { capture: true });
+  // A focusout naming where focus goes leaves the sync to that focusin (review round 7 finding 1); one to nowhere is
+  // focus leaving, with no focusin to follow.
+  disposer.listen(
+    document,
+    "focusout",
+    (event) => {
+      if ((event as FocusEvent).relatedTarget === null) queueFocusSync();
+    },
+    { capture: true },
+  );
   disposer.listen(
     document,
     "pointerdown",

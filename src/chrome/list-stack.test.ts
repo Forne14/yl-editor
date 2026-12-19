@@ -231,6 +231,60 @@ const pointer = (type: string, init: Record<string, unknown>) => {
   return event;
 };
 
+/**
+ * Moves focus from `from` to `to` as a browser does (review round 7 finding 1): `focusout` fires with focus already off
+ * `from` (activeElement is the body) and `relatedTarget` naming `to`, and the microtasks it queued run before `focusin`
+ * (a checkpoint after each listener of a user-driven event). happy-dom runs both events in one call, so the gap is
+ * staged by hand. Returns whether the row was hidden in the gap.
+ */
+async function moveFocusLikeABrowser(from: HTMLElement, to: HTMLElement): Promise<boolean> {
+  const active = vi.spyOn(document, "activeElement", "get").mockReturnValue(document.body);
+  from.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: to }));
+  for (let round = 0; round < 5; round += 1) await Promise.resolve();
+  const between = row().hasAttribute("hidden");
+  active.mockRestore();
+  to.focus();
+  await settle();
+  return between;
+}
+
+/**
+ * A browser blurs a focused node when it (or an ancestor) is moved in the DOM (focus fixup); happy-dom keeps focus
+ * (review round 7 finding 3). Until the returned undo runs, every append or insert of a connected node holding focus
+ * blurs it first.
+ */
+function blurOnMove(): () => void {
+  const blurIfMoving = (nodes: readonly unknown[]) => {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || active === document.body) return;
+    if (nodes.some((node) => node instanceof Node && node.isConnected && node.contains(active))) active.blur();
+  };
+  const element = Element.prototype;
+  const node = Node.prototype;
+  const { append, prepend } = element;
+  const { appendChild, insertBefore } = node;
+  element.append = function (this: Element, ...nodes: (Node | string)[]) {
+    blurIfMoving(nodes);
+    append.apply(this, nodes);
+  };
+  element.prepend = function (this: Element, ...nodes: (Node | string)[]) {
+    blurIfMoving(nodes);
+    prepend.apply(this, nodes);
+  };
+  node.appendChild = function <T extends Node>(this: Node, child: T): T {
+    blurIfMoving([child]);
+    return appendChild.call(this, child) as T;
+  };
+  node.insertBefore = function <T extends Node>(this: Node, child: T, before: Node | null): T {
+    blurIfMoving([child]);
+    return insertBefore.call(this, child, before) as T;
+  };
+  return () => {
+    Object.assign(element, { append, prepend });
+    Object.assign(node, { appendChild, insertBefore });
+  };
+}
+
 /** A ResizeObserver that records what it watches and can be fired by hand (happy-dom's never reports). */
 interface ResizeRecord {
   observed: Element[];
@@ -533,6 +587,45 @@ describe("which list the row shows, and when (B2, B3, B11, B12, B19, B20, B23)",
     await settle();
     expect(row().hidden).toBe(false);
     field.remove();
+  });
+
+  test("review round 7 finding 1, B12: moving focus between two text fields on the phone never shows the row in between", async () => {
+    compact = true;
+    await mount();
+    const [first, second] = [document.createElement("input"), document.createElement("input")];
+    items()[0]?.append(first, second);
+    first.focus();
+    await settle();
+    expect(row().hidden).toBe(true);
+    const between = await moveFocusLikeABrowser(first, second);
+    expect(between, "the row while focus sits on the body between focusout and focusin").toBe(true);
+    expect(row().hidden).toBe(true);
+    first.remove();
+    second.remove();
+  });
+
+  test("review round 7 finding 1, B3: a list held only by focus keeps its row while focus moves between its fields", async () => {
+    onScreen = new WeakMap([[list(), 0]]);
+    await mount();
+    const [first, second] = [items()[0]?.querySelector<HTMLElement>("h2"), items()[0]?.querySelector<HTMLElement>("p")];
+    first?.focus();
+    await settle();
+    expect(row().hidden).toBe(false);
+    const between = await moveFocusLikeABrowser(first as HTMLElement, second as HTMLElement);
+    expect(between, "the row while focus sits on the body between focusout and focusin").toBe(false);
+    expect(row().hidden).toBe(false);
+  });
+
+  test("review round 7 finding 1: focus leaving to nowhere (a focusout with no relatedTarget) still syncs the row", async () => {
+    onScreen = new WeakMap([[list(), 0]]);
+    await mount();
+    items()[0]?.querySelector<HTMLElement>("h2")?.focus();
+    await settle();
+    expect(row().hidden).toBe(false);
+    // Safari: a click on a non-focusable area blurs with no relatedTarget and no focusin after.
+    (document.activeElement as HTMLElement).blur();
+    await settle();
+    expect(row().hidden).toBe(true);
   });
 
   test("B23: hiding the row closes the phone's tools", async () => {
@@ -1027,6 +1120,33 @@ describe("the phone's row: tools replace the chips (Q3, T1)", () => {
     expect(document.activeElement).toBe(tool("remove"));
   });
 
+  test("review round 7 finding 3: More focused when the item under it changes moves with its chip and keeps focus", async () => {
+    await mount();
+    more()?.click();
+    tool("remove").focus();
+    tool("remove").click();
+    await settle();
+    close().click();
+    expect(document.activeElement).toBe(more());
+    expect(more()?.closest(".cms-list__chipset")?.getAttribute("data-id")).toBe("s2");
+    // Undo pressed, then the editor arrows back to More before the write lands: the restored item becomes current
+    // (B14) and More moves into its chip's set.
+    let release = () => undefined as void;
+    arrayGate = new Promise<void>((resolve) => (release = resolve));
+    undoButton().focus();
+    undoButton().click();
+    (more() as HTMLButtonElement).focus();
+    const restore = blurOnMove();
+    try {
+      release();
+      await settle();
+      expect(more()?.closest(".cms-list__chipset")?.getAttribute("data-id")).toBe("s1");
+      expect(document.activeElement).toBe(more());
+    } finally {
+      restore();
+    }
+  });
+
   test("B24, D1: the tools stay open through the re-dress a write causes, Earlier three times, focus on the tool", async () => {
     await mount();
     chips()[3]?.click();
@@ -1205,9 +1325,15 @@ describe("the frame is the list's own box, inset by CSS (B10, P13)", () => {
     document.head.append(style);
     return style;
   };
+  /** happy-dom lays nothing out: the list gets an 800 × 500 border box, so CSS's radius scale-down leaves 60px alone. */
+  const giveBox = () => {
+    Object.defineProperty(list(), "offsetWidth", { configurable: true, get: () => 800 });
+    Object.defineProperty(list(), "offsetHeight", { configurable: true, get: () => 500 });
+  };
 
   test("B10, P13: the frame and the skip button take 0.3 of the list's own radius; nothing of the window or the bar", async () => {
     const style = radiusStyle("60px");
+    giveBox();
     try {
       await mount();
       const frame = frameOf(list());
@@ -1234,6 +1360,7 @@ describe("the frame is the list's own box, inset by CSS (B10, P13)", () => {
 
   test("B10: the list's resize reads its radius again (a percentage radius follows the box)", async () => {
     const resize = captureResizeObservers();
+    giveBox();
     await mount();
     const style = radiusStyle("100px");
     try {

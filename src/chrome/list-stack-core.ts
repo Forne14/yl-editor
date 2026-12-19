@@ -29,6 +29,10 @@
 //   only when current changed (Edit always says where it landed), `release` only on Done.
 // - The frame's placement (B10): the list's own box inset by max(pad, 0.3 × its own radius). CSS insets it in the list
 //   and takes the max; the one number the chrome hands it is `roundInset`, from the list's computed corners.
+//   The radius is the one CSS draws (review round 7 finding 2): horizontal radii of the border box's width, vertical
+//   of its height (percentages too), every radius scaled by CSS's one overlap factor f = min(1, side / sum of the two
+//   radii on it) over the four sides, then the largest drawn value, horizontal or vertical. So the inset is at most
+//   0.3 × half the box's longer side, and a pill (`9999px`) never insets the frame out of its box.
 // - The fade (`chipCues`, on the chips' row and the phone's open tools, D3): an edge shows its cue only while more than
 //   the threshold of the row is scrolled out past it, counted from the row's start in either direction; a row that fits
 //   shows none.
@@ -164,22 +168,44 @@ export function stackStep(state: StackState, event: StackEvent): { state: StackS
 /** P13: the frame's inset is at least this share of the list's own largest corner radius. */
 const ROUND_SHARE = 0.3;
 
+/** One computed radius value (`60px`, `10%`) in px against `side`; no length, a negative one or no side counts as 0. */
+function radiusPx(value: string, side: number): number {
+  const parsed = Number.parseFloat(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) return 0;
+  return value.endsWith("%") ? (side > 0 ? (parsed / 100) * side : 0) : parsed;
+}
+
 /**
- * B10, P13: 0.3 of the list's largest corner radius, from its four computed `border-*-radius` values as the engine gives
- * them (`60px`, `20px 40px`, `10%`). A percentage is of the list's smaller side (`width`, `height`: its border box, in
- * its own px); a value with no length, or a box with no size under a percentage, counts as 0. CSS takes the max of this
- * and the pad (chrome.css, stacked lists), so the pad token is never parsed.
+ * B10, P13: 0.3 of the list's largest corner radius as CSS draws it, from its four computed `border-*-radius` values in
+ * the order top-left, top-right, bottom-right, bottom-left, as the engine gives them (`60px`, `20px 40px`, `10%`), and
+ * its border box (`width`, `height`, in its own px). A corner's first value is its horizontal radius, of the width, its
+ * second (else the first again) its vertical one, of the height. Where two radii on one side add up to more than that
+ * side, CSS scales every radius by f = min(1, side / sum) over the four sides (CSS Backgrounds 3, corner overlap); the
+ * largest drawn radius, horizontal or vertical, is what counts. A box with no size draws none. CSS takes the max of
+ * this and the pad (chrome.css, stacked lists), so the pad token is never parsed.
  */
 export function roundInset(corners: readonly string[], width: number, height: number): number {
-  let largest = 0;
-  for (const corner of corners) {
-    const value = corner.trim().split(/\s+/)[0] ?? "";
-    const parsed = Number.parseFloat(value);
-    if (!Number.isFinite(parsed)) continue;
-    const side = Math.min(width, height);
-    largest = Math.max(largest, value.endsWith("%") ? (side > 0 ? (parsed / 100) * side : 0) : parsed);
+  const radii = [0, 1, 2, 3].map((index) => {
+    const [h = "", v = h] = (corners[index] ?? "").trim().split(/\s+/);
+    return { h: radiusPx(h, width), v: radiusPx(v, height) };
+  });
+  const [tl, tr, br, bl] = radii as [
+    (typeof radii)[number],
+    (typeof radii)[number],
+    (typeof radii)[number],
+    (typeof radii)[number],
+  ];
+  let f = 1;
+  for (const [side, sum] of [
+    [width, tl.h + tr.h],
+    [width, bl.h + br.h],
+    [height, tl.v + bl.v],
+    [height, tr.v + br.v],
+  ] as const) {
+    if (sum > 0) f = Math.min(f, Math.max(side, 0) / sum);
   }
-  return ROUND_SHARE * largest;
+  const largest = Math.max(...radii.map(({ h, v }) => Math.max(h, v)));
+  return ROUND_SHARE * largest * f;
 }
 
 /**

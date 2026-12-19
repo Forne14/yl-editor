@@ -25,6 +25,11 @@
 //   * B15: when a render leaves the focused row button unreachable (or the row hidden), focus goes to the row's Tab
 //     stop, else to the bar's first action (`host.fallback`). Nothing else in the chrome moves focus for the row: a
 //     pressed button keeps focus across the write's swap, inert or not (B1).
+//   * Focus survives the row's own moves (review round 7 finding 3): a browser blurs a focused node it moves, so a
+//     render that moves a button it keeps reachable (More into the new current chip's set, a chip reordered by
+//     `syncChips`) and leaves focus on the body focuses it again, `preventScroll`. Nothing else is moved while it may
+//     hold focus: Add, Undo, Close and the tools are built once in fixed places; a dragged chip is S7's; a chip set
+//     removed with its item, or More removed with no current item, is B15's.
 // - Keyboard (Q11): one toolbar and one Tab stop; arrows move over the reachable buttons (mirrored in RTL), Home and
 //   End go to the ends; Enter or Space on a chip shows its item, Enter on the current chip focuses its first field.
 //   Escape closes the phone's tools first (B22); else it asks the mount to return to where the skip button came from
@@ -386,6 +391,9 @@ export function createStackRow(strings: Strings, host: RowHost): StackRow {
       ? document.activeElement
       : undefined;
 
+  /** Focus fell to the body (or nowhere): what a browser leaves when it blurs a node that moved. */
+  const blurred = () => document.activeElement === null || document.activeElement === document.body;
+
   /** `focused`: the row's button that held focus before this update took nodes away (B15). */
   function render(focused = focusedButton()): void {
     flag(node, "hidden", view === undefined);
@@ -411,6 +419,10 @@ export function createStackRow(strings: Strings, host: RowHost): StackRow {
     if (focused && (!focused.isConnected || !reachable(focused))) {
       if (roving) roving.focus();
       else host.fallback()?.focus();
+    } else if (focused && document.activeElement !== focused && blurred()) {
+      // Review round 7 finding 3: the render moved the focused button (More into the new current chip's set) and the
+      // browser blurred it; it is still reachable, so it gets focus back where it now sits.
+      focused.focus({ preventScroll: true });
     }
   }
 
