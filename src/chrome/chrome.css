@@ -1340,8 +1340,8 @@
  * - The chrome hides the items that aren't current (R3), with zero specificity so a host's own rule wins; the host's
  *   contract (docs/chrome.md) is to render every item paintable while editing. The current item keeps its fields' own
  *   outlines (F2: the per-item field rules above skip a stack).
- * - The frame is the list's box clamped by the chrome (--cms-stack-*), its border drawn inside that area (border-box):
- *   nothing of it lies past the area the chrome measured. The strip is placed by --cms-strip-left and
+ * - The frame is inside the list's own box (D4), inset and cut to the window by the chrome (--cms-stack-*), its border
+ *   drawn inside that area (border-box): nothing of it lies past the area the chrome measured. The strip is placed by --cms-strip-left and
  *   --cms-strip-top inside the list, never fixed, so a transformed ancestor can't move it. Both are visibility hidden
  *   until the chrome has measured a box for them ([data-undrawn]).
  * - The strip is one row. Wide: chips, Add, Undo, then the tools. Compact (touch, or a frame narrower than the full
@@ -1464,13 +1464,6 @@
 
 :where(.cms-root .cms-list__chipset[data-dragging]) {
   opacity: 0.6;
-}
-
-/* Q5: a pen pressed on a chip drags it, so while a pen is over the chips (`data-pen`, set by its hover or press) the
- * row doesn't pan sideways under it, which would cancel the drag (pointercancel). A finger pans the row both ways: it
- * has no chip drag. Review round 5 finding 2. */
-:where(.cms-root .cms-list__chips[data-pen] .cms-list__chip) {
-  touch-action: pan-y;
 }
 
 :where(.cms-root .cms-list__chip) {

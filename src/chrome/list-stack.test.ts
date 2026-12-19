@@ -3,9 +3,6 @@
 // aria-current, focus after a re-dress (F3), the warnings (once per kind), the observers and listeners (one each), the
 // placement it writes as custom properties. The rules themselves are list-stack-core.test.ts's; geometry, focus order
 // and touch in a real browser are e2e/lists-stack.spec.ts's (happy-dom proves none of them).
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { editable, itemPath, type EditableListAttrs } from "../editable.ts";
 import { applyArrayOp, parsePath } from "../path.ts";
@@ -625,49 +622,6 @@ describe("the phone's strip: tools replace the chips (Q3, T1)", () => {
     expect(document.activeElement).toBe(tool("down"));
   });
 
-  test("code review round 5 finding 2, Q5: a pen over the chips stops the row's own pan, so its drag isn't cancelled; a finger gives the pan back", async () => {
-    await mount();
-    const chip = chips()[1] as HTMLElement;
-    const row = chip.closest(".cms-list__chips") as HTMLElement;
-    const pointer = (type: string, pointerType: string, buttons = 1, target: Element = chip) => {
-      const event = new Event(type, { bubbles: true }) as Event & Record<string, unknown>;
-      Object.assign(event, { pointerType, button: 0, buttons, pointerId: 7, clientX: 0, clientY: 0 });
-      target.dispatchEvent(event);
-    };
-    const panOff = () => row.hasAttribute("data-pen");
-    // At rest a finger pans the row both ways (it has no chip drag, Q5).
-    expect(panOff()).toBe(false);
-    // A mouse never pans: it changes nothing.
-    pointer("pointerover", "mouse", 0);
-    pointer("pointerdown", "mouse");
-    expect(panOff()).toBe(false);
-    // A pen that hovers is seen before it touches: the pan is off for its press, and back once it leaves the row.
-    pointer("pointerover", "pen", 0);
-    expect(panOff()).toBe(true);
-    pointer("pointerleave", "pen", 0, row);
-    expect(panOff()).toBe(false);
-    pointer("pointerover", "pen", 0);
-    pointer("pointerdown", "touch");
-    expect(panOff()).toBe(false);
-    // A pen with no hover is seen first at its press: from then on the chips keep its pan off.
-    pointer("pointerover", "pen");
-    pointer("pointerdown", "pen");
-    pointer("pointerleave", "pen", 0, row);
-    expect(panOff()).toBe(true);
-    // The stylesheet turns that attribute into the chips' `touch-action`, and nothing else gives a chip one (happy-dom
-    // doesn't compute `touch-action` through `:where()`, so the rule is read as text; e2e reads it computed).
-    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "chrome.css"), "utf8").replace(
-      /\/\*[\s\S]*?\*\//g,
-      "",
-    );
-    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(
-      ([, selector, body]) => /cms-list__chip\b/.test(selector ?? "") && /touch-action/.test(body ?? ""),
-    );
-    expect(rules.map(([, selector, body]) => [selector?.trim(), body?.match(/touch-action:\s*([^;]+)/)?.[1]])).toEqual([
-      [":where(.cms-root .cms-list__chips[data-pen] .cms-list__chip)", "pan-y"],
-    ]);
-  });
-
   test.each(["touch", "pen"])(
     "D5, Q5: a %s press on a chip that moves is no chip drag (only a mouse drags)",
     async (kind) => {
@@ -729,7 +683,7 @@ describe("what the shell owns, and gives back (bounds)", () => {
     ).toBe(true);
   });
 
-  test("the list's one observer watches the strip too: a strip that changes width (tools closed, Undo shown) is centred again (R2)", async () => {
+  test("the list's one observer watches the list and the strip, no ancestor (D4): a strip that changes width is centred again (R2)", async () => {
     const observers: Element[][] = [];
     vi.stubGlobal(
       "ResizeObserver",
@@ -748,7 +702,7 @@ describe("what the shell owns, and gives back (bounds)", () => {
     await mount();
     const mine = observers.filter((seen) => seen.includes(list()));
     expect(mine).toHaveLength(1);
-    expect(mine[0]).toContain(strip());
+    expect(mine[0]).toEqual([list(), strip()]);
   });
 
   test("the bar is watched once for every stack list: one observer on the bar, not one per list", async () => {
@@ -814,7 +768,7 @@ describe("console warnings, once per kind per list (P29, F11)", () => {
   });
 });
 
-describe("placement is written as custom properties from the boxes read (P12 to P14, D3)", () => {
+describe("placement is written as custom properties from the boxes read (D4, P13, P14, D3)", () => {
   const box = (l: number, t: number, w: number, h: number) =>
     ({ left: l, top: t, width: w, height: h, right: l + w, bottom: t + h, x: l, y: t, toJSON() {} }) as DOMRect;
 
@@ -1119,42 +1073,6 @@ describe("placement is written as custom properties from the boxes read (P12 to 
     const styled = [...document.querySelectorAll<HTMLElement>("[style]")].filter((node) => list().contains(node));
     expect(styled.length).toBeGreaterThan(0);
     for (const node of styled) expect(node.getAttribute("style")).toMatch(/^(\s*--[\w-]+:[^;]+;?)+\s*$/);
-  });
-
-  test("code review round 2 finding 4, P12: a body whose overflow goes to the viewport is no clip, so a stack below the first screen is drawn", async () => {
-    // `html, body { height: 100% } body { overflow-x: hidden }`: html's overflow is visible, so body's is the viewport's,
-    // which the frame is already cut to. Body's box is the first screen; the list sits below it.
-    const style = document.createElement("style");
-    style.textContent = "html, body { height: 100%; } body { overflow-x: hidden; }";
-    document.head.append(style);
-    try {
-      await mount();
-      Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
-      Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
-      const el = list();
-      for (const node of [el, document.body])
-        for (const [name, value] of [
-          ["clientWidth", 1280],
-          ["clientHeight", 800],
-          ["offsetWidth", 1280],
-        ] as const)
-          Object.defineProperty(node, name, { configurable: true, get: () => value });
-      const real = Element.prototype.getBoundingClientRect;
-      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-        if (this === el) return box(0, 1000, 1280, 800);
-        if (this === document.body) return box(0, 0, 1280, 800);
-        if (this.classList.contains("cms-list__index")) return box(0, 0, 600, 56);
-        if (this.classList.contains("cms-list__tag")) return box(0, 0, 100, 27);
-        return real.call(this);
-      });
-      window.dispatchEvent(new Event("resize"));
-      await settle();
-      expect(strip().hasAttribute("data-undrawn")).toBe(false);
-      expect(el.querySelector(".cms-list__frame")?.hasAttribute("data-undrawn")).toBe(false);
-    } finally {
-      style.remove();
-      for (const name of ["clientWidth", "clientHeight", "offsetWidth"]) Reflect.deleteProperty(document.body, name);
-    }
   });
 
   test("a list with no box draws nothing and is measured again on the next paint (F7)", async () => {

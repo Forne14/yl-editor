@@ -4,9 +4,7 @@ import { describe, expect, test } from "vitest";
 import {
   chipCues,
   chooseDock,
-  clipInset,
-  clippingChain,
-  formsContainingBlock,
+  frameInset,
   frameArea,
   initialStack,
   isCompact,
@@ -361,13 +359,13 @@ describe("copies share one current item (D2)", () => {
 });
 
 describe("placement math", () => {
-  test("a clip's inset is the list pad, or 0.3 of a rounded clip's radius when that is more (P13)", () => {
-    expect(clipInset(12, 0)).toBe(12);
-    expect(clipInset(12, 20)).toBe(12);
-    expect(clipInset(12, 60)).toBe(18);
+  test("the frame's inset is the list pad, or 0.3 of the list's own radius when that is more (P13, D4)", () => {
+    expect(frameInset(12, 0)).toBe(12);
+    expect(frameInset(12, 20)).toBe(12);
+    expect(frameInset(12, 60)).toBe(18);
   });
 
-  test("a scaled box is divided out by rect.width over offsetWidth, and a zero box divides by nothing (P12, F7)", () => {
+  test("a scaled box is divided out by rect.width over offsetWidth, and a zero box divides by nothing (F7)", () => {
     expect(scaleOf(500, 1000)).toBe(0.5);
     expect(scaleOf(0, 0)).toBe(1);
     expect(scaleOf(10, 0)).toBe(1);
@@ -375,97 +373,40 @@ describe("placement math", () => {
 
   const viewport = rect(0, 0, 1280, 800);
   const margin = rect(12, 12, 12, 12);
+  const base = { pad: 12, radius: 0, viewport, margin, gap: 12 };
 
-  test("a full-bleed hero: the frame is the clip less the pad, the margin and the bar (P12)", () => {
-    const hero = rect(0, 0, 1280, 800);
-    const got = frameArea({
-      list: hero,
-      clips: [{ box: hero, pad: 12, radius: 0 }],
-      viewport,
-      margin,
-      gap: 12,
-      bar: rect(240, 724, 1040, 788),
-    });
+  test("D4: a full-bleed hero: the frame is the list's box less the pad, the margin and the bar", () => {
+    const got = frameArea({ ...base, list: rect(0, 0, 1280, 800), bar: rect(240, 724, 1040, 788) });
     expect(got?.area).toEqual(rect(12, 12, 1268, 712));
     // Without the viewport and the bar: where the strip sits when the list is mostly scrolled away.
     expect(got?.home).toEqual(rect(12, 12, 1268, 788));
   });
 
-  test("every clipping ancestor counts, not only the nearest (F7)", () => {
-    const got = frameArea({
-      list: rect(0, 0, 1000, 600),
-      clips: [
-        { box: rect(100, 0, 900, 600), pad: 12, radius: 0 },
-        { box: rect(0, 50, 1000, 550), pad: 12, radius: 0 },
-      ],
-      viewport,
-      margin,
-      gap: 12,
-      bar: undefined,
-    });
-    expect(got?.area).toEqual(rect(112, 62, 888, 538));
+  test("D4: a list inside the window is inset by the pad from its own box, the margin not reaching it", () => {
+    const got = frameArea({ ...base, list: rect(100, 100, 900, 600), bar: undefined });
+    expect(got?.home).toEqual(rect(112, 112, 888, 588));
+    expect(got?.area).toEqual(rect(112, 112, 888, 588));
   });
 
   test("a hero taller than the window is clamped to the window (Q6)", () => {
-    const got = frameArea({
-      list: rect(0, -480, 1280, 1320),
-      clips: [{ box: rect(0, -480, 1280, 1320), pad: 12, radius: 0 }],
-      viewport,
-      margin,
-      gap: 12,
-      bar: rect(240, 724, 1040, 788),
-    });
+    const got = frameArea({ ...base, list: rect(0, -480, 1280, 1320), bar: rect(240, 724, 1040, 788) });
     expect(got?.area).toEqual(rect(12, 12, 1268, 712));
     expect(got?.home).toEqual(rect(12, -468, 1268, 1308));
   });
 
   test("a bar at the top of the window pushes the frame down (the bar's side is read from its place)", () => {
-    const got = frameArea({
-      list: viewport,
-      clips: [],
-      viewport,
-      margin,
-      gap: 12,
-      bar: rect(240, 12, 1040, 76),
-    });
+    const got = frameArea({ ...base, list: viewport, bar: rect(240, 12, 1040, 76) });
     expect(got?.area).toEqual(rect(12, 88, 1268, 788));
   });
 
-  test("a rounded clip insets by 0.3 of its radius", () => {
-    const hero = rect(0, 0, 800, 600);
-    const got = frameArea({
-      list: hero,
-      clips: [{ box: hero, pad: 12, radius: 100 }],
-      viewport,
-      margin,
-      gap: 12,
-      bar: undefined,
-    });
-    expect(got?.home).toEqual(rect(30, 30, 770, 570));
-  });
-
-  test("code review round 3 finding 1, P13: a list that clips its own content is a clip of its own box, radius included", () => {
-    // `ul { overflow: hidden; border-radius: 60px }` and no clipping ancestor: the frame is inset by 0.3 x 60 = 18, so
-    // the halo drawn outside the frame is not cut off by the list's own rounded edge.
-    const list = rect(100, 100, 900, 700);
-    const got = frameArea({ list, own: { pad: 12, radius: 60 }, clips: [], viewport, margin, gap: 12, bar: undefined });
+  test("D4, P13: the list's own radius insets the frame by 0.3 of it", () => {
+    const got = frameArea({ ...base, list: rect(100, 100, 900, 700), radius: 60, bar: undefined });
     expect(got?.home).toEqual(rect(118, 118, 882, 682));
-    // A list that doesn't clip is no clip: the frame is its box (the ancestors' clips and the window cut it).
-    expect(frameArea({ list, clips: [], viewport, margin, gap: 12, bar: undefined })?.home).toEqual(list);
   });
 
-  test("a list with no box draws nothing, measured again on the next paint (F7)", () => {
-    expect(frameArea({ list: rect(0, 0, 0, 0), clips: [], viewport, margin, gap: 12, bar: undefined })).toBeUndefined();
-    expect(
-      frameArea({
-        list: rect(0, 0, 100, 100),
-        clips: [{ box: rect(300, 300, 400, 400), pad: 0, radius: 0 }],
-        viewport,
-        margin,
-        gap: 12,
-        bar: undefined,
-      }),
-    ).toBeUndefined();
+  test("a list with no box, or none left inside its inset, draws nothing, measured again on the next paint (F7)", () => {
+    expect(frameArea({ ...base, list: rect(0, 0, 0, 0), bar: undefined })).toBeUndefined();
+    expect(frameArea({ ...base, list: rect(0, 0, 20, 20), bar: undefined })).toBeUndefined();
   });
 
   const strip = { w: 600, h: 56 };
@@ -600,107 +541,6 @@ describe("placement math", () => {
         chipCues({ scrollLeft: rtl ? -0.5 : 0.5, scrollWidth: 400.5, clientWidth: 400, rtl, threshold: 1 }),
       ).toEqual({ left: false, right: false });
     }
-  });
-});
-
-describe("what clips a positioned list (P12, code review round 4 finding 3)", () => {
-  const none = {
-    transform: "none",
-    filter: "none",
-    perspective: "none",
-    contain: "none",
-    willChange: "auto",
-    backdropFilter: "none",
-    translate: "none",
-    rotate: "none",
-    scale: "none",
-    containerType: "normal",
-  };
-  test.each([
-    { why: "nothing set", style: {}, forms: false },
-    { why: "transform", style: { transform: "matrix(1, 0, 0, 1, 0, 0)" }, forms: true },
-    { why: "filter", style: { filter: "blur(2px)" }, forms: true },
-    { why: "perspective", style: { perspective: "400px" }, forms: true },
-    { why: "contain: layout", style: { contain: "layout" }, forms: true },
-    { why: "contain: paint", style: { contain: "paint" }, forms: true },
-    { why: "contain: strict", style: { contain: "strict" }, forms: true },
-    { why: "contain: content", style: { contain: "content" }, forms: true },
-    { why: "contain: size only", style: { contain: "size" }, forms: false },
-    { why: "will-change: transform", style: { willChange: "transform" }, forms: true },
-    { why: "will-change: opacity", style: { willChange: "opacity" }, forms: false },
-    { why: "backdrop-filter", style: { backdropFilter: "blur(4px)" }, forms: true },
-    { why: "translate", style: { translate: "10px" }, forms: true },
-    { why: "container-type: inline-size", style: { containerType: "inline-size" }, forms: true },
-    { why: "unset properties an engine doesn't know", style: { translate: "", containerType: "" }, forms: false },
-  ])("$why forms a containing block for fixed and absolute descendants: $forms", ({ style, forms }) => {
-    expect(formsContainingBlock({ ...none, ...style })).toBe(forms);
-  });
-
-  // Ancestors parent first (html excluded): `p` its position, `c` it clips, `b` it forms a containing block.
-  const a = (p: string, c = false, b = false) => ({ position: p, clips: c, containing: b });
-  test.each([
-    {
-      why: "an in-flow list: every clipping ancestor",
-      position: "static",
-      chain: [a("static", true), a("static", true)],
-      found: [0, 1],
-    },
-    {
-      why: "a fixed list with no containing block: none (the viewport)",
-      position: "fixed",
-      chain: [a("relative", true), a("static", true)],
-      found: [],
-    },
-    {
-      why: "a fixed list in a transformed clip: that clip, and what clips it",
-      position: "fixed",
-      chain: [a("static", true), a("static", true, true), a("static", true)],
-      found: [1, 2],
-    },
-    {
-      why: "a fixed list skips positioned ancestors that form no containing block",
-      position: "fixed",
-      chain: [a("relative", true), a("static", false, true), a("static", true)],
-      found: [2],
-    },
-    {
-      why: "an absolute list skips the clips below its positioned block",
-      position: "absolute",
-      chain: [a("static", true), a("relative", true), a("static", true)],
-      found: [1, 2],
-    },
-    {
-      why: "an absolute list in a filtered, unpositioned block",
-      position: "absolute",
-      chain: [a("static", true), a("static", true, true), a("static", true)],
-      found: [1, 2],
-    },
-    {
-      why: "an absolute list with no block: none",
-      position: "absolute",
-      chain: [a("static", true), a("static", true)],
-      found: [],
-    },
-    {
-      why: "a block that is itself absolute escapes the clips below its own block",
-      position: "absolute",
-      chain: [a("absolute", false), a("static", true), a("relative", false), a("static", true)],
-      found: [3],
-    },
-    {
-      why: "an in-flow list in an absolute ancestor: that ancestor's clips, then its block's",
-      position: "relative",
-      chain: [a("absolute", true), a("static", true), a("relative", true)],
-      found: [0, 2],
-    },
-    {
-      why: "an in-flow list in a fixed ancestor with no block above: nothing past it",
-      position: "static",
-      chain: [a("fixed", true), a("static", true)],
-      found: [0],
-    },
-  ])("$why", ({ position, chain, found }) => {
-    expect(clippingChain(position, chain)).toEqual(found);
   });
 });
 

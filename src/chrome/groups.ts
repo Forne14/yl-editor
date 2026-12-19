@@ -187,27 +187,14 @@ function overflowClip(node: Element): string | undefined {
 
 /**
  * The overflow `node` clips with, if any. Html's overflow is always the viewport's, and body's is too while html's is
- * `visible` (CSS Overflow 3, §3.3: propagation to the viewport): neither then cuts off anything at its own padding box.
- * The window is no box drawn against here; whoever needs it reads it (a stacked list cuts its frame to it, P12).
+ * `visible` (CSS Overflow 3, §3.3: propagation to the viewport): neither then cuts off anything at its own padding box,
+ * so a group on either is never warned about a clip.
  */
 function clips(node: Element): string | undefined {
   const doc = node.ownerDocument;
   if (node === doc.documentElement) return undefined;
   if (node === doc.body && overflowClip(doc.documentElement) === undefined) return undefined;
   return overflowClip(node);
-}
-
-/**
- * Whether `node` cuts off what reaches past its padding box: `overflow` (the group's check above), paint containment,
- * a `clip-path`, or `content-visibility: auto`. The one predicate a stacked list's frame is clamped by (#83, F7).
- * `overflow-clip-margin` is not read: WebKit ignores it, and the frame is inset anyway.
- */
-export function clipsContent(node: Element): boolean {
-  if (clips(node) !== undefined) return true;
-  const style = getComputedStyle(node);
-  if (/\b(paint|strict|content)\b/.test(style.contain)) return true;
-  if (style.clipPath !== "" && style.clipPath !== "none" && style.clipPath !== undefined) return true;
-  return style.contentVisibility === "auto";
 }
 
 /**

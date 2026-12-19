@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, test, vi, type MockInstance } from "vitest";
-import { attachGroup, clipsContent, createOutlineWatch, createWarnings, scanGroups } from "./groups.ts";
+import { attachGroup, createOutlineWatch, createWarnings, scanGroups } from "./groups.ts";
 import { mountEditor } from "./index.ts";
 import { defaultStrings } from "./strings.ts";
 import type { EditorHandle } from "./types.ts";
@@ -890,41 +890,30 @@ describe("a wrapper that is itself a field", () => {
   });
 });
 
-// The clip predicate a stacked list's frame is clamped by (#83, P12) and the group's clip warning both read. Code review
-// round 2 finding 4: `<body>`'s overflow goes to the viewport while html's is `visible`, and html's always does; the
-// viewport is no element's box the frame or an outline could be cut to, so neither counts as a clip there.
-describe("what clips: overflow that goes to the viewport isn't a clip", () => {
-  test("body with overflow-x hidden while html's is visible: it is the viewport's, so body clips nothing", () => {
-    css("html, body { height: 100%; } body { overflow-x: hidden; }");
-    expect(clipsContent(document.body)).toBe(false);
-  });
+// The group's clip warning (code review round 2 finding 4 of #83): `<body>`'s overflow goes to the viewport while html's
+// is `visible`, and html's always does; the viewport cuts off no outline at body's padding box, so a group on body
+// isn't warned then.
+describe("a group on body: overflow that goes to the viewport isn't a clip", () => {
+  const clipWarnings = () => warn.mock.calls.filter((call) => String(call[0]).includes("clip"));
+  async function bodyGroup(rules: string): Promise<void> {
+    css(rules);
+    document.body.innerHTML = `${field("a", "a")}${field("b", "b")}`;
+    document.body.setAttribute("data-edit-group", "");
+    await mount();
+  }
+  afterEach(() => document.body.removeAttribute("data-edit-group"));
 
-  test("body with overflow auto or clip while html's is visible clips nothing either", () => {
-    css("body { overflow: auto; }");
-    expect(clipsContent(document.body)).toBe(false);
-    document.head.innerHTML = "";
-    css("body { overflow-x: clip; }");
-    expect(clipsContent(document.body)).toBe(false);
-  });
+  test.each(["body { overflow-x: hidden; }", "body { overflow: auto; }", "body { overflow-x: clip; }"])(
+    "%s while html's is visible: it is the viewport's, so no clip warning",
+    async (rules) => {
+      await bodyGroup(`html, body { height: 100%; } ${rules}`);
+      expect(document.querySelector(".cms-group__frame")).not.toBeNull();
+      expect(clipWarnings()).toHaveLength(0);
+    },
+  );
 
-  test("html's own overflow is the viewport's: html clips nothing", () => {
-    css("html { overflow: hidden; }");
-    expect(clipsContent(document.documentElement)).toBe(false);
-  });
-
-  test("when html's overflow isn't visible, body's stays on body and clips", () => {
-    css("html { overflow: hidden; } body { overflow: hidden; }");
-    expect(clipsContent(document.body)).toBe(true);
-  });
-
-  test("body's paint containment still clips: it isn't overflow and never goes to the viewport", () => {
-    css("body { contain: paint; }");
-    expect(clipsContent(document.body)).toBe(true);
-  });
-
-  test("any other element with overflow hidden clips", () => {
-    page(`<section id="g">x</section>`);
-    css("#g { overflow: hidden; }");
-    expect(clipsContent(document.getElementById("g") as HTMLElement)).toBe(true);
+  test("when html's overflow isn't visible, body's stays on body and clips its group's outline", async () => {
+    await bodyGroup("html { overflow: hidden; } body { overflow: hidden; }");
+    expect(clipWarnings()).toHaveLength(1);
   });
 });
