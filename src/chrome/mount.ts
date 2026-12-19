@@ -1515,8 +1515,16 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   // - Bounds: one IntersectionObserver (created at the first stacked dressing, disconnected by Done and the disposer),
   //   one `ratios` entry per observed copy (deleted with its dressing), one focusin, one focusout and one pointerdown
   //   listener on the document and one `change` listener on the media query, for the mount's lifetime.
+  // - The row's Undo (review round 10 finding 1): `undoOffered(id)`, a removal from list `id` still undoable or an Undo
+  //   write of it in flight (`undoing`), is the one predicate for whether the row has Undo: the view's Undo and the
+  //   skip button's `rowHasButton` both read it, so neither vanishes mid-write. While undoing, Undo is inert and keeps
+  //   focus; when the write settles, focus still on it goes to the restored item's chip (a refused write keeps Undo,
+  //   and focus on it). The plain list's Undo, the toast's and Ctrl/⌘+Z read `removals` only: they aren't the row.
+  // - F5 (review round 10 finding 3): with duplicate `_key`s the first item with the current id is the current one
+  //   (`isCurrentItem`); every other item, its duplicates included, is hidden (`hiddenInStack`).
   // - B18: one ResizeObserver on the bar for the mount's lifetime writes its height as `--cms-bar-h` on the chrome root
-  //   (the sheet clears a taller bar). No stack list reads the bar (B10): its frame is CSS over the list's own box.
+  //   (the sheet clears a taller bar), only while editing: Done unobserves the bar and removes the property, so a sheet
+  //   opened while not editing clears the plain bar's controls; Edit observes again and the first callback writes it. No stack list reads the bar (B10): its frame is CSS over the list's own box.
   // - Focus into a stacked item shows that item first (P17): Go to field takes readiness's `focusTarget` (exact path).
   // - B10: a stack's frame is the list's own box inset by the pad; nothing here reads or watches the list's ancestors,
   //   the window or the bar for it. D5: only a mouse drags a chip; a pen or a finger reorders with Earlier and Later.

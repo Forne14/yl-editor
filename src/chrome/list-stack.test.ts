@@ -2085,3 +2085,108 @@ describe("review round 8: the stack's hooks, its skip button and the overlays ov
     });
   });
 });
+
+describe("review round 10", () => {
+  test("finding 1, B11, B15: Undo pressed in the row of a now-empty list keeps focus, inert, while its write runs; then the restored item's chip takes it", async () => {
+    slides = slides.slice(0, 1);
+    document.body.innerHTML = `<main id="page">${render()}</main>`;
+    await mount({ lists: {} });
+    tool("remove").focus();
+    tool("remove").click();
+    await settle();
+    expect(document.activeElement).toBe(undoButton());
+    let release = () => undefined as void;
+    arrayGate = new Promise<void>((resolve) => (release = resolve));
+    undoButton().click();
+    await settle();
+    // The write is on its way: Undo stays, inert, with focus; the skip button stays with the row's one button.
+    expect(undoButton().hidden).toBe(false);
+    expect(undoButton().getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(undoButton());
+    expect(skipOf(list())).not.toBeNull();
+    // Pressed again while inert: nothing more is written.
+    undoButton().click();
+    await settle();
+    release();
+    await settle();
+    expect(arrayCalls.filter((call) => call.op.kind === "insert")).toHaveLength(1);
+    expect(chips()).toHaveLength(1);
+    expect(undoButton().hidden).toBe(true);
+    expect(undoButton().hasAttribute("aria-disabled")).toBe(false);
+    expect(document.activeElement).toBe(chips()[0]);
+  });
+
+  test("finding 1, B11: focus the editor moved off Undo while its write ran stays where they put it", async () => {
+    await mount();
+    tool("remove").click();
+    await settle();
+    let release = () => undefined as void;
+    arrayGate = new Promise<void>((resolve) => (release = resolve));
+    undoButton().focus();
+    undoButton().click();
+    await settle();
+    expect(document.activeElement).toBe(undoButton());
+    addButton().focus();
+    release();
+    await settle();
+    expect(document.activeElement).toBe(addButton());
+  });
+
+  test("finding 2, B18: Done clears --cms-bar-h; the next Edit writes it again from the bar's observer", async () => {
+    const resize = captureResizeObservers();
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const height = this.classList.contains("cms-bar") ? 121 : 0;
+      return { left: 0, top: 0, width: 0, height, right: 0, bottom: height, x: 0, y: 0, toJSON() {} } as DOMRect;
+    });
+    await mount();
+    const root = bar().parentElement as HTMLElement;
+    const fire = () => {
+      for (const entry of resize) if (entry.observed.includes(bar()) && !entry.disconnected) entry.fire();
+    };
+    fire();
+    expect(root.style.getPropertyValue("--cms-bar-h")).toBe("121px");
+    clickDone();
+    expect(root.style.getPropertyValue("--cms-bar-h")).toBe("");
+    await clickEdit();
+    fire();
+    expect(root.style.getPropertyValue("--cms-bar-h")).toBe("121px");
+  });
+
+  describe("finding 3, F5: duplicate _keys, the first match wins", () => {
+    beforeEach(() => {
+      slides = [
+        { _key: "s1", title: "Salt flats", caption: "One" },
+        { _key: "s1", title: "Harbour", caption: "Two" },
+        { _key: "s2", title: "Kiln room", caption: "Three" },
+      ];
+      document.body.innerHTML = `<main id="page">${render()}</main>`;
+    });
+
+    test("only the first item with the current key is current; the row draws a chip per item, numbered as the items", async () => {
+      await mount();
+      expect(currentItems()).toEqual([items()[0]]);
+      expect(chipNames()).toEqual(["1Salt flats", "2Harbour", "3Kiln room"]);
+      expect(chips().filter((chip) => chip.getAttribute("aria-current") === "true")).toEqual([chips()[0]]);
+    });
+
+    test("choosing the duplicate's chip shows the first item with its key", async () => {
+      await mount();
+      chips()[2]?.click();
+      expect(currentItems()).toEqual([items()[2]]);
+      chips()[1]?.click();
+      expect(currentItems()).toEqual([items()[0]]);
+      expect(current()).toBe(0);
+    });
+
+    test("a field of the duplicate is hidden with its item: a switch takes its badge away", async () => {
+      await mount();
+      const badge = () => document.querySelector<HTMLElement>(".cms-badge:not(.cms-badge--warning)") as HTMLElement;
+      chips()[2]?.click();
+      items()[1]?.querySelector("h2")?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      expect(badge().hidden).toBe(false);
+      chips()[0]?.click();
+      await settle();
+      expect(badge().hidden).toBe(true);
+    });
+  });
+});

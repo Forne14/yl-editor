@@ -9,6 +9,13 @@
 //   the four tools are built once and only shown, hidden or relabelled. `update(undefined)` empties it (chips, roving
 //   stop, drag) and hides it: Done does that, and so does a row with no list to show. `destroy()` lets go of its
 //   listeners; the mount removes the node with the bar.
+// - One chip per item, in the list's order (F5, review round 10 finding 3): chips are keyed by item id, and a duplicate
+//   id after the first gets its own chip keyed by the id and its occurrence (`slotKey`), so the chips' count and numbers
+//   are the items'. Its press names the id, so it shows the first item with that id (F5: the first match wins); only
+//   that first chip is `aria-current`; a drag of a duplicate moves the first item with its id.
+// - Undo (B11, B15, review round 10 finding 1): shown while the list has a removal it can undo or an Undo write in
+//   flight (`canUndo || undoing`); inert while undoing (`aria-disabled`, a press does nothing), so the button that
+//   started the write is never taken from under focus. `rowHasButton` counts it the same way.
 // - Handlers never hold a record (B16): every press names the list by id and the item by id, and the mount resolves the
 //   live record when it fires. A drag in the row is cancelled by `cancelDrag` (the mount calls it when it dresses the
 //   dragged list again, and says the list is busy) and by `update(undefined)`.
