@@ -488,8 +488,7 @@ Add and Duplicate swap the list for fresh server markup, so this has to be the s
 that runs once. Visitors keep your slideshow unchanged.
 
 **What the chrome adds.** On the list: `cms-list cms-list--stack`, the frame, and the skip button's plain `li` (or
-`div`) appended last, so a `:last-child` rule on your last item stops matching while editing. On items: `cms-item`, and
-`cms-item--current` on the shown one. `aria-current` goes on the chip in the bar, never on your markup. Done and
+`div`) appended last, so a `:last-child` rule on your last item stops matching while editing. On items: `cms-item`, `cms-item--stacked`, and `cms-item--current` on the shown one. `aria-current` goes on the chip in the bar, never on your markup. Done and
 `destroy()` take all of it back, including a `class` attribute your item never had.
 
 **Lifecycle.** On Edit the current item is the one holding a focused field, else the first. Add, Duplicate and Undo

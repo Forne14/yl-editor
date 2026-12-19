@@ -355,3 +355,7 @@ Rules the lead adds:
   `data-dock`, the `--cms-strip-*` variables and positioning CSS, the strip's ResizeObserver, `WIDE_FALLBACK`,
   `chipsSize`/`painted`/`layout()`, and with B10 the frame's `frameArea` viewport/bar parts and its probe. Kept:
   `chipCues`, `scrollDelta`, `stackStep` (minus the hold events), `hostHides`.
+
+- **B25 Skip button follows the chosen list (round 8).** The skip button is rendered only on the list the row has
+  chosen (B2, B11, B20), not on every stacked list. It uses the chosen list, not the shown one, so B12's phone hide
+  while typing never takes it out of the Tab order.
