@@ -594,6 +594,53 @@ describe("which list the row shows, and when (B2, B3, B11, B12, B19, B20, B23)",
     expect(toolbar().getAttribute("aria-label")).toBe("Quotes");
   });
 
+  test("review round 9 finding 3, B11: Undo holds the row on its list until the restore is written", async () => {
+    pageHtml = () => `${render()}${renderExtra()}`;
+    document.body.innerHTML = `<main id="page">${pageHtml()}</main>`;
+    await mount();
+    tool("remove").click();
+    await settle();
+    extraList().querySelector<HTMLElement>("h2")?.focus();
+    await settle();
+    let release = () => undefined as void;
+    arrayGate = new Promise<void>((resolve) => (release = resolve));
+    undoButton().click();
+    await settle();
+    // The write is on its way: the row stays on the slides, and its skip button with it.
+    expect(toolbar().getAttribute("aria-label")).toBe("Slides");
+    expect(skipOf(list())).not.toBeNull();
+    expect(skipOf(extraList())).toBeNull();
+    release();
+    await settle();
+    expect(chipNames()).toEqual(["1Salt flats", "2Harbour", "3Kiln room", "4Market", "5Lisbon"]);
+    expect(toolbar().getAttribute("aria-label")).toBe("Quotes");
+  });
+
+  test("review round 9 finding 3, B11: a refused restore keeps the row on its list, held by the removal again", async () => {
+    pageHtml = () => `${render()}${renderExtra()}`;
+    document.body.innerHTML = `<main id="page">${pageHtml()}</main>`;
+    await mount();
+    tool("remove").click();
+    await settle();
+    extraList().querySelector<HTMLElement>("h2")?.focus();
+    await settle();
+    let release = () => undefined as void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+      if (new URL(input, location.href).pathname !== "/api/content/array") return real(input, init);
+      await gate;
+      return json({ error: { code: "internal", message: "down" } }, 500);
+    });
+    undoButton().click();
+    await settle();
+    expect(toolbar().getAttribute("aria-label")).toBe("Slides");
+    release();
+    await settle();
+    expect(toolbar().getAttribute("aria-label")).toBe("Slides");
+    expect(undoButton().hidden).toBe(false);
+  });
+
   test("B12: on the phone the row hides while a text field has focus, and comes back when it loses it", async () => {
     compact = true;
     await mount();
