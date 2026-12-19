@@ -980,6 +980,27 @@ describe("placement is written as custom properties from the boxes read (D4, P13
     expect(strip().getAttribute("data-dock")).toBe("bottom");
   });
 
+  test("code review round 6 finding 2, D4: the window is its client box, so a classic scrollbar doesn't cover the frame or the strip", async () => {
+    await mount();
+    layOut();
+    // A 15px scrollbar on each axis: innerWidth/innerHeight count it, the root's client box doesn't.
+    const root = document.documentElement;
+    Object.defineProperty(root, "clientWidth", { configurable: true, get: () => 1265 });
+    Object.defineProperty(root, "clientHeight", { configurable: true, get: () => 785 });
+    try {
+      window.dispatchEvent(new Event("resize"));
+      await settle();
+      const frame = list().querySelector<HTMLElement>(".cms-list__frame") as HTMLElement;
+      // 12px in from the client box's right edge (1265 - 12), and its bottom (785 - 12).
+      expect(frame.style.getPropertyValue("--cms-stack-left")).toBe("12px");
+      expect(frame.style.getPropertyValue("--cms-stack-width")).toBe("1241px");
+      expect(frame.style.getPropertyValue("--cms-stack-height")).toBe("761px");
+    } finally {
+      delete (root as unknown as Record<string, unknown>).clientWidth;
+      delete (root as unknown as Record<string, unknown>).clientHeight;
+    }
+  });
+
   /**
    * The list at 100,100, 800 x 500, inside a 1280 x 800 window, so the window's margin never reaches the frame. `clip`:
    * its parent clips (`overflow: hidden`) to a smaller box, which D4 no longer reads.
@@ -1279,6 +1300,84 @@ describe("the strip's state has one writer (S1 to S7, code review round 1)", () 
     expect(chipNames()).toEqual(["1Salt flats", "2Kiln room", "3Market", "4Lisbon", "5Harbour"]);
     expect(current()).toBe(0);
     expect(document.activeElement).toBe(chips()[4]);
+  });
+
+  /**
+   * A mouse press on `chip` (which a browser focuses), then a drag to `clientX`s. Moving the chip's node blurs it in a
+   * browser (focus falls to the body); happy-dom doesn't, so the blur is made here. e2e proves it in Chromium.
+   */
+  const dragChip = (chip: HTMLButtonElement, ...xs: number[]) => {
+    const down = new Event("pointerdown", { bubbles: true }) as Event & Record<string, unknown>;
+    Object.assign(down, { pointerType: "mouse", button: 0, pointerId: 1, clientX: 0, clientY: 0 });
+    chip.focus();
+    chip.dispatchEvent(down);
+    for (const clientX of xs) {
+      const move = new Event("pointermove", { bubbles: true }) as Event & Record<string, unknown>;
+      Object.assign(move, { pointerId: 1, clientX, clientY: 0 });
+      document.dispatchEvent(move);
+    }
+    expect(chip.parentElement?.hasAttribute("data-dragging")).toBe(true);
+    chip.blur();
+    expect(document.activeElement).toBe(document.body);
+  };
+  const pointer = (type: string, clientX: number) => {
+    const event = new Event(type, { bubbles: true }) as Event & Record<string, unknown>;
+    Object.assign(event, { pointerId: 1, clientX, clientY: 0 });
+    document.dispatchEvent(event);
+  };
+
+  test("code review round 6 finding 1, S7: a chip drag cancelled by Escape gives focus back to the dragged chip", async () => {
+    await mount();
+    const chip = chips()[3] as HTMLButtonElement;
+    dragChip(chip, 300);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(chipNames()).toEqual(["1Salt flats", "2Harbour", "3Kiln room", "4Market", "5Lisbon"]);
+    expect(document.activeElement).toBe(chip);
+  });
+
+  test("code review round 6 finding 1, S7: a chip drag ended by pointercancel gives focus back to the dragged chip", async () => {
+    await mount();
+    const chip = chips()[3] as HTMLButtonElement;
+    dragChip(chip, 300);
+    pointer("pointercancel", 300);
+    expect(document.activeElement).toBe(chip);
+  });
+
+  test("code review round 6 finding 1, S7: a chip dropped where it started writes nothing and keeps focus on it", async () => {
+    await mount();
+    const chip = chips()[0] as HTMLButtonElement;
+    // To the end, then back to the start: the order is the one it began with.
+    dragChip(chip, 300, -10);
+    pointer("pointerup", -10);
+    await settle();
+    expect(arrayCalls).toEqual([]);
+    expect(document.activeElement).toBe(chip);
+  });
+
+  test("code review round 6 finding 1, S7: a refused chip drop puts the order back and focus on the dragged chip", async () => {
+    await mount();
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) =>
+      new URL(input, location.href).pathname === "/api/content/array"
+        ? json({ error: { code: "internal", message: "down" } }, 500)
+        : real(input, init),
+    );
+    dragChip(chips()[1] as HTMLButtonElement, 300);
+    pointer("pointerup", 300);
+    await settle();
+    expect(chipNames()).toEqual(["1Salt flats", "2Harbour", "3Kiln room", "4Market", "5Lisbon"]);
+    expect(document.activeElement).toBe(chips()[1]);
+  });
+
+  test("S7: a cancelled chip drag leaves focus the editor put elsewhere where it is", async () => {
+    await mount();
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    dragChip(chips()[3] as HTMLButtonElement, 300);
+    outside.focus();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
   });
 
   test("code review round 2 finding 3, Q5: a press on the current chip's more button that drifts is no chip drag", async () => {

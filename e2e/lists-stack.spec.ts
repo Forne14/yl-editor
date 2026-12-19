@@ -340,6 +340,37 @@ test.describe("a stacked hero at 1280 x 800", () => {
   });
 });
 
+test.describe("a chip drag cancelled at 1280 x 800", () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  test("code review round 6 finding 1, S7: Escape after dragging a chip past a neighbour leaves focus on that chip", async ({
+    page,
+    demo,
+    browserName,
+  }) => {
+    // Only Chromium focuses a button on a mouse press; WebKit and Firefox on macOS never put focus on the chip at all.
+    test.skip(browserName !== "chromium", "a mouse press focuses a button only in Chromium");
+    await demo.openEditor({ extra: "&stack=1" });
+    await expect(chips(page)).toHaveCount(5);
+    await page.locator(".stack-hero").scrollIntoViewIfNeeded();
+    const second = await chips(page).nth(1).boundingBox();
+    const fourth = await chips(page).nth(3).boundingBox();
+    if (!second || !fourth) throw new Error("chips have no box");
+    await page.mouse.move(second.x + second.width / 2, second.y + second.height / 2);
+    await page.mouse.down();
+    await expect(chips(page).nth(1)).toBeFocused();
+    await page.mouse.move(fourth.x + fourth.width - 4, fourth.y + fourth.height / 2, { steps: 20 });
+    await expect(strip(page).locator(".cms-list__chipset[data-dragging]")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expect(chips(page)).toHaveText(SLIDES.map((name, index) => `${index + 1}${name}`));
+    const focused = await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.id ?? null);
+    const harbour = await chips(page).nth(1).getAttribute("data-id");
+    expect(focused).toBe(harbour);
+    expect(await titles(demo)).toEqual(SLIDES);
+  });
+});
+
 test.describe("a stacked list with its own radius at 1280 x 800", () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
