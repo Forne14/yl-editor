@@ -122,6 +122,13 @@ export function candidatePaths(path: readonly (string | number)[], payload: unkn
 /** Dressed for editing: the only kind of field Go to field can focus (`detach` puts the dressing back). */
 const isDressed = (record: FieldRecord) => record.detach !== undefined;
 
+/**
+ * The field Go to field focuses for a resolved issue: the first dressed record at exactly `path`, in the records' own
+ * order. One resolution, shared with the mount, which shows that field's stacked item first (P17, #83 review round 3).
+ */
+export const focusTarget = (fields: readonly FieldRecord[], key: string, path: string): FieldRecord | undefined =>
+  fields.find((record) => record.info.key === key && record.info.path === path && isDressed(record));
+
 const inHiddenSubtree = (node: Element) => node.closest("[hidden], [inert]") !== null;
 
 const byPageOrder = (a: FieldRecord, b: FieldRecord) =>
@@ -246,9 +253,7 @@ export function createReadiness(host: ReadinessHost): Readiness {
         );
         break;
       case "focus": {
-        const target = host
-          .fields()
-          .find((record) => record.info.key === effect.key && record.info.path === effect.path && isDressed(record));
+        const target = focusTarget(host.fields(), effect.key, effect.path);
         if (!target) break;
         // Scrolled in and focused, never opened: Enter or a click opens the widget.
         target.element.scrollIntoView?.({ block: "center" });

@@ -399,9 +399,12 @@
 :where(.cms-sheet) {
   position: fixed;
   right: max(var(--cms-space-4), env(safe-area-inset-right));
-  /* It rises by what the inset lifts the bar. Its height then stops at the top inset: the same sum, from 100%. */
+  /* Two controls and a gap up, or the bar's height (--cms-bar-h, from the chrome, B18) and a gap each side when the
+   * bar is taller (the slide index row, the schedule line), then what the inset lifts the bar. Its height then stops
+   * at the top inset: the same sum, from 100%. */
   bottom: calc(
-    var(--cms-control-h) * 2 + var(--cms-space-5) + max(0rem, env(safe-area-inset-bottom) - var(--cms-space-4))
+    max(var(--cms-control-h) * 2 + var(--cms-space-5), var(--cms-bar-h, 0rem) + 2 * var(--cms-space-4)) +
+      max(0rem, env(safe-area-inset-bottom) - var(--cms-space-4))
   );
   z-index: var(--cms-z);
   width: min(
@@ -410,8 +413,8 @@
   );
   max-height: min(
     var(--cms-sheet-max-h),
-    100% - var(--cms-control-h) * 2 - var(--cms-space-5) - max(0rem, env(safe-area-inset-bottom) - var(--cms-space-4)) -
-      env(safe-area-inset-top)
+    100% - max(var(--cms-control-h) * 2 + var(--cms-space-5), var(--cms-bar-h, 0rem) + 2 * var(--cms-space-4)) -
+      max(0rem, env(safe-area-inset-bottom) - var(--cms-space-4)) - env(safe-area-inset-top)
   );
   overflow: auto;
   padding: var(--cms-space-4);
@@ -1060,44 +1063,52 @@
   border-top: var(--cms-list-line);
 }
 
-:where(.cms-item .cms-field) {
-  outline: none;
-}
+/* A field in a list's item: no outline of its own, solid inset states (the list frame's look). F2: a stacked list's items
+ * keep their fields' own outlines. The scope is the field's nearest dressed item (review round 8 finding 1): a plain
+ * item's fields, never those of a stack nested in it, and a plain list's item nested in a stack's slide still. A scoped
+ * rule beats an unscoped one of equal specificity whatever their order (scope proximity, CSS Cascade 6): a later field
+ * rule meant to win over these is scoped the same way (`.cms-field--drop`). An engine without @scope drops the block,
+ * and list fields keep their own outlines. */
+@scope (.cms-item:not(.cms-item--stacked)) to (.cms-item--stacked) {
+  :where(.cms-field) {
+    outline: none;
+  }
 
-:where(.cms-item .cms-field:hover) {
-  outline: thin solid var(--cms-fg);
-  outline-offset: calc(-1 * var(--cms-space-1) / 4);
-}
+  :where(.cms-field:hover) {
+    outline: thin solid var(--cms-fg);
+    outline-offset: calc(-1 * var(--cms-space-1) / 4);
+  }
 
-:where(.cms-item .cms-field--editing, .cms-item .cms-field--saving, .cms-item .cms-field--failed) {
-  outline: medium solid var(--cms-accent);
-  outline-offset: calc(-1 * var(--cms-space-1) / 2);
-}
+  :where(.cms-field--editing, .cms-field--saving, .cms-field--failed) {
+    outline: medium solid var(--cms-accent);
+    outline-offset: calc(-1 * var(--cms-space-1) / 2);
+  }
 
-:where(.cms-item .cms-field--saving) {
-  outline-color: var(--cms-warning);
-}
+  :where(.cms-field--saving) {
+    outline-color: var(--cms-warning);
+  }
 
-:where(.cms-item .cms-field--failed) {
-  outline-color: var(--cms-danger);
-}
+  :where(.cms-field--failed) {
+    outline-color: var(--cms-danger);
+  }
 
-:where(.cms-item .cms-field:focus-visible) {
-  outline: medium solid var(--cms-accent);
-  outline-offset: calc(-3 * var(--cms-space-1) / 4);
-}
+  :where(.cms-field:focus-visible) {
+    outline: medium solid var(--cms-accent);
+    outline-offset: calc(-3 * var(--cms-space-1) / 4);
+  }
 
-:where(.cms-item .cms-field--saving:focus-visible) {
-  outline-color: var(--cms-warning);
-}
+  :where(.cms-field--saving:focus-visible) {
+    outline-color: var(--cms-warning);
+  }
 
-:where(.cms-item .cms-field--failed:focus-visible) {
-  outline-color: var(--cms-danger);
-}
+  :where(.cms-field--failed:focus-visible) {
+    outline-color: var(--cms-danger);
+  }
 
-:where(.cms-item .cms-field[data-cms-state="ready"], .cms-item .cms-field[data-cms-state="ready"]:focus-visible) {
-  outline: medium solid var(--cms-success);
-  outline-offset: calc(-1 * var(--cms-space-1) / 2);
+  :where(.cms-field[data-cms-state="ready"], .cms-field[data-cms-state="ready"]:focus-visible) {
+    outline: medium solid var(--cms-success);
+    outline-offset: calc(-1 * var(--cms-space-1) / 2);
+  }
 }
 
 /* A group (#44): the list frame's look for plain fields inside a [data-edit-group] wrapper. One dashed outline, the
@@ -1327,6 +1338,257 @@
   font-size: var(--cms-size-sm);
 }
 
+/* ---------- Stacked lists (#83: docs/specs/2026-12-83-stacked-lists-policy.md, board option A1, D7) ----------
+ * A list declared `data-edit-list-layout="stack"` has its items stacked in one box: one frame in the list, and its
+ * index (chips, Add, Undo, the current item's tools) as a row in the editing bar (D7), never a node of the host list.
+ * Invariants:
+ * - Every rule here reaches the stack's own nodes only (review round 8 finding 1): its items by `cms-item--stacked`,
+ *   which the stack shell puts on the items it dresses, its frame, tag and skip button as children of the list
+ *   (`.cms-list--stack > .cms-root`). Never a descendant combinator from `.cms-list--stack` to a class another list
+ *   also carries, so a list nested in a slide, or a stack nested in another list's item, keeps its own look.
+ * - The chrome hides the items that aren't current (R3), with zero specificity so a host's own rule wins; the host's
+ *   contract (docs/chrome.md) is to render every item paintable while editing. The current item keeps its fields' own
+ *   outlines (F2: the per-item field rules above are scoped to the field's nearest dressed item, and stop at a
+ *   stacked one).
+ * - The frame is the list's own padding box inset by max(--cms-list-pad, --cms-stack-round), the chrome writing only
+ *   the second (0.3 of the list's own radius, B10, P13), its border drawn inside that area (border-box). It is
+ *   positioned in the list, so it scrolls with the page: no window, safe area or bar clamp. The ring (B2,
+ *   [data-chosen]) makes it solid while the bar's row shows the list. The skip button (B21, [data-skip]) sits
+ *   absolutely at the frame's top inline start, from the same inset, never in flow, visually hidden until focused. A
+ *   frame with no area hides both ([data-undrawn]).
+ * - The row (.cms-list__index, first in the bar) is one line the bar's whole width, ruled off from the bar's text
+ *   under it. Wide: the list's label, the chips, Add, Undo, then the tools. Compact (the bar's breakpoint,
+ *   [data-compact]): the label, the chips and Add; the current chip's more button swaps the chips for a close control
+ *   at the start and the tools ([data-tools-open]), so the row keeps its height (T1). A row that doesn't fit scrolls
+ *   in itself (the chips, the phone's tools), with a fade at each scrolled edge (Q7, D3) set from [data-cue-left] and
+ *   [data-cue-right].
+ * - The halo is a hairline outside the dashed frame, on stacked lists only: `--cms-list-halo`, the page's background
+ *   by default, so a mark over a photograph stays legible.
+ * - Stacking (inside the list's own context, see the list invariants above): the frame, its halo and its tag paint
+ *   above every item, at --cms-z less 1, whatever z-index the host gives its slides; the skip button above them. The
+ *   frame takes no pointer. */
+
+:where(.cms-root[data-undrawn]) {
+  visibility: hidden;
+}
+
+:where(.cms-item--stacked:not(.cms-item--current)) {
+  visibility: hidden;
+}
+
+:where(.cms-list--stack > .cms-root.cms-list__frame) {
+  z-index: calc(var(--cms-z) - 1);
+  box-sizing: border-box;
+  inset: max(var(--cms-list-pad), var(--cms-stack-round, 0rem));
+  width: auto;
+  height: auto;
+  outline: thin solid var(--cms-list-halo, color-mix(in srgb, var(--cms-bg) 85%, transparent));
+  outline-offset: 0;
+}
+
+/* B2: the frame of the list the bar's row shows. */
+:where(.cms-list--stack > .cms-root.cms-list__frame[data-chosen]) {
+  border-style: solid;
+  border-width: medium;
+}
+
+:where(.cms-list--stack > .cms-root.cms-list__frame .cms-list__tag) {
+  top: var(--cms-space-2);
+  inset-inline-end: var(--cms-space-2);
+  max-width: calc(100% - 2 * var(--cms-space-2));
+  transform: none;
+}
+
+/* B4, B21: the skip button, a plain item of the host list, absolute inside the frame's box. */
+:where(.cms-list--stack > .cms-root[data-skip]) {
+  position: absolute;
+  top: calc(max(var(--cms-list-pad), var(--cms-stack-round, 0rem)) + var(--cms-space-2));
+  left: calc(max(var(--cms-list-pad), var(--cms-stack-round, 0rem)) + var(--cms-space-2));
+  z-index: var(--cms-z);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+:where(.cms-list--stack > .cms-root[data-skip] > .cms-btn:not(:focus)) {
+  position: absolute;
+  inline-size: 1em;
+  block-size: 1em;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The row: first in the bar, its whole width, ruled off from the bar's text. */
+:where(.cms-root .cms-list__index) {
+  flex: 1 0 100%;
+  min-width: 0;
+  padding-bottom: var(--cms-space-2);
+  border-bottom: thin solid var(--cms-border);
+  font-size: var(--cms-size-sm);
+}
+
+:where(.cms-root .cms-list__index > [role="toolbar"]) {
+  display: flex;
+  align-items: center;
+  gap: var(--cms-space-2);
+  min-width: 0;
+}
+
+:where(.cms-root .cms-list__index [data-list-label]) {
+  flex: none;
+  max-width: 8rem;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:where(.cms-root .cms-list__chips) {
+  display: flex;
+  flex: 1 1 auto;
+  gap: var(--cms-space-1);
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+/* The fade at a scrolled edge (Q7): the chips, and the phone's open tools when they scroll (D3). */
+:where(.cms-root .cms-list__chips, .cms-root .cms-list__index[data-compact] .cms-list__tools) {
+  --cms-cue-left: 0%;
+  --cms-cue-right: 0%;
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    black var(--cms-cue-left),
+    black calc(100% - var(--cms-cue-right)),
+    transparent 100%
+  );
+}
+
+:where(
+  .cms-root .cms-list__chips[data-cue-left],
+  .cms-root .cms-list__index[data-compact] .cms-list__tools[data-cue-left]
+) {
+  --cms-cue-left: calc(var(--cms-space-4) + var(--cms-space-1));
+}
+
+:where(
+  .cms-root .cms-list__chips[data-cue-right],
+  .cms-root .cms-list__index[data-compact] .cms-list__tools[data-cue-right]
+) {
+  --cms-cue-right: calc(var(--cms-space-4) + var(--cms-space-1));
+}
+
+:where(.cms-root .cms-list__chipset) {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--cms-space-1);
+}
+
+:where(.cms-root .cms-list__chipset[data-dragging]) {
+  opacity: 0.6;
+}
+
+:where(.cms-root .cms-list__chip) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cms-space-2);
+  min-height: var(--cms-control-h);
+  max-width: 14rem;
+  padding: 0 var(--cms-space-3);
+  border: thin solid var(--cms-border);
+  font-size: var(--cms-size-sm);
+}
+
+:where(.cms-root .cms-list__chip[aria-current="true"]) {
+  border-color: var(--cms-accent);
+  background: var(--cms-accent);
+  color: var(--cms-accent-fg);
+}
+
+:where(.cms-root .cms-list__chip-n) {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+:where(.cms-root .cms-list__chip-name) {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:where(.cms-root .cms-list__more, .cms-root .cms-list__close, .cms-root .cms-list__tool-word) {
+  display: none;
+}
+
+:where(.cms-root .cms-list__index .cms-list__tools) {
+  display: flex;
+  flex: none;
+  gap: var(--cms-space-1);
+  padding-inline-start: var(--cms-space-2);
+  border-inline-start: thin solid var(--cms-border);
+}
+
+:where(.cms-root .cms-list__tool[data-action="remove"]) {
+  color: var(--cms-danger);
+}
+
+:where(.cms-root .cms-list__index .cms-list__add-button, .cms-root .cms-list__index .cms-list__undo) {
+  flex: none;
+}
+
+:where(.cms-root .cms-list__index[data-compact] .cms-list__more) {
+  display: inline-flex;
+}
+
+:where(.cms-root .cms-list__index[data-compact] .cms-list__tool-word) {
+  display: inline;
+}
+
+:where(.cms-root .cms-list__index[data-compact]:not([data-tools-open]) .cms-list__tools) {
+  display: none;
+}
+
+/* T1 as approved (docs/specs/artefacts/2026-12-stacked-lists-addendum.html): Close actions at the start, then the four
+ * tools sharing the row, each its icon over its word. A row too narrow even for that scrolls the tools inside their
+ * own row, like the chips. */
+:where(.cms-root .cms-list__index[data-compact] .cms-list__tools) {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  padding-inline-start: 0;
+  border-inline-start: 0;
+}
+
+:where(.cms-root .cms-list__index[data-compact] .cms-list__tool) {
+  flex: 1 0 auto;
+  flex-direction: column;
+  gap: 0;
+  padding: 0 var(--cms-space-1);
+  font-size: 0.6875rem;
+}
+
+:where(.cms-root .cms-list__index[data-compact][data-tools-open] .cms-list__close) {
+  display: inline-flex;
+  flex: none;
+}
+
+:where(
+  .cms-root .cms-list__index[data-compact][data-tools-open] .cms-list__chips,
+  .cms-root .cms-list__index[data-compact][data-tools-open] .cms-list__add-button,
+  .cms-root .cms-list__index[data-compact][data-tools-open] .cms-list__undo
+) {
+  display: none;
+}
+
 /* ---------- The media widget (docs/specs/artefacts/2026-11-media-widget.html, "proposed") ---------- */
 
 /* Wider than a form popover: it holds a preview. Under 40em the bottom-sheet rule below wins. */
@@ -1506,6 +1768,16 @@
   outline-style: solid;
   outline-color: var(--cms-accent);
   outline-offset: calc(var(--cms-space-1) * -1);
+}
+
+/* In a list item too: the list's field rules are scoped (see there), so this one is scoped the same way to win by order
+   again. */
+@scope (.cms-item:not(.cms-item--stacked)) to (.cms-item--stacked) {
+  :where(.cms-field--drop) {
+    outline-style: solid;
+    outline-color: var(--cms-accent);
+    outline-offset: calc(var(--cms-space-1) * -1);
+  }
 }
 
 /* Progress over a field while its upload goes on with the popover closed: in the chrome's root, placed from the field's

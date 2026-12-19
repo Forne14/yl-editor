@@ -5,7 +5,10 @@ import { mountEditor } from "/pkg/chrome/index.js";
 
 const { actorLabel, scheduling, richtext, mediaJobTimeout } = document.body.dataset;
 const widgets = richtext === "fallback" ? {} : { richtext: (await import("/richtext.js")).richTextWidget };
-const lists = { "pages/team:team": { newItem: () => ({ name: "New member", role: "" }) } };
+const lists = {
+  "pages/team:team": { newItem: () => ({ name: "New member", role: "" }) },
+  "pages/stack:stack": { newItem: () => ({ title: "New slide", caption: "" }) },
+};
 // `?mediaJobTimeout=` shortens the job poll's give-up, so a spec can reach "still processing" in seconds.
 const media = mediaJobTimeout ? { jobTimeoutMs: Number(mediaJobTimeout) } : undefined;
 const editor = mountEditor({ actorLabel, scheduling: scheduling === "1", widgets, lists, media });

@@ -42,6 +42,10 @@ export interface ListInfo {
   itemLabel: string | undefined;
   /** `"value"`: a value list (#68), whose items are unique strings named by `data-edit-item-value`. */
   keyBy: "value" | undefined;
+  /** `"stack"`: the items are stacked in one box (#83); chrome shows one at a time, its index in the editing bar. */
+  layout: "stack" | undefined;
+  /** A `data-edit-list-layout` value the chrome doesn't know (`"track"` is reserved): ignored, with a warning. */
+  badLayout: string | undefined;
   /** The attributes the host set that a value list ignores (`min`, `max`, `duplicate`): it warns once. */
   ignored: string[];
 }
@@ -123,6 +127,22 @@ export interface ListRecord {
   addButton?: HTMLButtonElement;
   /** Undo in the Add row, right after the items, so Tab from the list reaches it. Hidden when nothing is undoable. */
   undoButton?: HTMLButtonElement;
+  /** A stacked list's live shell (#83), while attached: what the mount drives from its core's effects. */
+  stack?: StackLive;
+}
+
+/** What the mount calls on a stacked list that is dressed (list-stack.ts); its index is the bar's row (list-stack-row.ts). */
+export interface StackLive {
+  /** Makes `id` the current item (the items' classes); undefined when the list holds none. */
+  show(id: string | undefined): void;
+  /** The ring on the frame while the bar's row shows this list (B2). */
+  ring(on: boolean): void;
+  /** The skip button, rendered only while the row would have a button for this list (B21). */
+  skip(on: boolean): void;
+  /** Its items can be acted on (keyed, `actions`), as this dressing decided. */
+  canAct: boolean;
+  /** Add is offered (the host gave a `newItem`). */
+  canAdd: boolean;
 }
 
 /** What follows the list's path in an item's path: a key, or an index (which leaves the list without list chrome). */
@@ -152,10 +172,13 @@ export function parseList(target: HTMLElement): ListInfo | null {
     duplicate: set.editListDuplicate !== undefined,
     itemLabel: set.editListItemLabel,
     keyBy: set.editListKeyBy === "value" ? "value" : undefined,
+    layout: set.editListLayout === "stack" ? "stack" : undefined,
+    badLayout: set.editListLayout !== undefined && set.editListLayout !== "stack" ? set.editListLayout : undefined,
     ignored: [
       ...(set.editListMin !== undefined ? ["min"] : []),
       ...(set.editListMax !== undefined ? ["max"] : []),
       ...(set.editListDuplicate !== undefined ? ["duplicate"] : []),
+      ...(set.editListLayout !== undefined ? ["layout"] : []),
     ],
   };
 }
@@ -259,16 +282,21 @@ export function storedIndex(items: readonly unknown[], item: ItemRecord): number
 }
 
 const SVG = "http://www.w3.org/2000/svg";
-const ICONS: Record<ItemAction | "add", string[]> = {
+export type IconName = ItemAction | "add" | "earlier" | "later" | "more" | "close";
+const ICONS: Record<IconName, string[]> = {
   grip: ["M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"],
   up: ["m6 15 6-6 6 6"],
   down: ["m6 9 6 6 6-6"],
   duplicate: ["M9 9h11v11H9z", "M5 15V6a2 2 0 0 1 2-2h9"],
   remove: ["M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"],
   add: ["M12 5v14M5 12h14"],
+  earlier: ["m15 6-6 6 6 6"],
+  later: ["m9 6 6 6-6 6"],
+  more: ["M5 12h.01M12 12h.01M19 12h.01"],
+  close: ["M6 6l12 12M18 6 6 18"],
 };
 
-function icon(name: ItemAction | "add"): SVGSVGElement {
+export function icon(name: IconName): SVGSVGElement {
   const svg = document.createElementNS(SVG, "svg");
   for (const [attribute, value] of Object.entries({
     viewBox: "0 0 24 24",
@@ -465,6 +493,37 @@ function hostElementBeside(node: Element, side: "previous" | "next"): Element | 
   return beside;
 }
 
+/**
+ * The list's tag: its label and count in one pill. The label sits in a span of its own, so a tag wider than its list
+ * cuts the label and never the count (#74).
+ */
+export function buildListTag(info: ListInfo, strings: Strings, total: number, byValue: boolean): HTMLElement {
+  const [tagTemplate, tagValues] =
+    info.max === undefined || byValue
+      ? [strings.listTagNoMax, { label: info.label, count: total }]
+      : [strings.listTag, { label: info.label, count: total, max: info.max }];
+  // The label in a span of its own, so a tag wider than its list cuts the label and never the count (#74). Split
+  // around the first `{label}`, wherever a host string puts it; a string without one gets no label span. The text on
+  // either side is in a span too: the tag is a flex container, which would drop a text run that is only white space.
+  // On one line, as `nowrap` drew it: `pre` on the tag keeps spaces, so any line break or tab in a host string becomes
+  // a space and a run of spaces becomes one. A no-break space a host chose (U+00A0, U+202F) stays.
+  const [beforeLabel = "", ...afterLabel] = tagTemplate
+    .replace(/[\t\n\r\f\v\u0085\u2028\u2029]/g, " ")
+    .replace(/ {2,}/g, " ")
+    .split("{label}");
+  return element(
+    "span",
+    { class: "cms-list__tag" },
+    afterLabel.length === 0
+      ? [element("span", {}, [format(beforeLabel, tagValues)])]
+      : [
+          beforeLabel ? element("span", {}, [format(beforeLabel, tagValues)]) : null,
+          element("span", { class: "cms-list__tag-label" }, [info.label]),
+          afterLabel.join("{label}") ? element("span", {}, [format(afterLabel.join("{label}"), tagValues)]) : null,
+        ],
+  );
+}
+
 /** Adds the outline, the tag, each item's toolbar and band, and the Add row. */
 export function attachList(record: ListRecord, strings: Strings, handlers: ListHandlers): void {
   record.detach?.();
@@ -485,30 +544,7 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
   const minReason = format(strings.listAtMin, { min: info.min, noun: info.noun });
 
   addHostClass(host, "cms-list");
-  const [tagTemplate, tagValues] =
-    info.max === undefined || byValue
-      ? [strings.listTagNoMax, { label: info.label, count: total }]
-      : [strings.listTag, { label: info.label, count: total, max: info.max }];
-  // The label in a span of its own, so a tag wider than its list cuts the label and never the count (#74). Split
-  // around the first `{label}`, wherever a host string puts it; a string without one gets no label span. The text on
-  // either side is in a span too: the tag is a flex container, which would drop a text run that is only white space.
-  // On one line, as `nowrap` drew it: `pre` on the tag keeps spaces, so any line break or tab in a host string becomes
-  // a space and a run of spaces becomes one. A no-break space a host chose (U+00A0, U+202F) stays.
-  const [beforeLabel = "", ...afterLabel] = tagTemplate
-    .replace(/[\t\n\r\f\v\u0085\u2028\u2029]/g, " ")
-    .replace(/ {2,}/g, " ")
-    .split("{label}");
-  const tag = element(
-    "span",
-    { class: "cms-list__tag" },
-    afterLabel.length === 0
-      ? [element("span", {}, [format(beforeLabel, tagValues)])]
-      : [
-          beforeLabel ? element("span", {}, [format(beforeLabel, tagValues)]) : null,
-          element("span", { class: "cms-list__tag-label" }, [info.label]),
-          afterLabel.join("{label}") ? element("span", {}, [format(afterLabel.join("{label}"), tagValues)]) : null,
-        ],
-  );
+  const tag = buildListTag(info, strings, total, byValue);
   const frame = element(childTag, { class: "cms-root cms-list__frame", "aria-hidden": "true" }, [tag]);
   // Appended, after the items and before the Add row: host `:first-child` rules keep matching the first item.
   host.append(frame);

@@ -105,6 +105,78 @@ body {
   flex: 0 0 100%;
 }
 
+/*
+ * `?stack=1`: five slides stacked in one full-bleed `overflow: hidden` hero, the first on top, no autoplay and no slide
+ * navigation (docs/chrome.md → Lists → Stacked: the editor markup contract). The rule selects the slides by their
+ * class, never `> *`: the chrome adds its frame and skip button to the list too.
+ */
+body:has(.stack-hero) {
+  overflow-x: clip;
+}
+
+.stack-hero {
+  position: relative;
+  box-sizing: border-box;
+  width: 100vw;
+  height: 70vh;
+  min-height: 26rem;
+  margin: 2rem calc(50% - 50vw);
+  overflow: hidden;
+}
+
+.stack-hero__slides {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stack-hero__slide {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding: 2rem;
+  color: #fff;
+}
+
+.stack-hero__slide:first-child {
+  z-index: 1;
+}
+
+.stack-hero__slide:nth-child(5n + 1) {
+  background: linear-gradient(160deg, #3b5b6b, #c9b79c);
+}
+
+.stack-hero__slide:nth-child(5n + 2) {
+  background: linear-gradient(160deg, #1f3b57, #6d8fa8);
+}
+
+.stack-hero__slide:nth-child(5n + 3) {
+  background: linear-gradient(160deg, #6b2d1f, #d98c4a);
+}
+
+.stack-hero__slide:nth-child(5n + 4) {
+  background: linear-gradient(160deg, #3e4b2c, #b9c27a);
+}
+
+.stack-hero__slide:nth-child(5n + 5) {
+  background: linear-gradient(160deg, #46335c, #d08fb0);
+}
+
+.stack-hero__title {
+  margin: 0;
+  font-size: 2rem;
+}
+
+.stack-hero__caption {
+  margin: 0;
+}
+
 .team__name {
   font-weight: bold;
 }

@@ -1,0 +1,161 @@
+// A stacked keyed list's chrome in the host list (#83, D7): one frame on the list's box with its tag, the skip button
+// (B4, B21), and the host's items shown one at a time. The slide index (chips, Add, Undo, tools) is a row in the editing
+// bar (list-stack-row.ts), never a node of the host list. The rules are list-stack-core.ts's; this file reads the list's
+// radius, hands it to the frame, and takes it all back out. It borrows the host's elements as lists.ts does: classes and
+// `.cms-root` children only, lengths only through custom properties (CSP-safe), `detach` gives every one back.
+//
+// Invariants of the area:
+// - What is dressed is decided from the markup (`data-edit-list-layout="stack"`), never from layout. Layout decides
+//   nothing here: the frame's place is CSS over the list's own box.
+// - Host markup. On the list: `cms-list cms-list--stack`; on each item: `cms-item cms-item--stacked`, and
+//   `cms-item--current` on the current one. `cms-item--stacked` is the one hook chrome.css's stack rules select items
+//   by (review round 8 finding 1): a list nested in a slide, or a stack nested in a plain list's item, is matched by
+//   its own rules only, never through a descendant combinator from the other list. Children added, appended last: the frame (with the tag, `aria-hidden`), then the skip button's plain
+//   role-less `li`/`div` while the row would have a button (`skip(on)`, B21). It is the list's last child: a host
+//   `:last-child` rule on items no longer matches the last item while editing (as with the frame). The frame carries
+//   `data-chosen` (the ring, B2) while the bar's row shows this list. All of it comes off in `detach`, through
+//   `addHostClass`/`removeHostClass` and `remove()`.
+// - B10: the frame is the list's own padding box inset by max(--cms-list-pad, 0.3 × the list's own largest radius),
+//   absolutely positioned in the list by CSS (chrome.css, stacked lists), so it scrolls with the page: nothing reads the
+//   window, the safe area, the bar or any ancestor, and nothing listens to scroll. The one number written is
+//   `--cms-stack-round` (`roundInset` of the list's computed corners, in the list's own px: no scale to divide out), on
+//   the frame and the skip button, which CSS places at the frame's top inline start, inside its box (B21).
+// - A frame with no area (the list smaller than twice its inset, or no box) draws nothing (`data-undrawn` on the frame
+//   and the skip button), read from the frame's own client box after the property is written; read again when the
+//   list resizes.
+// - Paint order: the frame, its halo and its tag above every item whatever the host's z-index (chrome.css, stacked
+//   lists). The frame takes no pointer.
+// - B4, B22: the skip button remembers the field focus came from (`relatedTarget` of its focus, when inside the list)
+//   and hands it to the mount on Enter, which holds it as the row's return target.
+// - Bounds, per list: one ResizeObserver on the list (a percentage radius follows its box; a host radius that changes
+//   with a breakpoint comes with a resize), painting in its callback, no frame request. `detach` releases it and every
+//   node and class, and runs at most once per attach.
+import { addHostClass, element, removeHostClass } from "./dom.ts";
+import { buildListTag, type ItemRecord, type ListHandlers, type ListRecord } from "./lists.ts";
+import { roundInset } from "./list-stack-core.ts";
+import { format, type Strings } from "./strings.ts";
+
+/** What names an item in the stack: its `_key`, or its path when it has none (F5). */
+export const stackId = (item: ItemRecord): string => item.itemKey ?? item.path;
+
+/** What the mount hands the shell for one stacked list. */
+export interface StackHost {
+  /** Where the core stands at attach: the current item. */
+  current: string | undefined;
+  /** B4: Enter on the skip button. `from`: the element focus came to it from, inside the list. */
+  toRow(from: HTMLElement | undefined): void;
+  /** A console warning, once per kind per list per mount (the mount decides). */
+  warn(kind: string, message: string): void;
+}
+
+export function attachStack(record: ListRecord, strings: Strings, handlers: ListHandlers, host: StackHost): void {
+  record.detach?.();
+  const list = record.element;
+  const { info, items } = record;
+  const childTag = list.tagName === "UL" || list.tagName === "OL" ? "li" : "div";
+  const ids = items.map(stackId);
+  let currentId = host.current !== undefined && ids.includes(host.current) ? host.current : undefined;
+  const dressed: HTMLElement[] = [];
+  const itemOf = (id: string | undefined) => items.find((item) => stackId(item) === id);
+
+  addHostClass(list, "cms-list", "cms-list--stack");
+  for (const item of items) {
+    addHostClass(item.element, "cms-item", "cms-item--stacked");
+    dressed.push(item.element);
+  }
+
+  // The frame, with the tag inside, at its top inline end (P15).
+  const tag = buildListTag(info, strings, items.length, false);
+  const frame = element(childTag, { class: "cms-root cms-list__frame", "aria-hidden": "true", "data-undrawn": "" }, [
+    tag,
+  ]);
+  list.append(frame);
+
+  // ---------- The skip button (B4, B21, B22) ----------
+  // A plain, role-less child of the host list, like the frame, so a `ul`/`ol` holds only list items (axe `list`).
+  const skipButton = element("button", { type: "button", class: "cms-btn" }, [
+    format(strings.stackSkip, { noun: info.noun }),
+  ]);
+  const skip = element(childTag, { class: "cms-root", "data-skip": "", "data-undrawn": "" }, [skipButton]);
+  let cameFrom: HTMLElement | undefined;
+  skipButton.addEventListener("focus", (event) => {
+    const from = (event as FocusEvent).relatedTarget;
+    cameFrom = from instanceof HTMLElement && list.contains(from) && !skip.contains(from) ? from : undefined;
+  });
+  skipButton.addEventListener("click", () => host.toRow(cameFrom));
+
+  // ---------- Showing an item ----------
+  const hostHides = (item: ItemRecord) => {
+    const style = getComputedStyle(item.element);
+    const hidden =
+      style.visibility === "hidden" ||
+      Number.parseFloat(style.opacity) === 0 ||
+      style.pointerEvents === "none" ||
+      item.element.closest("[inert], [aria-hidden='true']") !== null;
+    if (hidden)
+      host.warn(
+        "host-hides",
+        `${record.id}: the current item is hidden by the host (visibility, opacity, pointer-events, inert or aria-hidden). While editing, render every item paintable and not inert; the chrome hides the ones that aren't current. See docs/chrome.md → Lists.`,
+      );
+  };
+  const show = (id: string | undefined) => {
+    currentId = id !== undefined && ids.includes(id) ? id : undefined;
+    for (const item of items) {
+      if (stackId(item) === currentId) addHostClass(item.element, "cms-item--current");
+      else removeHostClass(item.element, "cms-item--current");
+    }
+    const item = itemOf(currentId);
+    if (item) hostHides(item);
+  };
+
+  // ---------- The painter (B10: the radius share of the inset; CSS does the rest) ----------
+  const paint = () => {
+    const style = getComputedStyle(list);
+    const corners = ["top-left", "top-right", "bottom-right", "bottom-left"].map((corner) =>
+      style.getPropertyValue(`border-${corner}-radius`),
+    );
+    const round = `${Math.round(roundInset(corners, list.offsetWidth, list.offsetHeight) * 100) / 100}px`;
+    for (const node of [frame, skip]) node.style.setProperty("--cms-stack-round", round);
+    const drawn = frame.clientWidth > 0 && frame.clientHeight > 0;
+    for (const node of [frame, skip]) {
+      if (drawn) node.removeAttribute("data-undrawn");
+      else node.setAttribute("data-undrawn", "");
+    }
+  };
+  const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => paint());
+  observer?.observe(list);
+
+  record.paint = paint;
+  // A chip drag runs in the bar's row; the mount asks the row (B16).
+  record.dragging = () => false;
+  record.addButton = undefined;
+  record.undoButton = undefined;
+  record.stack = {
+    show,
+    ring: (on) => {
+      if (on) frame.setAttribute("data-chosen", "");
+      else frame.removeAttribute("data-chosen");
+    },
+    skip: (on) => {
+      if (on && !skip.isConnected) list.append(skip);
+      else if (!on && skip.isConnected) skip.remove();
+    },
+    canAct: handlers.actions,
+    canAdd: handlers.canAdd,
+  };
+
+  show(currentId);
+  paint();
+
+  record.detach = () => {
+    observer?.disconnect();
+    frame.remove();
+    skip.remove();
+    for (const node of dressed) removeHostClass(node, "cms-item", "cms-item--stacked", "cms-item--current");
+    removeHostClass(list, "cms-list", "cms-list--stack");
+    record.detach = undefined;
+    record.stack = undefined;
+    record.paint = () => undefined;
+    record.dragging = () => false;
+  };
+}

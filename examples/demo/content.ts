@@ -21,6 +21,8 @@ export const pageSchema = z.object({
   team: keyedItems(z.object({ name: z.string(), role: z.string().optional() })).optional(),
   // A second keyed list, laid out as a row that wraps into a grid (`?rowlist=1`).
   crew: keyedItems(z.object({ name: z.string(), role: z.string().optional() })).optional(),
+  // A stacked keyed list (`?stack=1`): five slides in one full-bleed, overflow-hidden hero, shown one at a time.
+  stack: keyedItems(z.object({ title: z.string(), caption: z.string().optional() })).optional(),
   // A value list (`?valuelist=1`): the keys of the project documents, in the order the page shows them.
   project_order: uniqueItems(z.string()).optional(),
   // Media fields (`?media=1`): a hero in a wrapper, which may be emptied, and a card that is the <img> itself.
@@ -124,6 +126,20 @@ export const defaultSeed: readonly SeedContent[] = [
         { _key: "ben", name: "Ben", role: "Front of house" },
         { _key: "cleo", name: "Cleo", role: "Pastry" },
         { _key: "dee", name: "Dee", role: "Deliveries" },
+      ],
+    },
+  },
+  {
+    type: "page",
+    slug: "stack",
+    payload: {
+      title: "Stack",
+      stack: [
+        { _key: "salt", title: "Salt flats", caption: "Before the tide, 05:40" },
+        { _key: "harbour", title: "Harbour", caption: "The first ferry" },
+        { _key: "kiln", title: "Kiln room", caption: "Forty hours at 1260 degrees" },
+        { _key: "market", title: "Market", caption: "Saturday, stall nine" },
+        { _key: "lisbon", title: "Lisbon", caption: "Graca, 18:00" },
       ],
     },
   },
