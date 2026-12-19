@@ -135,7 +135,7 @@
   <body>
     <main>
       <span class="tab">yl-editor · #83 · PR #104</span>
-      <h1>Three rounds kept finding the strip losing what it was doing. Three choices would stop it.</h1>
+      <h1>Five rounds kept finding the strip losing what it was doing. Three choices would stop it.</h1>
       <p class="lede">
         Every write (Add, Move, Duplicate, Remove) rebuilds the stacked list's strip from scratch, and so does any
         layout flip between the phone row and the wide row. Each thing the strip is asked to remember across a rebuild
@@ -251,6 +251,50 @@
             <h3>B · Icons only below a width</h3>
             <p>Drop the words under about 300px; the labels stay as accessible names.</p>
             <p class="who">Editor: all four fit, but Earlier and Later lose the words the picks asked for.</p>
+          </div>
+        </div>
+      </section>
+      <section>
+        <h2>4 · How far the chrome chases what clips the list (after round 5)</h2>
+        <div class="rounds">
+          <div><b>r2</b>body overflow counted as a clip</div>
+          <div><b>r3 · r4</b>the list's own clip; transformed containing blocks</div>
+          <div><b>r5</b>content-visibility; radii on scaled boxes</div>
+        </div>
+        <div class="today">
+          <b>Today (R2, P12, P13, F7):</b> the frame and strip are clamped to the list's box cut by every ancestor that
+          clips it, worked out from computed styles: overflow, contain, clip-path, content-visibility, containing blocks
+          made by transforms and filters, rounded corners at each element's scale. Each round finds another CSS case the
+          walk gets wrong. The browser already knows the answer; the chrome is re-deriving it.
+        </div>
+        <div class="opts">
+          <div class="opt rec">
+            <span class="rec-tag">Recommended</span>
+            <h3>A · Draw inside the list's own box</h3>
+            <p>
+              The frame sits inside the list's padding box, inset by <code>--cms-list-pad</code> and the list's own
+              radius, and the strip is pinned to the part of that box on screen, above the bar and inside the safe area.
+              No ancestor walk. Contract: the list's box is the visible slideshow (true for the portfolio hero and the
+              demo, where the list fills its clipping hero).
+            </p>
+            <p class="who">
+              Editor: same picture on every host that follows the contract. Developer: one line in the docs ("make the
+              list fill the box that clips it"); a list bigger than its clip gets a cut frame (known limit). Deletes the
+              clip walk and its whole bug class.
+            </p>
+          </div>
+          <div class="opt">
+            <h3>B · Keep the walk, freeze its scope</h3>
+            <p>
+              Keep today's code for overflow, contain, clip-path and transforms; list content-visibility, scaled radii
+              and fixed lists as known limits; review stops raising them.
+            </p>
+            <p class="who">Editor: right on most hosts. Developer: nothing. The walk stays, with known gaps.</p>
+          </div>
+          <div class="opt">
+            <h3>C · Keep chasing every case</h3>
+            <p>Fix content-visibility and per-node scaled radii now, and whatever round 6 finds.</p>
+            <p class="who">More rounds; the class has not converged in four.</p>
           </div>
         </div>
       </section>

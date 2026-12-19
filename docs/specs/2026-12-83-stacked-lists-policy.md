@@ -249,3 +249,18 @@ rebuild (a write, or a layout flip between the phone row and the wide row) resto
   item in one copy shows it in every copy; an Add, Duplicate or Undo epoch is per list, not per copy.
 - **D3 A frame too narrow for the phone tools:** the tools row scrolls, with the same fade cue at the scrolled edge as
   the chips (Q7).
+
+## Rulings after review round 5 (Yassine, 2026-12-19)
+
+Rounds 2–5 each found another CSS case where the chrome mis-computed which ancestors clip the list. Decision page §4:
+`docs/specs/artefacts/2026-12-stacked-lists-review-rounds.html`.
+
+- **D4 Draw inside the list's own box.** Supersedes R2's and P12/P13/F7's "clamped inside every clipping ancestor".
+  The frame sits inside the list's padding box, inset by `--cms-list-pad` and the list's own border radius (P13's
+  0.3 × radius rule, the list's radius only). The strip is placed in the part of that box on screen: the viewport less
+  the safe area, above the bar (P14, D3 docking and pinning unchanged). There is no ancestor walk: no clipping-ancestor
+  detection, no containing-block rules, no other element's radius or scale. Host contract: the list's box is the
+  visible slideshow, i.e. the list fills the box that clips it. Known limit: a list larger than what clips it gets a
+  cut frame and strip.
+- **D5 A pen is like touch.** Amends Q5: only a mouse drags a chip. A pen or a finger reorders with Earlier and Later.
+  No pen-specific switch.
