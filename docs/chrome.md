@@ -450,8 +450,8 @@ items instead of per-item tools:
 layout. Policy and rulings: `docs/specs/2026-12-83-stacked-lists-policy.md`; boards:
 `docs/specs/artefacts/2026-12-stacked-lists.html` and `2026-12-stacked-lists-addendum.html`.
 
-**What the editor gets.** One dashed frame on the list's box, kept inside every clipping ancestor, the screen's safe
-area and above the bar, with a hairline halo (`--cms-list-halo`) so it reads over a photo. The tag
+**What the editor gets.** One dashed frame inside the list's own box (inset by `--cms-list-pad`, or more for a rounded list), cut to the
+screen's safe area and above the bar, with a hairline halo (`--cms-list-halo`) so it reads over a photo. The tag
 (`{label} · {count} of {max}`) sits inside the frame at its top inline end. A strip docked at the bottom, pinned to the
 part of the list on screen: a chip per item (its number and name, from `itemLabel`, else `{noun} {position}`), Add,
 Undo while a removal can be undone, and the current item's tools (earlier, later, duplicate, remove). If the strip would
@@ -462,21 +462,23 @@ reachable.
 
 **Keyboard and touch.** The strip is one Tab stop: arrows move between chips and tools (mirrored right to left),
 Home and End go to the ends, Enter or Space shows a chip's item, and Enter on the current chip focuses its first field.
-A mouse or pen drags a chip to reorder it; on touch, reorder with Earlier and Later.
+A mouse drags a chip to reorder it; with a finger or a pen, reorder with Earlier and Later.
 
 **What your page must do (the editor markup contract).** When the server renders for an editor:
 
 - render every item paintable and reachable: no `display: none`, `opacity: 0`, `visibility: hidden`,
   `pointer-events: none`, `inert` or `aria-hidden` on inactive items, and put the first item on top with your own CSS;
 - run no autoplay and no slide navigation of your own (pause the slideshow);
+- make the list fill the box that clips it (`position: absolute; inset: 0` inside the hero, for example): the chrome
+  draws inside the list's own box and never looks at its ancestors;
 - select items in your stacking rule by `[data-edit-item]` or your own class, never `> *`: the frame and strip are
   children of the list too.
 
 Add and Duplicate swap the list for fresh server markup, so this has to be the server's editor render, not a script
 that runs once. Visitors keep your slideshow unchanged.
 
-**What the chrome adds.** On the list: `cms-list cms-list--stack`, the frame and one strip appended last (`li` in a
-`ul` or `ol`, else `div`), so a `:last-child` rule on your last item stops matching while editing. On items:
+**What the chrome adds.** On the list: `cms-list cms-list--stack`, the frame and one strip appended last (a plain `li` in a
+`ul` or `ol`, else `div`, holding the `role="toolbar"`), so a `:last-child` rule on your last item stops matching while editing. On items:
 `cms-item`, and `cms-item--current` on the shown one. `aria-current` goes on the chip, never on your markup. Done and
 `destroy()` take all of it back, including a `class` attribute your item never had.
 
@@ -493,7 +495,7 @@ row and the wide row. A tools row too wide for a narrow frame scrolls, with the 
 (ignored); the current item is hidden by your page (it breaks the contract above).
 
 **Known limits.** The iPhone notch and home indicator are unproven on a device. A list under about 240px can't hold
-the strip. A field in the frame's top inline corner sits under the tag. Two stacks in one clipping box collide. A list
+the strip. A field in the frame's top inline corner sits under the tag. A list larger than the box that clips it gets a cut frame and strip. Two stacks in one clipping box collide. A list
 nested in an item stays undressed. A slider that moves a track by `transform` still gets the frame and strip, but
 showing the current item is yours. Chips carry names, not pictures.
 
