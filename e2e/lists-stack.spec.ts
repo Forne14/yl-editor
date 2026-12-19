@@ -1,8 +1,9 @@
 // A keyed list on a stacked, clipped, full-bleed host, in a real browser (#83). `/?edit=1&stack=1` renders `pages/stack`
 // (`stack`, five slides) as a hero: one `overflow: hidden` box the width of the window, the slides stacked in it, the
 // list declared `layout: "stack"` (docs/specs/2026-12-83-stacked-lists-policy.md, board option A1 with T1, D3 and the fade
-// cue). The chrome draws one frame on the list's box clamped inside the clip, the window and the bar, the tag inside it
-// at its top inline end, and one strip: a chip per slide, Add, Undo and the current slide's tools.
+// cue). The list fills the hero (D4's host contract: the list's box is the visible slideshow). The chrome draws one frame
+// inside the list's own box, the window and the bar, the tag inside it at its top inline end, and one strip: a chip per
+// slide, Add, Undo and the current slide's tools.
 //
 // One test per screen size, each walking the whole story: every slide reachable, reorder, add, remove and undo, the
 // frame, the tag and the strip whole (hit-tested), the keyboard, and, on the phone, touch taps. Chrome tests run in
@@ -86,7 +87,7 @@ async function expectWhole(page: Page): Promise<void> {
   const slack = 1;
   expect(found.spilled, "no button of the strip spills past it").toEqual([]);
   expect(found.hits, "every corner and the centre of the strip hits the strip").toEqual([true, true, true, true, true]);
-  // The frame is inside the window and the hero's clip, and above the bar.
+  // The frame is inside the window and the hero the list fills (D4), and above the bar.
   expect(found.frame.l).toBeGreaterThanOrEqual(Math.max(0, found.hero.l) - slack);
   expect(found.frame.t).toBeGreaterThanOrEqual(Math.max(0, found.hero.t) - slack);
   expect(found.frame.r).toBeLessThanOrEqual(Math.min(found.width, found.hero.r) + slack);
@@ -339,20 +340,16 @@ test.describe("a stacked hero at 1280 x 800", () => {
   });
 });
 
-test.describe("a stacked list that clips with its own radius at 1280 x 800", () => {
+test.describe("a stacked list with its own radius at 1280 x 800", () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
-  test("code review round 3 finding 1, P13: the frame, its border included, is inset by 0.3 of the list's own radius", async ({
-    page,
-    demo,
-  }) => {
+  test("D4, P13: the frame, its border included, is inset by 0.3 of the list's own radius", async ({ page, demo }) => {
     await demo.openEditor({ extra: "&stack=1" });
     await expect(strip(page)).toBeVisible();
     await page.locator(".stack-hero").scrollIntoViewIfNeeded();
-    // `ul { overflow: hidden; border-radius: 80px }`, set through the CSSOM (CSP allows it), then a paint.
+    // `ul { border-radius: 80px }`, set through the CSSOM (CSP allows it), then a paint.
     await page.evaluate(() => {
       const host = document.querySelector<HTMLElement>("#hero-list");
-      host?.style.setProperty("overflow", "hidden");
       host?.style.setProperty("border-radius", "80px");
       window.dispatchEvent(new Event("resize"));
     });
@@ -376,64 +373,9 @@ test.describe("a stacked list that clips with its own radius at 1280 x 800", () 
       };
     });
     expect(found).toBeDefined();
-    // 0.3 x 80 = 24 on every edge the list's own clip bounds (the window and the bar may cut it further).
+    // 0.3 x 80 = 24 on every edge of the list's own box (the window and the bar may cut it further).
     for (const edge of [found?.left, found?.top, found?.right, found?.bottom])
       expect(edge ?? 0).toBeGreaterThanOrEqual(24 - 1);
-  });
-});
-
-test.describe("a fixed stacked list inside a transformed clip at 1280 x 800", () => {
-  test.use({ viewport: { width: 1280, height: 800 } });
-
-  test("code review round 4 finding 3, P12: the transformed hero is the fixed list's containing block, so its clip bounds the frame", async ({
-    page,
-    demo,
-  }) => {
-    await demo.openEditor({ extra: "&stack=1" });
-    await expect(strip(page)).toBeVisible();
-    await page.locator(".stack-hero").scrollIntoViewIfNeeded();
-    // The hero clips (`overflow: hidden`) and is transformed; the list is fixed and twice the window's size, so it
-    // overflows the hero, which still clips it: the frame must stay inside the hero.
-    await page.evaluate(() => {
-      const hero = document.querySelector<HTMLElement>(".stack-hero");
-      const host = document.querySelector<HTMLElement>("#hero-list");
-      // Smaller than the window, so the window can't stand in for the hero's clip.
-      hero?.style.setProperty("width", "600px");
-      hero?.style.setProperty("height", "400px");
-      hero?.style.setProperty("overflow", "hidden");
-      hero?.style.setProperty("transform", "translateX(0px)");
-      for (const [name, value] of [
-        ["position", "fixed"],
-        ["top", "0px"],
-        ["left", "0px"],
-        ["width", "200vw"],
-        ["height", "200vh"],
-      ] as const)
-        host?.style.setProperty(name, value);
-      window.dispatchEvent(new Event("resize"));
-    });
-    await page.evaluate(
-      () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
-    );
-    const found = await page.evaluate(() => {
-      const hero = document.querySelector<HTMLElement>(".stack-hero");
-      const frame = document.querySelector("#hero-list > .cms-list__frame")?.getBoundingClientRect();
-      const box = hero?.getBoundingClientRect();
-      if (!hero || !frame || !box) return undefined;
-      const l = box.left + hero.clientLeft;
-      const t = box.top + hero.clientTop;
-      return {
-        left: frame.left - l,
-        top: frame.top - t,
-        right: l + hero.clientWidth - frame.right,
-        bottom: t + hero.clientHeight - frame.bottom,
-        width: frame.width,
-      };
-    });
-    expect(found).toBeDefined();
-    expect(found?.width ?? 0).toBeGreaterThan(0);
-    for (const edge of [found?.left, found?.top, found?.right, found?.bottom])
-      expect(edge ?? -1).toBeGreaterThanOrEqual(-1);
   });
 });
 
@@ -452,87 +394,5 @@ test.describe("a stacked hero at 390 x 844", () => {
     const open = await strip(page).boundingBox();
     expect(Math.abs((open?.height ?? 0) - (before?.height ?? -1))).toBeLessThan(1);
     await press(tool(page, "Close actions"), true);
-  });
-});
-
-test.describe("the chips' row under a finger and a pen at 390 x 844", () => {
-  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
-
-  const row = (page: Page) => strip(page).locator(".cms-list__chips");
-  const scrolled = (page: Page) => row(page).evaluate((node) => Math.abs(node.scrollLeft));
-  const panOf = (page: Page) =>
-    chips(page)
-      .nth(1)
-      .evaluate((node) => getComputedStyle(node).touchAction);
-  /** A pointer event of `pointerType` on the second chip (a pen can't be driven from Playwright: only its events). */
-  const pointer = (page: Page, type: string, pointerType: string, buttons: number) =>
-    chips(page)
-      .nth(1)
-      .evaluate(
-        (node, init) => node.dispatchEvent(new PointerEvent(init.type, { ...init, bubbles: true, pointerId: 9 })),
-        { type, pointerType, buttons },
-      );
-  /** A real finger pan sideways from the second chip, through CDP's synthesized touch gesture (Chromium only). */
-  async function swipe(page: Page): Promise<void> {
-    const box = await chips(page).nth(1).boundingBox();
-    if (!box) throw new Error("the chip has no box");
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send("Input.synthesizeScrollGesture", {
-      x: Math.round(box.x + box.width / 2),
-      y: Math.round(box.y + box.height / 2),
-      xDistance: -100,
-      yDistance: 0,
-      gestureSourceType: "touch",
-      speed: 800,
-    });
-    await cdp.detach();
-  }
-  async function open(page: Page, demo: Demo): Promise<void> {
-    await demo.openEditor({ extra: "&stack=1" });
-    await expect(strip(page)).toHaveAttribute("data-compact", "");
-    await page.locator(".stack-hero").scrollIntoViewIfNeeded();
-    const overflow = await row(page).evaluate((node) => node.scrollWidth - node.clientWidth);
-    expect(overflow, "five chips overflow the phone's row").toBeGreaterThan(100);
-  }
-
-  test("code review round 5 finding 2, Q5: a pen over the chips turns their sideways pan off; a finger's press gives it back", async ({
-    page,
-    demo,
-  }) => {
-    await open(page, demo);
-    expect(await panOf(page)).not.toBe("pan-y");
-    await pointer(page, "pointerover", "pen", 0);
-    expect(await panOf(page)).toBe("pan-y");
-    await pointer(page, "pointerdown", "touch", 1);
-    expect(await panOf(page)).not.toBe("pan-y");
-  });
-
-  test("code review round 5 finding 2, Q5: a finger still scrolls the chips' row sideways, starting on a chip", async ({
-    page,
-    demo,
-    browserName,
-  }) => {
-    test.skip(browserName !== "chromium", "touch pan gestures are synthesized through CDP");
-    await open(page, demo);
-    const before = await scrolled(page);
-    await swipe(page);
-    await expect.poll(() => scrolled(page)).toBeGreaterThan(before + 10);
-  });
-
-  test("code review round 5 finding 2, Q5: while a pen is over the chips, a pan from a chip doesn't start (what cancelled the pen's drag)", async ({
-    page,
-    demo,
-    browserName,
-  }) => {
-    test.skip(browserName !== "chromium", "touch pan gestures are synthesized through CDP");
-    await open(page, demo);
-    await pointer(page, "pointerover", "pen", 0);
-    const before = await scrolled(page);
-    // The browser's pan is the same for a pen and a finger: with the chips' pan off, this one doesn't move the row.
-    // Its press is a finger's, so it gives the pan back (a documented limit: that first finger stroke is lost).
-    await swipe(page);
-    expect(await scrolled(page)).toBeLessThan(before + 2);
-    await swipe(page);
-    await expect.poll(() => scrolled(page)).toBeGreaterThan(before + 10);
   });
 });

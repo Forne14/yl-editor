@@ -10,15 +10,13 @@
 //   current one. `aria-current` goes on the chip, never on host markup (F1). Children added: the frame (with the tag and a
 //   probe) and the strip, appended last. No per-item tools, bands or separators. All of it comes off in `detach`, through
 //   `addHostClass`/`removeHostClass`.
-// - Geometry is read from rendered boxes only: padding boxes through `clientLeft`/`clientWidth`, scale divided out
-//   (`scaleOf`), lengths a custom property would leave unresolved (the pad, the gap, the safe area) from a probe element
-//   whose real properties the browser resolves. A box with no area draws nothing (`data-undrawn`), read again next paint.
-// - Clips are the list's ancestors that cut off at their own padding box (`clipsContent`): never html, and never body
-//   while its overflow is the viewport's (html's is `visible`). Only the ones its containing-block chain passes through count
-//   (`clippingChain`): a fixed or absolute list escapes those below its block, and transform, filter, perspective,
-//   `contain` and `will-change` make a block as position does. The list itself is one when it clips (`own`, with its
-//   own radius, P13): the frame and its halo are drawn inside it like inside any clip. The viewport is cut to once, in
-//   `frameArea`. All are read again each paint: nothing about a clip is cached.
+// - Geometry is read from rendered boxes only, the list's and the window's: the list's padding box through
+//   `clientLeft`/`clientWidth`, its own scale divided out (`scaleOf`), its own radius, and lengths a custom property
+//   would leave unresolved (the pad, the gap, the safe area) from a probe element whose real properties the browser
+//   resolves. A box with no area draws nothing (`data-undrawn`), read again next paint.
+// - D4: the frame is drawn inside the list's own box (`frameArea`), whatever its ancestors clip: no ancestor is read or
+//   observed. The window less its safe area and the bar is cut to once, in `frameArea`. All is read again each paint:
+//   nothing is cached.
 // - Paint order: the frame, its halo and its tag above every item whatever the host's z-index, the strip above them
 //   (chrome.css, stacked lists). Neither takes a host element's place in hit testing: the frame takes no pointer.
 // - The fade (Q7) is `chipCues` over a row's numbers as read, in either direction (RTL's scrollLeft runs 0..-max), on
@@ -30,8 +28,8 @@
 //   from this dressing's last drawn paint is a flip and tells the core (`host.flip`), which closes the tools; the first
 //   drawn paint (`painted` unset) has nothing to differ from. Only a drawn paint measures a layout: one that draws
 //   nothing (`data-undrawn`) keeps the last `compact` (before any drawn paint, the touch guess) and never flips.
-// - One paint per animation frame (`schedule`). Bounds, per list: one ResizeObserver (the list, the strip and the
-//   list's clipping ancestors), one capture scroll listener on the document, one window resize listener, one subscription to the bar's
+// - One paint per animation frame (`schedule`). Bounds, per list: one ResizeObserver (the list and the strip, D4: no
+//   ancestor), one capture scroll listener on the document, one window resize listener, one subscription to the bar's
 //   box (the mount owns the bar and reads it once, F8). `detach` releases all four, the frame request, a chip drag and
 //   every node and class, and runs at most once per attach.
 // - Every button the strip shows lies inside it: a row that doesn't fit scrolls in itself (the chips, the phone's open
@@ -54,11 +52,10 @@
 // - Keyboard (Q11): the strip is one toolbar and one Tab stop; arrows move over the reachable buttons (mirrored in RTL),
 //   Home and End go to the ends; Enter or Space on a chip shows its item, Enter on the current chip focuses its first
 //   field. Focus after a re-dress (`focusStrip`, S7) goes to the same control: the same tool, the opposite one at an
-//   end, the dragged item's chip after a chip drag (the strip has no grip), else the current chip. A chip drag (mouse and pen only, Q5) moves chips, and calls `drop` on release. Only a press on a chip
+//   end, the dragged item's chip after a chip drag (the strip has no grip), else the current chip.
+// - D5: only a mouse drags a chip (`pointerType === "mouse"`); a pen or a finger reorders with Earlier and Later, and
+//   the chips' row pans under both. A chip drag moves chips and calls `drop` on release. Only a press on a chip
 //   (`.cms-list__chip`) may start one: never the more button that shares its chipset.
-// - Pen and finger on the chips (Q5, review round 5 finding 2): `data-pen` on the chips' row (chips `touch-action:
-//   pan-y`) is on from a pen's hover or press until a finger's press or, for a pen seen hovering, until it leaves the
-//   row. Off, a finger scrolls the row both ways. Mouse never changes it. Only rows that can drag (manual, `canAct`).
 // - The strip handed to the host list is a plain `li`/`div` with no role, like the plain list's Add row, so a `ul`/`ol`
 //   holds only list items (axe `list`, review round 5 finding 1); its one child is the toolbar, which carries the role,
 //   the name and the arrow keys and holds every button.
@@ -68,7 +65,6 @@
 //   click (`detail > 0`) is swallowed; a keyboard activation (`detail === 0`) never is. It is cleared by that click, any
 //   other chip click, any keydown in the strip and the next press on the chips. No timer.
 import { addHostClass, element, removeHostClass, uniqueId } from "./dom.ts";
-import { clipsContent } from "./groups.ts";
 import {
   buildListTag,
   computedPixels,
@@ -85,14 +81,11 @@ import {
 import {
   chipCues,
   chooseDock,
-  clippingChain,
-  formsContainingBlock,
   frameArea,
   isCompact,
   placeStrip,
   scaleOf,
   scrollDelta,
-  type Clip,
   type Dock,
   type Rect,
 } from "./list-stack-core.ts";
@@ -139,7 +132,7 @@ function paddingRect(node: HTMLElement): { box: Rect; scale: number } {
   return { box: { l, t, r: l + node.clientWidth * scale, b: t + node.clientHeight * scale }, scale };
 }
 
-/** A clip's largest corner radius in px: 0 where the engine gives none; a percentage is of the smaller side. */
+/** The list's largest corner radius in px (P13, D4): 0 where the engine gives none; a percentage is of the smaller side. */
 function radiusOf(node: HTMLElement, box: Rect): number {
   const style = getComputedStyle(node);
   let largest = 0;
@@ -150,36 +143,6 @@ function radiusOf(node: HTMLElement, box: Rect): number {
     largest = Math.max(largest, value.endsWith("%") ? (parsed / 100) * Math.min(box.r - box.l, box.b - box.t) : parsed);
   }
   return largest;
-}
-
-/**
- * The ancestors that clip the list (P12, F7): every one whose computed style clips, counted only once the list's
- * containing-block chain reaches it (`clippingChain`). Html is never one: its overflow is the viewport's.
- */
-function clippingAncestors(host: HTMLElement): HTMLElement[] {
-  const nodes: HTMLElement[] = [];
-  for (let node = host.parentElement; node && node !== document.documentElement; node = node.parentElement)
-    nodes.push(node);
-  const chain = nodes.map((node) => {
-    const style = getComputedStyle(node);
-    return {
-      position: style.position,
-      clips: clipsContent(node),
-      containing: formsContainingBlock({
-        transform: style.transform,
-        filter: style.filter,
-        perspective: style.perspective,
-        contain: style.contain,
-        willChange: style.willChange,
-        backdropFilter: style.backdropFilter,
-        translate: style.translate,
-        rotate: style.rotate,
-        scale: style.scale,
-        containerType: style.containerType,
-      }),
-    };
-  });
-  return clippingChain(getComputedStyle(host).position, chain).flatMap((index) => nodes[index] ?? []);
 }
 
 export function attachStack(record: ListRecord, strings: Strings, handlers: ListHandlers, host: StackHost): void {
@@ -564,16 +527,11 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
     const pad = computedPixels(style, "left", FRAME_PAD) * k;
     const gap = computedPixels(style, "height", FRAME_PAD) * k;
     const side = (name: string) => Math.max(computedPixels(style, `padding-${name}`, 0) * k, gap);
-    const clips: Clip[] = clippingAncestors(list).map((node) => {
-      const { box } = paddingRect(node);
-      return { box, pad, radius: radiusOf(node, box) * k };
-    });
     const bar = host.bar.box();
     const placed = frameArea({
       list: origin.box,
-      // A list that clips (`overflow: hidden; border-radius` on the `ul`) cuts the frame's halo like an ancestor would.
-      own: clipsContent(list) ? { pad, radius: radiusOf(list, origin.box) * k } : undefined,
-      clips,
+      pad,
+      radius: radiusOf(list, origin.box) * k,
       viewport: { l: 0, t: 0, r: window.innerWidth, b: window.innerHeight },
       margin: { l: side("left"), t: side("top"), r: side("right"), b: side("bottom") },
       gap,
@@ -641,13 +599,12 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
   // again. A paint writes no length the strip's size depends on (only where it sits, and a max-width read from the
   // frame), so this settles after one extra paint.
   observer?.observe(strip);
-  for (const node of clippingAncestors(list)) observer?.observe(node);
   // Any scroll in the document moves the window's view of the list (P14); the chips' own scroll is one of them.
   document.addEventListener("scroll", schedule, { capture: true, passive: true });
   window.addEventListener("resize", schedule);
   const releaseBar = host.bar.subscribe(schedule);
 
-  // ---------- Dragging a chip (mouse and pen, Q5) ----------
+  // ---------- Dragging a chip (a mouse only, D5) ----------
   let endDrag: ((outcome: "drop" | "cancel") => void) | undefined;
   const orderChips = () => {
     for (const item of items) {
@@ -656,31 +613,11 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
     }
   };
   if (canAct && info.order === "manual") {
-    // Q5, review round 5 finding 2: a browser settles a press's pan when the press begins, before any listener runs,
-    // so a pen's chips lose their sideways pan (`data-pen`, chrome.css) ahead of its press: from its hover, or for a
-    // pen that doesn't hover, from its first press on (that first stroke may still pan). A pen seen hovering gives the
-    // pan back when it leaves the row; a finger's press gives it back at once (it has no chip drag, so it scrolls the
-    // row). Bound: one attribute and one boolean on the chips' row, no timer; they go with the strip.
-    let penHovers = false;
-    const pen = (event: PointerEvent) => {
-      if (event.pointerType === "pen") {
-        if (event.type === "pointerover") penHovers = event.buttons === 0;
-        flag(chipsNode, "data-pen", true);
-      } else if (event.pointerType === "touch") {
-        penHovers = false;
-        flag(chipsNode, "data-pen", false);
-      }
-    };
-    chipsNode.addEventListener("pointerover", pen);
-    chipsNode.addEventListener("pointerleave", (event) => {
-      if (event.pointerType === "pen" && penHovers) flag(chipsNode, "data-pen", false);
-    });
     chipsNode.addEventListener("pointerdown", (event) => {
-      pen(event);
       swallow = undefined;
       // Only a press on the chip itself: the chipset also holds the current chip's more button (Q5).
       const chip = (event.target as Element).closest(".cms-list__chip")?.closest<HTMLElement>(".cms-list__chipset");
-      if (!chip || event.pointerType === "touch" || event.button !== 0 || endDrag) return;
+      if (!chip || event.pointerType !== "mouse" || event.button !== 0 || endDrag) return;
       const item = itemOf(chip.dataset.id);
       if (!item) return;
       const pointer = event.pointerId;

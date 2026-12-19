@@ -1434,6 +1434,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   //   field takes readiness's `focusTarget` (exact path, dressed), never a looser match of its own (review round 3).
   // - Focus after a re-dress goes to the same control in the strip (S7): `focusTools` hands the strip the item, so a
   //   grip (a chip drag) is that item's chip, never the strip's first tool.
+  // - D4: a stack's frame and strip are drawn inside the list's own box, the window and the bar; nothing here reads or
+  //   watches the list's ancestors. D5: only a mouse drags a chip; a pen or a finger reorders with Earlier and Later.
   const stacks = new Map<string, StackState>();
   const stackIds = (list: ListRecord) => list.items.map(stackId);
   const stackCurrent = (list: ListRecord) => stacks.get(list.id)?.current;

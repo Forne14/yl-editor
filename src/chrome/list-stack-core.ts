@@ -30,15 +30,12 @@
 //   in one copy is current in every copy and the epoch is per list). Every event is O(items); no effect repeats: `show`
 //   only when current changed (Edit always says where it landed), `release` only on Done.
 // - Placement is pure arithmetic over boxes the shell read: all in client coordinates, scale divided out by the shell
-//   (`scaleOf`). The frame is the list ∩ every clip, each inset by `clipInset`: every clipping ancestor, and the list
-//   itself when it clips its own content (`own`, its own radius: P13, review round 3); the visible area also
-//   ∩ the window less its margins ∩ the side of the bar the window's centre is not on. A box with no area draws
-//   nothing and is read again next paint (F7).
-// - Which ancestors clip (`clippingChain`): those the list's containing-block chain passes through. A positioned box
-//   escapes every clip below its containing block (an absolute one: the nearest positioned or containing ancestor; a
-//   fixed one: the nearest containing ancestor, else the viewport), and each block it reaches passes its own position
-//   on. Containing (`formsContainingBlock`): transform, filter, perspective, `contain: layout|paint|strict|content`,
-//   `will-change` of one of those, and the like (review round 4 finding 3).
+//   (`scaleOf`, the list's own). D4: the frame is drawn inside the list's own padding box, inset by `frameInset` (the
+//   pad, or 0.3 x the list's own radius when that is more, P13). No ancestor is read: no clipping-ancestor detection, no
+//   containing-block rules, no other element's radius or scale. Host contract: the list's box is the visible slideshow
+//   (it fills the box that clips it); a list larger than its clip gets a cut frame and strip (a known limit). The
+//   visible area is that frame ∩ the window less its margins ∩ the side of the bar the window's centre is not on. A
+//   box with no area draws nothing and is read again next paint (F7).
 // - The strip pinned to the area lies inside it: a gap at each end, and the tag's clearance under it when docked at the
 //   top (review round 4 finding 4). Not pinned, it sits at the list's own edge and goes away with the list.
 // - The fade (`chipCues`, on the chips' row and the phone's open tools, D3): an edge shows its cue only while more than
@@ -188,17 +185,8 @@ export function stackStep(state: StackState, event: StackEvent): { state: StackS
 
 // ---------- Placement ----------
 
-export interface Clip {
-  /** The clipping ancestor's padding box, in client coordinates. */
-  box: Rect;
-  /** The list pad as the browser resolved it. */
-  pad: number;
-  /** Its largest corner radius, in px. */
-  radius: number;
-}
-
-/** How far inside a clip the frame is drawn: the pad, or 0.3 of the clip's radius when that is more (P13). */
-export function clipInset(pad: number, radius: number): number {
+/** How far inside the list's box the frame is drawn: the pad, or 0.3 of the list's own radius when that is more (P13, D4). */
+export function frameInset(pad: number, radius: number): number {
   return Math.max(pad, 0.3 * radius);
 }
 
@@ -216,28 +204,25 @@ const meet = (a: Rect, b: Rect): Rect => ({
 });
 
 /**
- * Where the frame is drawn. `home`: the list inside every clipping ancestor (what the strip falls back to when the
- * list is mostly scrolled away). `area`: `home` inside the window, less `margin` (max(gap, safe area) per edge), and on
- * the side of the bar the window's centre is not on. Undefined when the list has no box inside its clips.
+ * Where the frame is drawn (D4). `home`: the list's padding box inset by `frameInset` (what the strip falls back to when
+ * the list is mostly scrolled away). `area`: `home` inside the window, less `margin` (max(gap, safe area) per edge), and
+ * on the side of the bar the window's centre is not on. Undefined when the inset box has no area.
  */
 export function frameArea(input: {
   list: Rect;
-  /** Set when the list itself clips its content (`clipsContent`): it is a clip of its own box (P12, P13). */
-  own?: { pad: number; radius: number };
-  clips: readonly Clip[];
+  /** The list pad as the browser resolved it. */
+  pad: number;
+  /** The list's own largest corner radius, in px. */
+  radius: number;
   viewport: Rect;
   margin: Rect;
   gap: number;
   bar: Rect | undefined;
 }): { area: Rect; home: Rect } | undefined {
-  let home = input.list;
+  const by = frameInset(input.pad, input.radius);
+  const { list } = input;
+  const home = { l: list.l + by, t: list.t + by, r: list.r - by, b: list.b - by };
   if (empty(home)) return undefined;
-  const own: Clip[] = input.own ? [{ box: input.list, ...input.own }] : [];
-  for (const clip of [...own, ...input.clips]) {
-    const by = clipInset(clip.pad, clip.radius);
-    home = meet(home, { l: clip.box.l + by, t: clip.box.t + by, r: clip.box.r - by, b: clip.box.b - by });
-    if (empty(home)) return undefined;
-  }
   const { viewport, margin, bar } = input;
   let area = meet(home, {
     l: viewport.l + margin.l,
@@ -253,64 +238,12 @@ export function frameArea(input: {
   return { area: empty(area) ? home : area, home };
 }
 
-/** The styles that make an element the containing block of its fixed and absolutely positioned descendants. */
-export interface ContainingStyle {
-  transform: string;
-  filter: string;
-  perspective: string;
-  contain: string;
-  willChange: string;
-  backdropFilter?: string;
-  translate?: string;
-  rotate?: string;
-  scale?: string;
-  containerType?: string;
-}
-
-/** Whether a style makes its element the containing block of fixed and absolute descendants (P12, finding 3). */
-export function formsContainingBlock(style: ContainingStyle): boolean {
-  const set = (value: string | undefined) => value !== undefined && value !== "" && value !== "none";
-  if ([style.transform, style.filter, style.perspective, style.backdropFilter].some(set)) return true;
-  if ([style.translate, style.rotate, style.scale].some(set)) return true;
-  if (/\b(layout|paint|strict|content)\b/.test(style.contain)) return true;
-  if (/\b(transform|perspective|filter|backdrop-filter|translate|rotate|scale)\b/.test(style.willChange)) return true;
-  // A size or inline-size container has layout containment.
-  return style.containerType !== undefined && /\b(size|inline-size)\b/.test(style.containerType);
-}
-
-/** One ancestor of the list, parent first, html excluded. */
-export interface Ancestor {
-  position: string;
-  /** It cuts off at its own padding box (`clipsContent`). */
-  clips: boolean;
-  /** `formsContainingBlock`: it holds fixed and absolute descendants whatever its position. */
-  containing: boolean;
-}
-
-/**
- * Which ancestors clip an element positioned `position` (P12, F7): the indices, parent first. A clip counts only once
- * the walk reaches the box's containing block: an absolute box escapes every ancestor below its nearest positioned or
- * `containing` one, a fixed box every one below its nearest `containing` one (none: the viewport, nothing counts). Each
- * ancestor the walk reaches passes its own position on, so a block that is itself absolute or fixed escapes in turn.
- */
-export function clippingChain(position: string, ancestors: readonly Ancestor[]): number[] {
-  const found: number[] = [];
-  let escaping = position === "absolute" || position === "fixed" ? position : undefined;
-  ancestors.forEach((ancestor, index) => {
-    if (escaping === "fixed" && !ancestor.containing) return;
-    if (escaping === "absolute" && ancestor.position === "static" && !ancestor.containing) return;
-    if (ancestor.clips) found.push(index);
-    escaping = ancestor.position === "absolute" || ancestor.position === "fixed" ? ancestor.position : undefined;
-  });
-  return found;
-}
-
 export type Dock = "bottom" | "top";
 
 /**
  * Where the strip sits (R2, Q4, Q6): centred in the visible area, `gap` from its bottom edge (D3: its top edge, below
- * the tag's `topClear`). When the visible part is shorter than the strip it sits at the list's own edge inside its
- * clips, and goes away with the list. `maxWidth` is what the strip may take; a wider strip starts at the area's edge.
+ * the tag's `topClear`). When the visible part is shorter than the strip it sits at the frame's own edge, and goes
+ * away with the list. `maxWidth` is what the strip may take; a wider strip starts at the area's edge.
  */
 export function placeStrip(input: {
   area: Rect;
