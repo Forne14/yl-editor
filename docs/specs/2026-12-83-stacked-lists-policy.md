@@ -338,8 +338,10 @@ Rules the lead adds:
   that sits above the bar use it. The schedule line's existing gap is listed as pre-existing.
 - **B19 B3 measure (review 7).** On screen means against the full viewport (the bar doesn't count). The threshold is a
   fraction of min(list height, viewport height). Copies use the highest ratio.
-- **B20 Engagement (review 8).** Focus in the row or in the open widget of a field in X counts as X's. B2 is sticky: only
-  a focus or click inside another stacked list changes it; "most on screen" only picks when nothing has been engaged.
+- **B20 Engagement (review 8; clarified after Brief A).** Focus in the row or in the open widget of a field in X counts
+  as X's. B2 is sticky to the last list engaged (a focus or click inside it) while that list passes B3. When it stops
+  passing B3 and focus is outside it (and B11 doesn't hold it), the choice falls back to the list with the most of its
+  box on screen that passes B3, else none. A focus or click inside another stacked list switches at once.
 - **B21 Skip button (review 11).** Absolutely positioned inside the frame's box, never in flow; not rendered when the row
   would have no button; its accessible copy uses `{noun}` (proposed: "Go to {noun} index"). It is a list child: its
   `:last-child` effect is documented.
