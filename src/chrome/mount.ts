@@ -344,6 +344,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     typeof ResizeObserver === "undefined"
       ? undefined
       : new ResizeObserver(() => {
+          // Not editing nothing reads it (review round 10 finding 2): Done removed it, and Edit's first callback writes it.
+          if (!editing) return;
           const height = Math.round(bar.getBoundingClientRect().height * 100) / 100;
           chrome.style.setProperty("--cms-bar-h", `${height}px`);
         });
@@ -1307,7 +1309,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     bar.hidden = !next;
     enterButton.hidden = next;
     if (next) barObserver?.observe(bar);
-    else barObserver?.unobserve(bar);
+    else {
+      barObserver?.unobserve(bar);
+      // Review round 10 finding 2: a sheet opened while not editing clears the plain bar, not the last row's height.
+      chrome.style.removeProperty("--cms-bar-h");
+    }
     if (next) {
       for (const record of fields) attachRecord(record);
       for (const list of lists) attachListRecord(list);
@@ -1542,15 +1548,21 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   const liveStack = (id: string) => copiesOf(id).find((copy) => copy.stack);
   /** Whether `node` is inside a dressed stacked list. */
   const inStack = (node: Element) => lists.some((list) => list.stack && list.element.contains(node));
+  /** The item a stacked list shows: the first with the current id (F5: a duplicate `_key` after it stays hidden). */
+  const currentItemOf = (list: ListRecord) => {
+    const id = stackCurrent(list);
+    return id === undefined ? undefined : list.items.find((item) => stackId(item) === id);
+  };
   /** Whether `node` is inside an item of a dressed stacked list that isn't current: the chrome hides it (R3). */
   function hiddenInStack(node: Element): boolean {
-    return lists.some(
-      (list) =>
-        list.stack !== undefined &&
-        list.element.contains(node) &&
-        list.items.some((item) => item.element.contains(node) && stackId(item) !== stackCurrent(list)),
-    );
+    return lists.some((list) => {
+      if (list.stack === undefined || !list.element.contains(node)) return false;
+      const shown = currentItemOf(list);
+      return list.items.some((item) => item !== shown && item.element.contains(node));
+    });
   }
+  /** Whether the row has Undo for list `id`: a removal still undoable, or its Undo write on its way (B11, B15). */
+  const undoOffered = (id: string) => undoing.has(id) || removals.some((removal) => removal.listId === id);
 
   function stackDispatch(list: ListRecord, event: StackEvent): void {
     const before = stacks.get(list.id) ?? initialStack;
@@ -1612,13 +1624,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       list.stack.ring(list.id === shown);
       // Review round 8 finding 2: the skip button only on the list the row is about, so its Enter always lands (B4).
       list.stack.skip(
-        list.id === rowState.chosen &&
-          rowHasButton(
-            list,
-            list.stack.canAct,
-            list.stack.canAdd,
-            removals.some((removal) => removal.listId === list.id),
-          ),
+        list.id === rowState.chosen && rowHasButton(list, list.stack.canAct, list.stack.canAdd, undoOffered(list.id)),
       );
     }
     if (shown === undefined) {
@@ -1634,6 +1640,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       canAct: record.stack.canAct,
       canAdd: record.stack.canAdd,
       canUndo: removals.some((removal) => removal.listId === shown),
+      undoing: undoing.has(shown),
       current: state?.current,
       toolsOpen: state?.toolsOpen ?? false,
       compact: rowState.compact,
@@ -1814,7 +1821,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       const held = rowReturn;
       if (!held || held.list !== id) return false;
       const list = liveStack(id);
-      const current = list?.items.find((entry) => stackId(entry) === stackCurrent(list));
+      const current = list && currentItemOf(list);
       if (!list || !current) return false;
       const from = held.from;
       if (from?.isConnected && current.element.contains(from)) from.focus();
@@ -3293,17 +3300,25 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     // B11: the row stays on this list until the restore is written (or refused), released in the finally.
     const held = last.listId;
     undoing.set(held, (undoing.get(held) ?? 0) + 1);
+    let restored: string | undefined;
     try {
-      await restoreRemoval(last, list, copy, itemKey, at, epoch);
+      restored = await restoreRemoval(last, list, copy, itemKey, at, epoch);
     } finally {
+      // Review round 10 finding 1: Undo kept focus, inert, through its write; still there, it goes to the restored
+      // item's chip once Undo goes (read before the release, which may hide it). Focus elsewhere stays.
+      const onUndo = stackRow.undoFocused() && stackRow.shows() === held;
       const left = (undoing.get(held) ?? 1) - 1;
       if (left > 0) undoing.set(held, left);
       else undoing.delete(held);
       syncUndoButtons();
+      if (onUndo && restored !== undefined) stackRow.focusStop(restored);
     }
   }
 
-  /** `undoRemoval`'s write and what follows it, with its list held in the row (B11). */
+  /**
+   * `undoRemoval`'s write and what follows it, with its list held in the row (B11). Returns the restored item's id when
+   * it is back on the page and the chrome may still move focus.
+   */
   async function restoreRemoval(
     last: Removal,
     list: ListRecord,
@@ -3311,7 +3326,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     itemKey: string,
     at: number,
     epoch: number,
-  ): Promise<void> {
+  ): Promise<string | undefined> {
     syncUndoButtons();
     const outcome = await listWriteAndSettle(
       list,
@@ -3368,6 +3383,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     }
     const previous = removals.at(-1);
     if (previous && may("written", "toast")) showRemovalToast(previous);
+    return fresh && restored && may("written", "focus") ? stackId(restored) : undefined;
   }
 
   /** Content replaced by a lifecycle write: the removals Undo would put back no longer apply to it. */

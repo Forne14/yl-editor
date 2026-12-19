@@ -104,11 +104,12 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
   };
   const show = (id: string | undefined) => {
     currentId = id !== undefined && ids.includes(id) ? id : undefined;
-    for (const item of items) {
-      if (stackId(item) === currentId) addHostClass(item.element, "cms-item--current");
-      else removeHostClass(item.element, "cms-item--current");
-    }
+    // F5: the first item with the id, only: a duplicate `_key` after it stays hidden.
     const item = itemOf(currentId);
+    for (const each of items) {
+      if (each === item) addHostClass(each.element, "cms-item--current");
+      else removeHostClass(each.element, "cms-item--current");
+    }
     if (item) hostHides(item);
   };
 

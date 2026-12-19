@@ -954,7 +954,7 @@ describe("writes: the row is refreshed, never rebuilt (B1, B14, B15, B16, F4)", 
     expect(liveText()).toContain("or find the Undo button in the editing bar.");
   });
 
-  test("B15: Undo pressed and gone: focus goes to the row's Tab stop, and the restored item is current (B14)", async () => {
+  test("B15, review round 10 finding 1: Undo pressed and gone after its write: focus goes to the restored item's chip, current (B14)", async () => {
     await mount();
     chips()[1]?.click();
     tool("remove").click();
@@ -965,10 +965,10 @@ describe("writes: the row is refreshed, never rebuilt (B1, B14, B15, B16, F4)", 
     expect(chipNames()[1]).toBe("2Harbour");
     expect(current()).toBe(1);
     expect(undoButton().hidden).toBe(true);
-    // Undo goes as it is pressed (the removal leaves the list of undoable ones before the write): focus goes to the
-    // row's one Tab stop, a chip, and stays in the row.
+    // Undo stays, inert, until its write settles; then focus still on it goes to the restored item's chip, the row's
+    // one Tab stop.
     const focused = document.activeElement as HTMLButtonElement;
-    expect(chips()).toContain(focused);
+    expect(focused).toBe(chips()[1]);
     expect(focused.tabIndex).toBe(0);
   });
 
@@ -2182,7 +2182,9 @@ describe("review round 10", () => {
       await mount();
       const badge = () => document.querySelector<HTMLElement>(".cms-badge:not(.cms-badge--warning)") as HTMLElement;
       chips()[2]?.click();
-      items()[1]?.querySelector("h2")?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      items()[1]
+        ?.querySelector("h2")
+        ?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
       expect(badge().hidden).toBe(false);
       chips()[0]?.click();
       await settle();
