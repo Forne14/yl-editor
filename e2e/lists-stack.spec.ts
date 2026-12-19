@@ -427,6 +427,76 @@ test.describe("a stacked list with its own radius at 1280 x 800", () => {
   });
 });
 
+test.describe("the stack's rules and nested lists at 1280 x 800", () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  // The demo can't nest a dressed list in a dressed one (that takes a document the editor can't edit between them), so
+  // this renders the classes the chrome writes, beside the page while editing: what is proven is chrome.css's matching.
+  test("review round 8 finding 1: the stack's rules reach only its own items, tag and fields, nested either way", async ({
+    page,
+    demo,
+  }) => {
+    await demo.openEditor({ extra: "&stack=1" });
+    await page.locator(".stack-hero").scrollIntoViewIfNeeded();
+    await expect(row(page)).toBeVisible();
+    const found = await page.evaluate(() => {
+      const host = document.createElement("div");
+      host.innerHTML = `
+        <p class="cms-field" id="t-ref">Reference</p>
+        <div class="cms-list cms-list--stack">
+          <div class="cms-item cms-item--stacked cms-item--current">
+            <p class="cms-field" id="t-a-own">Slide</p>
+            <div class="cms-list">
+              <div class="cms-item" id="t-a-inner-item"><p class="cms-field" id="t-a-inner-field">Row</p></div>
+              <div class="cms-root cms-list__frame"><span class="cms-list__tag" id="t-a-inner-tag">Rows</span></div>
+            </div>
+          </div>
+          <div class="cms-item cms-item--stacked" id="t-a-hidden">Hidden slide</div>
+          <div class="cms-root cms-list__frame"><span class="cms-list__tag" id="t-a-tag">Slides</span></div>
+        </div>
+        <div class="cms-list">
+          <div class="cms-item">
+            <p class="cms-field" id="t-b-own">Row</p>
+            <p class="cms-field cms-field--drop" id="t-b-drop">Dropping</p>
+            <div class="cms-list cms-list--stack">
+              <div class="cms-item cms-item--stacked cms-item--current"><p class="cms-field" id="t-b-field">Slide</p></div>
+            </div>
+          </div>
+        </div>`;
+      document.body.append(host);
+      const style = (id: string) => getComputedStyle(document.getElementById(id) as HTMLElement);
+      const result = {
+        reference: style("t-ref").outlineStyle,
+        stackOwnField: style("t-a-own").outlineStyle,
+        innerItem: style("t-a-inner-item").visibility,
+        innerField: style("t-a-inner-field").outlineStyle,
+        hiddenSlide: style("t-a-hidden").visibility,
+        innerTag: style("t-a-inner-tag").transform,
+        stackTag: style("t-a-tag").transform,
+        plainOwnField: style("t-b-own").outlineStyle,
+        nestedStackField: style("t-b-field").outlineStyle,
+        plainDropField: style("t-b-drop").outlineStyle,
+      };
+      host.remove();
+      return result;
+    });
+    expect(found.reference).not.toBe("none");
+    // A plain list nested in a slide: its items show, its fields are a plain list's, its tag stays on its outline.
+    expect(found.innerItem).toBe("visible");
+    expect(found.innerField).toBe("none");
+    expect(found.innerTag).not.toBe("none");
+    // The stack's own: hidden slides, its tag inside its frame, its current item's fields with their own outlines (F2).
+    expect(found.hiddenSlide).toBe("hidden");
+    expect(found.stackTag).toBe("none");
+    expect(found.stackOwnField).toBe(found.reference);
+    // A stack nested in a plain list's item: the plain item's field loses its outline, the stack's keeps it (F2).
+    expect(found.plainOwnField).toBe("none");
+    expect(found.nestedStackField).toBe(found.reference);
+    // The list's field rules are scoped, so the drop outline is too: it still wins over them in a list item.
+    expect(found.plainDropField).toBe("solid");
+  });
+});
+
 test.describe("two copies of one stacked hero at 1280 x 800", () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 

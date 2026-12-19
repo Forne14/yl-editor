@@ -7,8 +7,10 @@
 // Invariants of the area:
 // - What is dressed is decided from the markup (`data-edit-list-layout="stack"`), never from layout. Layout decides
 //   nothing here: the frame's place is CSS over the list's own box.
-// - Host markup. On the list: `cms-list cms-list--stack`; on each item: `cms-item`, and `cms-item--current` on the
-//   current one. Children added, appended last: the frame (with the tag, `aria-hidden`), then the skip button's plain
+// - Host markup. On the list: `cms-list cms-list--stack`; on each item: `cms-item cms-item--stacked`, and
+//   `cms-item--current` on the current one. `cms-item--stacked` is the one hook chrome.css's stack rules select items
+//   by (review round 8 finding 1): a list nested in a slide, or a stack nested in a plain list's item, is matched by
+//   its own rules only, never through a descendant combinator from the other list. Children added, appended last: the frame (with the tag, `aria-hidden`), then the skip button's plain
 //   role-less `li`/`div` while the row would have a button (`skip(on)`, B21). It is the list's last child: a host
 //   `:last-child` rule on items no longer matches the last item while editing (as with the frame). The frame carries
 //   `data-chosen` (the ring, B2) while the bar's row shows this list. All of it comes off in `detach`, through
@@ -58,7 +60,7 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
 
   addHostClass(list, "cms-list", "cms-list--stack");
   for (const item of items) {
-    addHostClass(item.element, "cms-item");
+    addHostClass(item.element, "cms-item", "cms-item--stacked");
     dressed.push(item.element);
   }
 
@@ -149,7 +151,7 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
     observer?.disconnect();
     frame.remove();
     skip.remove();
-    for (const node of dressed) removeHostClass(node, "cms-item", "cms-item--current");
+    for (const node of dressed) removeHostClass(node, "cms-item", "cms-item--stacked", "cms-item--current");
     removeHostClass(list, "cms-list", "cms-list--stack");
     record.detach = undefined;
     record.stack = undefined;
