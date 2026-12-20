@@ -66,7 +66,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Stacked lists (#106, stacked lists, rare-data and edge follow-ups from #83 review round 12): an undo from the
   notice now makes the restored item current on the stack when a plain copy of the list comes first in markup, and
-  its announcement and focus follow the stack, never moving focus into the plain copy; Enter
+  its announcement and focus follow the stack, never moving focus into the plain copy (an undo pressed in the plain
+  copy itself keeps them there); Enter
   on the current chip and Esc back from the row focus the item's first editable field in page order, never a locked
   one, and move no focus when it has none; the copy dressed as the stack is picked from the markup alone (a copy
   outside every list item first, then markup order), so a copy inside another list's item, earlier in markup or

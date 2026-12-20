@@ -2170,6 +2170,46 @@ describe("#106 follow-ups (E1 to E6)", () => {
     expect(plain().contains(document.activeElement)).toBe(false);
   });
 
+  describe("round 3 finding 1: an undo pressed in a plain copy announces and focuses there; the stack still lands it", () => {
+    const plain = () => document.querySelector<HTMLElement>(`[data-edit-list="${LIST}"]:not(.cms-list--stack)`)!;
+    const removeInStack = async () => {
+      // The plain copy shows the first four slides only: its count differs from the stack's.
+      pageHtml = () => `${renderList("hero", slides.slice(0, 4), { ...listAttrs, layout: undefined })}${render()}`;
+      document.body.innerHTML = `<main id="page">${pageHtml()}</main>`;
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      await mount();
+      chips()[1]?.click();
+      tool("remove").click();
+      await settle();
+      expect(chipNames()[1]).toBe("2Kiln room");
+    };
+    const landedInPlain = () => {
+      expect(arrayCalls.map((call) => call.op.kind)).toEqual(["remove", "insert"]);
+      // E1: the stack takes the landing.
+      expect(chipNames()[1]).toBe("2Harbour");
+      expect(current()).toBe(1);
+      // The announcement and focus stay in the copy the editor pressed in.
+      expect(liveText()).toBe("Harbour restored at position 2 of 4.");
+      expect(plain().contains(document.activeElement)).toBe(true);
+    };
+
+    test("its own Undo button", async () => {
+      await removeInStack();
+      plain().querySelector<HTMLButtonElement>(".cms-list__undo")?.click();
+      await settle();
+      landedInPlain();
+    });
+
+    test("Ctrl+Z with focus in it", async () => {
+      await removeInStack();
+      const focused = plain().querySelector<HTMLButtonElement>(".cms-list__undo") as HTMLButtonElement;
+      focused.focus();
+      press(focused, "z", { ctrlKey: true });
+      await settle();
+      landedInPlain();
+    });
+  });
+
   test("E2: a hidden item's descendant the host makes visible warns once per list per mount (host-shows)", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     sheet();
@@ -2477,5 +2517,42 @@ describe("#106 follow-ups (E1 to E6)", () => {
     expect(arrayCalls.map((call) => call.op.kind)).toEqual(["insert", "move"]);
     // (P's markup predates the Add: the page has no cards to swap it from.)
     expect(liveText()).toMatch(/^Salt flats moved to position \d of \d\.$/);
+  });
+
+  test("round 3 finding 2: an in-item copy not attached yet, earlier in markup in an editable list, never takes the stack", async () => {
+    lockedListed = true;
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const quotes: EditableListAttrs = { label: "Quotes", noun: "quote", plural: "quotes", itemLabel: "title" };
+    // A: a copy in a quote of the editable extra list (a cell, nested); B: a copy in a card of a read-only list, the
+    // stack (no copy is top-level).
+    const page = () => {
+      const holder = document.createElement("div");
+      holder.innerHTML = renderList("extra", extraSlides, quotes);
+      holder.querySelector("[data-edit-item]")?.insertAdjacentHTML("beforeend", render());
+      return `${holder.innerHTML}${cardsOf(LOCKED, render())}`;
+    };
+    pageHtml = page;
+    document.body.innerHTML = `<main id="page">${page()}</main>`;
+    const copyB = () =>
+      [...document.querySelectorAll<HTMLElement>(`[data-edit-list="${LIST}"]`)].find((node) =>
+        node.parentElement?.closest(`[data-edit-list="${LOCKED}:cards"]`),
+      ) as HTMLElement;
+    await mount();
+    expect(stackCopies()).toEqual([copyB()]);
+    // A write to the extra list lands after Done: it is scanned again while not editing, so A's new record comes last
+    // in the mount's list and no attach of its own has worked out that it is nested.
+    let release = () => undefined as void;
+    arrayGate = new Promise<void>((resolve) => (release = resolve));
+    extraList()
+      .querySelector<HTMLButtonElement>(':scope > [data-edit-item] > .cms-item__tools [data-action="down"]')
+      ?.click();
+    await settle();
+    clickDone();
+    release();
+    await settle();
+    expect(arrayCalls.map((call) => call.op.kind)).toEqual(["move"]);
+    await clickEdit();
+    expect(stackCopies()).toEqual([copyB()]);
+    expect(document.querySelectorAll(`[data-edit-list="${LIST}"] > .cms-list__frame`)).toHaveLength(1);
   });
 });
