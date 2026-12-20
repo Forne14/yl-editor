@@ -2238,4 +2238,72 @@ describe("#106 follow-ups (E1 to E4)", () => {
     await clickEdit();
     expect(topLevel().classList.contains("cms-list--stack")).toBe(true);
   });
+
+  /**
+   * A host transition on `node` (review round 1 of #107, finding 1): while it has the class `fading` its computed
+   * visibility is still `visible` and `getAnimations()` reports one running animation; the returned call ends it.
+   */
+  const fadeOut = (node: HTMLElement) => {
+    let end = () => undefined as void;
+    const finished = new Promise<void>((resolve) => (end = resolve));
+    const animation = { finished, effect: { getComputedTiming: () => ({ endTime: 400 }) } };
+    node.classList.add("fading");
+    node.getAnimations = () => (node.classList.contains("fading") ? [animation as unknown as Animation] : []);
+    return () => {
+      node.classList.remove("fading");
+      end();
+    };
+  };
+  const transitionSheet = () => {
+    sheet();
+    const style = document.createElement("style");
+    style.dataset.test = "";
+    style.textContent = ".visible { visibility: visible; } .fading { visibility: visible; }";
+    document.head.append(style);
+  };
+  const showsOf = (warn: { mock: { calls: unknown[][] } }) =>
+    warn.mock.calls.filter((call) => String(call[0]).includes("visibility: visible")).length;
+
+  test("E2: an item the host fades out (a visibility transition) is read once its transition has ended", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    transitionSheet();
+    items()[0]?.querySelector("p")?.classList.add("visible");
+    await mount();
+    expect(showsOf(warn)).toBe(0);
+    const end = fadeOut(items()[0] as HTMLElement);
+    chips()[1]?.click();
+    // Mid-transition the item still computes `visible`: nothing is decided yet.
+    expect(showsOf(warn)).toBe(0);
+    end();
+    await settle();
+    expect(showsOf(warn)).toBe(1);
+  });
+
+  test("E2: a switch made before the fade ends still reads the fading item once it settles", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    transitionSheet();
+    items()[0]?.querySelector("p")?.classList.add("visible");
+    await mount();
+    const end = fadeOut(items()[0] as HTMLElement);
+    chips()[1]?.click();
+    chips()[2]?.click();
+    await settle();
+    expect(showsOf(warn)).toBe(0);
+    end();
+    await settle();
+    expect(showsOf(warn)).toBe(1);
+  });
+
+  test("E2: Done drops a check still waiting on a fade: nothing is read or warned after it", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    transitionSheet();
+    items()[0]?.querySelector("p")?.classList.add("visible");
+    await mount();
+    const end = fadeOut(items()[0] as HTMLElement);
+    chips()[1]?.click();
+    clickDone();
+    end();
+    await settle();
+    expect(showsOf(warn)).toBe(0);
+  });
 });
