@@ -37,6 +37,9 @@ let checkAnswer: unknown = { ready: true };
 /** A document the editor may read but not edit, listed beside the page when set: a list of it is never dressed. */
 const LOCKED = "pages/locked";
 let lockedListed: boolean;
+/** A document the session doesn't know until a swap brings it in, listed (editable) from then on when set. */
+const OUTER = "pages/outer";
+let outerListed: boolean;
 
 const attrs = (record: Record<string, string>) =>
   Object.entries(record)
@@ -103,6 +106,19 @@ function installFetch(): void {
                     draftUpdatedAt: null,
                     publishedAt: null,
                     access: { edit: false, publish: false },
+                  },
+                }
+              : {}),
+            ...(outerListed
+              ? {
+                  [OUTER]: {
+                    key: OUTER,
+                    type: "page",
+                    version: 1,
+                    isDraft: false,
+                    draftUpdatedAt: null,
+                    publishedAt: null,
+                    access: { edit: true, publish: true },
                   },
                 }
               : {}),
@@ -360,6 +376,7 @@ beforeEach(() => {
   arrayGate = undefined;
   checkAnswer = { ready: true };
   lockedListed = false;
+  outerListed = false;
   pageHtml = () => render();
   sessionStorage.clear();
   document.body.innerHTML = `<main id="page">${render()}</main>`;
@@ -2237,5 +2254,117 @@ describe("#106 follow-ups (E1 to E4)", () => {
     expect(arrayCalls).toHaveLength(1);
     await clickEdit();
     expect(topLevel().classList.contains("cms-list--stack")).toBe(true);
+  });
+
+  /**
+   * A host transition on `node` (review round 1 of #107, finding 1): while it has the class `fading` its computed
+   * visibility is still `visible` and `getAnimations()` reports one running animation; the returned call ends it.
+   */
+  const fadeOut = (node: HTMLElement) => {
+    let end = () => undefined as void;
+    const finished = new Promise<void>((resolve) => (end = resolve));
+    const animation = { finished, effect: { getComputedTiming: () => ({ endTime: 400 }) } };
+    node.classList.add("fading");
+    node.getAnimations = () => (node.classList.contains("fading") ? [animation as unknown as Animation] : []);
+    return () => {
+      node.classList.remove("fading");
+      end();
+    };
+  };
+  const transitionSheet = () => {
+    sheet();
+    const style = document.createElement("style");
+    style.dataset.test = "";
+    style.textContent = ".visible { visibility: visible; } .fading { visibility: visible; }";
+    document.head.append(style);
+  };
+  const showsOf = (warn: { mock: { calls: unknown[][] } }) =>
+    warn.mock.calls.filter((call) => String(call[0]).includes("visibility: visible")).length;
+
+  test("E2: an item the host fades out (a visibility transition) is read once its transition has ended", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    transitionSheet();
+    items()[0]?.querySelector("p")?.classList.add("visible");
+    await mount();
+    expect(showsOf(warn)).toBe(0);
+    const end = fadeOut(items()[0] as HTMLElement);
+    chips()[1]?.click();
+    // Mid-transition the item still computes `visible`: nothing is decided yet.
+    expect(showsOf(warn)).toBe(0);
+    end();
+    await settle();
+    expect(showsOf(warn)).toBe(1);
+  });
+
+  test("E2: a switch made before the fade ends still reads the fading item once it settles", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    transitionSheet();
+    items()[0]?.querySelector("p")?.classList.add("visible");
+    await mount();
+    const end = fadeOut(items()[0] as HTMLElement);
+    chips()[1]?.click();
+    chips()[2]?.click();
+    await settle();
+    expect(showsOf(warn)).toBe(0);
+    end();
+    await settle();
+    expect(showsOf(warn)).toBe(1);
+  });
+
+  test("E2: Done drops a check still waiting on a fade: nothing is read or warned after it", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    transitionSheet();
+    items()[0]?.querySelector("p")?.classList.add("visible");
+    await mount();
+    const end = fadeOut(items()[0] as HTMLElement);
+    chips()[1]?.click();
+    clickDone();
+    end();
+    await settle();
+    expect(showsOf(warn)).toBe(0);
+  });
+
+  test("D9: a dressed copy that turns nested when its outer document arrives gives its markup back before the other copy is dressed", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const outer = editable(OUTER);
+    const card = { _key: "c1", title: "Card" };
+    // X: a stacked copy inside a card of a list whose document the session doesn't know yet, so X is top-level and
+    // dressed; Y: the same list after it, refused as a second copy.
+    const cards = (inner: string) =>
+      `<ul${attrs(outer.list("cards", { label: "Cards", noun: "card", plural: "cards" }))}><li${attrs(outer.item("cards", card, 0))}>${inner}</li></ul>`;
+    document.body.innerHTML = `<main id="page">${cards(render())}${render()}</main>`;
+    // The page the swap fetches: the cards are gone and a field of the outer document sits in the slides, so the swap
+    // brings that document in (editable) and replaces only Y.
+    pageHtml = () => {
+      const holder = document.createElement("div");
+      holder.innerHTML = render();
+      holder
+        .querySelector("[data-edit-item]")
+        ?.insertAdjacentHTML("beforeend", `<span${attrs(outer("note", "text"))}>Note</span>`);
+      return holder.innerHTML;
+    };
+    const nestedCopy = () =>
+      document.querySelector<HTMLElement>(`[data-edit-item] > [data-edit-list="${LIST}"]`) as HTMLElement;
+    const topCopy = () =>
+      [...document.querySelectorAll<HTMLElement>(`[data-edit-list="${LIST}"]`)].find(
+        (node) => !node.parentElement?.closest("[data-edit-item]"),
+      ) as HTMLElement;
+    const before = nestedCopy().outerHTML;
+    await mount();
+    expect(nestedCopy().classList.contains("cms-list--stack")).toBe(true);
+    outerListed = true;
+    addButton().click();
+    await settle();
+    expect(arrayCalls.map((call) => call.op.kind)).toEqual(["insert"]);
+    // The outer document is editable now: X is nested, so Y is the one stack, and X carries nothing of the chrome.
+    expect(topCopy().classList.contains("cms-list--stack")).toBe(true);
+    expect(nestedCopy().hasAttribute("class")).toBe(false);
+    expect(nestedCopy().querySelector(":scope > .cms-root")).toBeNull();
+    expect(nestedCopy().querySelector(".cms-item")).toBeNull();
+    expect(document.querySelectorAll(".cms-list__frame")).toHaveLength(1);
+    expect(chipNames()).toHaveLength(6);
+    clickDone();
+    expect(nestedCopy().outerHTML).toBe(before);
+    expect(topCopy().classList.contains("cms-list--stack")).toBe(false);
   });
 });

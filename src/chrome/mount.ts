@@ -1522,6 +1522,10 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   //   that copy has a stack, and a plain copy may come first in markup.
   // - E4: D9's first copy is chosen after every copy's `nested` is settled from the markup (`settleNested`), so a
   //   nested copy not yet attached (scanned while not editing, or later in the mount's list) never counts as first.
+  //   A copy dressed before it turned nested is detached there, before the first is dressed; so is any other dressed
+  //   copy when the first is dressed (review round 1 of #107, finding 2). Claim: one copy per id carries `stack` at any
+  //   time; `stacks`, the row and the ratio observer are keyed by id (the observer by element), so the detached copy's
+  //   release (its own nodes and classes, `unobserveRatio` of its element, `queueRowLists`) never touches the first's.
   // - Bounds: one IntersectionObserver (created at the first stacked dressing, disconnected by Done and the disposer),
   //   one focusin, one focusout and one pointerdown listener on the document and one `change` listener on the media
   //   query, for the mount's lifetime.
@@ -1843,7 +1847,14 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     // as the host rendered it. E4: every copy's nested status is settled first, so an unattached nested copy earlier in
     // markup can't count as the first.
     for (const other of lists) if (other.id === list.id) settleNested(other);
-    if (copiesOf(list.id).find((copy) => copy.info.layout === "stack") !== list) {
+    // Review round 1 of #107, finding 2: a copy still dressed that has turned nested (its outer document became
+    // editable) gives its markup back now, and so does any dressed copy that isn't the first when this one is about to
+    // be dressed (a copy earlier in markup came in): never two stacks, and a detach never runs after the first is dressed.
+    const first = copiesOf(list.id).find((copy) => copy.info.layout === "stack");
+    for (const other of lists) {
+      if (other.id === list.id && other !== first && other.stack && (other.nested || first === list)) other.detach?.();
+    }
+    if (first !== list) {
       warnList(
         list,
         "stack-copy",
