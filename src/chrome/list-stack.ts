@@ -30,6 +30,10 @@
 //   list resizes.
 // - Paint order: the frame, its halo and its tag above every item whatever the host's z-index (chrome.css, stacked
 //   lists). The frame takes no pointer.
+// - E2 (host-shows): at the first show every hidden item, at each switch the item it just hid, is read for a
+//   descendant whose computed visibility is `visible` (host CSS such as Tailwind's `visible`). Reads only: nothing is
+//   written to host markup for it. One warning per list per mount (the mount's `warn`); after the first, nothing is
+//   read. Cost per switch: one item's descendants, one computed style each. Chrome nodes (`.cms-root`) are skipped.
 // - B4, B22: the skip button remembers the field focus came from (`relatedTarget` of its focus, when inside the list)
 //   and hands it to the mount on Enter, which holds it as the row's return target.
 // - Bounds, per list: one ResizeObserver on the list (a percentage radius follows its box; a host radius that changes
@@ -103,6 +107,26 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
         `${record.id}: the current item is hidden by the host (visibility, opacity, pointer-events, inert or aria-hidden). While editing, render every item paintable and not inert; the chrome hides the ones that aren't current. See docs/chrome.md → Lists.`,
       );
   };
+  // E2: a descendant of a hidden item with its own `visibility: visible` paints over the current item. Read only, never
+  // fixed (no `inert`, no `content-visibility`): one warning, after which nothing more is read.
+  let showsWarned = false;
+  const hostShows = (hidden: readonly ItemRecord[]) => {
+    for (const each of hidden) {
+      if (showsWarned) return;
+      if (getComputedStyle(each.element).visibility !== "hidden") continue;
+      for (const node of each.element.querySelectorAll("*")) {
+        if (node.closest(".cms-root") || getComputedStyle(node).visibility !== "visible") continue;
+        showsWarned = true;
+        host.warn(
+          "host-shows",
+          `${record.id}: an item that isn't current has a descendant with visibility: visible, which paints over the current item and takes clicks and focus. While editing, don't force visibility on an item's descendants. See docs/chrome.md → Lists.`,
+        );
+        return;
+      }
+    }
+  };
+  let shown: ItemRecord | undefined;
+  let checked = false;
   const show = (id: string | undefined) => {
     currentId = id !== undefined && ids.includes(id) ? id : undefined;
     // F5: the first item with the id, only: a duplicate `_key` after it stays hidden.
@@ -112,6 +136,11 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
       else removeHostClass(each.element, "cms-item--current");
     }
     if (item) hostHides(item);
+    // E2: every hidden item at the first show; after it, only the item a switch just hid (the others were read hidden).
+    const hidden = items.filter((each) => each !== item);
+    hostShows(checked ? hidden.filter((each) => each === shown) : hidden);
+    checked = true;
+    shown = item;
   };
 
   // ---------- The painter (B10: the radius share of the inset; CSS does the rest) ----------

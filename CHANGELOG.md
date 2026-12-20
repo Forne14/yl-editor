@@ -64,6 +64,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Stacked lists (#106, stacked lists, rare-data and edge follow-ups from #83 review round 12): an undo from the
+  notice now makes the restored item current on the stack when a plain copy of the list comes first in markup; Enter
+  on the current chip and Esc back from the row focus the item's first editable field in page order, never a locked
+  one, and move no focus when it has none; a stacked copy nested in another list's item earlier in markup no longer
+  stops the top-level copy from being dressed. A hidden item's descendant with its own `visibility: visible` now gets
+  one console warning per list (`host-shows`); see `docs/chrome.md` → Lists.
 - `publishPaths` now resolves every path against the payloads as they were before the call (#87). Before this fix, an
   entry that replaced a keyed item or rewrote its `_key` could redirect a later entry's `[_key=…]` path, so the result
   depended on entry order.
