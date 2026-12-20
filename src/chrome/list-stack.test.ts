@@ -2324,7 +2324,7 @@ describe("#106 follow-ups (E1 to E4)", () => {
     expect(showsOf(warn)).toBe(0);
   });
 
-  test("D9: a dressed copy that turns nested when its outer document arrives gives its markup back before the other copy is dressed", async () => {
+  test("D9, E5: never two stacks when the in-item copy's outer document arrives, and the top-level copy stays the stack", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const outer = editable(OUTER);
     const card = { _key: "c1", title: "Card" };
@@ -2351,7 +2351,9 @@ describe("#106 follow-ups (E1 to E4)", () => {
       ) as HTMLElement;
     const before = nestedCopy().outerHTML;
     await mount();
-    expect(nestedCopy().classList.contains("cms-list--stack")).toBe(true);
+    // E5: the top-level copy is the stack from the start; the in-item copy is never dressed while it has one.
+    expect(topCopy().classList.contains("cms-list--stack")).toBe(true);
+    expect(nestedCopy().hasAttribute("class")).toBe(false);
     outerListed = true;
     addButton().click();
     await settle();
@@ -2366,5 +2368,91 @@ describe("#106 follow-ups (E1 to E4)", () => {
     clickDone();
     expect(nestedCopy().outerHTML).toBe(before);
     expect(topCopy().classList.contains("cms-list--stack")).toBe(false);
+  });
+
+  // ---------- E5: which copy is the stack, from the markup alone ----------
+
+  /** `inner` inside the one card of a list of `key` (OUTER: unknown until a swap brings it in; LOCKED: read-only). */
+  const cardsOf = (key: string, inner: string) => {
+    const outer = editable(key);
+    const card = { _key: "c1", title: "Card" };
+    return `<ul${attrs(outer.list("cards", { label: "Cards", noun: "card", plural: "cards" }))}><li${attrs(outer.item("cards", card, 0))}>${inner}</li></ul>`;
+  };
+  /** The slides with a field of the outer document in their first item: a swap of this page brings OUTER in. */
+  const withOuterNote = (html: string) => {
+    const holder = document.createElement("div");
+    holder.innerHTML = html;
+    holder
+      .querySelector("[data-edit-item]")
+      ?.insertAdjacentHTML("beforeend", `<span${attrs(editable(OUTER)("note", "text"))}>Note</span>`);
+    return holder.innerHTML;
+  };
+  const inItemCopy = () => document.querySelector<HTMLElement>(`[data-edit-item] > [data-edit-list="${LIST}"]`)!;
+  const topLevelCopies = () =>
+    [...document.querySelectorAll<HTMLElement>(`[data-edit-list="${LIST}"]`)].filter(
+      (node) => !node.parentElement?.closest("[data-edit-item]"),
+    );
+  const stackCopies = () => [...document.querySelectorAll<HTMLElement>(`[data-edit-list="${LIST}"].cms-list--stack`)];
+
+  test("E5 (round 2, scenario 1): an in-item copy first in markup never takes the stack from Y, through a swap", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    // X in a card of the outer document (not known yet, so X isn't nested), then Y and Z at the top level.
+    document.body.innerHTML = `<main id="page">${cardsOf(OUTER, render())}${render()}${render()}</main>`;
+    pageHtml = () => `${cardsOf(OUTER, render())}${withOuterNote(render())}${render()}`;
+    await mount();
+    expect(stackCopies()).toEqual([topLevelCopies()[0]]);
+    expect(inItemCopy().hasAttribute("class")).toBe(false);
+    // The swap brings the outer document in (X becomes a cell) and replaces every copy.
+    outerListed = true;
+    addButton().click();
+    await settle();
+    expect(arrayCalls.map((call) => call.op.kind)).toEqual(["insert"]);
+    expect(stackCopies()).toEqual([topLevelCopies()[0]]);
+    expect(document.querySelectorAll(`[data-edit-list="${LIST}"] > .cms-list__frame`)).toHaveLength(1);
+    expect(inItemCopy().hasAttribute("class")).toBe(false);
+    expect(chipNames()).toHaveLength(6);
+  });
+
+  test("E5 (round 2, scenario 2): an in-item copy that isn't nested (its outer list is read-only) never beats Y", async () => {
+    lockedListed = true;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    document.body.innerHTML = `<main id="page">${cardsOf(LOCKED, render())}${render()}</main>`;
+    /** No list chrome on the copy (its fields are dressed as any field). */
+    const undressed = () =>
+      !inItemCopy().hasAttribute("class") &&
+      inItemCopy().querySelector(":scope > .cms-root") === null &&
+      inItemCopy().querySelector(".cms-item") === null;
+    await mount();
+    expect(stackCopies()).toEqual([topLevelCopies()[0]]);
+    expect(undressed()).toBe(true);
+    expect(warn.mock.calls.filter((call) => String(call[0]).includes("more than once"))).toHaveLength(1);
+    clickDone();
+    await clickEdit();
+    expect(stackCopies()).toEqual([topLevelCopies()[0]]);
+    expect(undressed()).toBe(true);
+  });
+
+  test("E5 (round 2, scenario 3): dressing the stack never changes a plain copy's nested status under its chrome", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    // P: a plain copy in a card of the outer document (dressed as a top-level list while that document is unknown).
+    document.body.innerHTML = `<main id="page">${cardsOf(OUTER, plainCopy())}${render()}</main>`;
+    // The page the swap fetches has no cards: only the stack is replaced, and P keeps its records and chrome.
+    pageHtml = () => withOuterNote(render());
+    const plain = () => inItemCopy();
+    await mount();
+    expect(plain().classList.contains("cms-list")).toBe(true);
+    outerListed = true;
+    addButton().click();
+    await settle();
+    expect(arrayCalls.map((call) => call.op.kind)).toEqual(["insert"]);
+    expect(plain().classList.contains("cms-list")).toBe(true);
+    // P's own Move down is a move of a copy with chrome: it is announced as one.
+    plain()
+      .querySelector<HTMLButtonElement>(':scope > [data-edit-item] > .cms-item__tools [data-action="down"]')
+      ?.click();
+    await settle();
+    expect(arrayCalls.map((call) => call.op.kind)).toEqual(["insert", "move"]);
+    // (P's markup predates the Add: the page has no cards to swap it from.)
+    expect(liveText()).toMatch(/^Salt flats moved to position \d of \d\.$/);
   });
 });
