@@ -2153,6 +2153,23 @@ describe("#106 follow-ups (E1 to E6)", () => {
     expect(current()).toBe(1);
   });
 
+  test("round 2 finding 6: an undo the stack lands announces its item and never moves focus into the plain copy", async () => {
+    // The plain copy shows the first four slides only: its count differs from the stack's.
+    pageHtml = () => `${renderList("hero", slides.slice(0, 4), { ...listAttrs, layout: undefined })}${render()}`;
+    document.body.innerHTML = `<main id="page">${pageHtml()}</main>`;
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await mount();
+    const plain = () => document.querySelector<HTMLElement>(`[data-edit-list="${LIST}"]:not(.cms-list--stack)`)!;
+    chips()[1]?.click();
+    tool("remove").click();
+    await settle();
+    noticeUndo().click();
+    await settle();
+    expect(current()).toBe(1);
+    expect(liveText()).toBe("Harbour restored at position 2 of 5.");
+    expect(plain().contains(document.activeElement)).toBe(false);
+  });
+
   test("E2: a hidden item's descendant the host makes visible warns once per list per mount (host-shows)", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     sheet();
