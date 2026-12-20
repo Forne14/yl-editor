@@ -363,3 +363,19 @@ Rules the lead adds:
   them, is still dressed (only the nearest outer list counts). Its current item's fields then lose their own outline
   (F2), because zero-specificity selectors can't tell the nearest item. Cosmetic, rare; accepted. `@scope` was tried
   and removed: it reorders the field cascade for every list.
+
+## Rulings after review round 11 (Yassine, 2026-12-20)
+
+- **D8 Undo is the notice and the shortcut.** Supersedes B11, the row's Undo (B1), B8 and the round 9–10 Undo hold.
+  The row has no Undo button. A stacked list's removal is undone as any removal: the notice's Undo button and
+  Ctrl/⌘+Z, which must work while focus is in the row (it undoes the list the row shows). `itemRemovedStack` becomes
+  "{item} removed. {count} left. Undo: press {shortcut}, or use Undo in the notice." The row no longer stays on a list
+  because a removal is undoable.
+- **D9 One copy in the editor render.** Supersedes D2 and D6. Host contract: the editor's render has one copy of a
+  stacked list (hosts with a desktop and a mobile copy render one in edit mode; they already branch on edit mode for
+  Q1). If the chrome finds more than one copy of the same `docKey:path` declared `stack`, it dresses the first in markup
+  order (markup decides, never layout) and leaves the others undressed, with one `console.warn` per list per mount.
+- **Stop rule.** The PR merges once a review round finds nothing the reviewer rates "common" for a real host; "rare
+  data" and "edge" findings become known limits or a follow-up issue, listed in the PR.
+- **Known limit (round 11).** Dropping a chip next to a chip whose item repeats a `_key` places it by the first item
+  with that key (F5).
