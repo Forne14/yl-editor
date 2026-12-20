@@ -153,7 +153,7 @@ const base = {
   itemDuplicated: "{item} duplicated. The copy is at position {position} of {count}.",
   itemRemoved: "{item} removed. {count} left. Undo: press {shortcut}, or find the Undo button after the list.",
   itemRestored: "{item} restored at position {position} of {count}.",
-  itemRemovedStack: "{item} removed. {count} left. Undo: press {shortcut}, or find the Undo button in the editing bar.",
+  itemRemovedStack: "{item} removed. {count} left. Undo: press {shortcut}, or use Undo in the notice.",
   stackStrip: "{label}",
   stackEarlier: "Earlier",
   stackLater: "Later",

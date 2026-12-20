@@ -1,29 +1,26 @@
-// Which stacked list the editing bar's row shows, and when (#83, D7: B2, B3, B11, B12, B19, B20, B23), pure:
+// Which stacked list the editing bar's row shows, and when (#83, D7: B2, B3, B12, B19, B20, B23; D8, D9), pure:
 // `(state, event) → { state, effects }`. No DOM, no observers, no timers: the mount (mount.ts) reads the ratios from its
 // one IntersectionObserver, the focus from the document, the compact layout from `matchMedia` of the bar's breakpoint,
 // and hands them in; it carries out the one effect. Policy: docs/specs/2026-12-83-stacked-lists-policy.md, "D7".
 //
 // Invariants of the area:
-// - Lists are named by their id (`docKey:path`) only: copies of one list count as one (D2), and the mount hands the
-//   highest ratio of its copies (B19). `lists` is the dressed stacked lists in page order; a list that leaves it (Q9: a
-//   never-published list emptied by Discard is undressed) takes its ratio, its nearness and its engagement with it.
+// - Lists are named by their id (`docKey:path`): the mount dresses one copy per id as a stack (D9), so an id is one
+//   list. `lists` is the dressed stacked lists in page order; a list that leaves it (Q9: a never-published list emptied
+//   by Discard is undressed) takes its ratio, its nearness and its engagement with it.
 // - On screen (B19): a list's visible height over min(its height, the viewport's height), against the full viewport
 //   (the bar doesn't count): `onScreen`. A box with no height is 0.
 // - Near (B3), with two thresholds so the row never flickers: a list becomes near at a ratio of `SHOW_AT` or more and
 //   stops being near under `LEAVE_UNDER`; in between it keeps what it was. A list is eligible while near or holding
 //   focus (focus inside it, in the row while the row shows it, or in the open widget of one of its fields: the mount
 //   decides which list a focus belongs to, B20).
-// - Chosen (B2, B20, B11), the list the row is about:
-//   * held: the list chosen now, while a removal from it can be undone or its Undo is being written (the mount keeps it
-//     in `undoable` until the write settles), stays chosen whatever else happens (B11);
-//   * else the engaged list, the last one the editor focused or pressed inside, while it is eligible: sticky, only a
+// - Chosen (B2, B20), the list the row is about. Nothing holds it (D8: an undoable removal doesn't):
+//   * the engaged list, the last one the editor focused or pressed inside, while it is eligible: sticky, only a
 //     focus or a press in another stacked list changes `engaged`;
 //   * else (nothing engaged, or the engaged list not eligible: scrolled under `LEAVE_UNDER` with focus outside it) the
 //     eligible list with the highest ratio, the first in page order on a tie, else none (B20 as clarified). Falling
 //     back doesn't engage: the engaged list passing B3 again takes the row back.
 // - Shown: the chosen list, unless the phone layout (`compact`) has a text field focused (B12), and never while not
-//   editing. At most one list is shown; one with a ratio under `LEAVE_UNDER` and no focus is shown only while held
-//   (B11).
+//   editing. At most one list is shown, and never one with a ratio under `LEAVE_UNDER` and no focus.
 // - Effects: `show` exactly when the shown list changes, with the one it replaces (`was`), so the mount closes `was`'s
 //   phone tools (B23: hiding the row closes them, and so does a switch to another list) and moves the frame's ring.
 // - Claims and resets. Edit starts from nothing but the lists and the focus; Done gives everything back (B17): no
@@ -45,7 +42,7 @@ export interface RowState {
   editing: boolean;
   /** The dressed stacked lists, by id, in page order. */
   lists: readonly string[];
-  /** Per list, the highest on-screen ratio of its copies, as last measured. */
+  /** Per list, its on-screen ratio, as last measured. */
   ratios: Readonly<Record<string, number>>;
   /** B3's hysteresis: the lists past `SHOW_AT` since they were last under `LEAVE_UNDER`. */
   near: readonly string[];
@@ -57,8 +54,6 @@ export interface RowState {
   typing: boolean;
   /** The phone layout: `matchMedia` of the bar's breakpoint (B23). */
   compact: boolean;
-  /** Lists with a removal that can still be undone (B11). */
-  undoable: readonly string[];
   /** The list the row is about (B2), shown unless B12 hides it. */
   chosen: string | undefined;
   /** What the row shows; undefined: the row is hidden. */
@@ -73,7 +68,6 @@ export type RowEvent =
   | { type: "focus"; id: string | undefined; typing: boolean }
   /** A press (pointerdown) inside a stacked list. */
   | { type: "press"; id: string }
-  | { type: "undoable"; ids: readonly string[] }
   | { type: "compact"; on: boolean }
   | { type: "done" };
 
@@ -88,7 +82,6 @@ export const initialRow: RowState = {
   focus: undefined,
   typing: false,
   compact: false,
-  undoable: [],
   chosen: undefined,
   shown: undefined,
 };
@@ -96,10 +89,8 @@ export const initialRow: RowState = {
 const eligible = (state: RowState, id: string) =>
   state.lists.includes(id) && (state.near.includes(id) || state.focus === id);
 
-function choose(state: RowState, before: RowState): string | undefined {
+function choose(state: RowState): string | undefined {
   if (!state.editing) return undefined;
-  const held = before.chosen;
-  if (held !== undefined && state.lists.includes(held) && state.undoable.includes(held)) return held;
   if (state.engaged !== undefined && eligible(state, state.engaged)) return state.engaged;
   let best: string | undefined;
   for (const id of state.lists) {
@@ -110,7 +101,7 @@ function choose(state: RowState, before: RowState): string | undefined {
 }
 
 function settle(before: RowState, next: RowState): { state: RowState; effects: RowEffect[] } {
-  const chosen = choose(next, before);
+  const chosen = choose(next);
   const shown = chosen !== undefined && !(next.compact && next.typing) ? chosen : undefined;
   const state = { ...next, chosen, shown };
   const effects: RowEffect[] = before.shown === shown ? [] : [{ type: "show", id: shown, was: before.shown }];
@@ -133,11 +124,10 @@ export function rowStep(state: RowState, event: RowEvent): { state: RowState; ef
         engaged: focus,
         typing: event.typing,
         compact: event.compact,
-        undoable: state.undoable,
       });
     }
     case "done":
-      return settle(state, { ...initialRow, compact: state.compact, undoable: state.undoable });
+      return settle(state, { ...initialRow, compact: state.compact });
     case "lists": {
       const ratios: Record<string, number> = {};
       for (const id of event.lists) if (state.ratios[id] !== undefined) ratios[id] = state.ratios[id];
@@ -167,8 +157,6 @@ export function rowStep(state: RowState, event: RowEvent): { state: RowState; ef
       if (!state.lists.includes(event.id)) return { state, effects: [] };
       return settle(state, { ...state, engaged: event.id });
     }
-    case "undoable":
-      return settle(state, { ...state, undoable: event.ids });
     case "compact":
       return settle(state, { ...state, compact: event.on });
     default:

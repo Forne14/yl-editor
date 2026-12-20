@@ -1,21 +1,19 @@
 // The slide index in the editing bar (#83, D7): one row the mount builds once, with the bar, and puts first in it. It
-// holds the shown stacked list's label (B13), a chip per item, Add, Undo and the current item's tools, exactly as the
-// strip inside the host list did before D7. Which list it shows is list-stack-row-core.ts's; what is current is
+// holds the shown stacked list's label (B13), a chip per item, Add and the current item's tools, as the strip inside
+// the host list did before D7. It has no Undo (D8): a removal is undone by the notice's Undo or Ctrl/⌘+Z, which the
+// mount takes while focus is in the row too. Which list it shows is list-stack-row-core.ts's; what is current is
 // list-stack-core.ts's; this file draws a view the mount hands it and calls the mount back by ids.
 //
 // Invariants of the area:
 // - One node for the bar's lifetime (B1, B17). `update(view)` refreshes it from the live record; nothing rebuilds it.
-//   Chips are kept by item id: a swap that keeps an item keeps its chip node (and its focus); Add, Undo, Close, More and
-//   the four tools are built once and only shown, hidden or relabelled. `update(undefined)` empties it (chips, roving
+//   Chips are kept by item id: a swap that keeps an item keeps its chip node (and its focus); Add, Close, More and the
+//   four tools are built once and only shown, hidden or relabelled. `update(undefined)` empties it (chips, roving
 //   stop, drag) and hides it: Done does that, and so does a row with no list to show. `destroy()` lets go of its
 //   listeners; the mount removes the node with the bar.
 // - One chip per item, in the list's order (F5, review round 10 finding 3): chips are keyed by item id, and a duplicate
 //   id after the first gets its own chip keyed by the id and its occurrence (`slotKey`), so the chips' count and numbers
 //   are the items'. Its press names the id, so it shows the first item with that id (F5: the first match wins); only
 //   that first chip is `aria-current`; a drag of a duplicate moves the first item with its id.
-// - Undo (B11, B15, review round 10 finding 1): shown while the list has a removal it can undo or an Undo write in
-//   flight (`canUndo || undoing`); inert while undoing (`aria-disabled`, a press does nothing), so the button that
-//   started the write is never taken from under focus. `rowHasButton` counts it the same way.
 // - Handlers never hold a record (B16): every press names the list by id and the item by id, and the mount resolves the
 //   live record when it fires. A drag in the row is cancelled by `cancelDrag` (the mount calls it when it dresses the
 //   dragged list again, and says the list is busy) and by `update(undefined)`.
@@ -24,8 +22,8 @@
 //   each tool's `aria-disabled` and label, `hidden` on the parts not offered, every button's `tabindex`, and `hidden` on
 //   the row. It writes an attribute only when its value changes.
 //   * Open only on the phone's row: the core says so, the row is compact, there is a current item and the list can act.
-//   * Reachable is derived from the state alone (S2), never from layout: chips, Add and Undo unless compact and open
-//     (Add and Undo also only when offered); More when compact, closed, with a current item that can act; tools when a
+//   * Reachable is derived from the state alone (S2), never from layout: chips and Add unless compact and open (Add
+//     also only when offered); More when compact, closed, with a current item that can act; tools when a
 //     current item can act and the row is wide or open; Close when compact and open.
 //   * Exactly one Tab stop (S3): a `roving` button that is gone or unreachable gives way to the current chip when
 //     reachable, else the first reachable button. A row with no button has none.
@@ -35,7 +33,7 @@
 //   * Focus survives the row's own moves (review round 7 finding 3): a browser blurs a focused node it moves, so a
 //     render that moves a button it keeps reachable (More into the new current chip's set, a chip reordered by
 //     `syncChips`) and leaves focus on the body focuses it again, `preventScroll`. Nothing else is moved while it may
-//     hold focus: Add, Undo, Close and the tools are built once in fixed places; a dragged chip is S7's; a chip set
+//     hold focus: Add, Close and the tools are built once in fixed places; a dragged chip is S7's; a chip set
 //     removed with its item, or More removed with no current item, is B15's.
 // - Keyboard (Q11): one toolbar and one Tab stop; arrows move over the reachable buttons (mirrored in RTL), Home and
 //   End go to the ends; Enter or Space on a chip shows its item, Enter on the current chip focuses its first field.
@@ -47,7 +45,9 @@
 // - S6: only the pointer click that follows a drag's release on its chip is swallowed; a keyboard click never is.
 // - The fade (Q7, D3): `chipCues` over the chips' and the phone's tools' rows, written after each render, on their own
 //   scroll, and on a window resize. The current chip is scrolled in (the previous one peeking) when the list, the
-//   current item or the set of chips changed; otherwise the editor's scroll is left alone.
+//   current item, the set of chips, the layout or the phone's tools changed, and only while the chips' row is shown:
+//   the open tools take it out (display: none), so it has no box to measure and a browser drops its scroll; closing
+//   them reveals the current chip again (review round 11). Otherwise the editor's scroll is left alone.
 // - Bounds: one `scroll` listener on each of the two rows (their own nodes), one window `resize` listener, one drag's
 //   four document listeners while it runs. `destroy` releases them all. Every update is O(items).
 import { element, uniqueId } from "./dom.ts";
@@ -71,10 +71,6 @@ export interface RowView {
   /** Its items can be acted on (keyed, `actions`). */
   canAct: boolean;
   canAdd: boolean;
-  /** A removal from it can still be undone. */
-  canUndo: boolean;
-  /** An Undo write of it is on its way: Undo stays, inert (B11, B15). */
-  undoing: boolean;
   current: string | undefined;
   toolsOpen: boolean;
   compact: boolean;
@@ -86,7 +82,6 @@ export interface RowHost {
   openTools(list: string): void;
   closeTools(list: string): void;
   add(list: string): void;
-  undo(list: string): void;
   act(list: string, item: string, action: ItemAction, button: HTMLButtonElement): void;
   dragStart(list: string): boolean;
   drop(list: string, item: string, place: DropPlace): Promise<boolean>;
@@ -107,8 +102,6 @@ export interface StackRow {
   cancelDrag(): void;
   /** B4: focus the row's Tab stop (the current chip when there is one); `id`'s chip first when given and reachable. */
   focusStop(id?: string): void;
-  /** Whether focus is on the row's Undo. */
-  undoFocused(): boolean;
   destroy(): void;
 }
 
@@ -195,18 +188,12 @@ export function createStackRow(strings: Strings, host: RowHost): StackRow {
     if (add.getAttribute("aria-disabled") === "true") host.announce(add.dataset.reason ?? "");
     else host.add(id);
   });
-  const undo = element("button", { type: "button", class: "cms-btn cms-list__undo", tabindex: "-1" }, [strings.undo]);
-  undo.addEventListener("click", () => {
-    const id = listId();
-    // Inert while its write runs (B11): the restore is already on its way.
-    if (id !== undefined && undo.getAttribute("aria-disabled") !== "true") host.undo(id);
-  });
 
   const toolbar = element(
     "div",
     { role: "toolbar" },
     // Close before the tools: it sits at the start of the open row (T1), first in Tab and arrow order.
-    [label, chipsNode, add, undo, close, toolsNode, tagCopy, reason],
+    [label, chipsNode, add, close, toolsNode, tagCopy, reason],
   );
   const node = element("div", { class: "cms-list__index", hidden: true }, [toolbar]);
 
@@ -359,7 +346,7 @@ export function createStackRow(strings: Strings, host: RowHost): StackRow {
   };
 
   const renderParts = (current: RowView) => {
-    const { record, canAct, canAdd, canUndo, undoing } = current;
+    const { record, canAct, canAdd } = current;
     const { info, items } = record;
     const total = items.length;
     const full = info.max !== undefined && total >= info.max;
@@ -371,16 +358,13 @@ export function createStackRow(strings: Strings, host: RowHost): StackRow {
     if (tagCopy.textContent !== tagText) tagCopy.textContent = tagText;
     const reasonText = full && canAdd ? fullReason : "";
     if (reason.textContent !== reasonText) reason.textContent = reasonText;
-    // Add and Undo, offered or not.
+    // Add, offered or not.
     flag(add, "hidden", !(canAct && canAdd));
     const addWords = format(strings.listAdd, { noun: info.noun });
     if (addText.data !== addWords) addText.data = addWords;
     write(add, "aria-disabled", full ? "true" : undefined);
     write(add, "aria-describedby", full ? `${tagCopy.id} ${reasonId}` : tagCopy.id);
     write(add, "data-reason", full ? fullReason : undefined);
-    // B11, B15: Undo stays through its own write, inert, so focus on it is never taken away mid-restore.
-    flag(undo, "hidden", !(canAct && (canUndo || undoing)));
-    write(undo, "aria-disabled", undoing ? "true" : undefined);
     // Tools offered for this list (P2, P3).
     flag(tool("up"), "hidden", !canAct || info.order !== "manual");
     flag(tool("down"), "hidden", !canAct || info.order !== "manual");
@@ -600,10 +584,12 @@ export function createStackRow(strings: Strings, host: RowHost): StackRow {
       // A drag holds its own order of the chips until it ends.
       if (!endDrag) syncChips(next.record);
       render(held);
-      const seen = `${next.record.id} ${next.current ?? ""} ${slotKeys(next.record).join(",")} ${next.compact}`;
+      // Review round 11: the open tools hide the chips' row, so the reveal waits for it to come back.
+      const open = isOpen();
+      const seen = `${next.record.id} ${next.current ?? ""} ${slotKeys(next.record).join(",")} ${next.compact} ${open}`;
       if (seen !== revealed) {
         revealed = seen;
-        reveal();
+        if (!open) reveal();
       }
       cues();
     },
@@ -611,7 +597,6 @@ export function createStackRow(strings: Strings, host: RowHost): StackRow {
     dragging: (list) => endDrag !== undefined && dragList === list,
     cancelDrag: () => endDrag?.("cancel"),
     focusStop: (id) => focusChip(id),
-    undoFocused: () => document.activeElement === undo,
     destroy() {
       endDrag?.("detach");
       window.removeEventListener("resize", cues);
@@ -633,10 +618,7 @@ export function slotKeys(record: ListRecord): string[] {
   });
 }
 
-/**
- * Whether the row would have any button for this list (B21: the skip button is rendered only then). `canUndo`: a
- * removal from it can be undone or its Undo write is on its way (review round 10 finding 1).
- */
-export function rowHasButton(record: ListRecord, canAct: boolean, canAdd: boolean, canUndo: boolean): boolean {
-  return record.items.length > 0 || (canAct && (canAdd || canUndo));
+/** Whether the row would have any button for this list (B21: the skip button is rendered only then). */
+export function rowHasButton(record: ListRecord, canAct: boolean, canAdd: boolean): boolean {
+  return record.items.length > 0 || (canAct && canAdd);
 }

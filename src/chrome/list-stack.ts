@@ -1,12 +1,13 @@
 // A stacked keyed list's chrome in the host list (#83, D7): one frame on the list's box with its tag, the skip button
-// (B4, B21), and the host's items shown one at a time. The slide index (chips, Add, Undo, tools) is a row in the editing
+// (B4, B21), and the host's items shown one at a time. The slide index (chips, Add, tools) is a row in the editing
 // bar (list-stack-row.ts), never a node of the host list. The rules are list-stack-core.ts's; this file reads the list's
 // radius, hands it to the frame, and takes it all back out. It borrows the host's elements as lists.ts does: classes and
 // `.cms-root` children only, lengths only through custom properties (CSP-safe), `detach` gives every one back.
 //
 // Invariants of the area:
 // - What is dressed is decided from the markup (`data-edit-list-layout="stack"`), never from layout. Layout decides
-//   nothing here: the frame's place is CSS over the list's own box.
+//   nothing here: the frame's place is CSS over the list's own box. The mount attaches one copy per `docKey:path`, the
+//   first in markup order (D9); another copy never reaches this file.
 // - Host markup. On the list: `cms-list cms-list--stack`; on each item: `cms-item cms-item--stacked`, and
 //   `cms-item--current` on the current one: the first item whose id is current, and only it (F5, review round 10
 //   finding 3). A later item with the same `_key` is never current: no choice can name it apart, so it stays hidden. `cms-item--stacked` is the one hook chrome.css's stack rules select items

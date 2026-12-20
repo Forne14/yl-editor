@@ -1359,7 +1359,7 @@
  *   absolutely at the frame's top inline start, from the same inset, never in flow, visually hidden until focused. A
  *   frame with no area hides both ([data-undrawn]).
  * - The row (.cms-list__index, first in the bar) is one line the bar's whole width, ruled off from the bar's text
- *   under it. Wide: the list's label, the chips, Add, Undo, then the tools. Compact (the bar's breakpoint,
+ *   under it. Wide: the list's label, the chips, Add, then the tools (no Undo: D8). Compact (the bar's breakpoint,
  *   [data-compact]): the label, the chips and Add; the current chip's more button swaps the chips for a close control
  *   at the start and the tools ([data-tools-open]), so the row keeps its height (T1). A row that doesn't fit scrolls
  *   in itself (the chips, the phone's tools), with a fade at each scrolled edge (Q7, D3) set from [data-cue-left] and
@@ -1541,7 +1541,7 @@
   color: var(--cms-danger);
 }
 
-:where(.cms-root .cms-list__index .cms-list__add-button, .cms-root .cms-list__index .cms-list__undo) {
+:where(.cms-root .cms-list__index .cms-list__add-button) {
   flex: none;
 }
 
@@ -1585,8 +1585,7 @@
 
 :where(
   .cms-root .cms-list__index[data-compact][data-tools-open] .cms-list__chips,
-  .cms-root .cms-list__index[data-compact][data-tools-open] .cms-list__add-button,
-  .cms-root .cms-list__index[data-compact][data-tools-open] .cms-list__undo
+  .cms-root .cms-list__index[data-compact][data-tools-open] .cms-list__add-button
 ) {
   display: none;
 }
