@@ -75,7 +75,7 @@ export interface RenderOptions {
    * the host's own CSS, and no autoplay or slide navigation runs. The chrome hides the slides that aren't current.
    */
   stack?: boolean;
-  /** With `stack`, render the hero twice (`?stack=2`): two copies of one stacked list, which share the bar's row (D2). */
+  /** With `stack`, render the hero twice (`?stack=2`): a host that breaks D9. The chrome dresses the first copy and warns. */
   stackTwice?: boolean;
   /** Render the project cards, a value list ordered by `pages/projects:project_order` (`?valuelist=1`). */
   valuelist?: boolean;

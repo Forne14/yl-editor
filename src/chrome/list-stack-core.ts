@@ -24,8 +24,8 @@
 //   resets every other field (`started` false, no current, tools closed) and keeps the epoch. The phone's tools are
 //   open only for a current item on a list that can act (S4, S5): `openTools` is refused otherwise, and a switch, a
 //   flip, `closeTools`, an empty list and Done close them.
-// - Bounds. One state per list, shared by all its dressed copies (D2: the mount keys it by `docKey:path`, so a choice
-//   in one copy is current in every copy and the epoch is per list). Every event is O(items); no effect repeats: `show`
+// - Bounds. One state per list (the mount keys it by `docKey:path` and dresses one copy of it, D9), so the epoch is per
+//   list. Every event is O(items); no effect repeats: `show`
 //   only when current changed (Edit always says where it landed), `release` only on Done.
 // - The frame's placement (B10): the list's own box inset by max(pad, 0.3 × its own radius). CSS insets it in the list
 //   and takes the max; the one number the chrome hands it is `roundInset`, from the list's computed corners.

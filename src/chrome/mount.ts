@@ -307,7 +307,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     openTools: (id) => rowHost.openTools(id),
     closeTools: (id) => rowHost.closeTools(id),
     add: (id) => rowHost.add(id),
-    undo: (id) => rowHost.undo(id),
     act: (id, item, action, pressed) => rowHost.act(id, item, action, pressed),
     dragStart: (id) => rowHost.dragStart(id),
     drop: (id, item, place) => rowHost.drop(id, item, place),
@@ -414,13 +413,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   }
   /** Removals that Undo puts back, newest last. */
   const removals: Removal[] = [];
-  /**
-   * Per list id, the Undo writes on their way (review round 9 finding 3): the list stays in the row core's `undoable`
-   * (B11) until each settles, so the row neither switches lists nor hides (nor B15 moves focus) mid-restore. Claimed in
-   * `undoRemoval` once its removal leaves `removals`, released in its `finally` whatever the write's outcome; an entry
-   * at 0 is deleted. Bound: one entry per list with an Undo write in flight.
-   */
-  const undoing = new Map<string, number>();
   let active: ActiveWidget | null = null;
   /**
    * Per slot, the element whose widget last opened on it: the copy of a field shown more than once that was edited. One
@@ -1476,35 +1468,35 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   // ---------- Stacked lists (#83; the rules are list-stack-core.ts's and list-stack-row-core.ts's, the drawing
   // list-stack.ts's (the frame in the host list) and list-stack-row.ts's (the index in the bar)) ----------
   // Invariants:
-  // - One core state per list, keyed by its id (`docKey:path`) only (D2): every dressed copy steps the same state, so a
-  //   choice in one copy is current in all of them, and the epoch a write captured is the list's. Done steps every
+  // - One copy per id (D9): of the lists declaring `stack` with one `docKey:path`, only the first in markup order is
+  //   dressed (`dressList`, from `copiesOf`, at every scan, swap and refresh); the others get no list chrome at all, no
+  //   hide rule, and one `console.warn` per list per mount (`warnList`). Layout never decides which.
+  // - One core state per list, keyed by its id (`docKey:path`), stepped through its one dressed copy, so the epoch a
+  //   write captured is the list's. Done steps every
   //   state with `done`: all of it goes back but the epoch, which only grows for the mount's lifetime (F4), so an Add,
   //   Duplicate or Undo captured in one editing session never takes the item in the next. Bound: one entry per list id
   //   the mount has dressed, kept across Done and dropped with the mount. Not editing, nothing steps a state.
   // - Every change of what is current goes through `stackDispatch`, which steps the core and carries out its effects:
-  //   `show` on every dressed copy, the announcement and the widget once, then `syncRow`. A re-dress is a `dress` event,
+  //   `show` on the dressed copy (`liveStack`), the announcement and the widget, then `syncRow`. A re-dress is a `dress` event,
   //   so Discard, Restore, catch-up, swap, refresh, Move and a refused write keep current on its key (P22, P23), and
   //   the phone's tools as they were (B24: no tools-hold).
   // - The row (B1): one node, made with the bar. Which list it shows is one row-core state (`rowState`), stepped only by
   //   `rowDispatch`, from: Edit and Done; the dressed stacked lists (`syncRowLists`, after a dressing, coalesced in one
   //   microtask and skipped in a refresh's undressed gap, so a swap's or a refresh's detach-then-dress never reads as
-  //   the list leaving); the ratios of one IntersectionObserver
-  //   (B3, B19: the highest of a list's copies, a copy not yet measured left out); focus (`syncFocus`, one coalesced
+  //   the list leaving); the ratios of one IntersectionObserver (B3, B19, on the dressed copy only); focus (`syncFocus`, one coalesced
   //   microtask per focus change or field open: the list holding it, B20, and whether it takes text, B12; read only
   //   where focus has settled: on a focusin, or a focusout with no `relatedTarget`, focus gone nowhere, as Safari's
   //   click on a non-focusable area leaves it. A focusout naming where focus goes is half a move whose focusin follows,
   //   and the browser runs microtasks between them with focus on the body: synced there, the core would see "no list,
-  //   not typing" for an instant (review round 7 finding 1)); a press in a
-  //   stacked list (B20); the undoable lists (B11, from `syncUndoButtons`: a list with a removal in its window, or with
-  //   an Undo write on its way, `undoing`, claimed before the write and released in its `finally`, so the row never
-  //   lets go of a list mid-restore: review round 9 finding 3); the bar's breakpoint (B23, `matchMedia`).
+  //   not typing" for an instant (review round 7 finding 1)); a press in a stacked list (B20); the bar's breakpoint
+  //   (B23, `matchMedia`). An undoable removal holds nothing (D8).
   //   Its one effect: the row moved off list `was`, whose phone tools close (B23).
-  // - `syncRow` is the row's one feeder: it hands the row a view of the shown list's first dressed copy (its live
-  //   record, the core's current item and tools, the layout), rings that list's frames and no other (B2), and offers the
-  //   skip button on each copy only while the row would have a button for it (B21). Mid-swap, with no dressed copy of
-  //   the shown list, it leaves the row as drawn. O(lists + items).
-  // - The skip button (review round 8 finding 2) is rendered only on the copies of the list the row is about
-  //   (`rowState.chosen`), so its Enter always lands (B4): it comes and goes with B2, B3, B11 and B20 through `syncRow`,
+  // - `syncRow` is the row's one feeder: it hands the row a view of the shown list's dressed copy (its live record, the
+  //   core's current item and tools, the layout), rings that list's frame and no other (B2), and offers the skip button
+  //   only while the row would have a button for it (B21). Mid-swap, with the shown list not dressed, it leaves the row
+  //   as drawn. O(lists + items).
+  // - The skip button (review round 8 finding 2) is rendered only on the list the row is about
+  //   (`rowState.chosen`), so its Enter always lands (B4): it comes and goes with B2, B3 and B20 through `syncRow`,
   //   which every row step ends in. `chosen` and not `shown`: B12 hides the row while a phone's text field has focus,
   //   and Tab from that field must still reach the button (focus on it ends the typing, so the row shows again).
   // - Nothing of the chrome's root stays over a field in an item the stack hides (review round 8 finding 3): every
@@ -1519,13 +1511,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   //   B22: `rowReturn` is held only from Enter on a skip button until focus leaves the row; Escape in the row goes to
   //   the field it came from if its item is still current, else to the current item's first field.
   // - Bounds: one IntersectionObserver (created at the first stacked dressing, disconnected by Done and the disposer),
-  //   one `ratios` entry per observed copy (deleted with its dressing), one focusin, one focusout and one pointerdown
-  //   listener on the document and one `change` listener on the media query, for the mount's lifetime.
-  // - The row's Undo (review round 10 finding 1): `undoOffered(id)`, a removal from list `id` still undoable or an Undo
-  //   write of it in flight (`undoing`), is the one predicate for whether the row has Undo: the view's Undo and the
-  //   skip button's `rowHasButton` both read it, so neither vanishes mid-write. While undoing, Undo is inert and keeps
-  //   focus; when the write settles, focus still on it goes to the restored item's chip (a refused write keeps Undo,
-  //   and focus on it). The plain list's Undo, the toast's and Ctrl/⌘+Z read `removals` only: they aren't the row.
+  //   one focusin, one focusout and one pointerdown listener on the document and one `change` listener on the media
+  //   query, for the mount's lifetime.
+  // - Undo (D8): the row has none. A stacked list's removal is undone as any removal, by the notice's Undo or Ctrl/⌘+Z,
+  //   which also works with focus in the row (it undoes the list the row shows): the shortcut listens on the scanned
+  //   root and on the chrome's root, which an `options.root` host keeps outside it.
   // - F5 (review round 10 finding 3): with duplicate `_key`s the first item with the current id is the current one
   //   (`isCurrentItem`); every other item, its duplicates included, is hidden (`hiddenInStack`).
   // - B18: one ResizeObserver on the bar for the mount's lifetime writes its height as `--cms-bar-h` on the chrome root
@@ -1539,12 +1529,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   const stackCurrent = (list: ListRecord) => stacks.get(list.id)?.current;
   /** How many choices the editor has made in this list: a write that began before the last one can't take the item. */
   const stackEpoch = (list: ListRecord) => stacks.get(list.id)?.epoch ?? 0;
-  /** Every dressed copy of `list`'s list (D2), `list` itself included while it is on the page. */
-  const stackCopies = (list: ListRecord) => {
-    const copies = copiesOf(list.id).filter((copy) => copy.stack);
-    return list.stack && !copies.includes(list) ? [list, ...copies] : copies;
-  };
-  /** The first dressed copy of list `id`, live now. */
+  /** The dressed copy of list `id`, live now: the one (D9). */
   const liveStack = (id: string) => copiesOf(id).find((copy) => copy.stack);
   /** Whether `node` is inside a dressed stacked list. */
   const inStack = (node: Element) => lists.some((list) => list.stack && list.element.contains(node));
@@ -1561,8 +1546,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       return list.items.some((item) => item !== shown && item.element.contains(node));
     });
   }
-  /** Whether the row has Undo for list `id`: a removal still undoable, or its Undo write on its way (B11, B15). */
-  const undoOffered = (id: string) => undoing.has(id) || removals.some((removal) => removal.listId === id);
 
   function stackDispatch(list: ListRecord, event: StackEvent): void {
     const before = stacks.get(list.id) ?? initialStack;
@@ -1571,7 +1554,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     if (state !== before) stacks.set(list.id, state);
     for (const effect of effects) {
       if (effect.type === "show") {
-        for (const copy of stackCopies(list)) copy.stack?.show(effect.id);
+        liveStack(list.id)?.stack?.show(effect.id);
         // Review round 8 finding 3: nothing of the chrome's root stays painted over a field the switch hid.
         queueVeils();
         if (badgeShown && hiddenInStack(badgeShown.element)) hideBadge();
@@ -1623,9 +1606,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       if (!list.stack) continue;
       list.stack.ring(list.id === shown);
       // Review round 8 finding 2: the skip button only on the list the row is about, so its Enter always lands (B4).
-      list.stack.skip(
-        list.id === rowState.chosen && rowHasButton(list, list.stack.canAct, list.stack.canAdd, undoOffered(list.id)),
-      );
+      list.stack.skip(list.id === rowState.chosen && rowHasButton(list, list.stack.canAct, list.stack.canAdd));
     }
     if (shown === undefined) {
       stackRow.update(undefined);
@@ -1639,23 +1620,18 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       record,
       canAct: record.stack.canAct,
       canAdd: record.stack.canAdd,
-      canUndo: removals.some((removal) => removal.listId === shown),
-      undoing: undoing.has(shown),
       current: state?.current,
       toolsOpen: state?.toolsOpen ?? false,
       compact: rowState.compact,
     });
   }
 
-  /** The dressed stacked lists, by id, in page order (copies once, D2). */
-  const stackedIds = () => [
-    ...new Set(
-      lists
-        .filter((list) => list.stack)
-        .sort(byPageOrder)
-        .map((list) => list.id),
-    ),
-  ];
+  /** The dressed stacked lists, by id, in page order (one copy each, D9). */
+  const stackedIds = () =>
+    lists
+      .filter((list) => list.stack)
+      .sort(byPageOrder)
+      .map((list) => list.id);
   let rowListsQueued = false;
   function syncRowLists(): void {
     rowListsQueued = false;
@@ -1674,9 +1650,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     queueMicrotask(syncRowLists);
   };
 
-  // B3, B19: one observer for every stacked list's copies.
+  // B3, B19: one observer for every dressed stacked list.
   let ratioObserver: IntersectionObserver | undefined;
-  const ratios = new Map<Element, number>();
   const RATIO_STEPS = Array.from({ length: 101 }, (_, index) => index / 100);
   function observeRatio(list: ListRecord): void {
     if (typeof IntersectionObserver === "undefined") return;
@@ -1684,18 +1659,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       (entries) => {
         if (!editing || destroyed) return;
         syncRowLists();
-        const touched = new Set<string>();
         for (const entry of entries) {
+          const owner = lists.find((record) => record.stack && record.element === entry.target);
+          if (!owner) continue;
           const viewport = entry.rootBounds?.height ?? window.innerHeight;
-          ratios.set(entry.target, onScreen(entry.intersectionRect.height, entry.boundingClientRect.height, viewport));
-          const owner = lists.find((record) => record.element === entry.target);
-          if (owner) touched.add(owner.id);
-        }
-        for (const id of touched) {
-          const measured = copiesOf(id)
-            .map((copy) => ratios.get(copy.element))
-            .filter((value): value is number => value !== undefined);
-          if (measured.length > 0) rowDispatch({ type: "ratio", id, ratio: Math.max(...measured) });
+          const ratio = onScreen(entry.intersectionRect.height, entry.boundingClientRect.height, viewport);
+          rowDispatch({ type: "ratio", id: owner.id, ratio });
         }
       },
       { threshold: RATIO_STEPS },
@@ -1704,12 +1673,10 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   }
   function unobserveRatio(list: ListRecord): void {
     ratioObserver?.unobserve(list.element);
-    ratios.delete(list.element);
   }
   function stopRatios(): void {
     ratioObserver?.disconnect();
     ratioObserver = undefined;
-    ratios.clear();
   }
   disposer.add(stopRatios);
 
@@ -1794,10 +1761,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       const list = liveStack(id);
       if (list) void addItem(list);
     },
-    undo(id: string) {
-      const list = liveStack(id);
-      if (list) void undoRemoval(id, undefined, list);
-    },
     act(id: string, itemId: string, action: ItemAction, pressed: HTMLButtonElement) {
       const list = liveStack(id);
       const item = list?.items.find((entry) => stackId(entry) === itemId);
@@ -1845,6 +1808,16 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       attachList(list, strings, handlers);
       return;
     }
+    // D9: one copy of a stacked list in the editor's render. The first in markup order is dressed; any other is left
+    // as the host rendered it.
+    if (copiesOf(list.id).find((copy) => copy.info.layout === "stack") !== list) {
+      warnList(
+        list,
+        "stack-copy",
+        `${list.id} is declared data-edit-list-layout="stack" more than once on this page. Only the first copy is dressed as a stack; the others get no list chrome. Render one copy of a stacked list while editing. See docs/chrome.md → Lists.`,
+      );
+      return;
+    }
     // B16: a dress of the list a chip drag runs in ends the drag, and the editor hears why.
     if (stackRow.dragging(list.id)) {
       stackRow.cancelDrag();
@@ -1860,7 +1833,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const host: StackHost = {
       current: stacks.get(list.id)?.current,
       toRow: (from) => {
-        // B4: only while the row shows this list (B11 may hold it on another).
+        // B4: only while the row shows this list (B12 may hide it).
         if (stackRow.shows() !== list.id) return;
         rowReturn = { list: list.id, from };
         stackRow.focusStop();
@@ -3142,8 +3115,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       return;
     }
     const position = list.items.indexOf(item);
-    // Pressed in the bar's row: if it leaves the list empty, focus stays in the row (its Undo), not the bar's actions.
-    const fromRow = list.stack !== undefined && stackRow.node.contains(document.activeElement);
     let removed: { value: unknown; index: number; before: string | undefined; after: string | undefined } | undefined;
     // In every copy, where Undo puts the item back: before the next markup that is the host's (the chrome's own rows
     // come and go).
@@ -3216,18 +3187,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         }),
       );
     const next = fresh?.items[position] ?? fresh?.items[position - 1];
-    // A stacked list's Remove is in the bar's row: it keeps focus, or B15 moves it when the row takes it away. The
-    // last item gone, B15 ran before Undo was offered (the swap dresses before the removal is kept): the row's Tab
-    // stop, now Undo, takes focus back from the bar's actions.
-    if (fresh?.stack) {
-      const lost =
-        document.activeElement === null ||
-        document.activeElement === document.body ||
-        actions.contains(document.activeElement);
-      if (fromRow && !next && lost && may("written", "focus")) stackRow.focusStop();
-      return;
-    }
-    if (!may("written", "focus") || !focusIsFree(fresh)) return;
+    // A stacked list's Remove is in the bar's row: it keeps focus, or B15 moves it when the row takes it away.
+    if (fresh?.stack || !may("written", "focus") || !focusIsFree(fresh)) return;
     if (next) focusTools(next);
     // No item left, and maybe no Add: focus goes to the list's Undo, so the keyboard user stays in the list.
     else (fresh?.addButton ?? fresh?.undoButton)?.focus();
@@ -3266,11 +3227,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       if (list.undoButton.hidden === hidden) continue;
       list.undoButton.hidden = hidden;
     }
-    // A stacked list's Undo is in the bar's row (B11 keeps the row on a list with an undoable removal, and on one whose
-    // Undo is still being written).
-    const undoable = [...new Set([...removals.map((removal) => removal.listId), ...undoing.keys()])];
-    if (undoable.join("\n") !== rowState.undoable.join("\n")) rowDispatch({ type: "undoable", ids: undoable });
-    else syncRow();
   }
 
   /**
@@ -3297,36 +3253,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const epoch = stackEpoch(list);
     removals.splice(at, 1);
     if (last.toast !== undefined) toast.hideIf(last.toast);
-    // B11: the row stays on this list until the restore is written (or refused), released in the finally.
-    const held = last.listId;
-    undoing.set(held, (undoing.get(held) ?? 0) + 1);
-    let restored: string | undefined;
-    try {
-      restored = await restoreRemoval(last, list, copy, itemKey, at, epoch);
-    } finally {
-      // Review round 10 finding 1: Undo kept focus, inert, through its write; still there, it goes to the restored
-      // item's chip once Undo goes (read before the release, which may hide it). Focus elsewhere stays.
-      const onUndo = stackRow.undoFocused() && stackRow.shows() === held;
-      const left = (undoing.get(held) ?? 1) - 1;
-      if (left > 0) undoing.set(held, left);
-      else undoing.delete(held);
-      syncUndoButtons();
-      if (onUndo && restored !== undefined) stackRow.focusStop(restored);
-    }
-  }
-
-  /**
-   * `undoRemoval`'s write and what follows it, with its list held in the row (B11). Returns the restored item's id when
-   * it is back on the page and the chrome may still move focus.
-   */
-  async function restoreRemoval(
-    last: Removal,
-    list: ListRecord,
-    copy: number,
-    itemKey: string,
-    at: number,
-    epoch: number,
-  ): Promise<string | undefined> {
     syncUndoButtons();
     const outcome = await listWriteAndSettle(
       list,
@@ -3383,7 +3309,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     }
     const previous = removals.at(-1);
     if (previous && may("written", "toast")) showRemovalToast(previous);
-    return fresh && restored && may("written", "focus") ? stackId(restored) : undefined;
   }
 
   /** Content replaced by a lifecycle write: the removals Undo would put back no longer apply to it. */
@@ -3426,18 +3351,25 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     event.preventDefault();
     void openField(record);
   });
-  disposer.listen(scanRoot, "keydown", (event) => {
+  /** Ctrl/⌘+Z in a list, or in the bar's row (D8: the list it shows), undoes that list's newest removal. */
+  const undoShortcut = (event: Event) => {
     const key = event as KeyboardEvent;
     if (!editing || key.defaultPrevented || key.key.toLowerCase() !== "z" || !(key.ctrlKey || key.metaKey)) return;
     if (key.shiftKey || key.altKey || removals.length === 0 || !(event.target instanceof Element)) return;
     const target = event.target;
+    if (target.closest("input, textarea, select, [contenteditable]")) return;
+    const shown = stackRow.node.contains(target) ? stackRow.shows() : undefined;
     const inList = target.closest<HTMLElement>(".cms-list");
-    if (!inList || target.closest("input, textarea, select, [contenteditable]")) return;
-    const list = lists.find((entry) => entry.element === inList);
+    const list =
+      shown === undefined ? lists.find((entry) => inList !== null && entry.element === inList) : liveStack(shown);
     if (!list || !removals.some((removal) => removal.listId === list.id)) return;
     event.preventDefault();
     void undoRemoval(list.id, undefined, list);
-  });
+  };
+  // The chrome's root sits in the page's body, outside an `options.root` host: the row's keys reach it there. With the
+  // body as the root they reach both, and the first to undo prevents the default for the other.
+  disposer.listen(scanRoot, "keydown", undoShortcut);
+  disposer.listen(chrome, "keydown", undoShortcut);
   disposer.listen(scanRoot, "mouseover", (event) => {
     const record = fieldFrom(event);
     if (record) showBadge(record);

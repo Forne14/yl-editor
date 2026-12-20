@@ -1,6 +1,6 @@
 // Which stacked list the editing bar's row shows, and when (#83, D7): one named row per cell of the rules at the top of
-// list-stack-row-core.ts, then a property test of random sequences (scroll ratios, focus moves, presses, removals and
-// their Undo expiring, the phone layout, Done and Edit) against its invariants. Pure: the observer, the focus and the
+// list-stack-row-core.ts, then a property test of random sequences (scroll ratios, focus moves, presses, the phone
+// layout, Done and Edit) against its invariants. Pure: the observer, the focus and the
 // media query are the mount's (list-stack.test.ts, e2e/lists-stack.spec.ts).
 import { describe, expect, test } from "vitest";
 import {
@@ -192,35 +192,9 @@ describe("which list (B2, B20)", () => {
   });
 });
 
-describe("an undoable removal keeps the row (B11)", () => {
-  const held = () =>
-    run([edit(["x", "y"]), ratio("x", 1), ratio("y", 1), focus("x"), { type: "undoable", ids: ["x"] }]);
-
-  test("B11: a focus in another list doesn't switch away while Undo is offered", () => {
-    expect(run([focus("y")], held().state).state.shown).toBe("x");
-  });
-
-  test("B11: scrolling the list away doesn't hide it while Undo is offered", () => {
-    expect(run([focus(undefined), ratio("x", 0)], held().state).state.shown).toBe("x");
-  });
-
-  test("B11: once Undo is used or expires, the row moves on to where the editor is", () => {
-    const moved = run([focus("y"), { type: "undoable", ids: [] }], held().state);
-    expect(moved.state.shown).toBe("y");
-    expect(moved.effects.at(-1)).toEqual({ type: "show", id: "y", was: "x" });
-  });
-
-  test("B11: an undoable removal in a list the row doesn't show holds nothing: the row falls back to it as to any (B20)", () => {
-    const state = run([
-      edit(["x", "y"]),
-      ratio("x", 1),
-      ratio("y", 1),
-      focus("x"),
-      { type: "undoable", ids: ["y"] },
-    ]).state;
-    expect(state.shown).toBe("x");
-    expect(run([focus(undefined), ratio("x", 0)], state).state.shown).toBe("y");
-    expect(run([focus(undefined), ratio("y", 0), ratio("x", 0)], state).state.shown).toBeUndefined();
+describe("an undoable removal holds nothing (D8)", () => {
+  test("D8: the row core has no undoable lists: Undo is the notice and the shortcut, the row follows the editor", () => {
+    expect(Object.keys(initialRow)).not.toContain("undoable");
   });
 });
 
@@ -310,7 +284,6 @@ function randomEvent(next: () => number): RowEvent {
     "focus",
     "focus",
     "press",
-    "undoable",
     "compact",
     "done",
   ] as const);
@@ -331,8 +304,6 @@ function randomEvent(next: () => number): RowEvent {
       return { type: "focus", id: next() < 0.6 ? pick(POOL) : undefined, typing: next() < 0.4 };
     case "press":
       return { type: "press", id: pick(POOL) };
-    case "undoable":
-      return { type: "undoable", ids: next() < 0.5 ? [] : [pick(POOL)] };
     case "compact":
       return { type: "compact", on: next() < 0.5 };
     default:
@@ -342,7 +313,7 @@ function randomEvent(next: () => number): RowEvent {
 
 describe("invariants over random sequences", () => {
   test.each(Array.from({ length: 40 }, (_, index) => index + 1))(
-    "seed %i: 300 events: one list or none, never one off screen and unfocused unless Undo holds it",
+    "seed %i: 300 events: one list or none, never one off screen and unfocused",
     (seed) => {
       const next = random(seed);
       let state = initialRow;
@@ -359,17 +330,12 @@ describe("invariants over random sequences", () => {
           expect(state.lists, label()).toContain(shown);
           expect(state.editing, label()).toBe(true);
           expect(state.compact && state.typing, label()).toBe(false);
-          // Never a list under a tenth with no focus, unless a removal from it can be undone and it was chosen (B11).
-          const off = (state.ratios[shown] ?? 0) < LEAVE_UNDER && state.focus !== shown;
-          if (off) {
-            expect(state.undoable, label()).toContain(shown);
-            expect(before.chosen, label()).toBe(shown);
-          }
+          // Never a list under a tenth with no focus (D8: no removal holds one).
+          expect((state.ratios[shown] ?? 0) >= LEAVE_UNDER || state.focus === shown, label()).toBe(true);
         }
-        // B20: unless Undo holds the list shown (B11), the engaged list while it passes B3 (near or focused), else the
-        // most visible list passing B3 (the first in page order on a tie), else none; and never while not editing.
-        const held = shown !== undefined && state.undoable.includes(shown) && before.chosen === shown;
-        if (state.editing && !held && !(state.compact && state.typing)) {
+        // B20: the engaged list while it passes B3 (near or focused), else the most visible list passing B3 (the first
+        // in page order on a tie), else none; and never while not editing.
+        if (state.editing && !(state.compact && state.typing)) {
           const passes = (id: string) => state.near.includes(id) || state.focus === id;
           const eligible = state.lists.filter(passes);
           let best: string | undefined;
@@ -383,8 +349,7 @@ describe("invariants over random sequences", () => {
         expect(result.effects, label()).toEqual(
           before.shown === shown ? [] : [{ type: "show", id: shown, was: before.shown }],
         );
-        if (event.type === "done")
-          expect(state, label()).toEqual({ ...initialRow, compact: before.compact, undoable: before.undoable });
+        if (event.type === "done") expect(state, label()).toEqual({ ...initialRow, compact: before.compact });
       }
     },
     // A seed runs in milliseconds; the margin is for a machine loaded by parallel suites (one seed once took 11s).
