@@ -2114,7 +2114,7 @@ describe("review round 10", () => {
   });
 });
 
-describe("#106 follow-ups (E1 to E4)", () => {
+describe("#106 follow-ups (E1 to E6)", () => {
   const sheet = () => {
     const style = document.createElement("style");
     style.dataset.test = "";
@@ -2164,12 +2164,15 @@ describe("#106 follow-ups (E1 to E4)", () => {
     const before = document.body.querySelector("main")?.innerHTML;
     await mount();
     const shows = () => warn.mock.calls.filter((call) => String(call[0]).includes("visibility: visible")).length;
+    // E6: the first show reads nothing; the next switch reads the items hidden at it and still hidden.
+    expect(shows()).toBe(0);
+    chips()[1]?.click();
     expect(shows()).toBe(1);
     expect(String(warn.mock.calls.find((call) => String(call[0]).includes("visibility: visible"))?.[0])).toContain(
       "docs/chrome.md → Lists",
     );
-    chips()[1]?.click();
     chips()[0]?.click();
+    chips()[2]?.click();
     expect(shows()).toBe(1);
     // The check writes nothing to host markup: Done gives it back as found.
     clickDone();
@@ -2256,21 +2259,6 @@ describe("#106 follow-ups (E1 to E4)", () => {
     expect(topLevel().classList.contains("cms-list--stack")).toBe(true);
   });
 
-  /**
-   * A host transition on `node` (review round 1 of #107, finding 1): while it has the class `fading` its computed
-   * visibility is still `visible` and `getAnimations()` reports one running animation; the returned call ends it.
-   */
-  const fadeOut = (node: HTMLElement) => {
-    let end = () => undefined as void;
-    const finished = new Promise<void>((resolve) => (end = resolve));
-    const animation = { finished, effect: { getComputedTiming: () => ({ endTime: 400 }) } };
-    node.classList.add("fading");
-    node.getAnimations = () => (node.classList.contains("fading") ? [animation as unknown as Animation] : []);
-    return () => {
-      node.classList.remove("fading");
-      end();
-    };
-  };
   const transitionSheet = () => {
     sheet();
     const style = document.createElement("style");
@@ -2280,48 +2268,66 @@ describe("#106 follow-ups (E1 to E4)", () => {
   };
   const showsOf = (warn: { mock: { calls: unknown[][] } }) =>
     warn.mock.calls.filter((call) => String(call[0]).includes("visibility: visible")).length;
+  /** Switches to chip `to` while item `from` fades out: it computes `visible` through the switch, hidden after. */
+  const switchWhileFading = (from: number, to: number) => {
+    items()[from]?.classList.add("fading");
+    chips()[to]?.click();
+    items()[from]?.classList.remove("fading");
+  };
 
-  test("E2: an item the host fades out (a visibility transition) is read once its transition has ended", async () => {
+  test("E6: an item fading out at a switch is read at the next switch", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     transitionSheet();
     items()[0]?.querySelector("p")?.classList.add("visible");
     await mount();
+    switchWhileFading(0, 1);
     expect(showsOf(warn)).toBe(0);
-    const end = fadeOut(items()[0] as HTMLElement);
-    chips()[1]?.click();
-    // Mid-transition the item still computes `visible`: nothing is decided yet.
-    expect(showsOf(warn)).toBe(0);
-    end();
-    await settle();
+    chips()[2]?.click();
     expect(showsOf(warn)).toBe(1);
   });
 
-  test("E2: a switch made before the fade ends still reads the fading item once it settles", async () => {
+  test("E6: an item fading out at the last switch is read at Done, before the classes come off", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     transitionSheet();
     items()[0]?.querySelector("p")?.classList.add("visible");
     await mount();
-    const end = fadeOut(items()[0] as HTMLElement);
+    switchWhileFading(0, 1);
+    expect(showsOf(warn)).toBe(0);
+    clickDone();
+    expect(showsOf(warn)).toBe(1);
+  });
+
+  test("E6: a paused animation on a hidden item never holds the read back", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    transitionSheet();
+    const first = items()[0] as HTMLElement;
+    first.querySelector("p")?.classList.add("visible");
+    // Paused: finite, but its `finished` never settles.
+    const paused = { finished: new Promise(() => undefined), effect: { getComputedTiming: () => ({ endTime: 400 }) } };
+    first.getAnimations = () => [paused as unknown as Animation];
+    await mount();
     chips()[1]?.click();
     chips()[2]?.click();
     await settle();
-    expect(showsOf(warn)).toBe(0);
-    end();
-    await settle();
     expect(showsOf(warn)).toBe(1);
   });
 
-  test("E2: Done drops a check still waiting on a fade: nothing is read or warned after it", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  test("E6: after the first warning nothing is read again in the mount, across Done and Edit", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
     transitionSheet();
-    items()[0]?.querySelector("p")?.classList.add("visible");
+    items()[2]?.querySelector("p")?.classList.add("visible");
     await mount();
-    const end = fadeOut(items()[0] as HTMLElement);
     chips()[1]?.click();
+    const read = vi.spyOn(globalThis, "getComputedStyle");
+    /** Reads of an item's descendants: only the host-shows check makes them. */
+    const descendantReads = () =>
+      read.mock.calls.filter(([node]) => items().some((item) => item !== node && item.contains(node))).length;
     clickDone();
-    end();
-    await settle();
-    expect(showsOf(warn)).toBe(0);
+    await clickEdit();
+    chips()[3]?.click();
+    chips()[4]?.click();
+    clickDone();
+    expect(descendantReads()).toBe(0);
   });
 
   test("D9, E5: never two stacks when the in-item copy's outer document arrives, and the top-level copy stays the stack", async () => {
