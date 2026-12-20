@@ -16,6 +16,8 @@
 // Stacked-list copy and landing invariants (#106, review round 2 of #107; details at "Stacked lists" below):
 // - CLAIM. One copy per stacked list id carries `stack`: the one `stackCopy` picks from the markup alone (E5).
 //   A record's `nested` is written only by its own attach, so it always matches the chrome it carries.
+// - LANDING. An undo's landing, its announcement and its focus go to the stack's restored item when the stack holds it
+//   (E1, round 2 finding 6); otherwise to the copy the undo resolved.
 // - RELEASE. Dressing the chosen copy first detaches any other copy of the id still carrying `stack`.
 //
 // Publish readiness invariants (#84; the rules are in readiness-core.ts, the requests in readiness.ts, the sheet's own
@@ -1524,7 +1526,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   //   E3: Enter on the current chip and that way back take only a dressed, editable field (`firstDressedField`), the
   //   first in page order; with none, Enter moves no focus and the way back reports nothing (Escape falls through).
   // - E1: a landing (`landed`) of an undo goes to `liveStack(id)`, never to the copy the undo resolved: with D9 only
-  //   that copy has a stack, and a plain copy may come first in markup.
+  //   that copy has a stack, and a plain copy may come first in markup. Round 2 finding 6: the announcement and focus
+  //   then follow the stack's restored item as well (`focusTools` finds no toolbar there: the row keeps focus).
   // - E5 (supersedes E4): which copy is the stack is decided from the markup alone (`stackCopy`): a copy not inside a
   //   list item (`insideItem`, fixed at scan) beats one inside an item, markup order within each group; an in-item copy
   //   only with no top-level copy and not nested. Access never moves the stack between top-level copies. `nested` is
@@ -3342,12 +3345,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     }
     clearTimeout(last.timer);
     // After `destroy()` the write only put the item back on the page: no announcement, toast or focus.
-    const fresh = copiesOf(last.listId)[copy];
-    const restored = itemByKey(fresh, itemKey);
     // E1: the landing goes to the dressed stack (D9: one copy), whichever copy the undo was pressed in or resolved:
-    // a plain copy earlier in markup has no stack to take it.
+    // a plain copy earlier in markup has no stack to take it. Round 2 finding 6: when the stack takes it, the
+    // announcement and focus follow the stack's restored item too, never the copy the undo resolved.
     const stack = liveStack(last.listId);
-    if (stack && itemByKey(stack, itemKey) && may("written", "dress")) {
+    const stacked = itemByKey(stack, itemKey);
+    if (stack && stacked && may("written", "dress")) {
       stackDispatch(stack, {
         type: "landed",
         kind: "undo",
@@ -3357,6 +3360,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         focusFree: focusIsFree(stack),
       });
     }
+    const fresh = stack && stacked ? stack : copiesOf(last.listId)[copy];
+    const restored = stack && stacked ? stacked : itemByKey(fresh, itemKey);
     if (fresh && restored) {
       if (may("written", "announce")) {
         toast.announce(

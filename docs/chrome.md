@@ -502,7 +502,8 @@ the previous). A move, a drop, a refused write, Discard, Restore, a catch-up, a 
 by its key, else the nearest one, and the row keeps its place and focus. Go to field on a field in a hidden item shows
 that item first. Discarding a never-published document undresses the list, as Done. Switching between the phone row and
 the wide row closes the phone tools. Done empties the row; the next Edit fills it again. A removal is undone from the notice's Undo or with Ctrl/⌘+Z,
-which also works while focus is in the row.
+which also works while focus is in the row. The restored item lands on the stack, and is announced there, whichever
+copy of the list the undo found first.
 
 **Warnings** (`console.warn`, once per kind per list per mount): a layout on a value list or an unknown layout value
 (ignored); the current item is hidden by your page (it breaks the contract above); a hidden item has a descendant
