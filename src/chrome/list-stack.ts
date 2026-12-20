@@ -34,6 +34,10 @@
 //   descendant whose computed visibility is `visible` (host CSS such as Tailwind's `visible`). Reads only: nothing is
 //   written to host markup for it. One warning per list per mount (the mount's `warn`); after the first, nothing is
 //   read. Cost per switch: one item's descendants, one computed style each. Chrome nodes (`.cms-root`) are skipped.
+//   Settled styles only (review round 1 of #107, finding 1): when an item to read has running finite animations (a
+//   host's `transition: visibility`), the read waits for them to finish. Claim: one live wait per list (`checks`
+//   ticket); release: a newer check takes over its items (`waiting`) and voids it, `detach` voids it and clears
+//   `waiting`; a voided wait reads nothing. An animation that never ends is not waited on.
 // - B4, B22: the skip button remembers the field focus came from (`relatedTarget` of its focus, when inside the list)
 //   and hands it to the mount on Enter, which holds it as the row's return target.
 // - Bounds, per list: one ResizeObserver on the list (a percentage radius follows its box; a host radius that changes
@@ -108,9 +112,15 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
       );
   };
   // E2: a descendant of a hidden item with its own `visibility: visible` paints over the current item. Read only, never
-  // fixed (no `inert`, no `content-visibility`): one warning, after which nothing more is read.
+  // fixed (no `inert`, no `content-visibility`): one warning, after which nothing more is read. Read on settled styles:
+  // an item the host fades out (`transition: visibility .4s`) computes `visible` until its transition ends, so the
+  // check waits for the items' running animations first (review round 1 of #107, finding 1).
   let showsWarned = false;
-  const hostShows = (hidden: readonly ItemRecord[]) => {
+  /** The items a check waits on, carried into the next switch's check if it comes first. */
+  let waiting: readonly ItemRecord[] = [];
+  /** Bumped by each check and by `detach`: a wait that ends after either reads nothing. */
+  let checks = 0;
+  const readShows = (hidden: readonly ItemRecord[]) => {
     for (const each of hidden) {
       if (showsWarned) return;
       if (getComputedStyle(each.element).visibility !== "hidden") continue;
@@ -125,6 +135,28 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
       }
     }
   };
+  // Bound: one live wait per list (a newer check or `detach` voids the older, whose items it takes over); a wait ends
+  // with its animations, which are finite (one that never ends is not waited on: the item is read as it is). Without
+  // `getAnimations` (happy-dom, older engines) the items are read at once.
+  const finite = (animation: Animation) => Number.isFinite(Number(animation.effect?.getComputedTiming().endTime));
+  const hostShows = (hidden: readonly ItemRecord[]) => {
+    if (showsWarned) return;
+    // An item that is current again by the time it is read computes `visible` and is skipped.
+    const check = [...new Set([...waiting, ...hidden])];
+    const ticket = ++checks;
+    const running = check.flatMap((each) => each.element.getAnimations?.().filter(finite) ?? []);
+    if (running.length === 0) {
+      waiting = [];
+      readShows(check);
+      return;
+    }
+    waiting = check;
+    void Promise.allSettled(running.map((animation) => animation.finished)).then(() => {
+      if (ticket !== checks) return;
+      waiting = [];
+      readShows(check);
+    });
+  };
   let shown: ItemRecord | undefined;
   let checked = false;
   const show = (id: string | undefined) => {
@@ -136,7 +168,8 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
       else removeHostClass(each.element, "cms-item--current");
     }
     if (item) hostHides(item);
-    // E2: every hidden item at the first show; after it, only the item a switch just hid (the others were read hidden).
+    // E2: every hidden item at the first show; after it, the item a switch just hid (the others were read hidden), and
+    // any item a check still waits on.
     const hidden = items.filter((each) => each !== item);
     hostShows(checked ? hidden.filter((each) => each === shown) : hidden);
     checked = true;
@@ -183,6 +216,9 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
   paint();
 
   record.detach = () => {
+    // A check still waiting on a transition reads nothing after this.
+    checks += 1;
+    waiting = [];
     observer?.disconnect();
     frame.remove();
     skip.remove();
