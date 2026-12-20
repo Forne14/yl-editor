@@ -1387,7 +1387,8 @@ describe("the chips' scroll and fade (Q7, D1, D3)", () => {
    */
   function layOutRows(tools = 200): () => void {
     const scrolled = new WeakMap<Element, number>();
-    // The phone's open tools take the chips' row out (display: none): it has no box, and a browser drops its scroll.
+    // The phone's open tools take the chips' row out (display: none): it has no box to measure or scroll; a browser
+    // keeps its offset for when it comes back.
     const gone = (node: Element) => node.closest(".cms-list__index[data-compact][data-tools-open]") !== null;
     const count = (node: Element) => node.querySelectorAll(".cms-list__chip").length;
     const content = (node: Element): number | undefined =>
@@ -1428,15 +1429,11 @@ describe("the chips' scroll and fade (Q7, D1, D3)", () => {
     define("scrollWidth", content);
     define(
       "scrollLeft",
-      (node) => {
-        if (content(node) === undefined) return undefined;
-        if (gone(node) && node.classList.contains("cms-list__chips")) scrolled.set(node, 0);
-        return Math.min(scrolled.get(node) ?? 0, max(node));
-      },
+      (node) => (content(node) === undefined ? undefined : Math.min(scrolled.get(node) ?? 0, max(node))),
       (node, value) => {
         if (content(node) === undefined) return false;
-        const hidden = gone(node) && node.classList.contains("cms-list__chips");
-        scrolled.set(node, hidden ? 0 : Math.min(Math.max(value, 0), max(node)));
+        if (!(gone(node) && node.classList.contains("cms-list__chips")))
+          scrolled.set(node, Math.min(Math.max(value, 0), max(node)));
         return true;
       },
     );
@@ -1491,7 +1488,7 @@ describe("the chips' scroll and fade (Q7, D1, D3)", () => {
     }
   });
 
-  test("review round 11: the phone's tools closed, the current chip is scrolled in again (the chips' row had no box)", async () => {
+  test("review round 11: moves made with the phone's tools open, closing them scrolls the current chip in (the chips' row had no box)", async () => {
     compact = true;
     listAttrs = { ...listAttrs, max: 12 };
     slides = Array.from({ length: 10 }, (_, index) => ({
@@ -1503,15 +1500,20 @@ describe("the chips' scroll and fade (Q7, D1, D3)", () => {
     const restore = layOutRows();
     try {
       await mount();
-      chips()[8]?.click();
+      chips()[4]?.click();
       const inRow = () => {
-        const chip = (chips()[8] as HTMLElement).getBoundingClientRect();
+        const chip = (chips()[current()] as HTMLElement).getBoundingClientRect();
         const box = chipRow().getBoundingClientRect();
         return chip.left >= box.left && chip.right <= box.right;
       };
       expect(inRow()).toBe(true);
       more()?.click();
+      for (let step = 0; step < 4; step += 1) {
+        tool("down").click();
+        await settle();
+      }
       close().click();
+      expect(current()).toBe(8);
       expect(inRow()).toBe(true);
     } finally {
       restore();

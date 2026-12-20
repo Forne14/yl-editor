@@ -656,7 +656,7 @@ test.describe("the more button keeps focus when its chip changes at 390 x 844", 
 test.describe("the current chip after the phone's tools at 390 x 844", () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 
-  test("review round 11: ten slides, the ninth current: closing the tools scrolls its chip back into the row", async ({
+  test("review round 11: ten slides, the fifth moved later to ninth from the tools: closing them scrolls its chip into the row", async ({
     page,
     demo,
   }) => {
@@ -665,17 +665,24 @@ test.describe("the current chip after the phone's tools at 390 x 844", () => {
     await demo.openEditor({ extra: "&stack=1" });
     await page.locator(".stack-hero").scrollIntoViewIfNeeded();
     await expect(chips(page)).toHaveCount(10);
-    const ninth = chips(page).nth(8);
-    await press(ninth, true);
-    await expect(ninth).toHaveAttribute("aria-current", "true");
+    await press(chips(page).nth(4), true);
+    await expect(chips(page).nth(4)).toHaveAttribute("aria-current", "true");
     const inRow = () =>
-      ninth.evaluate((chip) => {
-        const scroller = chip.closest(".cms-list__chips")?.getBoundingClientRect();
-        const box = chip.getBoundingClientRect();
-        return scroller !== undefined && box.left >= scroller.left - 1 && box.right <= scroller.right + 1;
-      });
+      row(page)
+        .locator('.cms-list__chip[aria-current="true"]')
+        .evaluate((chip) => {
+          const scroller = chip.closest(".cms-list__chips")?.getBoundingClientRect();
+          const box = chip.getBoundingClientRect();
+          return scroller !== undefined && box.left >= scroller.left - 1 && box.right <= scroller.right + 1;
+        });
     await expect.poll(inRow).toBe(true);
+    // The tools hide the chips' row (display: none) while four moves land. A scroll written to the hidden row is
+    // clamped to 0 (Chromium, Firefox) or ignored (WebKit): either way the ninth chip is off the row until revealed.
     await openTools(page, true);
+    for (const at of [5, 6, 7, 8]) {
+      await press(tool(page, "Move later"), true);
+      await expect(chips(page).nth(at)).toHaveAttribute("aria-current", "true");
+    }
     await closeTools(page, true);
     await twoFrames(page);
     expect(await inRow()).toBe(true);
