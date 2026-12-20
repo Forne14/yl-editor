@@ -2114,7 +2114,7 @@ describe("review round 10", () => {
   });
 });
 
-describe("#106 follow-ups (E1 to E4)", () => {
+describe("#106 follow-ups (E1 to E6)", () => {
   const sheet = () => {
     const style = document.createElement("style");
     style.dataset.test = "";
@@ -2153,6 +2153,23 @@ describe("#106 follow-ups (E1 to E4)", () => {
     expect(current()).toBe(1);
   });
 
+  test("round 2 finding 6: an undo the stack lands announces its item and never moves focus into the plain copy", async () => {
+    // The plain copy shows the first four slides only: its count differs from the stack's.
+    pageHtml = () => `${renderList("hero", slides.slice(0, 4), { ...listAttrs, layout: undefined })}${render()}`;
+    document.body.innerHTML = `<main id="page">${pageHtml()}</main>`;
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await mount();
+    const plain = () => document.querySelector<HTMLElement>(`[data-edit-list="${LIST}"]:not(.cms-list--stack)`)!;
+    chips()[1]?.click();
+    tool("remove").click();
+    await settle();
+    noticeUndo().click();
+    await settle();
+    expect(current()).toBe(1);
+    expect(liveText()).toBe("Harbour restored at position 2 of 5.");
+    expect(plain().contains(document.activeElement)).toBe(false);
+  });
+
   test("E2: a hidden item's descendant the host makes visible warns once per list per mount (host-shows)", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     sheet();
@@ -2164,12 +2181,15 @@ describe("#106 follow-ups (E1 to E4)", () => {
     const before = document.body.querySelector("main")?.innerHTML;
     await mount();
     const shows = () => warn.mock.calls.filter((call) => String(call[0]).includes("visibility: visible")).length;
+    // E6: the first show reads nothing; the next switch reads the items hidden at it and still hidden.
+    expect(shows()).toBe(0);
+    chips()[1]?.click();
     expect(shows()).toBe(1);
     expect(String(warn.mock.calls.find((call) => String(call[0]).includes("visibility: visible"))?.[0])).toContain(
       "docs/chrome.md → Lists",
     );
-    chips()[1]?.click();
     chips()[0]?.click();
+    chips()[2]?.click();
     expect(shows()).toBe(1);
     // The check writes nothing to host markup: Done gives it back as found.
     clickDone();
@@ -2256,21 +2276,6 @@ describe("#106 follow-ups (E1 to E4)", () => {
     expect(topLevel().classList.contains("cms-list--stack")).toBe(true);
   });
 
-  /**
-   * A host transition on `node` (review round 1 of #107, finding 1): while it has the class `fading` its computed
-   * visibility is still `visible` and `getAnimations()` reports one running animation; the returned call ends it.
-   */
-  const fadeOut = (node: HTMLElement) => {
-    let end = () => undefined as void;
-    const finished = new Promise<void>((resolve) => (end = resolve));
-    const animation = { finished, effect: { getComputedTiming: () => ({ endTime: 400 }) } };
-    node.classList.add("fading");
-    node.getAnimations = () => (node.classList.contains("fading") ? [animation as unknown as Animation] : []);
-    return () => {
-      node.classList.remove("fading");
-      end();
-    };
-  };
   const transitionSheet = () => {
     sheet();
     const style = document.createElement("style");
@@ -2280,51 +2285,69 @@ describe("#106 follow-ups (E1 to E4)", () => {
   };
   const showsOf = (warn: { mock: { calls: unknown[][] } }) =>
     warn.mock.calls.filter((call) => String(call[0]).includes("visibility: visible")).length;
+  /** Switches to chip `to` while item `from` fades out: it computes `visible` through the switch, hidden after. */
+  const switchWhileFading = (from: number, to: number) => {
+    items()[from]?.classList.add("fading");
+    chips()[to]?.click();
+    items()[from]?.classList.remove("fading");
+  };
 
-  test("E2: an item the host fades out (a visibility transition) is read once its transition has ended", async () => {
+  test("E6: an item fading out at a switch is read at the next switch", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     transitionSheet();
     items()[0]?.querySelector("p")?.classList.add("visible");
     await mount();
+    switchWhileFading(0, 1);
     expect(showsOf(warn)).toBe(0);
-    const end = fadeOut(items()[0] as HTMLElement);
-    chips()[1]?.click();
-    // Mid-transition the item still computes `visible`: nothing is decided yet.
-    expect(showsOf(warn)).toBe(0);
-    end();
-    await settle();
+    chips()[2]?.click();
     expect(showsOf(warn)).toBe(1);
   });
 
-  test("E2: a switch made before the fade ends still reads the fading item once it settles", async () => {
+  test("E6: an item fading out at the last switch is read at Done, before the classes come off", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     transitionSheet();
     items()[0]?.querySelector("p")?.classList.add("visible");
     await mount();
-    const end = fadeOut(items()[0] as HTMLElement);
+    switchWhileFading(0, 1);
+    expect(showsOf(warn)).toBe(0);
+    clickDone();
+    expect(showsOf(warn)).toBe(1);
+  });
+
+  test("E6: a paused animation on a hidden item never holds the read back", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    transitionSheet();
+    const first = items()[0] as HTMLElement;
+    first.querySelector("p")?.classList.add("visible");
+    // Paused: finite, but its `finished` never settles.
+    const paused = { finished: new Promise(() => undefined), effect: { getComputedTiming: () => ({ endTime: 400 }) } };
+    first.getAnimations = () => [paused as unknown as Animation];
+    await mount();
     chips()[1]?.click();
     chips()[2]?.click();
     await settle();
-    expect(showsOf(warn)).toBe(0);
-    end();
-    await settle();
     expect(showsOf(warn)).toBe(1);
   });
 
-  test("E2: Done drops a check still waiting on a fade: nothing is read or warned after it", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  test("E6: after the first warning nothing is read again in the mount, across Done and Edit", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
     transitionSheet();
-    items()[0]?.querySelector("p")?.classList.add("visible");
+    items()[2]?.querySelector("p")?.classList.add("visible");
     await mount();
-    const end = fadeOut(items()[0] as HTMLElement);
     chips()[1]?.click();
+    const read = vi.spyOn(globalThis, "getComputedStyle");
+    /** Reads of an item's descendants: only the host-shows check makes them. */
+    const descendantReads = () =>
+      read.mock.calls.filter(([node]) => items().some((item) => item !== node && item.contains(node))).length;
     clickDone();
-    end();
-    await settle();
-    expect(showsOf(warn)).toBe(0);
+    await clickEdit();
+    chips()[3]?.click();
+    chips()[4]?.click();
+    clickDone();
+    expect(descendantReads()).toBe(0);
   });
 
-  test("D9: a dressed copy that turns nested when its outer document arrives gives its markup back before the other copy is dressed", async () => {
+  test("D9, E5: never two stacks when the in-item copy's outer document arrives, and the top-level copy stays the stack", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const outer = editable(OUTER);
     const card = { _key: "c1", title: "Card" };
@@ -2351,7 +2374,9 @@ describe("#106 follow-ups (E1 to E4)", () => {
       ) as HTMLElement;
     const before = nestedCopy().outerHTML;
     await mount();
-    expect(nestedCopy().classList.contains("cms-list--stack")).toBe(true);
+    // E5: the top-level copy is the stack from the start; the in-item copy is never dressed while it has one.
+    expect(topCopy().classList.contains("cms-list--stack")).toBe(true);
+    expect(nestedCopy().hasAttribute("class")).toBe(false);
     outerListed = true;
     addButton().click();
     await settle();
@@ -2366,5 +2391,91 @@ describe("#106 follow-ups (E1 to E4)", () => {
     clickDone();
     expect(nestedCopy().outerHTML).toBe(before);
     expect(topCopy().classList.contains("cms-list--stack")).toBe(false);
+  });
+
+  // ---------- E5: which copy is the stack, from the markup alone ----------
+
+  /** `inner` inside the one card of a list of `key` (OUTER: unknown until a swap brings it in; LOCKED: read-only). */
+  const cardsOf = (key: string, inner: string) => {
+    const outer = editable(key);
+    const card = { _key: "c1", title: "Card" };
+    return `<ul${attrs(outer.list("cards", { label: "Cards", noun: "card", plural: "cards" }))}><li${attrs(outer.item("cards", card, 0))}>${inner}</li></ul>`;
+  };
+  /** The slides with a field of the outer document in their first item: a swap of this page brings OUTER in. */
+  const withOuterNote = (html: string) => {
+    const holder = document.createElement("div");
+    holder.innerHTML = html;
+    holder
+      .querySelector("[data-edit-item]")
+      ?.insertAdjacentHTML("beforeend", `<span${attrs(editable(OUTER)("note", "text"))}>Note</span>`);
+    return holder.innerHTML;
+  };
+  const inItemCopy = () => document.querySelector<HTMLElement>(`[data-edit-item] > [data-edit-list="${LIST}"]`)!;
+  const topLevelCopies = () =>
+    [...document.querySelectorAll<HTMLElement>(`[data-edit-list="${LIST}"]`)].filter(
+      (node) => !node.parentElement?.closest("[data-edit-item]"),
+    );
+  const stackCopies = () => [...document.querySelectorAll<HTMLElement>(`[data-edit-list="${LIST}"].cms-list--stack`)];
+
+  test("E5 (round 2, scenario 1): an in-item copy first in markup never takes the stack from Y, through a swap", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    // X in a card of the outer document (not known yet, so X isn't nested), then Y and Z at the top level.
+    document.body.innerHTML = `<main id="page">${cardsOf(OUTER, render())}${render()}${render()}</main>`;
+    pageHtml = () => `${cardsOf(OUTER, render())}${withOuterNote(render())}${render()}`;
+    await mount();
+    expect(stackCopies()).toEqual([topLevelCopies()[0]]);
+    expect(inItemCopy().hasAttribute("class")).toBe(false);
+    // The swap brings the outer document in (X becomes a cell) and replaces every copy.
+    outerListed = true;
+    addButton().click();
+    await settle();
+    expect(arrayCalls.map((call) => call.op.kind)).toEqual(["insert"]);
+    expect(stackCopies()).toEqual([topLevelCopies()[0]]);
+    expect(document.querySelectorAll(`[data-edit-list="${LIST}"] > .cms-list__frame`)).toHaveLength(1);
+    expect(inItemCopy().hasAttribute("class")).toBe(false);
+    expect(chipNames()).toHaveLength(6);
+  });
+
+  test("E5 (round 2, scenario 2): an in-item copy that isn't nested (its outer list is read-only) never beats Y", async () => {
+    lockedListed = true;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    document.body.innerHTML = `<main id="page">${cardsOf(LOCKED, render())}${render()}</main>`;
+    /** No list chrome on the copy (its fields are dressed as any field). */
+    const undressed = () =>
+      !inItemCopy().hasAttribute("class") &&
+      inItemCopy().querySelector(":scope > .cms-root") === null &&
+      inItemCopy().querySelector(".cms-item") === null;
+    await mount();
+    expect(stackCopies()).toEqual([topLevelCopies()[0]]);
+    expect(undressed()).toBe(true);
+    expect(warn.mock.calls.filter((call) => String(call[0]).includes("more than once"))).toHaveLength(1);
+    clickDone();
+    await clickEdit();
+    expect(stackCopies()).toEqual([topLevelCopies()[0]]);
+    expect(undressed()).toBe(true);
+  });
+
+  test("E5 (round 2, scenario 3): dressing the stack never changes a plain copy's nested status under its chrome", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    // P: a plain copy in a card of the outer document (dressed as a top-level list while that document is unknown).
+    document.body.innerHTML = `<main id="page">${cardsOf(OUTER, plainCopy())}${render()}</main>`;
+    // The page the swap fetches has no cards: only the stack is replaced, and P keeps its records and chrome.
+    pageHtml = () => withOuterNote(render());
+    const plain = () => inItemCopy();
+    await mount();
+    expect(plain().classList.contains("cms-list")).toBe(true);
+    outerListed = true;
+    addButton().click();
+    await settle();
+    expect(arrayCalls.map((call) => call.op.kind)).toEqual(["insert"]);
+    expect(plain().classList.contains("cms-list")).toBe(true);
+    // P's own Move down is a move of a copy with chrome: it is announced as one.
+    plain()
+      .querySelector<HTMLButtonElement>(':scope > [data-edit-item] > .cms-item__tools [data-action="down"]')
+      ?.click();
+    await settle();
+    expect(arrayCalls.map((call) => call.op.kind)).toEqual(["insert", "move"]);
+    // (P's markup predates the Add: the page has no cards to swap it from.)
+    expect(liveText()).toMatch(/^Salt flats moved to position \d of \d\.$/);
   });
 });

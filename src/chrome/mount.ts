@@ -13,6 +13,13 @@
 // - A field save without `current` is a plain failure (Retry), never a blind take: taking a version there would make
 //   the next Retry overwrite another editor's change unseen. Its route is edit-gated, so the caller is owed `current`.
 //
+// Stacked-list copy and landing invariants (#106, review round 2 of #107; details at "Stacked lists" below):
+// - CLAIM. One copy per stacked list id carries `stack`: the one `stackCopy` picks from the markup alone (E5).
+//   A record's `nested` is written only by its own attach, so it always matches the chrome it carries.
+// - LANDING. An undo's landing, its announcement and its focus go to the stack's restored item when the stack holds it
+//   (E1, round 2 finding 6); otherwise to the copy the undo resolved.
+// - RELEASE. Dressing the chosen copy first detaches any other copy of the id still carrying `stack`.
+//
 // Publish readiness invariants (#84; the rules are in readiness-core.ts, the requests in readiness.ts, the sheet's own
 // at `openBulk`). Review round 6 of #101 (feat(chrome): publish readiness on the Publish sheet):
 // - CLAIMS. Only the open Publish sheet claims checks: `sheetOpened` for its rows. A write (`save`), a catch-up
@@ -1385,8 +1392,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
 
   /**
    * Nested means inside an item of a list the chrome dresses: under a list the editor can't edit, it is top-level.
-   * Worked out afresh from the markup each time it is read for a decision, as the outer list's access can change and a
-   * record scanned while not editing starts as not nested (E4).
+   * Worked out afresh at each attach of the list itself, as the outer list's access can change. Never for another
+   * record (E5): a record's `nested` changes only with its own attach, so it always matches the chrome it carries.
    */
   function settleNested(list: ListRecord): void {
     if (!list.insideItem) return;
@@ -1474,9 +1481,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   // ---------- Stacked lists (#83; the rules are list-stack-core.ts's and list-stack-row-core.ts's, the drawing
   // list-stack.ts's (the frame in the host list) and list-stack-row.ts's (the index in the bar)) ----------
   // Invariants:
-  // - One copy per id (D9): of the lists declaring `stack` with one `docKey:path`, only the first in markup order is
-  //   dressed (`dressList`, from `copiesOf`, at every scan, swap and refresh); the others get no list chrome at all, no
-  //   hide rule, and one `console.warn` per list per mount (`warnList`). Layout never decides which.
+  // - One copy per id (D9, E5): of the lists declaring `stack` with one `docKey:path`, only the one `stackCopy` picks
+  //   from the markup is dressed (`dressList`, at every scan, swap and refresh); the others get no list chrome at all,
+  //   no hide rule, and one `console.warn` per list per mount (`warnList`). Layout and access never decide which.
   // - One core state per list, keyed by its id (`docKey:path`), stepped through its one dressed copy, so the epoch a
   //   write captured is the list's. Done steps every
   //   state with `done`: all of it goes back but the epoch, which only grows for the mount's lifetime (F4), so an Add,
@@ -1519,13 +1526,17 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   //   E3: Enter on the current chip and that way back take only a dressed, editable field (`firstDressedField`), the
   //   first in page order; with none, Enter moves no focus and the way back reports nothing (Escape falls through).
   // - E1: a landing (`landed`) of an undo goes to `liveStack(id)`, never to the copy the undo resolved: with D9 only
-  //   that copy has a stack, and a plain copy may come first in markup.
-  // - E4: D9's first copy is chosen after every copy's `nested` is settled from the markup (`settleNested`), so a
-  //   nested copy not yet attached (scanned while not editing, or later in the mount's list) never counts as first.
-  //   A copy dressed before it turned nested is detached there, before the first is dressed; so is any other dressed
-  //   copy when the first is dressed (review round 1 of #107, finding 2). Claim: one copy per id carries `stack` at any
-  //   time; `stacks`, the row and the ratio observer are keyed by id (the observer by element), so the detached copy's
-  //   release (its own nodes and classes, `unobserveRatio` of its element, `queueRowLists`) never touches the first's.
+  //   that copy has a stack, and a plain copy may come first in markup. Round 2 finding 6: the announcement and focus
+  //   then follow the stack's restored item as well (`focusTools` finds no toolbar there: the row keeps focus).
+  // - E5 (supersedes E4): which copy is the stack is decided from the markup alone (`stackCopy`): a copy not inside a
+  //   list item (`insideItem`, fixed at scan) beats one inside an item, markup order within each group; an in-item copy
+  //   only with no top-level copy and not nested. Access never moves the stack between top-level copies. `nested` is
+  //   written only by a record's own attach (`settleNested` in `attachListRecord`), so it always matches the chrome the
+  //   record carries (round 2 finding 3). Claim: one copy per id carries `stack` at any time. Release: dressing the
+  //   chosen copy first detaches any other copy of the id still carrying `stack`; a copy not chosen is never dressed.
+  //   `stacks`, the row and the ratio observer are keyed by id (the observer by element), so the detached copy's
+  //   release (its own nodes and classes, `unobserveRatio` of its element, `queueRowLists`) never touches the chosen one's.
+  //   Known limit: two in-item copies with no top-level copy, whose outer lists' access changes, may re-pick.
   // - Bounds: one IntersectionObserver (created at the first stacked dressing, disconnected by Done and the disposer),
   //   one focusin, one focusout and one pointerdown listener on the document and one `change` listener on the media
   //   query, for the mount's lifetime.
@@ -1843,18 +1854,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       attachList(list, strings, handlers);
       return;
     }
-    // D9: one copy of a stacked list in the editor's render. The first in markup order is dressed; any other is left
-    // as the host rendered it. E4: every copy's nested status is settled first, so an unattached nested copy earlier in
-    // markup can't count as the first.
-    for (const other of lists) if (other.id === list.id) settleNested(other);
-    // Review round 1 of #107, finding 2: a copy still dressed that has turned nested (its outer document became
-    // editable) gives its markup back now, and so does any dressed copy that isn't the first when this one is about to
-    // be dressed (a copy earlier in markup came in): never two stacks, and a detach never runs after the first is dressed.
-    const first = copiesOf(list.id).find((copy) => copy.info.layout === "stack");
-    for (const other of lists) {
-      if (other.id === list.id && other !== first && other.stack && (other.nested || first === list)) other.detach?.();
-    }
-    if (first !== list) {
+    // D9, E5: one copy of a stacked list in the editor's render, picked from the markup alone (`stackCopy`); any other
+    // is left as the host rendered it.
+    if (stackCopy(list.id) !== list) {
       warnList(
         list,
         "stack-copy",
@@ -1862,6 +1864,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       );
       return;
     }
+    // Any other copy still dressed as the stack gives its markup back before this one is dressed: never two stacks.
+    for (const other of lists) if (other !== list && other.id === list.id && other.stack) other.detach?.();
     // B16: a dress of the list a chip drag runs in ends the drag, and the editor hears why.
     if (stackRow.dragging(list.id)) {
       stackRow.cancelDrag();
@@ -1883,6 +1887,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         stackRow.focusStop();
       },
       warn: (kind, message) => warnList(list, kind, message),
+      warned: (kind) => listWarnings.has(`${list.id} ${kind}`),
     };
     attachStack(list, strings, handlers, host);
     observeRatio(list);
@@ -2015,6 +2020,19 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       }
     }
     return undefined;
+  }
+
+  /**
+   * D9, E5: the copy of stacked list `id` that is the stack, from the markup alone. A copy not inside any list item
+   * (`insideItem`, from the scan) beats one inside an item; markup order decides within each group. An in-item copy is
+   * the stack only when the page has no top-level copy and it isn't nested (its outer list isn't editable, #28): its
+   * `nested` is the one its own last attach settled. Access never changes which top-level copy it is.
+   */
+  function stackCopy(id: string): ListRecord | undefined {
+    const stacked = lists
+      .filter((list) => list.id === id && list.info.layout === "stack" && list.element.isConnected)
+      .sort(byPageOrder);
+    return stacked.find((list) => !list.insideItem) ?? stacked.find((list) => !list.nested);
   }
 
   /** Every copy of a list on the page, in page order. */
@@ -3327,12 +3345,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     }
     clearTimeout(last.timer);
     // After `destroy()` the write only put the item back on the page: no announcement, toast or focus.
-    const fresh = copiesOf(last.listId)[copy];
-    const restored = itemByKey(fresh, itemKey);
     // E1: the landing goes to the dressed stack (D9: one copy), whichever copy the undo was pressed in or resolved:
-    // a plain copy earlier in markup has no stack to take it.
+    // a plain copy earlier in markup has no stack to take it. Round 2 finding 6: when the stack takes it, the
+    // announcement and focus follow the stack's restored item too, never the copy the undo resolved.
     const stack = liveStack(last.listId);
-    if (stack && itemByKey(stack, itemKey) && may("written", "dress")) {
+    const stacked = itemByKey(stack, itemKey);
+    if (stack && stacked && may("written", "dress")) {
       stackDispatch(stack, {
         type: "landed",
         kind: "undo",
@@ -3342,6 +3360,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         focusFree: focusIsFree(stack),
       });
     }
+    const fresh = stack && stacked ? stack : copiesOf(last.listId)[copy];
+    const restored = stack && stacked ? stacked : itemByKey(fresh, itemKey);
     if (fresh && restored) {
       if (may("written", "announce")) {
         toast.announce(
