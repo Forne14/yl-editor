@@ -2518,4 +2518,41 @@ describe("#106 follow-ups (E1 to E6)", () => {
     // (P's markup predates the Add: the page has no cards to swap it from.)
     expect(liveText()).toMatch(/^Salt flats moved to position \d of \d\.$/);
   });
+
+  test("round 3 finding 2: an in-item copy not attached yet, earlier in markup in an editable list, never takes the stack", async () => {
+    lockedListed = true;
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const quotes: EditableListAttrs = { label: "Quotes", noun: "quote", plural: "quotes", itemLabel: "title" };
+    // A: a copy in a quote of the editable extra list (a cell, nested); B: a copy in a card of a read-only list, the
+    // stack (no copy is top-level).
+    const page = () => {
+      const holder = document.createElement("div");
+      holder.innerHTML = renderList("extra", extraSlides, quotes);
+      holder.querySelector("[data-edit-item]")?.insertAdjacentHTML("beforeend", render());
+      return `${holder.innerHTML}${cardsOf(LOCKED, render())}`;
+    };
+    pageHtml = page;
+    document.body.innerHTML = `<main id="page">${page()}</main>`;
+    const copyB = () =>
+      [...document.querySelectorAll<HTMLElement>(`[data-edit-list="${LIST}"]`)].find((node) =>
+        node.parentElement?.closest(`[data-edit-list="${LOCKED}:cards"]`),
+      ) as HTMLElement;
+    await mount();
+    expect(stackCopies()).toEqual([copyB()]);
+    // A write to the extra list lands after Done: it is scanned again while not editing, so A's new record comes last
+    // in the mount's list and no attach of its own has worked out that it is nested.
+    let release = () => undefined as void;
+    arrayGate = new Promise<void>((resolve) => (release = resolve));
+    extraList()
+      .querySelector<HTMLButtonElement>(':scope > [data-edit-item] > .cms-item__tools [data-action="down"]')
+      ?.click();
+    await settle();
+    clickDone();
+    release();
+    await settle();
+    expect(arrayCalls.map((call) => call.op.kind)).toEqual(["move"]);
+    await clickEdit();
+    expect(stackCopies()).toEqual([copyB()]);
+    expect(document.querySelectorAll(`[data-edit-list="${LIST}"] > .cms-list__frame`)).toHaveLength(1);
+  });
 });
