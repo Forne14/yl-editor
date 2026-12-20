@@ -1,0 +1,1611 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Stacked lists addendum: phone tools, tag, fade cue, strip placement (#83)</title>
+    <meta
+      name="claude:search"
+      content="A design addendum for editing stacked slideshow lists: rendered phone and desktop mock-ups comparing where an item's tools open, where the list tag sits, a fade cue on a scrolling strip of chips, and where the strip docks. Each section shows options side by side with a recommendation."
+    />
+    <style>
+      /* ---------- Document (the page you read) ---------- */
+      :root {
+        --fg: #16181d;
+        --muted: #5b6170;
+        --line: #d5d8e0;
+        --accent: #2557d6;
+        --good: #1f7a45;
+        --bad: #b42318;
+        --paper: #fbfaf7;
+        font:
+          16px/1.55 ui-sans-serif,
+          system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+        color: var(--fg);
+        background: var(--paper);
+      }
+      body {
+        margin: 0;
+      }
+      body.doc main {
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 40px 24px 96px;
+      }
+      body.doc h1 {
+        font-size: 1.9rem;
+        line-height: 1.2;
+        margin: 0 0 8px;
+      }
+      body.doc h2 {
+        font-size: 1.35rem;
+        margin: 56px 0 12px;
+        padding-top: 16px;
+        border-top: 1px solid var(--line);
+      }
+      body.doc h3 {
+        font-size: 1.1rem;
+        margin: 28px 0 8px;
+      }
+      body.doc p,
+      body.doc li {
+        max-width: 74ch;
+      }
+      .lede {
+        color: var(--muted);
+        font-size: 1.05rem;
+      }
+      code {
+        font:
+          0.88em ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+        background: #eef0f4;
+        padding: 1px 4px;
+        border-radius: 4px;
+      }
+      .sentence {
+        margin: 20px 0;
+        padding: 14px 20px;
+        border-left: 4px solid var(--accent);
+        background: #fff;
+        font-size: 1.15rem;
+      }
+      .shots {
+        display: grid;
+        gap: 16px;
+        margin: 16px 0;
+      }
+      .shots--2 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .shots--3 {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      .shots--phones {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        align-items: start;
+      }
+      figure {
+        margin: 0;
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 10px;
+      }
+      figure img {
+        display: block;
+        width: 100%;
+        height: auto;
+        border-radius: 4px;
+      }
+      figcaption {
+        margin-top: 6px;
+        font-size: 0.85rem;
+        color: var(--muted);
+      }
+      .opt {
+        margin: 32px 0;
+        padding: 20px 24px;
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+      }
+      .opt--rec {
+        border: 2px solid var(--accent);
+      }
+      .opt > h3 {
+        margin-top: 0;
+      }
+      .pill {
+        display: inline-block;
+        font-size: 0.78rem;
+        font-weight: 600;
+        padding: 2px 8px;
+        border-radius: 999px;
+        vertical-align: middle;
+        margin-left: 8px;
+        background: var(--accent);
+        color: #fff;
+      }
+      .pill--no {
+        background: #eef0f4;
+        color: var(--muted);
+      }
+      .pros,
+      .cons {
+        margin: 6px 0;
+        padding-left: 20px;
+      }
+      .pros li::marker {
+        content: "+  ";
+        color: var(--good);
+        font-weight: 700;
+      }
+      .cons li::marker {
+        content: "\2013  ";
+        color: var(--bad);
+        font-weight: 700;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        background: #fff;
+        font-size: 0.93rem;
+      }
+      th,
+      td {
+        text-align: left;
+        vertical-align: top;
+        padding: 8px 10px;
+        border: 1px solid var(--line);
+      }
+      th {
+        background: #f1f3f7;
+      }
+      td:first-child {
+        width: 17%;
+        font-weight: 600;
+      }
+      .q {
+        margin: 12px 0;
+        padding: 12px 16px;
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+      }
+      .q b {
+        display: block;
+      }
+      pre {
+        background: #f1f3f7;
+        padding: 10px 12px;
+        border-radius: 6px;
+        overflow-x: auto;
+        font-size: 0.85rem;
+      }
+      a {
+        color: var(--accent);
+      }
+      @media (max-width: 860px) {
+        .shots--2,
+        .shots--3,
+        .shots--phones {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      /* ---------- The mock (a host page with the chrome drawn over it, in the Ink bar theme) ----------
+         Loaded alone with ?frame=<opt>-<size>-<theme> at the window's size, it is what the screenshots show. The
+         chrome parts use classes and custom properties only (no style= on them), as the real chrome must. */
+      body.mock {
+        --ink: #1a1310;
+        --ink-2: #2a201b;
+        --cream: #efe7dc;
+        --muted-ink: #b5a799;
+        --rule: #54443a;
+        --gold: #c9a14a;
+        --cinnabar: #9e2f1d;
+        --danger: #f29ab0;
+        --page: #f3eee6;
+        --page-fg: #1a1310;
+        --mark: var(--cinnabar);
+        --halo: rgb(255 255 255 / 70%);
+        --chrome: var(--ink);
+        --chrome-line: #4a3b33;
+        --hero-fg: #1a1310;
+        font:
+          400 15px/1.4 "Manrope",
+          ui-sans-serif,
+          system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+        width: 100vw;
+        height: 100vh;
+        overflow: hidden;
+        position: relative;
+        background: var(--page);
+        color: var(--page-fg);
+      }
+      body.mock[data-theme="dark"] {
+        --page: #140f0d;
+        --page-fg: #efe7dc;
+        --mark: var(--gold);
+        --halo: rgb(0 0 0 / 55%);
+        --chrome: var(--ink-2);
+        --chrome-line: #54443a;
+        --hero-fg: #efe7dc;
+      }
+      .mock *,
+      .mock *::before,
+      .mock *::after {
+        box-sizing: border-box;
+      }
+      .mock button {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+      }
+      .site {
+        position: absolute;
+        inset: 0 0 auto 0;
+        height: 64px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 32px;
+        border-bottom: 1px solid color-mix(in srgb, var(--page-fg) 14%, transparent);
+      }
+      .site b {
+        font:
+          600 20px/1 "Iowan Old Style",
+          Palatino,
+          Georgia,
+          serif;
+        letter-spacing: 0.01em;
+      }
+      .site nav {
+        display: flex;
+        gap: 28px;
+        font-size: 14px;
+      }
+      .mock[data-size="phone"] .site {
+        height: 56px;
+        padding: 0 20px;
+      }
+      .mock[data-size="phone"] .site nav {
+        display: none;
+      }
+      .mock[data-size="phone"] .site::after {
+        content: "";
+        width: 22px;
+        height: 12px;
+        border-block: 2px solid currentcolor;
+        background: linear-gradient(currentcolor, currentcolor) center / 100% 2px no-repeat;
+      }
+      /* The hero: full-bleed, clipped, slides stacked on each other. The host's own CSS. */
+      .hero {
+        position: absolute;
+        inset: 64px 0 0 0;
+        overflow: hidden;
+        color: var(--hero-fg);
+      }
+      .mock[data-size="phone"] .hero {
+        top: 56px;
+      }
+      .slide {
+        position: absolute;
+        inset: 0;
+        opacity: 0;
+      }
+      .slide.on {
+        opacity: 1;
+      }
+      .slide .scrim {
+        position: absolute;
+        inset: 0;
+      }
+      .copy {
+        position: absolute;
+        left: 72px;
+        bottom: 196px;
+        max-width: 640px;
+        display: grid;
+        gap: 14px;
+        justify-items: start;
+        z-index: 2;
+      }
+      .copy h2 {
+        margin: 0 0 8px;
+        font:
+          500 64px/1.04 "Iowan Old Style",
+          Palatino,
+          Georgia,
+          serif;
+        letter-spacing: -0.01em;
+      }
+      .copy p {
+        margin: 0;
+        font-size: 17px;
+      }
+      .mock[data-size="phone"] .copy {
+        left: 28px;
+        right: 28px;
+        bottom: 276px;
+        gap: 12px;
+      }
+      .mock[data-size="phone"] .copy h2 {
+        font-size: 36px;
+      }
+      .mock[data-size="phone"] .copy p {
+        font-size: 15px;
+      }
+      .fld {
+        outline: 2px dashed var(--mark);
+        outline-offset: 4px;
+        border-radius: 8px;
+        display: block;
+        width: fit-content;
+      }
+      /* Slide photographs, as gradients. Dark theme: dusk. Light theme: sun-bleached. */
+      .s1 {
+        background:
+          radial-gradient(60% 40% at 72% 52%, #f6d8a8, transparent 70%),
+          linear-gradient(180deg, #2b3a5a 0%, #c98a6a 52%, #e8c9a0 55%, #39424f 55.3%, #1b2028 100%);
+      }
+      .s2 {
+        background:
+          radial-gradient(40% 30% at 30% 45%, #f2b66a55, transparent 70%),
+          linear-gradient(180deg, #0f2433 0%, #1f4a5e 52%, #0c1b25 52.3%, #16323f 100%);
+      }
+      .s3 {
+        background: radial-gradient(50% 55% at 68% 64%, #ffb04a, #b43a14 38%, #2a0f08 78%);
+      }
+      .s4 {
+        background:
+          radial-gradient(70% 60% at 25% 30%, #a08a6c55, transparent 70%), linear-gradient(135deg, #6b5a46, #241b14);
+      }
+      .s5 {
+        background:
+          radial-gradient(45% 40% at 60% 40%, #ffc47a88, transparent 70%),
+          linear-gradient(180deg, #f2a65a 0%, #c4523a 48%, #3a1f2e 48.3%, #1b1016 100%);
+      }
+      .s6 {
+        background: linear-gradient(180deg, #3d4f63, #8aa0ad 55%, #24313a 55.3%, #131b21);
+      }
+      .s7 {
+        background: linear-gradient(135deg, #7a3a2a, #d28a4a 60%, #3a1f14);
+      }
+      .s8 {
+        background: linear-gradient(180deg, #17202b, #35506b 60%, #0c1219 60.3%, #0c1219);
+      }
+      body[data-theme="light"] .s1 {
+        background:
+          radial-gradient(60% 40% at 72% 52%, #fff4dc, transparent 70%),
+          linear-gradient(180deg, #cfe0f0 0%, #f2d6c0 52%, #f6e3cf 55%, #c9d0d8 55.3%, #aeb7c2 100%);
+      }
+      body[data-theme="light"] .s2 {
+        background: linear-gradient(180deg, #d7e8ea 0%, #a9cdd5 52%, #7fa8b3 52.3%, #8fb7c0 100%);
+      }
+      body[data-theme="light"] .s3 {
+        background: radial-gradient(50% 55% at 68% 64%, #fff0c8, #f0b07a 40%, #d98a62 80%);
+      }
+      body[data-theme="light"] .s4 {
+        background: linear-gradient(135deg, #f0e8da, #cbbca5);
+      }
+      body[data-theme="light"] .s5 {
+        background: linear-gradient(180deg, #fbdcb6 0%, #eea98f 48%, #c98f8a 48.3%, #a8737a 100%);
+      }
+      body[data-theme="light"] .s6 {
+        background: linear-gradient(180deg, #dfe6ea, #c4d0d6 55%, #a6b4bc 55.3%, #93a1ab);
+      }
+      body[data-theme="light"] .s7 {
+        background: linear-gradient(135deg, #f4cfb8, #eab27e 60%, #cc9970);
+      }
+      body[data-theme="light"] .s8 {
+        background: linear-gradient(180deg, #dbe3ee, #b9c9de 60%, #9fb0c6 60.3%, #9fb0c6);
+      }
+      /* The host's own page dots: what a slideshow already draws (option B only). */
+      .hostdots {
+        position: absolute;
+        left: 50%;
+        bottom: 100px;
+        transform: translateX(-50%);
+        display: flex;
+        gap: 10px;
+        z-index: 2;
+      }
+      .hostdots i {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: color-mix(in srgb, var(--hero-fg) 45%, transparent);
+      }
+      .hostdots i.on {
+        background: var(--hero-fg);
+      }
+
+      /* ---- The chrome, Ink bar theme (tokens from the portfolio theme.css) ---- */
+      .bar {
+        position: absolute;
+        z-index: 20;
+        left: 16px;
+        right: 16px;
+        bottom: 16px;
+        height: 60px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 0 12px 0 16px;
+        border-radius: 12px;
+        background: var(--chrome);
+        color: var(--cream);
+        box-shadow: 0 12px 32px rgb(20 15 13 / 38%);
+      }
+      .bar p {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .bar small {
+        display: block;
+        margin-top: 2px;
+        font-size: 13px;
+        font-weight: 400;
+        color: var(--muted-ink);
+      }
+      .bar .btns {
+        display: flex;
+        gap: 8px;
+      }
+      .bar button {
+        height: 44px;
+        padding: 0 16px;
+        border: 1px solid var(--chrome-line);
+        border-radius: 8px;
+        background: transparent;
+        font-weight: 600;
+      }
+      .bar button.pub {
+        background: var(--gold);
+        border-color: var(--gold);
+        color: #140f0d;
+      }
+      .bar button.dis {
+        color: var(--danger);
+      }
+      .mock[data-size="phone"] .bar {
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 130px;
+        flex-direction: column;
+        align-items: stretch;
+        justify-content: flex-start;
+        gap: 10px;
+        padding: 14px 16px 34px;
+        border-radius: 14px 14px 0 0;
+      }
+      .mock[data-size="phone"] .bar .btns button {
+        flex: 1;
+        padding: 0;
+      }
+      .mock[data-size="phone"] .bar small {
+        display: none;
+      }
+      .mock[data-size="phone"] .bar::after {
+        content: "";
+        position: absolute;
+        left: 50%;
+        bottom: 8px;
+        width: 134px;
+        height: 5px;
+        margin-left: -67px;
+        border-radius: 3px;
+        background: color-mix(in srgb, var(--cream) 70%, transparent);
+      }
+
+      /* One frame on the list box, held inside the clipping ancestor, the safe area and the bar. */
+      .frame {
+        position: absolute;
+        z-index: 5;
+        inset: 76px 12px 88px 12px;
+        border: 2px dashed var(--mark);
+        border-radius: 12px;
+        box-shadow:
+          0 0 0 1px var(--halo),
+          inset 0 0 0 1px var(--halo);
+        pointer-events: none;
+      }
+      .mock[data-size="phone"] .frame {
+        inset: 66px 10px 140px 10px;
+      }
+      .tag {
+        position: absolute;
+        z-index: 7;
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        padding: 5px 10px;
+        border-radius: 8px;
+        background: var(--gold);
+        color: #140f0d;
+        font-size: 13px;
+        font-weight: 600;
+        white-space: pre;
+      }
+      body[data-theme="light"] .tag {
+        background: var(--cinnabar);
+        color: #fff;
+      }
+
+      .chrome-surface {
+        background: var(--chrome);
+        color: var(--cream);
+        border: 1px solid var(--chrome-line);
+        box-shadow: 0 12px 32px rgb(20 15 13 / 38%);
+      }
+      .ibtn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 44px;
+        height: 44px;
+        padding: 0;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--cream);
+      }
+      .ibtn svg {
+        width: 20px;
+        height: 20px;
+        fill: none;
+        stroke: currentcolor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .ibtn.danger {
+        color: var(--danger);
+      }
+      .ibtn[aria-disabled="true"] {
+        opacity: 0.45;
+      }
+      .ibtn:hover {
+        background: color-mix(in srgb, var(--cream) 12%, transparent);
+      }
+      .ibtn.txt {
+        gap: 6px;
+        padding: 0 12px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .sep {
+        width: 1px;
+        height: 24px;
+        flex: none;
+        background: var(--chrome-line);
+      }
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        flex: none;
+        height: 44px;
+        padding: 0 14px 0 8px;
+        border: 1px solid var(--chrome-line);
+        border-radius: 8px;
+        background: transparent;
+        color: var(--cream);
+        font-size: 13px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .chip i {
+        display: inline-grid;
+        place-items: center;
+        width: 26px;
+        height: 26px;
+        border-radius: 6px;
+        background: color-mix(in srgb, var(--cream) 14%, transparent);
+        font-style: normal;
+        font-size: 12px;
+      }
+      .chip[aria-current="true"] {
+        background: var(--gold);
+        border-color: var(--gold);
+        color: #140f0d;
+      }
+      .chip[aria-current="true"] i {
+        background: #140f0d;
+        color: var(--gold);
+      }
+      .chip svg,
+      .card svg {
+        fill: none;
+        stroke: currentcolor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .ibtn.gold {
+        color: var(--gold);
+      }
+      .chip.add {
+        padding: 0 14px;
+        border-style: dashed;
+        color: var(--gold);
+      }
+      .chip.add[aria-disabled="true"] {
+        opacity: 0.5;
+        color: var(--cream);
+      }
+      /* A1: the strip */
+      .strip {
+        position: absolute;
+        z-index: 8;
+        left: 50%;
+        transform: translateX(-50%);
+        max-width: calc(100% - 56px);
+        bottom: 104px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 8px 6px 14px;
+        border-radius: 12px;
+      }
+      .strip .lbl {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--gold);
+        margin-right: 4px;
+      }
+      .chips {
+        display: flex;
+        gap: 6px;
+        min-width: 0;
+        overflow-x: auto;
+        scrollbar-width: none;
+      }
+      .tools {
+        display: flex;
+        margin-left: 0;
+        flex: none;
+      }
+      .mock[data-size="phone"] .strip {
+        left: 18px;
+        right: 18px;
+        transform: none;
+        max-width: none;
+        bottom: 154px;
+        padding: 6px;
+      }
+      .mock[data-size="phone"] .strip .lbl,
+      .mock[data-size="phone"] .strip .tools,
+      .mock[data-size="phone"] .strip .sep {
+        display: none;
+      }
+      .mock[data-size="phone"] .chips {
+        mask-image: linear-gradient(90deg, #000 88%, transparent);
+      }
+      .pop {
+        position: absolute;
+        z-index: 9;
+        display: flex;
+        padding: 4px;
+        border-radius: 12px;
+      }
+      .pop .ibtn.txt {
+        flex: 1;
+        flex-direction: column;
+        height: 56px;
+        gap: 2px;
+        font-size: 11px;
+        font-weight: 600;
+        padding: 0 8px;
+      }
+      .pop .who {
+        position: absolute;
+        top: -10px;
+        left: 14px;
+        padding: 2px 8px;
+        border-radius: 6px;
+        background: var(--gold);
+        color: #140f0d;
+        font-size: 11px;
+        font-weight: 700;
+      }
+      body[data-theme="light"] .pop .who {
+        background: var(--cinnabar);
+        color: #fff;
+      }
+      .toast {
+        position: absolute;
+        z-index: 30;
+        left: 50%;
+        bottom: 176px;
+        transform: translateX(-50%);
+        max-width: calc(100% - 32px);
+        padding: 10px 16px;
+        border-radius: 10px;
+        background: var(--chrome);
+        color: var(--cream);
+        border: 1px solid var(--danger);
+        font-size: 14px;
+        box-shadow: 0 12px 32px rgb(20 15 13 / 38%);
+      }
+      .mock[data-size="phone"] .toast {
+        bottom: 226px;
+        width: calc(100% - 32px);
+      }
+      .nope {
+        position: absolute;
+        z-index: 3;
+        left: 28px;
+        top: 92px;
+        padding: 6px 10px;
+        border-radius: 8px;
+        background: rgb(20 15 13 / 78%);
+        color: var(--cream);
+        font-size: 12px;
+      }
+      :focus-visible {
+        outline: 2px solid var(--gold);
+        outline-offset: 2px;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .chip,
+        .ibtn {
+          transition: background-color 120ms ease;
+        }
+      }
+
+      /* ---------- Addendum (#83): phone strip, tag, cue, rest placement, tall hero ---------- */
+      .mock .ftag {
+        top: 74px;
+        right: 18px;
+      }
+      .mock[data-size="desk"] .ftag {
+        top: 88px;
+        right: 26px;
+      }
+      .mock .chips {
+        position: relative;
+      }
+      .chip .dots {
+        display: grid;
+        place-items: center;
+        width: 28px;
+        height: 28px;
+        margin-left: 2px;
+        border-radius: 6px;
+      }
+      .chip .dots svg {
+        width: 18px;
+        height: 18px;
+      }
+      .chip .dots.on {
+        background: #140f0d;
+        color: var(--gold);
+      }
+      .pstrip {
+        position: absolute;
+        z-index: 8;
+        left: 18px;
+        right: 18px;
+        bottom: 154px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px;
+        border-radius: 12px;
+      }
+      .pstrip.top {
+        bottom: auto;
+        top: 108px;
+      }
+      .pstrip.top2 {
+        bottom: auto;
+        top: 180px;
+      }
+      .pstrip .chips {
+        flex: 1;
+        min-width: 0;
+      }
+      .mock .pstrip .chips {
+        mask-image: none;
+      }
+      .mock .pstrip .chips.cue-s {
+        --fade: 20px;
+      }
+      .mock .pstrip .chips.cue-m {
+        --fade: 40px;
+      }
+      .mock .pstrip .chips.cue-s,
+      .mock .pstrip .chips.cue-m {
+        mask-image: linear-gradient(
+          90deg,
+          transparent 0,
+          #000 var(--fade),
+          #000 calc(100% - var(--fade)),
+          transparent 100%
+        );
+      }
+      .ptools {
+        flex: 1;
+        display: flex;
+        gap: 2px;
+      }
+      .ptools .ibtn.txt {
+        flex: 1;
+        flex-direction: column;
+        gap: 1px;
+        height: 44px;
+        padding: 0 4px;
+        font-size: 11px;
+      }
+      .ptools .ibtn svg {
+        width: 18px;
+        height: 18px;
+      }
+      .chip.open {
+        padding: 0 4px 0 8px;
+        gap: 4px;
+      }
+      .chip.open .ibtn {
+        min-width: 40px;
+        height: 40px;
+        color: #140f0d;
+      }
+      .chip.open .ibtn.danger {
+        color: #7a1608;
+      }
+      .pop.t2pop {
+        top: 108px;
+        left: 18px;
+        right: 18px;
+      }
+      .mock .low .copy {
+        bottom: 186px;
+      }
+      .mock[data-size="phone"] .low .copy {
+        bottom: 186px;
+      }
+      /* P14: a hero taller than the window, scrolled halfway. The page moves; the chrome's frame is clamped. */
+      .pg {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 0;
+        height: 1860px;
+        transform: translateY(-480px);
+      }
+      .mock .hero.tall {
+        top: 56px;
+        bottom: auto;
+        height: 1800px;
+      }
+      .mock .tall .copy {
+        top: 860px;
+        bottom: auto;
+      }
+      .mock .frame.pin {
+        inset: 10px 10px 140px 10px;
+      }
+      .mock .ftag.pin {
+        top: 18px;
+      }
+      .pg .pstrip {
+        top: 1740px;
+        bottom: auto;
+      }
+      /* Document additions */
+      .shots--3 figure img.wide {
+        border: 1px solid var(--line);
+      }
+      .note {
+        margin: 12px 0;
+        padding: 10px 14px;
+        background: #fff;
+        border: 1px dashed var(--line);
+        border-radius: 8px;
+        font-size: 0.93rem;
+        color: var(--muted);
+      }
+      .rec {
+        margin: 16px 0;
+        padding: 12px 16px;
+        background: #f3f7ff;
+        border-left: 4px solid var(--accent);
+        border-radius: 0 8px 8px 0;
+      }
+    </style>
+  </head>
+  <body class="doc">
+    <main>
+      <h1>Addendum to the stacked-lists board (#83): phone tools, the tag, the fade cue, the strip at rest</h1>
+      <p class="lede">
+        Four open questions from the build policy (<code>docs/specs/2026-12-83-stacked-lists-policy.md</code>: R5, R9,
+        P14, P15, Q3, Q4), drawn on the approved board's option A1 with the same mock-up, Ink bar theme, 1280&times;800
+        and 390&times;844, light and dark. Every image is a Chromium render (Playwright) of this page loaded as
+        <code>?frame=&lt;option&gt;-&lt;desk|phone&gt;-&lt;light|dark&gt;</code>; click an image to load that frame
+        live. The slides are the board's (Salt flats to Lisbon, current slide 3 of 5, caption low on the slide). No new
+        visible copy is introduced, except where marked <b>proposed copy</b> (accessible names only).
+      </p>
+      <div class="note">
+        Mock-ups, not the product: they show where things sit, not the final chrome. Strip, tag and fade are drawn by
+        this page's own CSS with the board's tokens.
+      </div>
+      <h2>1. Phone tools: where they open so they never cover the slide's fields (R9, Q3)</h2>
+      <p>
+        On the board the open tools were a row above the strip, and with the caption sitting low they covered it. Three
+        ways out. The strip is the same size in all of them (one 58px row above the bar). The current chip now carries
+        the &ldquo;&middot;&middot;&middot;&rdquo; button that opens the tools (R5).
+      </p>
+      <div class="opt">
+        <h3>T0 &middot; Today on the board (for comparison)</h3>
+        <div class="shots shots--3">
+          <figure>
+            <a href="?frame=t0-phone-dark&open=1"
+              ><img src="2026-12-stacked-lists-addendum-t0-phone-dark.png" alt="T0, 390: tools above the strip, dark"
+            /></a>
+            <figcaption>T0, 390: tools above the strip, dark</figcaption>
+          </figure>
+          <figure>
+            <a href="?frame=t0-phone-light&open=1"
+              ><img src="2026-12-stacked-lists-addendum-t0-phone-light.png" alt="T0, 390: tools above the strip, light"
+            /></a>
+            <figcaption>T0, 390: tools above the strip, light</figcaption>
+          </figure>
+        </div>
+        <p><b>The editor sees:</b> the four tools in a row above the strip, on top of the caption. Fails R9.</p>
+      </div>
+      <div class="opt opt--rec">
+        <h3>T1 &middot; The tools replace the chips, in place <span class="pill">recommended</span></h3>
+        <div class="shots shots--3">
+          <figure>
+            <a href="?frame=t1-phone-dark&open=1"
+              ><img src="2026-12-stacked-lists-addendum-t1-phone-dark.png" alt="T1, 390: tools in the strip, dark"
+            /></a>
+            <figcaption>T1, 390: tools in the strip, dark</figcaption>
+          </figure>
+          <figure>
+            <a href="?frame=t1-phone-light&open=1"
+              ><img src="2026-12-stacked-lists-addendum-t1-phone-light.png" alt="T1, 390: tools in the strip, light"
+            /></a>
+            <figcaption>T1, 390: tools in the strip, light</figcaption>
+          </figure>
+        </div>
+        <p>
+          <b>The editor sees:</b> tap &ldquo;&middot;&middot;&middot;&rdquo; on the current chip and the chip row turns
+          into one row of four tools (Earlier, Later, Duplicate, Remove, each with its icon and word) with a close
+          control (&times;) at the start. The strip does not grow and nothing moves; the slide above is untouched. Tap
+          &times; and the chips come back. To go to another slide you close first (one extra tap).
+        </p>
+        <p class="note">
+          Proposed copy: the accessible name of the close control, &ldquo;Close actions&rdquo; (icon only, no visible
+          word). Earlier, Later, Duplicate, Remove are the board&rsquo;s words.
+        </p>
+      </div>
+      <div class="opt">
+        <h3>T2 &middot; The tools open above the strip, and the block moves to the top of the hero while open</h3>
+        <div class="shots shots--3">
+          <figure>
+            <a href="?frame=t2-phone-dark&open=1"
+              ><img
+                src="2026-12-stacked-lists-addendum-t2-phone-dark.png"
+                alt="T2, 390: tools and strip at the top, dark"
+            /></a>
+            <figcaption>T2, 390: tools and strip at the top, dark</figcaption>
+          </figure>
+          <figure>
+            <a href="?frame=t2-phone-light&open=1"
+              ><img
+                src="2026-12-stacked-lists-addendum-t2-phone-light.png"
+                alt="T2, 390: tools and strip at the top, light"
+            /></a>
+            <figcaption>T2, 390: tools and strip at the top, light</figcaption>
+          </figure>
+        </div>
+        <p>
+          <b>The editor sees:</b> the strip leaves the bottom, and the tools row and the strip stack under the tag at
+          the top of the frame; they come back down on close. The caption is clear. But anything the slide has in its
+          top third is now covered, the strip jumps about 450px, and the thumb has to follow it.
+        </p>
+      </div>
+      <div class="opt">
+        <h3>T3 &middot; My other idea: the current chip unfolds into its own tools</h3>
+        <div class="shots shots--3">
+          <figure>
+            <a href="?frame=t3-phone-dark&open=1"
+              ><img src="2026-12-stacked-lists-addendum-t3-phone-dark.png" alt="T3, 390: the chip unfolds, dark"
+            /></a>
+            <figcaption>T3, 390: the chip unfolds, dark</figcaption>
+          </figure>
+          <figure>
+            <a href="?frame=t3-phone-light&open=1"
+              ><img src="2026-12-stacked-lists-addendum-t3-phone-light.png" alt="T3, 390: the chip unfolds, light"
+            /></a>
+            <figcaption>T3, 390: the chip unfolds, light</figcaption>
+          </figure>
+        </div>
+        <p>
+          <b>The editor sees:</b> tapping &ldquo;&middot;&middot;&middot;&rdquo; widens the gold chip in the row to show
+          icon-only tools and a &times;. The neighbouring chips stay visible at both ends (with the fade cue) so the
+          editor keeps their place, and Add steps aside while open. Strip size unchanged. Cost: icons only, no
+          &ldquo;Earlier&rdquo; and &ldquo;Later&rdquo; words (the policy rules those as visible words on the phone,
+          P30), and the unfolded chip is wide, so the row has to scroll under the thumb.
+        </p>
+      </div>
+      <div class="rec">
+        <b>Recommendation: T1.</b> Nothing on screen moves except the strip&rsquo;s own contents, it keeps the ruled
+        words, and it cannot cover a field because it never takes more than the strip&rsquo;s footprint. T3 keeps more
+        context but gives up the words; T2 trades one covering problem for another.
+      </div>
+      <h2>2. The tag inside the frame, at its top inline end (P15)</h2>
+      <p>
+        The tag <code>Slides &middot; 5 of 8</code> (the label, how many items, how many at most) moves from the
+        frame&rsquo;s bottom edge to inside the frame at its top end, so it never sits near the strip or the tools.
+        Everything else is A1 at rest.
+      </p>
+      <div class="shots shots--2">
+        <figure>
+          <a href="?frame=tag-desk-dark"
+            ><img src="2026-12-stacked-lists-addendum-tag-desk-dark.png" alt="Tag, 1280, dark"
+          /></a>
+          <figcaption>Tag, 1280, dark</figcaption>
+        </figure>
+        <figure>
+          <a href="?frame=tag-desk-light"
+            ><img src="2026-12-stacked-lists-addendum-tag-desk-light.png" alt="Tag, 1280, light"
+          /></a>
+          <figcaption>Tag, 1280, light</figcaption>
+        </figure>
+      </div>
+      <div class="shots shots--phones">
+        <figure>
+          <a href="?frame=tag-phone-dark"
+            ><img src="2026-12-stacked-lists-addendum-tag-phone-dark.png" alt="Tag, 390, dark"
+          /></a>
+          <figcaption>Tag, 390, dark</figcaption>
+        </figure>
+        <figure>
+          <a href="?frame=tag-phone-light"
+            ><img src="2026-12-stacked-lists-addendum-tag-phone-light.png" alt="Tag, 390, light"
+          /></a>
+          <figcaption>Tag, 390, light</figcaption>
+        </figure>
+      </div>
+      <ul>
+        <li>
+          <b>1280:</b> a small gold (dark) or cinnabar (light) label in the frame&rsquo;s top right corner, clear of the
+          heading and caption on the left and of the strip below.
+        </li>
+        <li>
+          <b>390:</b> the same, 8px in. With T1 or T3 open it never meets the tools; with T2 the top block sits below
+          it.
+        </li>
+        <li>
+          <b>Limit:</b> a field in the slide&rsquo;s top right corner would sit under the tag (about 27px tall). The
+          board&rsquo;s slide has none. It is the same kind of risk as the strip at rest (section 4), only smaller.
+        </li>
+      </ul>
+      <div class="rec">
+        <b>Recommendation: inside the frame, top inline end,</b> as P15 says; it is out of the way in every option
+        above.
+      </div>
+      <h2>3. The fade at each scrolled edge of the phone strip (R5)</h2>
+      <p>
+        Opened on slide 3 of 5, the strip is scrolled so the current chip has a slice of slide 2 on its left and slide 4
+        on its right. The chip is placed 46px in from the left edge so the previous chip peeks out; this is also a
+        proposal, because the board put the current chip at the left edge and slides 1 and 2 had no sign at all. The
+        fade shows only at an edge that is scrolled: left when there is something to the left, right when there is
+        something to the right. Crops of the strip at twice the size, then the full screen for the subtle strength.
+      </p>
+      <div class="shots shots--3">
+        <figure>
+          <a href="?frame=cue-phone-dark&cue=n"
+            ><img src="2026-12-stacked-lists-addendum-cue-n-crop-dark.png" alt="No cue, 390, dark"
+          /></a>
+          <figcaption>No cue, 390, dark</figcaption>
+        </figure>
+        <figure>
+          <a href="?frame=cue-phone-dark&cue=s"
+            ><img src="2026-12-stacked-lists-addendum-cue-s-crop-dark.png" alt="Subtle, 20px fade, 390, dark"
+          /></a>
+          <figcaption>Subtle, 20px fade, 390, dark</figcaption>
+        </figure>
+        <figure>
+          <a href="?frame=cue-phone-dark&cue=m"
+            ><img src="2026-12-stacked-lists-addendum-cue-m-crop-dark.png" alt="Strong, 40px fade, 390, dark"
+          /></a>
+          <figcaption>Strong, 40px fade, 390, dark</figcaption>
+        </figure>
+        <figure>
+          <a href="?frame=cue-phone-light&cue=n"
+            ><img src="2026-12-stacked-lists-addendum-cue-n-crop-light.png" alt="No cue, 390, light"
+          /></a>
+          <figcaption>No cue, 390, light</figcaption>
+        </figure>
+        <figure>
+          <a href="?frame=cue-phone-light&cue=s"
+            ><img src="2026-12-stacked-lists-addendum-cue-s-crop-light.png" alt="Subtle, 20px fade, 390, light"
+          /></a>
+          <figcaption>Subtle, 20px fade, 390, light</figcaption>
+        </figure>
+        <figure>
+          <a href="?frame=cue-phone-light&cue=m"
+            ><img src="2026-12-stacked-lists-addendum-cue-m-crop-light.png" alt="Strong, 40px fade, 390, light"
+          /></a>
+          <figcaption>Strong, 40px fade, 390, light</figcaption>
+        </figure>
+      </div>
+      <div class="shots shots--phones">
+        <figure>
+          <a href="?frame=cue-phone-dark&cue=s"
+            ><img src="2026-12-stacked-lists-addendum-cue-s-phone-dark.png" alt="Subtle, full screen, dark"
+          /></a>
+          <figcaption>Subtle, full screen, dark</figcaption>
+        </figure>
+        <figure>
+          <a href="?frame=cue-phone-light&cue=s"
+            ><img src="2026-12-stacked-lists-addendum-cue-s-phone-light.png" alt="Subtle, full screen, light"
+          /></a>
+          <figcaption>Subtle, full screen, light</figcaption>
+        </figure>
+      </div>
+      <ul>
+        <li>
+          <b>No cue:</b> the chips end with a hard cut; nothing says there are slides 1, 2, 4 and 5 (the bug in the
+          build).
+        </li>
+        <li>
+          <b>Subtle (20px):</b> the edge chips melt into the strip, so the cut chip reads as &ldquo;more this way&rdquo;
+          and its number stays legible.
+        </li>
+        <li>
+          <b>Strong (40px):</b> the cue is unmistakable but both neighbours turn into ghosts: the 4 dims to nearly the
+          strip&rsquo;s colour and the left chip is a few unreadable letters, which is what the editor would use to pick
+          it.
+        </li>
+      </ul>
+      <div class="rec">
+        <b>Recommendation: subtle (20px),</b> with the current chip scrolled in so the previous and next chips show a
+        slice. Strong dims the very number the editor reads.
+      </div>
+      <h2>4. The strip at rest when a field sits low in the slide</h2>
+      <p>
+        Here the caption sits at the very bottom of the slide, in the strip&rsquo;s place. 390, slide 3 of 5, rest
+        state.
+      </p>
+      <div class="opt">
+        <h3>D1 &middot; The strip covers it</h3>
+        <div class="shots shots--3">
+          <figure>
+            <a href="?frame=d1-phone-dark"
+              ><img src="2026-12-stacked-lists-addendum-d1-phone-dark.png" alt="D1, 390, dark"
+            /></a>
+            <figcaption>D1, 390, dark</figcaption>
+          </figure>
+          <figure>
+            <a href="?frame=d1-phone-light"
+              ><img src="2026-12-stacked-lists-addendum-d1-phone-light.png" alt="D1, 390, light"
+            /></a>
+            <figcaption>D1, 390, light</figcaption>
+          </figure>
+        </div>
+        <p>
+          <b>The editor sees:</b> the strip sits over the caption. The caption cannot be tapped or clicked, because the
+          strip takes the touch. By keyboard, Tab still lands on it (the item&rsquo;s fields stay in order) but its
+          focus ring is under the strip, and nothing lets the editor move the strip or scroll the slide, so the field is
+          effectively unreachable. This breaks R9.
+        </p>
+      </div>
+      <div class="opt">
+        <h3>D2 &middot; The strip rises above the fields it would cover</h3>
+        <div class="shots shots--3">
+          <figure>
+            <a href="?frame=d2-phone-dark"
+              ><img src="2026-12-stacked-lists-addendum-d2-phone-dark.png" alt="D2, 390, dark"
+            /></a>
+            <figcaption>D2, 390, dark</figcaption>
+          </figure>
+          <figure>
+            <a href="?frame=d2-phone-light"
+              ><img src="2026-12-stacked-lists-addendum-d2-phone-light.png" alt="D2, 390, light"
+            /></a>
+            <figcaption>D2, 390, light</figcaption>
+          </figure>
+        </div>
+        <p>
+          <b>The editor sees:</b> the strip lifts until it clears every field it would touch. The heading sits just
+          above the caption, so &ldquo;clear the caption&rdquo; lands on the heading and the strip has to climb above
+          both. It ends up floating mid-slide, far from the bar, and it moves up and down as the editor switches between
+          slides whose fields differ, so the chip under the thumb moves.
+        </p>
+      </div>
+      <div class="opt opt--rec">
+        <h3>D3 &middot; The strip moves to the top <span class="pill">recommended</span></h3>
+        <div class="shots shots--3">
+          <figure>
+            <a href="?frame=d3-phone-dark"
+              ><img src="2026-12-stacked-lists-addendum-d3-phone-dark.png" alt="D3, 390, dark"
+            /></a>
+            <figcaption>D3, 390, dark</figcaption>
+          </figure>
+          <figure>
+            <a href="?frame=d3-phone-light"
+              ><img src="2026-12-stacked-lists-addendum-d3-phone-light.png" alt="D3, 390, light"
+            /></a>
+            <figcaption>D3, 390, light</figcaption>
+          </figure>
+        </div>
+        <p>
+          <b>The editor sees:</b> the strip sits at the top of the frame, under the tag, and the bottom of the slide is
+          fully clear. If the rule is decided once per list (does any slide have a field the bottom strip would cover?)
+          rather than slide by slide, the strip stays put while switching slides.
+        </p>
+      </div>
+      <div class="rec">
+        <b>Recommendation: D3, decided once per list.</b> Measured from rendered boxes when editing starts and on
+        refresh (hidden slides still have boxes to measure): if any slide has a field the bottom strip would cover, the
+        strip sits at the top for the whole list. A list whose fields would be covered at both ends keeps the bottom and
+        is a documented limit. This decides position only; what is dressed is still decided from the markup. Drawn at
+        390; the same rule applies at 1280.
+      </div>
+      <h2>5. A hero taller than the window, scrolled halfway (P14, Q4)</h2>
+      <p>
+        The hero is 1800px tall and the page is scrolled 480px, so neither the hero&rsquo;s top nor its bottom is on
+        screen. In both frames the dashed frame is clamped to the window (P12). The only difference is the strip.
+      </p>
+      <div class="shots shots--3">
+        <figure>
+          <a href="?frame=p14a-phone-dark"
+            ><img src="2026-12-stacked-lists-addendum-p14a-phone-dark.png" alt="Pinned to the window bottom, 390, dark"
+          /></a>
+          <figcaption>Pinned to the window bottom, 390, dark</figcaption>
+        </figure>
+        <figure>
+          <a href="?frame=p14b-phone-dark"
+            ><img
+              src="2026-12-stacked-lists-addendum-p14b-phone-dark.png"
+              alt="At the hero&rsquo;s own bottom, 390, dark"
+          /></a>
+          <figcaption>At the hero&rsquo;s own bottom, 390, dark</figcaption>
+        </figure>
+      </div>
+      <ul>
+        <li>
+          <b>Pinned (left):</b> the strip stays above the bar wherever the editor is in the hero. The caption, the tag
+          and the strip are all in view and every slide is a tap away.
+        </li>
+        <li>
+          <b>At the hero&rsquo;s own bottom (right):</b> the frame and tag are in view but the strip is not; it is about
+          630px further down. The editor has to scroll to the end of the hero to switch slides, and cannot see the slide
+          change while doing so.
+        </li>
+      </ul>
+      <div class="rec">
+        <b>Recommendation: pinned to the window bottom,</b> as P14 proposes, falling back to the hero&rsquo;s bottom
+        edge only when the visible part of the hero is shorter than the strip. Cost: one scroll listener and one
+        observer per list (already in P14), and the strip can cover a field low in the visible part: section 4 applies.
+      </div>
+    </main>
+    <script>
+      /* ---------- The mock builder ---------- */
+      var LABEL = {
+        a: "Salt flats",
+        b: "Harbour",
+        c: "Kiln room",
+        d: "Studio table",
+        e: "Lisbon",
+        f: "Ferry",
+        g: "Market",
+        h: "Rooftops",
+      };
+      var HEAD = {
+        a: "Salt flats, before the trucks",
+        b: "Nets out, lights still on",
+        c: "Where the glaze decides",
+        d: "Twelve prints, one afternoon",
+        e: "The tram that never stopped",
+        f: "Crossing at slack tide",
+        g: "Tuesday, before the crowd",
+        h: "Roofs and weather",
+      };
+      var CAP = {
+        a: "Oyster Bay, 05:40",
+        b: "Peniche, 06:05",
+        c: "Estremoz, a Tuesday",
+        d: "My table, north light",
+        e: "Alfama, 19:10",
+        f: "Cacilhas",
+        g: "Mercado, 07:15",
+        h: "Graca, 18:00",
+      };
+      var ICON = {
+        left: '<path d="m15 6-6 6 6 6"/>',
+        right: '<path d="m9 6 6 6-6 6"/>',
+        up: '<path d="m6 15 6-6 6 6"/>',
+        down: '<path d="m6 9 6 6 6-6"/>',
+        dup: '<path d="M9 9h11v11H9z"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
+        del: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+        plus: '<path d="M12 5v14M5 12h14"/>',
+        more: '<path d="M5 12h.01M12 12h.01M19 12h.01"/>',
+        list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
+        grip: '<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/>',
+        close: '<path d="M6 6l12 12M18 6 6 18"/>',
+      };
+      function ic(n) {
+        return '<svg viewBox="0 0 24 24" aria-hidden="true">' + ICON[n] + "</svg>";
+      }
+      function ib(name, label, cls, text, dis) {
+        return (
+          '<button type="button" class="ibtn' +
+          (cls ? " " + cls : "") +
+          (text ? " txt" : "") +
+          '" aria-label="' +
+          label +
+          '" title="' +
+          label +
+          '"' +
+          (dis ? ' aria-disabled="true"' : "") +
+          ">" +
+          ic(name) +
+          (text ? "<span>" + text + "</span>" : "") +
+          "</button>"
+        );
+      }
+      var S = { opt: "a1", size: "desk", theme: "dark", order: "abcde", cur: 2, open: 0, toast: 0, max: 8 };
+      function slidesHtml(ids, cur, heroCls) {
+        return ids
+          .split("")
+          .map(function (id, i) {
+            var on = i === cur;
+            return (
+              '<div class="slide s' +
+              (ids === S.order ? "abcdefgh".indexOf(id) + 1 : "abcdefgh".indexOf(id) + 1) +
+              (on ? " on" : "") +
+              '"><div class="scrim"></div></div>'
+            );
+          })
+          .join("");
+      }
+      function copyHtml(id, fields) {
+        return (
+          '<div class="copy"><h2' +
+          (fields ? ' class="fld" tabindex="0"' : "") +
+          ">" +
+          HEAD[id] +
+          "</h2><p" +
+          (fields ? ' class="fld" tabindex="0"' : "") +
+          ">" +
+          CAP[id] +
+          "</p></div>"
+        );
+      }
+      function bar() {
+        return '<div class="bar"><p>Editing as Editor &middot; drafts save as you go<small>No changes yet &middot; published version unchanged until you press Publish</small></p><div class="btns"><button type="button">Revisions</button><button type="button">Done</button><button type="button" class="dis">Discard</button><button type="button" class="pub">Publish</button></div></div>';
+      }
+      function chips(ids, cur) {
+        return ids
+          .split("")
+          .map(function (id, i) {
+            return (
+              '<button type="button" class="chip" role="tab"' +
+              (i === cur ? ' aria-current="true"' : "") +
+              "><i>" +
+              (i + 1) +
+              "</i>" +
+              LABEL[id] +
+              "</button>"
+            );
+          })
+          .join("");
+      }
+      function addChip(ids, label) {
+        var full = ids.length >= S.max;
+        return (
+          '<button type="button" class="chip add"' +
+          (full ? ' aria-disabled="true"' : "") +
+          ">" +
+          ic("plus").replace("<svg", '<svg width="16" height="16"') +
+          (label || "Add slide") +
+          "</button>"
+        );
+      }
+      function tools(ids, cur, text) {
+        return (
+          ib("left", "Move earlier", "", text && "Earlier", cur === 0) +
+          ib("right", "Move later", "", text && "Later", cur === ids.length - 1) +
+          ib("dup", "Duplicate", "", text && "Duplicate", ids.length >= S.max) +
+          ib("del", "Remove", "danger", text && "Remove", false)
+        );
+      }
+
+      /* ---------- Addendum builder ---------- */
+      function tagHtml(n, cls) {
+        return '<span class="tag ftag' + (cls ? " " + cls : "") + '">Slides &middot; ' + n + " of " + S.max + "</span>";
+      }
+      function chips2(ids, cur, mode) {
+        return ids
+          .split("")
+          .map(function (id, i) {
+            var c = i === cur;
+            if (c && mode === "t3")
+              return (
+                '<span class="chip open" role="tab" aria-current="true"><i>' +
+                (i + 1) +
+                "</i>" +
+                ib("left", "Move earlier") +
+                ib("right", "Move later") +
+                ib("dup", "Duplicate") +
+                ib("del", "Remove", "danger") +
+                ib("close", "Close actions") +
+                "</span>"
+              );
+            return (
+              '<button type="button" class="chip" role="tab"' +
+              (c ? ' aria-current="true"' : "") +
+              "><i>" +
+              (i + 1) +
+              "</i>" +
+              LABEL[id] +
+              (c ? '<span class="dots' + (mode === "on" ? " on" : "") + '">' + ic("more") + "</span>" : "") +
+              "</button>"
+            );
+          })
+          .join("");
+      }
+      function chipsEl(ids, cur, mode) {
+        return (
+          '<div class="chips cue-' + S.cue + '" role="tablist" aria-label="Slides">' + chips2(ids, cur, mode) + "</div>"
+        );
+      }
+      function pstrip(cls, inner) {
+        return '<div class="pstrip chrome-surface ' + cls + '">' + inner + "</div>";
+      }
+      function who(ids, cur) {
+        return '<span class="who">' + LABEL[ids[cur]] + " &middot; " + (cur + 1) + " of " + ids.length + "</span>";
+      }
+      function deskStrip(ids, cur) {
+        var id = ids[cur],
+          n = ids.length;
+        return (
+          '<div class="strip chrome-surface"><span class="lbl">Slides</span><div class="chips" role="tablist" aria-label="Slides">' +
+          chips(ids, cur) +
+          "</div>" +
+          addChip(ids, "Add slide") +
+          '<span class="sep"></span><div class="tools" role="toolbar" aria-label="' +
+          LABEL[id] +
+          ", " +
+          (cur + 1) +
+          " of " +
+          n +
+          ': actions">' +
+          tools(ids, cur) +
+          "</div></div>"
+        );
+      }
+      function build() {
+        var ids = S.order,
+          cur = S.cur,
+          id = ids[cur],
+          n = ids.length,
+          o = S.opt,
+          phone = S.size === "phone",
+          h = "";
+        var site =
+          '<div class="site"><b>Mara Quill</b><nav><span>Work</span><span>Journal</span><span>Prints</span><span>Contact</span></nav></div>';
+        if (o === "p14a" || o === "p14b") {
+          h +=
+            '<div class="pg">' +
+            site +
+            '<div class="hero tall">' +
+            slidesHtml(ids, cur) +
+            copyHtml(id, true) +
+            "</div>";
+          if (o === "p14b") h += pstrip("", chipsEl(ids, cur, "") + addChip(ids, "Add"));
+          h += "</div>";
+          h += '<div class="frame pin"></div>' + tagHtml(n, "pin");
+          if (o === "p14a") h += pstrip("", chipsEl(ids, cur, "") + addChip(ids, "Add"));
+          return h + bar();
+        }
+        h +=
+          site +
+          '<div class="hero' +
+          (S.low ? " low" : "") +
+          '">' +
+          slidesHtml(ids, cur) +
+          copyHtml(id, true) +
+          "</div>";
+        h += '<div class="frame"></div>' + tagHtml(n);
+        if (!phone) return h + deskStrip(ids, cur) + bar();
+        if (o === "t1" && S.open)
+          h += pstrip(
+            "t1",
+            ib("close", "Close actions") + '<div class="ptools" role="toolbar">' + tools(ids, cur, true) + "</div>",
+          );
+        else if (o === "t2" && S.open)
+          h +=
+            '<div class="pop chrome-surface t2pop">' +
+            who(ids, cur) +
+            tools(ids, cur, true) +
+            "</div>" +
+            pstrip("top2", chipsEl(ids, cur, "on") + addChip(ids, "Add"));
+        else if (o === "t3" && S.open) h += pstrip("", chipsEl(ids, cur, "t3"));
+        else {
+          var cls = o === "d3" ? "top" : "";
+          h += pstrip(
+            cls + (o === "d2" ? " lift" : ""),
+            chipsEl(ids, cur, o === "t0" && S.open ? "on" : "") + addChip(ids, "Add"),
+          );
+          if (o === "t0" && S.open)
+            h += '<div class="pop chrome-surface t0pop">' + who(ids, cur) + tools(ids, cur, true) + "</div>";
+        }
+        return h + bar();
+      }
+      function place() {
+        var cs = document.querySelector(".chips");
+        if (cs && S.size === "phone") {
+          var cc = cs.querySelector('[aria-current="true"]');
+          cs.scrollLeft = cc ? Math.max(0, cc.offsetLeft - S.peek) : 0;
+        }
+        var strip = document.querySelector(".pstrip");
+        var out = document.getElementById("measure");
+        if (S.opt === "d2") {
+          /* The strip rises above every field it would otherwise cover, measured from rendered boxes. */
+          var top = Infinity;
+          document.querySelectorAll(".copy .fld").forEach(function (f) {
+            top = Math.min(top, f.getBoundingClientRect().top);
+          });
+          strip.style.bottom = window.innerHeight - top + 14 + "px";
+        }
+        if (S.opt === "t0" && S.open) {
+          var p = document.querySelector(".t0pop"),
+            b = strip.getBoundingClientRect();
+          p.style.left = b.left + "px";
+          p.style.width = b.width + "px";
+          p.style.bottom = window.innerHeight - b.top + 10 + "px";
+        }
+        var r = [];
+        document.querySelectorAll(".pstrip, .pop, .ftag, .copy .fld").forEach(function (e) {
+          var b2 = e.getBoundingClientRect();
+          r.push(e.className.split(" ")[0] + ":" + Math.round(b2.top) + "-" + Math.round(b2.bottom));
+        });
+        document.body.setAttribute("data-measure", r.join(" "));
+      }
+      function frameMode() {
+        var sp = new URLSearchParams(location.search);
+        var q = sp.get("frame");
+        if (!q) return false;
+        var p = q.split("-");
+        S.opt = p[0];
+        S.size = p[1];
+        S.theme = p[2];
+        S.order = sp.get("order") || "abcde";
+        S.cur = sp.has("cur") ? +sp.get("cur") : 2;
+        S.open = +(sp.get("open") || 0);
+        S.cue = sp.get("cue") || "s";
+        S.peek = +(sp.get("peek") || 46);
+        S.low = /^d[123]$/.test(S.opt);
+        document.body.className = "mock";
+        document.body.setAttribute("data-size", S.size);
+        document.body.setAttribute("data-theme", S.theme);
+        document.body.innerHTML = '<div id="mock"></div>';
+        document.body.style.margin = "0";
+        document.getElementById("mock").innerHTML = build();
+        place();
+        return true;
+      }
+      frameMode();
+    </script>
+  </body>
+</html>

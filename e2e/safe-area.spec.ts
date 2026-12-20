@@ -124,6 +124,12 @@ async function controlsInInsets(surface: Locator, insets: Insets): Promise<strin
 }
 
 const bar = (page: Page) => page.locator(".cms-bar");
+/** The sheet's bottom over 40em (B18, #83): two controls and a gap up, or the bar's height and a gap each side when the
+ * bar is taller (it wraps on narrow wide screens, and grows with a stacked list's row), plus what the inset lifts it by. */
+async function sheetBottom(page: Page, insetBottom: number): Promise<number> {
+  const barHeight = (await edges(bar(page))).height;
+  return Math.round(Math.max(2 * 44 + 24, barHeight + 2 * GAP) + Math.max(0, insetBottom - GAP));
+}
 const enter = (page: Page) => page.locator(".cms-enter");
 const toast = (page: Page) => page.locator(".cms-toast");
 const sheet = (page: Page) => page.locator(".cms-sheet");
@@ -329,8 +335,7 @@ test("over 40em the sheet rises with the bar and keeps its gap or the inset at t
       await openRevisions(page);
       expect(await edges(sheet(page))).toMatchObject({
         right: Math.max(GAP, screen.insets.right),
-        // Two controls and a gap above the bottom, as ever, plus whatever the inset lifts the bar by.
-        bottom: 2 * 44 + 24 + Math.max(0, screen.insets.bottom - GAP),
+        bottom: await sheetBottom(page, screen.insets.bottom),
       });
       expect(await controlsInInsets(sheet(page), screen.insets)).toEqual([]);
     });
@@ -723,7 +728,10 @@ test("the browser's own env() insets reach the bar, sheet, toolbar, popover and 
   await demo.openEditor();
   expect(await edges(bar(page))).toMatchObject({ left: 47, right: 47, bottom: 21 });
   await openRevisions(page);
-  expect(await edges(sheet(page))).toMatchObject({ right: 47, bottom: 117 });
+  expect(await edges(sheet(page))).toMatchObject({
+    right: 47,
+    bottom: await sheetBottom(page, LANDSCAPE.insets.bottom),
+  });
 
   await moveTo(lede(page), { left: 0, top: 200 });
   await openToolbar(page);

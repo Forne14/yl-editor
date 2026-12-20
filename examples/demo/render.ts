@@ -47,6 +47,8 @@ export interface PageDocuments {
   team?: StoredDocument | null;
   /** Rendered only with `rowlist`. */
   crew?: StoredDocument | null;
+  /** Rendered only with `stack`. */
+  stack?: StoredDocument | null;
   /** Rendered only with `valuelist`: the document that stores the order, and each card's document by slug. */
   projects?: StoredDocument | null;
   cards?: Readonly<Record<string, StoredDocument | null>>;
@@ -66,6 +68,15 @@ export interface RenderOptions {
   lists?: boolean;
   /** Render the `pages/crew` keyed list, laid out as a row that wraps into a grid (`?rowlist=1`). */
   rowlist?: boolean;
+  /**
+   * Render the `pages/stack` hero (`?stack=1`): five slides stacked in one full-bleed `overflow: hidden` box, a keyed
+   * list declared `layout: "stack"`. The editor markup follows docs/chrome.md → Lists: every slide is
+   * rendered paintable and not `inert` (no `display: none`, `opacity: 0`, `visibility: hidden`), the first on top by
+   * the host's own CSS, and no autoplay or slide navigation runs. The chrome hides the slides that aren't current.
+   */
+  stack?: boolean;
+  /** With `stack`, render the hero twice (`?stack=2`): a host that breaks D9. The chrome dresses the first copy and warns. */
+  stackTwice?: boolean;
   /** Render the project cards, a value list ordered by `pages/projects:project_order` (`?valuelist=1`). */
   valuelist?: boolean;
   /** Leave the pinned lead card (Lantern) out of the value list, so its first card is one the chrome orders (`?nolead=1`). */
@@ -158,6 +169,26 @@ export function renderPage(documents: PageDocuments, options: RenderOptions): st
     max: 6,
     duplicate: true,
     itemLabel: "name",
+  });
+
+  const stackField = editable(editing ? "pages/stack" : undefined);
+  const stackPayload = payloadOf(documents.stack ?? null);
+  const slides = Array.isArray(stackPayload["stack"]) ? (stackPayload["stack"] as unknown[]) : [];
+  const slideItems = slides
+    .map((slide, index) => {
+      const record = typeof slide === "object" && slide !== null ? (slide as Record<string, unknown>) : {};
+      const slideField = stackField.itemFields("stack", slide, index);
+      return `<li class="stack-hero__slide"${attributes(stackField.item("stack", slide, index))}><h2 class="stack-hero__title"${attributes(slideField("title", "text", { label: "Title" }))}>${escapeHtml(text(record["title"]))}</h2><p class="stack-hero__caption"${attributes(slideField("caption", "text", { label: "Caption" }))}>${escapeHtml(text(record["caption"]))}</p></li>`;
+    })
+    .join("");
+  const slideList = stackField.list("stack", {
+    label: "Slides",
+    noun: "slide",
+    plural: "slides",
+    max: 8,
+    duplicate: true,
+    itemLabel: "title",
+    layout: "stack",
   });
 
   const projectsField = editable(editing ? PROJECTS_DOC : undefined);
@@ -293,6 +324,20 @@ export function renderPage(documents: PageDocuments, options: RenderOptions): st
       <section class="crew-section" aria-label="Crew">
         <ul class="crew" id="crew-list"${attributes(crewList)}>${crewItems}</ul>
       </section>`
+          : ""
+      }${
+        options.stack
+          ? `
+      <section class="stack-hero" aria-label="Slides">
+        <ul class="stack-hero__slides" id="hero-list"${attributes(slideList)}>${slideItems}</ul>
+      </section>${
+        options.stackTwice
+          ? `
+      <section class="stack-hero" aria-label="Slides, again">
+        <ul class="stack-hero__slides" id="hero-list-2"${attributes(slideList)}>${slideItems}</ul>
+      </section>`
+          : ""
+      }`
           : ""
       }${
         options.valuelist

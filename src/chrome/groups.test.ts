@@ -889,3 +889,31 @@ describe("a wrapper that is itself a field", () => {
     expect(document.body.querySelector("main")?.outerHTML).toBe(before);
   });
 });
+
+// The group's clip warning (code review round 2 finding 4 of #83): `<body>`'s overflow goes to the viewport while html's
+// is `visible`, and html's always does; the viewport cuts off no outline at body's padding box, so a group on body
+// isn't warned then.
+describe("a group on body: overflow that goes to the viewport isn't a clip", () => {
+  const clipWarnings = () => warn.mock.calls.filter((call) => String(call[0]).includes("clip"));
+  async function bodyGroup(rules: string): Promise<void> {
+    css(rules);
+    document.body.innerHTML = `${field("a", "a")}${field("b", "b")}`;
+    document.body.setAttribute("data-edit-group", "");
+    await mount();
+  }
+  afterEach(() => document.body.removeAttribute("data-edit-group"));
+
+  test.each(["body { overflow-x: hidden; }", "body { overflow: auto; }", "body { overflow-x: clip; }"])(
+    "%s while html's is visible: it is the viewport's, so no clip warning",
+    async (rules) => {
+      await bodyGroup(`html, body { height: 100%; } ${rules}`);
+      expect(document.querySelector(".cms-group__frame")).not.toBeNull();
+      expect(clipWarnings()).toHaveLength(0);
+    },
+  );
+
+  test("when html's overflow isn't visible, body's stays on body and clips its group's outline", async () => {
+    await bodyGroup("html { overflow: hidden; } body { overflow: hidden; }");
+    expect(clipWarnings()).toHaveLength(1);
+  });
+});

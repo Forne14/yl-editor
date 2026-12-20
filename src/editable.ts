@@ -50,6 +50,11 @@ export interface EditableListAttrs {
    * items are named by `data-edit-item-value`; the chrome offers only the drag handle, Move up and Move down.
    */
   keyBy?: "value";
+  /**
+   * `"stack"`: the items are stacked in one box (a slideshow, a hero). The chrome draws one frame and one strip of
+   * chips instead of per-item tools, and shows one item at a time while editing (docs/chrome.md → Lists).
+   */
+  layout?: "stack";
 }
 
 /** What `item` takes besides the item: `label` names a value list's item in the chrome's labels and messages. */
@@ -142,6 +147,7 @@ export function editable(docKey: string | undefined): Editable {
     if (attrs.duplicate === true) result["data-edit-list-duplicate"] = "";
     if (attrs.itemLabel !== undefined) result["data-edit-list-item-label"] = attrs.itemLabel;
     if (attrs.keyBy === "value") result["data-edit-list-key-by"] = "value";
+    if (attrs.layout === "stack") result["data-edit-list-layout"] = "stack";
     return result;
   };
   const item = (

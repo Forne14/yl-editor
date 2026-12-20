@@ -436,6 +436,79 @@ chrome creates (see docs/paths.md).
   Duplicate, a conflict's catch-up, a swap queued behind another), never writes a field's state, and says nothing: no
   toast for a failure or conflict (as for Publish, Discard, Restore and Unpublish), no announcement, focus or Undo.
 
+#### Stacked lists
+
+A slideshow, carousel or tabbed panel keeps its items stacked in one box, often full-bleed under `overflow: hidden`
+(#83, keyed lists on stacked, clipped or full-bleed hosts). Declare it, and the chrome shows one item at a time and puts
+the list's index in the editing bar instead of per-item tools:
+
+```astro
+<ul {...edit.list("hero", { label: "Slides", noun: "slide", itemLabel: "title", layout: "stack" })}>
+```
+
+`layout: "stack"` writes `data-edit-list-layout="stack"`. Markup decides it: the chrome never guesses a stack from
+layout. Policy and rulings: `docs/specs/2026-12-83-stacked-lists-policy.md` (D7 and B1–B24 are the current design);
+boards: `docs/specs/artefacts/2026-12-stacked-lists.html`, `2026-12-stacked-lists-addendum.html` and
+`2026-12-stacked-lists-where-the-strip-lives.html`.
+
+**What the editor gets.**
+
+- **On the page:** one dashed frame inside the list's own box (inset by `--cms-list-pad`, more for a rounded list), with
+  a hairline halo (`--cms-list-halo`) so it reads over a photo, and the tag (`{label} · {count} of {max}`) inside it at
+  its top inline end. The frame scrolls with the page. The chrome shows the current item and hides the others
+  (`visibility: hidden`) while editing; only its fields are reachable.
+- **In the editing bar:** a row with the list's name, a chip per item (its number and name, from `itemLabel`, else
+  `{noun} {position}`), Add, and the current item's tools (earlier, later,
+  duplicate, remove). The row is part of the bar, so the host's CSS never reaches it and a write never rebuilds it. On a
+  phone the chips scroll with a fade at each scrolled edge, and the current chip's `···` swaps the chips for the tools,
+  each icon over its word, with × (Close actions) first.
+- **Which list the row shows:** the stacked list you last worked in (focus or a click inside it) while at least a
+  quarter of it is on screen; otherwise the one with the most of its box on screen. Its frame gets a solid ring. The row
+  appears when a quarter of a stacked list is on screen and leaves when less than a tenth is (and focus is outside). On a phone it hides while you type in a text field.
+
+**Keyboard and touch.** After the current item's last field, a "Go to {noun} index" button (visible on focus) moves
+focus to the current chip in the bar. The row is one Tab stop: arrows move between chips and tools (mirrored right to
+left), Home and End go to the ends, Enter or Space shows a chip's item, and Enter on the current chip focuses its first
+field. Esc closes the phone tools, then returns to the field you came from by the skip button. A mouse drags a chip to
+reorder it; with a finger or a pen, reorder with Earlier and Later.
+
+**What your page must do (the editor markup contract).** When the server renders for an editor:
+
+- render every item paintable and reachable: no `display: none`, `opacity: 0`, `visibility: hidden`,
+  `pointer-events: none`, `inert` or `aria-hidden` on inactive items, and put the first item on top with your own CSS;
+- run no autoplay and no slide navigation of your own (pause the slideshow);
+- make the list fill the box that clips it (`position: absolute; inset: 0` inside the hero, for example): the frame is
+  drawn inside the list's own box;
+- render one copy of the list (a site with a desktop and a mobile copy renders one of them while editing; a second
+  copy is left undressed, with a console warning);
+- select items in your stacking rule by `[data-edit-item]` or your own class, never `> *`: the chrome adds children to
+  the list too.
+
+Add and Duplicate swap the list for fresh server markup, so this has to be the server's editor render, not a script
+that runs once. Visitors keep your slideshow unchanged.
+
+**What the chrome adds.** On the list: `cms-list cms-list--stack`, the frame, and the skip button's plain `li` (or
+`div`) appended last, so a `:last-child` rule on your last item stops matching while editing. On items: `cms-item`, `cms-item--stacked`, and `cms-item--current` on the shown one. `aria-current` goes on the chip in the bar, never on your markup. Done and
+`destroy()` take all of it back, including a `class` attribute your item never had.
+
+**Lifecycle.** On Edit the current item is the one holding a focused field, else the first. Add, Duplicate and Undo
+show the new item only if you haven't switched or started typing since; removing the current item shows the next (else
+the previous). A move, a drop, a refused write, Discard, Restore, a catch-up, a swap or a refresh keeps the current item
+by its key, else the nearest one, and the row keeps its place and focus. Go to field on a field in a hidden item shows
+that item first. Discarding a never-published document undresses the list, as Done. Switching between the phone row and
+the wide row closes the phone tools. Done empties the row; the next Edit fills it again. A removal is undone from the notice's Undo or with Ctrl/⌘+Z,
+which also works while focus is in the row.
+
+**Warnings** (`console.warn`, once per kind per list per mount): a layout on a value list or an unknown layout value
+(ignored); the current item is hidden by your page (it breaks the contract above); a second copy of the same
+stacked list (left undressed).
+
+**Known limits.** The iPhone notch and home indicator are unproven on a device. A list larger than the box that clips
+it gets a cut frame. A list scaled by a CSS transform draws its frame at the scaled size. A field in the frame's top
+inline corner sits under the tag. A list nested
+in an item stays undressed. A slider that moves a track by `transform` still gets the frame and the row, but showing
+the current item is yours. Chips carry names, not pictures.
+
 #### Value lists
 
 A value list orders an array of unique strings in place, such as the document slugs a page lists in a chosen order
@@ -1512,7 +1585,7 @@ Every other class is internal. They carry the chrome's own look and state, and t
 geometry does, with no changelog entry: don't style or query them from a host. A host that needs one more hook should
 open an issue so it can be promoted here.
 
-Internal: `cms-badge`, `cms-bar`, `cms-bar__actions`, `cms-bar__actor`, `cms-bar__changes`, `cms-bar__schedule`, `cms-bar__scheduled`, `cms-bar__state`, `cms-btn`, `cms-chip`, `cms-chip__cell`, `cms-chip__label`, `cms-chip__remove`, `cms-chips`, `cms-diff`, `cms-enter`, `cms-error`, `cms-field-label`, `cms-input`, `cms-item`, `cms-item__chip`, `cms-item__grip`, `cms-item__remove`, `cms-item__tools`, `cms-list__add-button`, `cms-list__empty`, `cms-list__reason`, `cms-list__tag`, `cms-list__tag-label`, `cms-list__undo`, `cms-media`, `cms-media-veil`, `cms-media-veil__text`, `cms-media__drop`, `cms-media__drop-hint`, `cms-media__file`, `cms-media__meta`, `cms-media__name`, `cms-media__preview`, `cms-media__status`, `cms-media__thumb`, `cms-muted`, `cms-panel`, `cms-popover__actions`, `cms-popover__title`, `cms-progress`, `cms-readiness`, `cms-readiness__item`, `cms-readiness__list`, `cms-readiness__text`, `cms-readiness__title`, `cms-revisions`, `cms-richtext`, `cms-sheet`, `cms-sheet__actions`, `cms-sheet__body`, `cms-sheet__header`, `cms-sheet__title`, `cms-switch`, `cms-tags`, `cms-toast`, `cms-toast__actions`, `cms-toast__message`, `cms-toggle`, `cms-toolbar__actions`, `cms-toolbar__btn`, `cms-toolbar__group`, `cms-toolbar__italic`, `cms-toolbar__link`, `cms-toolbar__link-row`, `cms-toolbar__paste`, `cms-toolbar__sep`, `cms-tooltip`, `cms-badge--locked`, `cms-badge--ready`, `cms-badge--warning`, `cms-btn--danger`, `cms-btn--ghost`, `cms-btn--primary`, `cms-field--drop`, `cms-field--editing`, `cms-field--failed`, `cms-field--locked`, `cms-field--saved`, `cms-field--saving`, `cms-group--locked`, `cms-item--dragging`, `cms-media__status--warn`, `cms-popover--note`.
+Internal: `cms-badge`, `cms-bar`, `cms-bar__actions`, `cms-bar__actor`, `cms-bar__changes`, `cms-bar__schedule`, `cms-bar__scheduled`, `cms-bar__state`, `cms-btn`, `cms-chip`, `cms-chip__cell`, `cms-chip__label`, `cms-chip__remove`, `cms-chips`, `cms-diff`, `cms-enter`, `cms-error`, `cms-field-label`, `cms-input`, `cms-item`, `cms-item__chip`, `cms-item__grip`, `cms-item__remove`, `cms-item__tools`, `cms-list__add-button`, `cms-list__empty`, `cms-list__reason`, `cms-list__tag`, `cms-list__tag-label`, `cms-list__undo`, `cms-list__chip`, `cms-list__chip-n`, `cms-list__chip-name`, `cms-list__chips`, `cms-list__chipset`, `cms-list__close`, `cms-list__index`, `cms-list__more`, `cms-list__tool`, `cms-list__tool-word`, `cms-list__tools`, `cms-media`, `cms-media-veil`, `cms-media-veil__text`, `cms-media__drop`, `cms-media__drop-hint`, `cms-media__file`, `cms-media__meta`, `cms-media__name`, `cms-media__preview`, `cms-media__status`, `cms-media__thumb`, `cms-muted`, `cms-panel`, `cms-popover__actions`, `cms-popover__title`, `cms-progress`, `cms-readiness`, `cms-readiness__item`, `cms-readiness__list`, `cms-readiness__text`, `cms-readiness__title`, `cms-revisions`, `cms-richtext`, `cms-sheet`, `cms-sheet__actions`, `cms-sheet__body`, `cms-sheet__header`, `cms-sheet__title`, `cms-switch`, `cms-tags`, `cms-toast`, `cms-toast__actions`, `cms-toast__message`, `cms-toggle`, `cms-toolbar__actions`, `cms-toolbar__btn`, `cms-toolbar__group`, `cms-toolbar__italic`, `cms-toolbar__link`, `cms-toolbar__link-row`, `cms-toolbar__paste`, `cms-toolbar__sep`, `cms-tooltip`, `cms-badge--locked`, `cms-badge--ready`, `cms-badge--warning`, `cms-btn--danger`, `cms-btn--ghost`, `cms-btn--primary`, `cms-field--drop`, `cms-field--editing`, `cms-field--failed`, `cms-field--locked`, `cms-field--saved`, `cms-field--saving`, `cms-group--locked`, `cms-item--current`, `cms-item--dragging`, `cms-item--stacked`, `cms-list--stack`, `cms-media__status--warn`, `cms-popover--note`.
 
 Layout helpers are internal too, listed as patterns: `cms-item__band*` (the hover band behind a list item),
 `cms-item__sep*` and `cms-group__sep*` (the lines between items and between fields), `cms-item__chip-open` and

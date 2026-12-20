@@ -96,6 +96,15 @@ test("a value list opts in with keyBy; a list without it is unchanged", () => {
   });
   expect(editable("settings").list("project_order")).not.toHaveProperty("data-edit-list-key-by");
 });
+test("a stacked list declares its layout in markup; a list without one is unchanged (#83, R1)", () => {
+  expect(editable("home").list("hero", { label: "Slides", layout: "stack" })).toEqual({
+    "data-edit-list": "home:hero",
+    "data-edit-list-label": "Slides",
+    "data-edit-list-layout": "stack",
+  });
+  expect(editable("home").list("hero")).not.toHaveProperty("data-edit-list-layout");
+  expect(editable(undefined).list("hero", { layout: "stack" })).toEqual({});
+});
 test("a string item keeps its index address and adds its value and label (#68, D1 and D4)", () => {
   expect(editable("settings").item("project_order", "projects/scout", 2, { label: "Scout" })).toEqual({
     "data-edit-item": "settings:project_order.2",

@@ -84,7 +84,10 @@ const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({
 test("a ready field and its badge use the success colour, scoped, and keep it while focused", () => {
   for (const [focusSelector, selector] of [
     [".cms-field:focus-visible", '.cms-field[data-cms-state="ready"]:focus-visible'],
-    [".cms-item .cms-field:focus-visible", '.cms-item .cms-field[data-cms-state="ready"]:focus-visible'],
+    [
+      ".cms-item:not(.cms-item--stacked) .cms-field:focus-visible",
+      '.cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="ready"]:focus-visible',
+    ],
     [".cms-field[data-cms-member]:focus-visible", '.cms-field[data-cms-state="ready"][data-cms-member]:focus-visible'],
   ] as const) {
     const focusAt = rules.findIndex((rule) => rule.selector.includes(focusSelector) && /\boutline:/.test(rule.body));
@@ -99,7 +102,11 @@ test("a ready field and its badge use the success colour, scoped, and keep it wh
 
 test.each([
   ["a plain field", ".cms-field:focus-visible", ".cms-field--%:focus-visible"],
-  ["a list item's field", ".cms-item .cms-field:focus-visible", ".cms-item .cms-field--%:focus-visible"],
+  [
+    "a list item's field",
+    ".cms-item:not(.cms-item--stacked) .cms-field:focus-visible",
+    ".cms-item:not(.cms-item--stacked) .cms-field--%:focus-visible",
+  ],
   ["a group member", ".cms-field[data-cms-member]:focus-visible", ".cms-field--%[data-cms-member]:focus-visible"],
 ])("%s keeps the saving and failed colours while focused", (_name, focusSelector, stateSelector) => {
   const focusAt = rules.findIndex((rule) => rule.selector.includes(focusSelector) && /\boutline:/.test(rule.body));
@@ -112,6 +119,21 @@ test.each([
     const at = rules.findIndex((rule) => rule.selector.includes(selector));
     expect(at, `${selector} rule`).toBeGreaterThan(focusAt);
     expect(rules[at]?.body).toContain(`outline-color: var(--cms-${token})`);
+  }
+});
+
+// Review round 9 finding 1: a scoped rule beats a later unscoped one of equal specificity (scope proximity), so @scope
+// would reorder the cascade for every field rule after it (a locked group member's hover in a list item lost to it).
+test("no @scope: every field rule wins by its order alone, at zero specificity", () => {
+  expect(css).not.toContain("@scope");
+});
+
+test("a list item's field rules are main's plus `:not(.cms-item--stacked)` only: a stacked item keeps its fields' own outlines (F2)", () => {
+  const itemRules = rules.filter((rule) => rule.selector.includes(".cms-item") && rule.selector.includes(".cms-field"));
+  expect(itemRules.length).toBeGreaterThan(0);
+  for (const rule of itemRules) {
+    expect(rule.selector).toMatch(/^:where\(/);
+    expect(rule.selector).not.toMatch(/\.cms-item(?!:not\(\.cms-item--stacked\)|--stacked)[ ]/);
   }
 });
 
