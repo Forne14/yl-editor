@@ -2096,3 +2096,146 @@ describe("review round 10", () => {
     });
   });
 });
+
+describe("#106 follow-ups (E1 to E4)", () => {
+  const sheet = () => {
+    const style = document.createElement("style");
+    style.dataset.test = "";
+    style.textContent = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "chrome.css"), "utf8");
+    document.head.append(style);
+  };
+  afterEach(() => {
+    for (const style of document.head.querySelectorAll("style[data-test]")) style.remove();
+  });
+  const noticeUndo = () =>
+    [...document.querySelectorAll<HTMLButtonElement>(".cms-toast button")].find(
+      (node) => node.textContent === "Undo",
+    ) as HTMLButtonElement;
+  /** A copy of the slides with no layout: a plain list, before the stacked copy in markup. */
+  const plainCopy = () => renderList("hero", slides, { ...listAttrs, layout: undefined });
+  const lockedTitle = (text: string) => {
+    const edit = editable(LOCKED);
+    return `<span${attrs(edit("title", "text"))}>${text}</span>`;
+  };
+
+  test("E1: an undo from the notice lands on the stack even when a plain copy comes first in markup", async () => {
+    pageHtml = () => `${plainCopy()}${render()}`;
+    document.body.innerHTML = `<main id="page">${pageHtml()}</main>`;
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await mount();
+    chips()[1]?.click();
+    tool("remove").click();
+    await settle();
+    expect(chipNames()[1]).toBe("2Kiln room");
+    expect(current()).toBe(1);
+    noticeUndo().click();
+    await settle();
+    expect(arrayCalls.map((call) => call.op.kind)).toEqual(["remove", "insert"]);
+    expect(chipNames()[1]).toBe("2Harbour");
+    // The landing makes the restored item current, on the dressed copy.
+    expect(current()).toBe(1);
+  });
+
+  test("E2: a hidden item's descendant the host makes visible warns once per list per mount (host-shows)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    sheet();
+    const style = document.createElement("style");
+    style.dataset.test = "";
+    style.textContent = ".visible { visibility: visible; }";
+    document.head.append(style);
+    items()[2]?.querySelector("p")?.classList.add("visible");
+    const before = document.body.querySelector("main")?.innerHTML;
+    await mount();
+    const shows = () => warn.mock.calls.filter((call) => String(call[0]).includes("visibility: visible")).length;
+    expect(shows()).toBe(1);
+    expect(String(warn.mock.calls.find((call) => String(call[0]).includes("visibility: visible"))?.[0])).toContain(
+      "docs/chrome.md → Lists",
+    );
+    chips()[1]?.click();
+    chips()[0]?.click();
+    expect(shows()).toBe(1);
+    // The check writes nothing to host markup: Done gives it back as found.
+    clickDone();
+    expect(document.body.querySelector("main")?.innerHTML).toBe(before);
+  });
+
+  test("E2: nothing to warn when no hidden item's descendant is made visible", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    sheet();
+    await mount();
+    chips()[1]?.click();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  test("E3: Enter on the current chip and Escape back reach the first dressed field, never a locked one", async () => {
+    lockedListed = true;
+    document.body.innerHTML = `<main id="page">${render()}</main>`;
+    items()[0]?.insertAdjacentHTML("afterbegin", lockedTitle("Locked"));
+    await mount();
+    const locked = items()[0]?.querySelector("span") as HTMLElement;
+    expect(locked.classList.contains("cms-field--locked")).toBe(true);
+    press(chips()[0] as HTMLButtonElement, "Enter");
+    expect(document.activeElement).toBe(items()[0]?.querySelector("h2"));
+    // The way back with no held field: the item's first dressed field.
+    const skip = skipOf(list())?.querySelector("button") as HTMLButtonElement;
+    skip.focus();
+    skip.click();
+    await settle();
+    expect(document.activeElement).toBe(chips()[0]);
+    const escape = press(chips()[0] as HTMLButtonElement, "Escape");
+    expect(escape.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(items()[0]?.querySelector("h2"));
+  });
+
+  test("E3: with no dressed field in the current item, Enter leaves focus on the chip and Escape falls through", async () => {
+    lockedListed = true;
+    document.body.innerHTML = `<main id="page">${render()}</main>`;
+    const first = items()[0] as HTMLElement;
+    first.innerHTML = lockedTitle("Only locked");
+    await mount();
+    chips()[0]?.focus();
+    press(chips()[0] as HTMLButtonElement, "Enter");
+    expect(document.activeElement).toBe(chips()[0]);
+    const skip = skipOf(list())?.querySelector("button") as HTMLButtonElement;
+    skip.focus();
+    skip.click();
+    await settle();
+    expect(document.activeElement).toBe(chips()[0]);
+    const escape = press(chips()[0] as HTMLButtonElement, "Escape");
+    expect(escape.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(chips()[0]);
+  });
+
+  test("E4: a nested copy earlier in markup, not yet settled, never refuses the top-level stack", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const quotes: EditableListAttrs = { label: "Quotes", noun: "quote", plural: "quotes", itemLabel: "title" };
+    const nestedPage = () => {
+      const holder = document.createElement("div");
+      holder.innerHTML = renderList("extra", extraSlides, quotes);
+      holder.querySelector("[data-edit-item]")?.insertAdjacentHTML("beforeend", render());
+      return `${holder.innerHTML}${render()}`;
+    };
+    pageHtml = nestedPage;
+    document.body.innerHTML = `<main id="page">${pageHtml()}</main>`;
+    const topLevel = () =>
+      [...document.querySelectorAll<HTMLElement>(`[data-edit-list="${LIST}"]`)].find(
+        (node) => !node.parentElement?.closest("[data-edit-item]"),
+      ) as HTMLElement;
+    await mount();
+    expect(topLevel().classList.contains("cms-list--stack")).toBe(true);
+    // A write to the outer list lands after Done: it is scanned again while not editing, its records last in the
+    // mount's list, the nested copy's status not yet worked out.
+    let release = () => undefined as void;
+    arrayGate = new Promise<void>((resolve) => (release = resolve));
+    extraList()
+      .querySelector<HTMLButtonElement>(':scope > [data-edit-item] > .cms-item__tools [data-action="down"]')
+      ?.click();
+    await settle();
+    clickDone();
+    release();
+    await settle();
+    expect(arrayCalls).toHaveLength(1);
+    await clickEdit();
+    expect(topLevel().classList.contains("cms-list--stack")).toBe(true);
+  });
+});
