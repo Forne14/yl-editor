@@ -71,7 +71,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   outside every list item first, then markup order), so a copy inside another list's item, earlier in markup or
   turning nested when its outer document loads, never takes the stack from a top-level copy or leaves the page with
   none. A hidden item's descendant with its own `visibility: visible` now gets
-  one console warning per list (`host-shows`); see `docs/chrome.md` → Lists.
+  one console warning per list (`host-shows`), read at the next switch or at Done from the items already hidden at the
+  previous one, so a host's fade has ended and a paused animation never holds it back; see `docs/chrome.md` → Lists.
 - `publishPaths` now resolves every path against the payloads as they were before the call (#87). Before this fix, an
   entry that replaced a keyed item or rewrote its `_key` could redirect a later entry's `[_key=…]` path, so the result
   depended on entry order.

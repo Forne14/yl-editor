@@ -1884,6 +1884,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         stackRow.focusStop();
       },
       warn: (kind, message) => warnList(list, kind, message),
+      warned: (kind) => listWarnings.has(`${list.id} ${kind}`),
     };
     attachStack(list, strings, handlers, host);
     observeRatio(list);

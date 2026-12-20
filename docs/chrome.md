@@ -506,7 +506,9 @@ which also works while focus is in the row.
 
 **Warnings** (`console.warn`, once per kind per list per mount): a layout on a value list or an unknown layout value
 (ignored); the current item is hidden by your page (it breaks the contract above); a hidden item has a descendant
-with its own `visibility: visible` (`host-shows`, it breaks the contract above); a second copy of the same stacked
+with its own `visibility: visible` (`host-shows`, it breaks the contract above; read one event late, at the next
+switch or at Done, from the items already hidden at the previous one, so a fade has time to end, and never on your
+first item shown); a second copy of the same stacked
 list (left undressed). Which copy is the stack is read from the markup alone: a copy that isn't inside any list item
 (`data-edit-item`) beats one inside an item, and markup order decides within each group. A copy inside an item is the
 stack only when the page has no top-level copy and its outer list isn't editable; when it is, the copy is a cell of
@@ -518,7 +520,8 @@ inline corner sits under the tag. A list nested
 in an item stays undressed. A slider that moves a track by `transform` still gets the frame and the row, but showing
 the current item is yours. Chips carry names, not pictures. With two copies inside items and none at the top level, a
 change of their outer lists' access can move the stack from one to the other. A hidden item's descendant your CSS makes visible stays
-painted over the current item: the chrome only warns.
+painted over the current item: the chrome only warns. A switch or Done within a fade's duration can miss that warning, or
+give it for a descendant still fading.
 
 #### Value lists
 
