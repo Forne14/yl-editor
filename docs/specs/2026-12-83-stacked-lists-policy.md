@@ -389,8 +389,8 @@ Rules the lead adds:
   focus. The chrome writes nothing more to host markup (no `inert`, no `content-visibility`). At each switch it checks
   the hidden items for such a descendant and warns once per list per mount (`host-shows`), as `host-hides` does. Host
   contract: in edit mode, don't force `visibility` on a slide's descendants. Known limit: the stray paint stays.
-- **E3 Enter on the current chip and the row's way back reach a dressed field.** They take the first dressed field
-  (`detach` set, as readiness's `focusTarget`) of the current item in page order. With none, Enter leaves focus on the
+- **E3 Enter on the current chip and the row's way back reach a dressed field.** They take the first dressed, editable field
+  (`detach` set, as readiness's `focusTarget`, and not locked) of the current item in page order. With none, Enter leaves focus on the
   chip and the way back reports nothing to go back to (Escape falls through as with no held return).
 - **E4 D9's first copy is chosen on settled nested status.** Each copy's nested status is worked out from the markup
   before the first copy is chosen, so a nested copy earlier in markup never refuses the top-level one.
