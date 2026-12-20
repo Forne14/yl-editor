@@ -1384,6 +1384,18 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   }
 
   /**
+   * Nested means inside an item of a list the chrome dresses: under a list the editor can't edit, it is top-level.
+   * Worked out afresh from the markup each time it is read for a decision, as the outer list's access can change and a
+   * record scanned while not editing starts as not nested (E4).
+   */
+  function settleNested(list: ListRecord): void {
+    if (!list.insideItem) return;
+    const outer = list.element.parentElement?.closest("[data-edit-item]")?.closest<HTMLElement>("[data-edit-list]");
+    const outerRecord = lists.find((other) => other.element === outer);
+    list.nested = outerRecord !== undefined && session.documents.get(outerRecord.info.key)?.access.edit === true;
+  }
+
+  /**
    * How a list is dressed (rulings on #28, 2026-11-15 and 2026-11-18):
    * - a list inside another list's item gets no list chrome: its fields are cells of the outer item's row;
    * - every copy of a list on the page gets list chrome, and a change shows in all of them;
@@ -1394,13 +1406,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    */
   function attachListRecord(list: ListRecord): void {
     list.detach?.();
-    // Nested means inside an item of a list the chrome dresses: under a list the editor can't edit, it is top-level.
-    // Worked out afresh from where it was scanned each time, as the outer list's access can change.
-    if (list.insideItem) {
-      const outer = list.element.parentElement?.closest("[data-edit-item]")?.closest<HTMLElement>("[data-edit-list]");
-      const outerRecord = lists.find((other) => other.element === outer);
-      list.nested = outerRecord !== undefined && session.documents.get(outerRecord.info.key)?.access.edit === true;
-    }
+    settleNested(list);
     if (list.nested || session.documents.get(list.info.key)?.access.edit !== true) return;
     if (list.info.keyBy === "value") {
       attachValueList(list);
@@ -1509,7 +1515,13 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   //   chip drag runs in cancels the drag and says the list is busy (B16).
   // - Focus: B14, focus in the row while it shows list X counts as free for X (`focusIsFree`). B15 is the row's own.
   //   B22: `rowReturn` is held only from Enter on a skip button until focus leaves the row; Escape in the row goes to
-  //   the field it came from if its item is still current, else to the current item's first field.
+  //   the field it came from if its item is still current, else to the current item's first dressed field (E3).
+  //   E3: Enter on the current chip and that way back take only a dressed, editable field (`firstDressedField`), the
+  //   first in page order; with none, Enter moves no focus and the way back reports nothing (Escape falls through).
+  // - E1: a landing (`landed`) of an undo goes to `liveStack(id)`, never to the copy the undo resolved: with D9 only
+  //   that copy has a stack, and a plain copy may come first in markup.
+  // - E4: D9's first copy is chosen after every copy's `nested` is settled from the markup (`settleNested`), so a
+  //   nested copy not yet attached (scanned while not editing, or later in the mount's list) never counts as first.
   // - Bounds: one IntersectionObserver (created at the first stacked dressing, disconnected by Done and the disposer),
   //   one focusin, one focusout and one pointerdown listener on the document and one `change` listener on the media
   //   query, for the mount's lifetime.
@@ -1778,7 +1790,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     },
     focusFirstField(id: string, itemId: string) {
       const item = liveStack(id)?.items.find((entry) => stackId(entry) === itemId);
-      if (item) fields.find((record) => item.element.contains(record.element))?.element.focus();
+      if (item) firstDressedField(item)?.focus();
     },
     back(id: string): boolean {
       const held = rowReturn;
@@ -1787,11 +1799,30 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       const current = list && currentItemOf(list);
       if (!list || !current) return false;
       const from = held.from;
-      if (from?.isConnected && current.element.contains(from)) from.focus();
-      else fields.find((record) => current.element.contains(record.element))?.element.focus();
-      return true;
+      if (from?.isConnected && current.element.contains(from)) {
+        from.focus();
+        return true;
+      }
+      // E3: no dressed field to go back to: nothing to report, so Escape falls through as with no held return.
+      const first = firstDressedField(current);
+      first?.focus();
+      return first !== undefined;
     },
   };
+
+  /**
+   * E3: the item's first dressed, editable field in page order (`detach` set, as readiness's `focusTarget`), never a
+   * locked or undressed one; undefined when it has none. Page order and not the records' order: a rescan appends.
+   */
+  function firstDressedField(item: ItemRecord): HTMLElement | undefined {
+    let first: HTMLElement | undefined;
+    for (const record of fields) {
+      if (record.detach === undefined || !record.editable || !item.element.contains(record.element)) continue;
+      if (!first || first.compareDocumentPosition(record.element) & Node.DOCUMENT_POSITION_PRECEDING)
+        first = record.element;
+    }
+    return first;
+  }
 
   /** A field of a stacked list's item the editor is about to reach by Go to field or an open: its item shows first (P17). */
   function revealStacked(element: HTMLElement): void {
@@ -1809,7 +1840,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       return;
     }
     // D9: one copy of a stacked list in the editor's render. The first in markup order is dressed; any other is left
-    // as the host rendered it.
+    // as the host rendered it. E4: every copy's nested status is settled first, so an unattached nested copy earlier in
+    // markup can't count as the first.
+    for (const other of lists) if (other.id === list.id) settleNested(other);
     if (copiesOf(list.id).find((copy) => copy.info.layout === "stack") !== list) {
       warnList(
         list,
@@ -3285,17 +3318,20 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     // After `destroy()` the write only put the item back on the page: no announcement, toast or focus.
     const fresh = copiesOf(last.listId)[copy];
     const restored = itemByKey(fresh, itemKey);
+    // E1: the landing goes to the dressed stack (D9: one copy), whichever copy the undo was pressed in or resolved:
+    // a plain copy earlier in markup has no stack to take it.
+    const stack = liveStack(last.listId);
+    if (stack && itemByKey(stack, itemKey) && may("written", "dress")) {
+      stackDispatch(stack, {
+        type: "landed",
+        kind: "undo",
+        ids: stackIds(stack),
+        id: itemKey,
+        epoch,
+        focusFree: focusIsFree(stack),
+      });
+    }
     if (fresh && restored) {
-      if (fresh.stack && may("written", "dress")) {
-        stackDispatch(fresh, {
-          type: "landed",
-          kind: "undo",
-          ids: stackIds(fresh),
-          id: itemKey,
-          epoch,
-          focusFree: focusIsFree(fresh),
-        });
-      }
       if (may("written", "announce")) {
         toast.announce(
           format(strings.itemRestored, {
