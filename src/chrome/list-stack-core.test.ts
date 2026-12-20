@@ -288,25 +288,6 @@ describe("what survives a rebuild: the item, not the view (D1)", () => {
   });
 });
 
-describe("copies share one current item (D2)", () => {
-  // The mount keys one state by the list's document and path: every copy's re-dress and choice steps that one state.
-  test("D2: a choice in one copy is the current item when the other copy is dressed again", () => {
-    let state = at("a");
-    state = run(state, { type: "switch", id: "d" }).state;
-    const second = run(state, { type: "dress", ids: IDS });
-    expect(second.state.current).toBe("d");
-    expect(second.effects).toEqual([]);
-  });
-
-  test("D2: the epoch is per list: an Add pressed in one copy doesn't take the item after a choice in the other", () => {
-    const pressed = at("b");
-    const chosen = run(pressed, { type: "switch", id: "d" }).state;
-    const ids = [...IDS, "n"];
-    const landed = run(chosen, { type: "landed", kind: "add", ids, id: "n", epoch: pressed.epoch, focusFree: true });
-    expect(landed.state.current).toBe("d");
-  });
-});
-
 describe("placement math", () => {
   // B10: the frame is the list's box inset by max(pad, 0.3 × the list's own radius). CSS takes the max with the pad
   // token; the chrome hands it 0.3 of the largest corner radius, read from the list's computed corners.

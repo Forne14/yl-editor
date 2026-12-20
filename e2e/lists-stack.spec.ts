@@ -2,8 +2,8 @@
 // `pages/stack` (`stack`, five slides) as a hero: one `overflow: hidden` box the width of the window, the slides stacked
 // in it, the list declared `layout: "stack"` (docs/specs/2026-12-83-stacked-lists-policy.md). The chrome draws one
 // frame inside the list's own box with the tag at its top inline end, and a skip button; the slide index (a chip per
-// slide, Add, Undo and the current slide's tools) is a row in the editing bar (D7). `&stack=2` renders the hero twice:
-// two copies of one list, which share the row (D2).
+// slide, Add and the current slide's tools) is a row in the editing bar (D7). Undo is the notice's and Ctrl/⌘+Z (D8).
+// `&stack=2` renders the hero twice, which a host must not do while editing (D9): the second copy is left undressed.
 //
 // One test per screen size, each walking the whole story: every slide reachable, reorder, add, remove and undo, the
 // frame, the tag and the row whole (hit-tested), the keyboard path through the skip button, axe while editing, and, on
@@ -263,17 +263,25 @@ async function story(page: Page, demo: Demo, phone: boolean, browserName: string
   await expect(chips(page).nth(5)).toHaveAttribute("aria-current", "true");
   await expectWhole(page);
 
-  // Remove the current slide: the row offers Undo and the announcement says where it is (B8).
+  // Remove the current slide: the row has no Undo, and the announcement says where Undo is (D8): Ctrl/⌘+Z with focus
+  // still in the row (a keyboard), or the notice's Undo (a tap).
   await openTools(page, phone);
   await press(tool(page, "Remove New slide"), phone);
   await expect(chips(page)).toHaveCount(5);
   await expect.poll(() => titles(demo)).toEqual(["Kiln room", "Salt flats", "Harbour", "Market", "Lisbon"]);
-  await expect(page.locator(".cms-live")).toContainText("find the Undo button in the editing bar.");
+  await expect(page.locator(".cms-live")).toContainText("or use Undo in the notice.");
+  await expect(row(page).locator(".cms-list__undo")).toHaveCount(0);
+  if (phone) await press(page.locator(".cms-toast").getByRole("button", { name: "Undo", exact: true }), true);
+  else {
+    // Only Chromium focuses a button on a click: focus goes to the tool by keyboard's rule, then the shortcut.
+    await row(page).locator('[data-action="remove"]').focus();
+    await page.keyboard.press("Control+z");
+  }
   await closeTools(page, phone);
-  const undo = row(page).locator(".cms-list__undo");
-  await expect(undo).toBeVisible();
-  await press(undo, phone);
   await expect(chips(page)).toHaveCount(6);
+  // From the row, focus is free for its list (B14): the restored slide is current. The notice's Undo takes focus out
+  // of the row, so on the phone the editor chooses it.
+  if (phone) await press(chips(page).nth(5), true);
   await expect(chips(page).nth(5)).toHaveAttribute("aria-current", "true");
   await openTools(page, phone);
   await press(tool(page, "Remove New slide"), phone);
@@ -559,20 +567,26 @@ test.describe("the skip button in RTL at 1280 x 800", () => {
 test.describe("two copies of one stacked hero at 1280 x 800", () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
-  test("D2, B2: one row for both copies, the list's frames ringed, a chip shows its slide in each", async ({
+  test("D9: only the first copy is dressed as a stack; the second is left as rendered, with one warning", async ({
     page,
     demo,
   }) => {
+    const warnings: string[] = [];
+    page.on("console", (message) => {
+      if (message.type() === "warning" && message.text().includes("more than once")) warnings.push(message.text());
+    });
     await demo.openEditor({ extra: "&stack=2" });
     await page.locator(".stack-hero").first().scrollIntoViewIfNeeded();
     await expect(row(page)).toBeVisible();
-    await expect(page.locator(".cms-list__index")).toHaveCount(1);
     await expect(chips(page)).toHaveCount(5);
-    for (const id of ["#hero-list", "#hero-list-2"])
-      await expect(page.locator(`${id} > .cms-list__frame`)).toHaveAttribute("data-chosen", "");
+    await expect(page.locator("#hero-list > .cms-list__frame")).toHaveAttribute("data-chosen", "");
+    const second = page.locator("#hero-list-2");
+    await expect(second).not.toHaveClass(/cms-list/);
+    await expect(second.locator(".cms-root")).toHaveCount(0);
     await press(chips(page).nth(2), false);
-    for (const id of ["#hero-list", "#hero-list-2"])
-      await expect(page.locator(`${id} .stack-hero__slide`).nth(2)).toHaveClass(/cms-item--current/);
+    await expect(page.locator("#hero-list .stack-hero__slide").nth(2)).toHaveClass(/cms-item--current/);
+    await expect(second.locator(".stack-hero__slide.cms-item--current")).toHaveCount(0);
+    expect(warnings).toHaveLength(1);
   });
 });
 
@@ -608,7 +622,7 @@ test.describe("a stacked hero at 390 x 844", () => {
 test.describe("the more button keeps focus when its chip changes at 390 x 844", () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 
-  test("review round 7 finding 3: More, focused while an Undo lands, moves to the restored slide's chip still focused", async ({
+  test("review round 7 finding 3: More, focused while a Ctrl+Z Undo lands, moves to the restored slide's chip still focused", async ({
     page,
     demo,
   }) => {
@@ -620,24 +634,51 @@ test.describe("the more button keeps focus when its chip changes at 390 x 844", 
     await press(tool(page, "Remove Salt flats"), true);
     await expect(chips(page)).toHaveCount(4);
     await closeTools(page, true);
-    // Undo is held at the server while the editor goes back to More: the restored slide becomes current (B14) and
-    // More moves into its chip's set, which a browser's focus fixup would blur.
+    // Ctrl+Z on More (D8), the write held at the server: the restored slide becomes current (B14) and More moves into
+    // its chip's set, which a browser's focus fixup would blur.
     let release: () => void = () => undefined;
     const held = new Promise<void>((resolve) => (release = resolve));
     await page.route("**/api/content/array", async (route) => {
       await held;
       await route.continue();
     });
-    const undo = row(page).locator(".cms-list__undo");
-    await undo.focus();
-    await page.keyboard.press("Enter");
     await more.focus();
+    await page.keyboard.press("Control+z");
     await expect(more).toBeFocused();
     release();
     await expect(chips(page)).toHaveCount(5);
     await expect(chips(page).nth(0)).toHaveAttribute("aria-current", "true");
     await expect(row(page).locator(".cms-list__chipset").nth(0).locator(".cms-list__more")).toHaveCount(1);
     await expect(more).toBeFocused();
+  });
+});
+
+test.describe("the current chip after the phone's tools at 390 x 844", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test("review round 11: ten slides, the ninth current: closing the tools scrolls its chip back into the row", async ({
+    page,
+    demo,
+  }) => {
+    const stack = Array.from({ length: 10 }, (_, index) => ({ _key: `s${index + 1}`, title: `Slide ${index + 1}` }));
+    await demo.seed({ key: STACK, draft: { title: "Stack", stack } });
+    await demo.openEditor({ extra: "&stack=1" });
+    await page.locator(".stack-hero").scrollIntoViewIfNeeded();
+    await expect(chips(page)).toHaveCount(10);
+    const ninth = chips(page).nth(8);
+    await press(ninth, true);
+    await expect(ninth).toHaveAttribute("aria-current", "true");
+    const inRow = () =>
+      ninth.evaluate((chip) => {
+        const scroller = chip.closest(".cms-list__chips")?.getBoundingClientRect();
+        const box = chip.getBoundingClientRect();
+        return scroller !== undefined && box.left >= scroller.left - 1 && box.right <= scroller.right + 1;
+      });
+    await expect.poll(inRow).toBe(true);
+    await openTools(page, true);
+    await closeTools(page, true);
+    await twoFrames(page);
+    expect(await inRow()).toBe(true);
   });
 });
 

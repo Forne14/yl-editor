@@ -223,7 +223,6 @@ const current = () => chips().findIndex((chip) => chip.getAttribute("aria-curren
 const tool = (action: string) =>
   row().querySelector<HTMLButtonElement>(`[data-action="${action}"]`) as HTMLButtonElement;
 const addButton = () => row().querySelector<HTMLButtonElement>(".cms-list__add-button") as HTMLButtonElement;
-const undoButton = () => row().querySelector<HTMLButtonElement>(".cms-list__undo") as HTMLButtonElement;
 const more = () => row().querySelector<HTMLButtonElement>(".cms-list__more");
 const close = () => row().querySelector<HTMLButtonElement>(".cms-list__close") as HTMLButtonElement;
 const frameOf = (node: HTMLElement) => node.querySelector<HTMLElement>(":scope > .cms-list__frame") as HTMLElement;
@@ -514,7 +513,7 @@ describe("Done and destroy (P24, B9, B17)", () => {
   });
 });
 
-describe("which list the row shows, and when (B2, B3, B11, B12, B19, B20, B23)", () => {
+describe("which list the row shows, and when (B2, B3, B12, B19, B20, B23, D9)", () => {
   test("B3: the row shows a list once a quarter of it is on screen, and leaves under a tenth", async () => {
     onScreen = new WeakMap([[list(), 0.2]]);
     await mount();
@@ -562,83 +561,34 @@ describe("which list the row shows, and when (B2, B3, B11, B12, B19, B20, B23)",
     expect(toolbar().getAttribute("aria-label")).toBe("Slides");
   });
 
-  test("B19: copies of one list count as one, at the highest ratio of the copies", async () => {
-    document.body.innerHTML = `<main id="page">${render()}${render()}</main>`;
-    const [first, second] = [...document.querySelectorAll<HTMLElement>(`[data-edit-list="${LIST}"]`)];
-    onScreen = new WeakMap([
-      [first as Element, 0],
-      [second as Element, 0],
-    ]);
-    await mount();
-    expect(row().hidden).toBe(true);
-    await scrollTo(second as HTMLElement, 0.3);
-    expect(row().hidden).toBe(false);
-    expect(row().querySelectorAll(".cms-list__chip")).toHaveLength(5);
-    // The first copy still reads 0: the row stays on the copy at 0.3.
-    await scrollTo(first as HTMLElement, 0);
-    expect(row().hidden).toBe(false);
-  });
-
-  test("B11: while a removal can be undone the row stays on its list, whatever else is engaged", async () => {
-    pageHtml = () => `${render()}${renderExtra()}`;
+  test("D9: a second copy declaring stack is left undressed, with one warning per list per mount", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    pageHtml = () => `${render()}${render()}`;
     document.body.innerHTML = `<main id="page">${pageHtml()}</main>`;
+    const copies = () => [...document.querySelectorAll<HTMLElement>(`[data-edit-list="${LIST}"]`)];
+    const undressed = () => {
+      const second = copies()[1] as HTMLElement;
+      expect(second.className).toBe("");
+      expect(second.querySelector(".cms-root")).toBeNull();
+      expect(second.querySelectorAll("[data-edit-item][class]")).toHaveLength(0);
+    };
+    const warnings = () => warn.mock.calls.filter((call) => String(call[0]).includes("more than once")).length;
     await mount();
-    tool("remove").click();
+    expect(copies()[0]?.classList.contains("cms-list--stack")).toBe(true);
+    undressed();
+    expect(warnings()).toBe(1);
+    // A write swaps both copies: the second comes back undressed, with no second warning.
+    tool("down").click();
     await settle();
-    expect(undoButton().hidden).toBe(false);
-    extraList().querySelector<HTMLElement>("h2")?.focus();
-    await settle();
-    expect(toolbar().getAttribute("aria-label")).toBe("Slides");
-    undoButton().click();
-    await settle();
-    expect(toolbar().getAttribute("aria-label")).toBe("Quotes");
-  });
-
-  test("review round 9 finding 3, B11: Undo holds the row on its list until the restore is written", async () => {
-    pageHtml = () => `${render()}${renderExtra()}`;
-    document.body.innerHTML = `<main id="page">${pageHtml()}</main>`;
-    await mount();
-    tool("remove").click();
-    await settle();
-    extraList().querySelector<HTMLElement>("h2")?.focus();
-    await settle();
-    let release = () => undefined as void;
-    arrayGate = new Promise<void>((resolve) => (release = resolve));
-    undoButton().click();
-    await settle();
-    // The write is on its way: the row stays on the slides, and its skip button with it.
-    expect(toolbar().getAttribute("aria-label")).toBe("Slides");
-    expect(skipOf(list())).not.toBeNull();
-    expect(skipOf(extraList())).toBeNull();
-    release();
-    await settle();
-    expect(items()).toHaveLength(5);
-    expect(toolbar().getAttribute("aria-label")).toBe("Quotes");
-  });
-
-  test("review round 9 finding 3, B11: a refused restore keeps the row on its list, held by the removal again", async () => {
-    pageHtml = () => `${render()}${renderExtra()}`;
-    document.body.innerHTML = `<main id="page">${pageHtml()}</main>`;
-    await mount();
-    tool("remove").click();
-    await settle();
-    extraList().querySelector<HTMLElement>("h2")?.focus();
-    await settle();
-    let release = () => undefined as void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    const real = globalThis.fetch;
-    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
-      if (new URL(input, location.href).pathname !== "/api/content/array") return real(input, init);
-      await gate;
-      return json({ error: { code: "internal", message: "down" } }, 500);
-    });
-    undoButton().click();
-    await settle();
-    expect(toolbar().getAttribute("aria-label")).toBe("Slides");
-    release();
-    await settle();
-    expect(toolbar().getAttribute("aria-label")).toBe("Slides");
-    expect(undoButton().hidden).toBe(false);
+    expect(arrayCalls).toHaveLength(1);
+    undressed();
+    clickDone();
+    await clickEdit();
+    undressed();
+    expect(warnings()).toBe(1);
+    // The one dressed copy is the one the observer reads.
+    const live = observers.filter((observer) => !observer.disconnected);
+    expect(live.flatMap((observer) => [...observer.targets])).toEqual([copies()[0]]);
   });
 
   test("B12: on the phone the row hides while a text field has focus, and comes back when it loses it", async () => {
@@ -745,27 +695,13 @@ describe("choosing an item", () => {
     expect(current()).toBe(3);
   });
 
-  test("code review round 3 finding 3, P17: Go to field shows the item of the field readiness focuses, in its own copy", async () => {
-    const edit = editable(KEY);
-    const copy = (field: string) =>
-      `<ul${attrs(edit.list("hero", listAttrs))}>${slides
-        .map((slide, index) => {
-          const path = itemPath("hero", slide, index);
-          return `<li${attrs(edit.item("hero", slide, index))}><h2${attrs(edit(`${path}.title`, "text"))}>${slide.title}</h2><p${attrs(edit(`${path}.${field}`, "text"))}>${slide.caption}</p></li>`;
-        })
-        .join("")}</ul>`;
-    document.body.innerHTML = `<main id="page">${copy("caption.note")}${copy("caption")}</main>`;
+  test("code review round 3 finding 3, P17: Go to field shows the item of the field readiness focuses", async () => {
     checkAnswer = {
       ready: false,
       issues: [{ path: ["hero", 1, "caption"], field: "hero[_key=s2].caption", message: "Write a caption" }],
     };
     await mount();
-    const [first, second] = [...document.querySelectorAll<HTMLElement>(`[data-edit-list="${LIST}"]`)];
-    const currentIn = (copyOf: HTMLElement | undefined) =>
-      [...(copyOf?.querySelectorAll<HTMLElement>("[data-edit-item]") ?? [])].findIndex((item) =>
-        item.classList.contains("cms-item--current"),
-      );
-    const title = first?.querySelector<HTMLElement>("h2") as HTMLElement;
+    const title = list().querySelector<HTMLElement>("h2") as HTMLElement;
     title.click();
     title.textContent = "Salt flats at dawn";
     title.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
@@ -780,25 +716,9 @@ describe("choosing an item", () => {
     expect(goTo).not.toBeNull();
     goTo?.click();
     await settle();
-    const caption = second?.querySelector<HTMLElement>('[data-edit-field="pages/home:hero[_key=s2].caption"]');
+    const caption = list().querySelector<HTMLElement>('[data-edit-field="pages/home:hero[_key=s2].caption"]');
     expect(document.activeElement).toBe(caption);
-    expect(currentIn(second)).toBe(1);
-    expect(currentIn(first)).toBe(1);
-  });
-
-  test("D2: copies share the one row: a chip shows its item in every copy, and the switch is announced", async () => {
-    document.body.innerHTML = `<main id="page">${render()}${render()}</main>`;
-    await mount();
-    const copies = [...document.querySelectorAll<HTMLElement>(`[data-edit-list="${LIST}"]`)];
-    const currentOf = (copy: HTMLElement | undefined) =>
-      [...(copy?.querySelectorAll<HTMLElement>("[data-edit-item]") ?? [])].findIndex((item) =>
-        item.classList.contains("cms-item--current"),
-      );
-    expect(document.querySelectorAll(".cms-list__index")).toHaveLength(1);
-    chips()[3]?.click();
-    expect(currentOf(copies[0])).toBe(3);
-    expect(currentOf(copies[1])).toBe(3);
-    expect(liveText()).toBe("Market, 4 of 5");
+    expect(currentItems()).toEqual([items()[1]]);
   });
 
   test("a switch closes the open widget of the old item the way an outside click does (P18)", async () => {
@@ -942,37 +862,36 @@ describe("writes: the row is refreshed, never rebuilt (B1, B14, B15, B16, F4)", 
     expect(chipNames()[2]).toBe("3Harbour");
   });
 
-  test("B8: Remove of the current item: the next one is current, the row offers Undo and the announcement says where", async () => {
+  test("D8: Remove of the current item: the next one is current, the row has no Undo, and the announcement says where Undo is", async () => {
     await mount();
     chips()[1]?.click();
     tool("remove").click();
     await settle();
     expect(chipNames()).toEqual(["1Salt flats", "2Kiln room", "3Market", "4Lisbon"]);
     expect(current()).toBe(1);
-    expect(undoButton().hidden).toBe(false);
-    expect(liveText()).toContain("Harbour removed. 4 left. Undo: press");
-    expect(liveText()).toContain("or find the Undo button in the editing bar.");
+    expect(row().querySelector(".cms-list__undo")).toBeNull();
+    expect(liveText()).toContain("Harbour removed. 4 left. Undo: press Ctrl+Z, or use Undo in the notice.");
   });
 
-  test("B15, review round 10 finding 1: Undo pressed and gone after its write: focus goes to the restored item's chip, current (B14)", async () => {
-    await mount();
+  test.each([
+    ["the page", false],
+    ["an options.root host, the chrome outside it", true],
+  ])("D8: Ctrl+Z with focus still in the row undoes the list the row shows (%s)", async (_name, scoped) => {
+    await mount(scoped ? { root: document.querySelector<HTMLElement>("#page") as HTMLElement } : {});
     chips()[1]?.click();
+    tool("remove").focus();
     tool("remove").click();
     await settle();
-    undoButton().focus();
-    undoButton().click();
+    expect(chipNames()[1]).toBe("2Kiln room");
+    const focused = document.activeElement as HTMLElement;
+    expect(row().contains(focused)).toBe(true);
+    expect(press(focused, "z", { ctrlKey: true }).defaultPrevented).toBe(true);
     await settle();
     expect(chipNames()[1]).toBe("2Harbour");
-    expect(current()).toBe(1);
-    expect(undoButton().hidden).toBe(true);
-    // Undo stays, inert, until its write settles; then focus still on it goes to the restored item's chip, the row's
-    // one Tab stop.
-    const focused = document.activeElement as HTMLButtonElement;
-    expect(focused).toBe(chips()[1]);
-    expect(focused.tabIndex).toBe(0);
+    expect(arrayCalls.map((call) => call.op.kind)).toEqual(["remove", "insert"]);
   });
 
-  test("B15: the last item removed from a list with no Add: focus goes to the row's stop, Undo", async () => {
+  test("D8, B15: the last item removed from a list with no Add leaves the row no button: focus goes to the bar's first action", async () => {
     slides = slides.slice(0, 1);
     document.body.innerHTML = `<main id="page">${render()}</main>`;
     await mount({ lists: {} });
@@ -980,7 +899,8 @@ describe("writes: the row is refreshed, never rebuilt (B1, B14, B15, B16, F4)", 
     tool("remove").click();
     await settle();
     expect(chips()).toHaveLength(0);
-    expect(document.activeElement).toBe(undoButton());
+    expect(skipOf(list())).toBeNull();
+    expect(bar().querySelector(".cms-bar__actions")?.contains(document.activeElement)).toBe(true);
   });
 
   test("B15: a list undressed with focus in its row: the row hides and focus goes to the bar's first action", async () => {
@@ -1196,13 +1116,10 @@ describe("the phone's row: tools replace the chips (Q3, T1)", () => {
     close().click();
     expect(document.activeElement).toBe(more());
     expect(more()?.closest(".cms-list__chipset")?.getAttribute("data-id")).toBe("s2");
-    // Undo pressed, then the editor arrows back to More before the write lands: the restored item becomes current
-    // (B14) and More moves into its chip's set.
+    // Ctrl+Z on More (D8), the write held: the restored item becomes current (B14) and More moves into its chip's set.
     let release = () => undefined as void;
     arrayGate = new Promise<void>((resolve) => (release = resolve));
-    undoButton().focus();
-    undoButton().click();
-    (more() as HTMLButtonElement).focus();
+    press(more() as HTMLButtonElement, "z", { ctrlKey: true });
     const restore = blurOnMove();
     try {
       release();
@@ -1275,13 +1192,13 @@ describe("what the shell owns, and gives back (bounds)", () => {
     expect(plain.mock.calls.filter((call) => call[0] === "resize").length).toBe(without);
   });
 
-  test("B3: one IntersectionObserver for every stacked list, watching each copy, let go by Done", async () => {
-    document.body.innerHTML = `<main id="page">${render()}${render()}</main>`;
+  test("B3: one IntersectionObserver for every stacked list, watching each, let go by Done", async () => {
+    pageHtml = () => `${render()}${renderExtra()}`;
+    document.body.innerHTML = `<main id="page">${pageHtml()}</main>`;
     await mount();
-    const copies = [...document.querySelectorAll<HTMLElement>(`[data-edit-list="${LIST}"]`)];
     const live = observers.filter((observer) => !observer.disconnected);
     expect(live).toHaveLength(1);
-    expect([...(live[0]?.targets ?? [])]).toEqual(copies);
+    expect([...(live[0]?.targets ?? [])]).toEqual([list(), extraList()]);
     clickDone();
     expect(observers.every((observer) => observer.disconnected)).toBe(true);
     await clickEdit();
@@ -1470,6 +1387,8 @@ describe("the chips' scroll and fade (Q7, D1, D3)", () => {
    */
   function layOutRows(tools = 200): () => void {
     const scrolled = new WeakMap<Element, number>();
+    // The phone's open tools take the chips' row out (display: none): it has no box, and a browser drops its scroll.
+    const gone = (node: Element) => node.closest(".cms-list__index[data-compact][data-tools-open]") !== null;
     const count = (node: Element) => node.querySelectorAll(".cms-list__chip").length;
     const content = (node: Element): number | undefined =>
       node.classList.contains("cms-list__chips")
@@ -1509,15 +1428,21 @@ describe("the chips' scroll and fade (Q7, D1, D3)", () => {
     define("scrollWidth", content);
     define(
       "scrollLeft",
-      (node) => (content(node) === undefined ? undefined : Math.min(scrolled.get(node) ?? 0, max(node))),
+      (node) => {
+        if (content(node) === undefined) return undefined;
+        if (gone(node) && node.classList.contains("cms-list__chips")) scrolled.set(node, 0);
+        return Math.min(scrolled.get(node) ?? 0, max(node));
+      },
       (node, value) => {
         if (content(node) === undefined) return false;
-        scrolled.set(node, Math.min(Math.max(value, 0), max(node)));
+        const hidden = gone(node) && node.classList.contains("cms-list__chips");
+        scrolled.set(node, hidden ? 0 : Math.min(Math.max(value, 0), max(node)));
         return true;
       },
     );
     const real = Element.prototype.getBoundingClientRect;
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (gone(this) && this.closest(".cms-list__chips")) return box(0, 0, 0, 0);
       if (this.classList.contains("cms-list__chips")) return box(0, 0, width(this) ?? 0, 40);
       if (this.classList.contains("cms-list__chip")) {
         const chipsRow = this.closest(".cms-list__chips") as HTMLElement;
@@ -1561,6 +1486,33 @@ describe("the chips' scroll and fade (Q7, D1, D3)", () => {
       await handle?.api.refresh();
       await settle();
       expect(chipRow().scrollLeft).toBe(120);
+    } finally {
+      restore();
+    }
+  });
+
+  test("review round 11: the phone's tools closed, the current chip is scrolled in again (the chips' row had no box)", async () => {
+    compact = true;
+    listAttrs = { ...listAttrs, max: 12 };
+    slides = Array.from({ length: 10 }, (_, index) => ({
+      _key: `s${index + 1}`,
+      title: `Slide ${index + 1}`,
+      caption: "",
+    }));
+    document.body.innerHTML = `<main id="page">${render()}</main>`;
+    const restore = layOutRows();
+    try {
+      await mount();
+      chips()[8]?.click();
+      const inRow = () => {
+        const chip = (chips()[8] as HTMLElement).getBoundingClientRect();
+        const box = chipRow().getBoundingClientRect();
+        return chip.left >= box.left && chip.right <= box.right;
+      };
+      expect(inRow()).toBe(true);
+      more()?.click();
+      close().click();
+      expect(inRow()).toBe(true);
     } finally {
       restore();
     }
@@ -1976,21 +1928,16 @@ describe("review round 8: the stack's hooks, its skip button and the overlays ov
     expect(document.body.querySelector("main")?.innerHTML).toBe(before);
   });
 
-  test("finding 2, B11, B21: the skip button is only on the list the row is about, and follows it", async () => {
+  test("finding 2, B21: the skip button is only on the list the row is about, and follows it", async () => {
     pageHtml = () => `${render()}${renderExtra()}`;
     document.body.innerHTML = `<main id="page">${pageHtml()}</main>`;
     await mount();
     expect(skipOf(list())).not.toBeNull();
     expect(skipOf(extraList())).toBeNull();
+    // D8: an undoable removal holds nothing; focus in the quotes takes the row and the skip button with it.
     tool("remove").click();
     await settle();
-    // Held on the slides (B11): the quotes list engaged by focus gets no skip button its Enter couldn't honour.
     extraList().querySelector<HTMLElement>("h2")?.focus();
-    await settle();
-    expect(toolbar().getAttribute("aria-label")).toBe("Slides");
-    expect(skipOf(extraList())).toBeNull();
-    expect(skipOf(list())).not.toBeNull();
-    undoButton().click();
     await settle();
     expect(toolbar().getAttribute("aria-label")).toBe("Quotes");
     expect(skipOf(extraList())).not.toBeNull();
@@ -2087,51 +2034,6 @@ describe("review round 8: the stack's hooks, its skip button and the overlays ov
 });
 
 describe("review round 10", () => {
-  test("finding 1, B11, B15: Undo pressed in the row of a now-empty list keeps focus, inert, while its write runs; then the restored item's chip takes it", async () => {
-    slides = slides.slice(0, 1);
-    document.body.innerHTML = `<main id="page">${render()}</main>`;
-    await mount({ lists: {} });
-    tool("remove").focus();
-    tool("remove").click();
-    await settle();
-    expect(document.activeElement).toBe(undoButton());
-    let release = () => undefined as void;
-    arrayGate = new Promise<void>((resolve) => (release = resolve));
-    undoButton().click();
-    await settle();
-    // The write is on its way: Undo stays, inert, with focus; the skip button stays with the row's one button.
-    expect(undoButton().hidden).toBe(false);
-    expect(undoButton().getAttribute("aria-disabled")).toBe("true");
-    expect(document.activeElement).toBe(undoButton());
-    expect(skipOf(list())).not.toBeNull();
-    // Pressed again while inert: nothing more is written.
-    undoButton().click();
-    await settle();
-    release();
-    await settle();
-    expect(arrayCalls.filter((call) => call.op.kind === "insert")).toHaveLength(1);
-    expect(chips()).toHaveLength(1);
-    expect(undoButton().hidden).toBe(true);
-    expect(undoButton().hasAttribute("aria-disabled")).toBe(false);
-    expect(document.activeElement).toBe(chips()[0]);
-  });
-
-  test("finding 1, B11: focus the editor moved off Undo while its write ran stays where they put it", async () => {
-    await mount();
-    tool("remove").click();
-    await settle();
-    let release = () => undefined as void;
-    arrayGate = new Promise<void>((resolve) => (release = resolve));
-    undoButton().focus();
-    undoButton().click();
-    await settle();
-    expect(document.activeElement).toBe(undoButton());
-    addButton().focus();
-    release();
-    await settle();
-    expect(document.activeElement).toBe(addButton());
-  });
-
   test("finding 2, B18: Done clears --cms-bar-h; the next Edit writes it again from the bar's observer", async () => {
     const resize = captureResizeObservers();
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
