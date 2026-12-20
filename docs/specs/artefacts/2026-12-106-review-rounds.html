@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>#106 review rounds: two decisions</title>
+    <style>
+      :root {
+        --ink: #1d1d1f;
+        --mute: #6e6e73;
+        --line: #d9d9de;
+        --pick: #0a7a3d;
+        --bg: #fbfbfd;
+      }
+      body {
+        font:
+          15px/1.55 system-ui,
+          sans-serif;
+        color: var(--ink);
+        background: var(--bg);
+        margin: 0;
+      }
+      main {
+        max-width: 920px;
+        margin: 0 auto;
+        padding: 32px 20px 64px;
+      }
+      h1 {
+        font-size: 24px;
+        margin: 0 0 4px;
+      }
+      h2 {
+        font-size: 19px;
+        margin: 40px 0 8px;
+      }
+      .sub {
+        color: var(--mute);
+        margin: 0 0 24px;
+      }
+      .today {
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 14px 18px;
+      }
+      .opts {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        gap: 14px;
+        margin-top: 14px;
+      }
+      .opt {
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 14px 18px;
+      }
+      .opt.rec {
+        border: 2px solid var(--pick);
+      }
+      .opt h3 {
+        margin: 0 0 6px;
+        font-size: 16px;
+      }
+      .tag {
+        color: var(--pick);
+        font-weight: 600;
+        font-size: 13px;
+      }
+      pre {
+        background: #f2f2f5;
+        border-radius: 8px;
+        padding: 10px 12px;
+        font-size: 13px;
+        overflow: auto;
+      }
+      ul {
+        padding-left: 20px;
+        margin: 6px 0;
+      }
+      li {
+        margin: 3px 0;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 14px;
+        margin-top: 10px;
+      }
+      th,
+      td {
+        text-align: left;
+        border-bottom: 1px solid var(--line);
+        padding: 6px 8px;
+        vertical-align: top;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>#106 · two decisions after review round 2</h1>
+      <p class="sub">
+        PR #107 (stacked-list follow-ups). Round 1 had 2 findings, round 2 had 6, with 0 false positives. Two of those
+        classes keep coming back. One more finding (an Undo moves focus to the plain copy) is a plain bug and gets fixed
+        either way.
+      </p>
+
+      <h2>1 · Which copy is "the first" (D9)</h2>
+      <div class="today">
+        <b>Today.</b> D9 dresses the first copy in markup order <em>among copies that aren't nested</em>. "Nested"
+        depends on access, as #28 ruled: a copy inside an item of a list the editor <em>can</em> edit is a cell, and one
+        inside a list the editor can't edit is top level. So the first copy changes when an outer document loads, gains
+        access or loses it. Each partial re-dress (a swap, a late load) then decides on its own, and the review keeps
+        finding a path that ends with no stack, two stacks, or a plain copy whose chrome doesn't match its index.
+        <pre>
+&lt;ul data-edit-list="cards"&gt;            ← its document loads later
+  &lt;li data-edit-item&gt; &lt;div data-edit-list="hero" layout=stack&gt;  X
+&lt;/ul&gt;
+&lt;div data-edit-list="hero" layout=stack&gt;  Y   ← top level
+&lt;div data-edit-list="hero" layout=stack&gt;  Z   ← a swap replaces only Z</pre>
+        Round 1: X and Y dressed at once. Round 2: after the fix, the swap leaves <b>no</b> stack (Y never re-dressed),
+        or X un-nests and wins without being dressed.
+      </div>
+      <div class="opts">
+        <div class="opt rec">
+          <span class="tag">Recommended</span>
+          <h3>A · Rank by markup alone</h3>
+          <ul>
+            <li>
+              A copy that isn't inside any <code>[data-edit-item]</code> always beats a copy inside an item. Within each
+              group, markup order decides.
+            </li>
+            <li>
+              Access never changes which copy is the stack. An in-item copy is the stack only when the page has no
+              top-level copy and its outer list isn't editable. When that outer list becomes editable, the copy becomes
+              a cell, as #28 ruled, and there is no stack.
+            </li>
+            <li>
+              One small function decides it from the markup. The settle and detach loop added in round 1 goes away.
+            </li>
+            <li>
+              Known limit: two in-item copies with no top-level copy, and an outer list whose access changes, may
+              re-pick.
+            </li>
+          </ul>
+        </div>
+        <div class="opt">
+          <h3>B · Keep D9 and add a reconciler</h3>
+          <ul>
+            <li>
+              Every dressing of any copy re-settles all of the id's copies, undresses every copy that isn't first and
+              dresses the first, wherever it is.
+            </li>
+            <li>
+              D9 stays as written. This is one more mechanism: it re-enters attach from inside attach, and both plain
+              and stacked copies need care. Expect another review round on the reconciler itself.
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      <h2>2 · When the host-shows warning reads (E2)</h2>
+      <div class="today">
+        <b>Today.</b> Your ruling was warn only. Round 1 found that a slide fading its <code>visibility</code> is read
+        in the middle of the transition, so the warning never comes. The fix waits for the item's running animations.
+        Round 2 found two problems with that wait: it hangs forever on a paused animation (the docs tell hosts to
+        pause), and it ignores transitions on descendants, so it can warn falsely. The wait is a mechanism that a
+        diagnostic warning doesn't need.
+      </div>
+      <div class="opts">
+        <div class="opt rec">
+          <span class="tag">Recommended</span>
+          <h3>A · Read one event late, no waits</h3>
+          <ul>
+            <li>
+              At each switch, and at Done, read only the items that were already hidden at the <em>previous</em> event
+              and still are. By then a fade has nearly always finished.
+            </li>
+            <li>No promises and no timers: one read per event, and nothing after the first warning.</li>
+            <li>
+              Known limit: switching again (or pressing Done) within a fade's duration can miss the warning, or warn
+              about a descendant still fading. The warning goes to the console only, so the editor never sees it.
+            </li>
+          </ul>
+        </div>
+        <div class="opt">
+          <h3>B · Keep the wait, harden it</h3>
+          <ul>
+            <li>
+              Wait only on running animations, include descendants (<code>subtree: true</code>), and cap the wait with a
+              2 s timer.
+            </li>
+            <li>This adds a timer and more rules to a warning. It's the path that produced round 2's findings.</li>
+          </ul>
+        </div>
+        <div class="opt">
+          <h3>C · Drop the check</h3>
+          <ul>
+            <li>Document the host contract line only, and record the case as a known limit. No code.</li>
+          </ul>
+        </div>
+      </div>
+
+      <h2>Round 2 findings</h2>
+      <table>
+        <tr>
+          <th>#</th>
+          <th>Finding</th>
+          <th>Under the recommendations</th>
+        </tr>
+        <tr>
+          <td>1</td>
+          <td>A partial swap leaves no stack</td>
+          <td>Gone with 1A: Y always ranks first</td>
+        </tr>
+        <tr>
+          <td>2</td>
+          <td>An un-nested copy wins undressed</td>
+          <td>Gone with 1A: an in-item copy never beats a top-level one</td>
+        </tr>
+        <tr>
+          <td>3</td>
+          <td>A plain copy's nested flag doesn't match its chrome</td>
+          <td>Gone with 1A: no settling outside attach</td>
+        </tr>
+        <tr>
+          <td>4</td>
+          <td>A paused animation hangs the wait</td>
+          <td>Gone with 2A: no wait</td>
+        </tr>
+        <tr>
+          <td>5</td>
+          <td>A descendant's fade causes a false warning</td>
+          <td>Known limit within a fade's duration under 2A</td>
+        </tr>
+        <tr>
+          <td>6</td>
+          <td>Undo moves focus to the plain copy</td>
+          <td>Fixed: focus and the announcement follow the stack that took the landing</td>
+        </tr>
+      </table>
+    </main>
+  </body>
+</html>
