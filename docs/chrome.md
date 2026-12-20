@@ -458,14 +458,13 @@ boards: `docs/specs/artefacts/2026-12-stacked-lists.html`, `2026-12-stacked-list
   its top inline end. The frame scrolls with the page. The chrome shows the current item and hides the others
   (`visibility: hidden`) while editing; only its fields are reachable.
 - **In the editing bar:** a row with the list's name, a chip per item (its number and name, from `itemLabel`, else
-  `{noun} {position}`), Add, Undo while a removal can be undone, and the current item's tools (earlier, later,
+  `{noun} {position}`), Add, and the current item's tools (earlier, later,
   duplicate, remove). The row is part of the bar, so the host's CSS never reaches it and a write never rebuilds it. On a
   phone the chips scroll with a fade at each scrolled edge, and the current chip's `···` swaps the chips for the tools,
   each icon over its word, with × (Close actions) first.
 - **Which list the row shows:** the stacked list you last worked in (focus or a click inside it) while at least a
   quarter of it is on screen; otherwise the one with the most of its box on screen. Its frame gets a solid ring. The row
-  appears when a quarter of a stacked list is on screen and leaves when less than a tenth is (and focus is outside). It
-  stays on a list while a removal from it can be undone. On a phone it hides while you type in a text field.
+  appears when a quarter of a stacked list is on screen and leaves when less than a tenth is (and focus is outside). On a phone it hides while you type in a text field.
 
 **Keyboard and touch.** After the current item's last field, a "Go to {noun} index" button (visible on focus) moves
 focus to the current chip in the bar. The row is one Tab stop: arrows move between chips and tools (mirrored right to
@@ -480,7 +479,8 @@ reorder it; with a finger or a pen, reorder with Earlier and Later.
 - run no autoplay and no slide navigation of your own (pause the slideshow);
 - make the list fill the box that clips it (`position: absolute; inset: 0` inside the hero, for example): the frame is
   drawn inside the list's own box;
-- render the same items in every copy of the list (a desktop and a mobile copy share one current item);
+- render one copy of the list (a site with a desktop and a mobile copy renders one of them while editing; a second
+  copy is left undressed, with a console warning);
 - select items in your stacking rule by `[data-edit-item]` or your own class, never `> *`: the chrome adds children to
   the list too.
 
@@ -496,14 +496,16 @@ show the new item only if you haven't switched or started typing since; removing
 the previous). A move, a drop, a refused write, Discard, Restore, a catch-up, a swap or a refresh keeps the current item
 by its key, else the nearest one, and the row keeps its place and focus. Go to field on a field in a hidden item shows
 that item first. Discarding a never-published document undresses the list, as Done. Switching between the phone row and
-the wide row closes the phone tools. Done empties the row; the next Edit fills it again.
+the wide row closes the phone tools. Done empties the row; the next Edit fills it again. A removal is undone from the notice's Undo or with Ctrl/⌘+Z,
+which also works while focus is in the row.
 
 **Warnings** (`console.warn`, once per kind per list per mount): a layout on a value list or an unknown layout value
-(ignored); the current item is hidden by your page (it breaks the contract above).
+(ignored); the current item is hidden by your page (it breaks the contract above); a second copy of the same
+stacked list (left undressed).
 
 **Known limits.** The iPhone notch and home indicator are unproven on a device. A list larger than the box that clips
 it gets a cut frame. A list scaled by a CSS transform draws its frame at the scaled size. A field in the frame's top
-inline corner sits under the tag. A copy that renders different items may move the shared current item. A list nested
+inline corner sits under the tag. A list nested
 in an item stays undressed. A slider that moves a track by `transform` still gets the frame and the row, but showing
 the current item is yours. Chips carry names, not pictures.
 
