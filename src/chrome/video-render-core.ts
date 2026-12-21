@@ -98,23 +98,109 @@ export interface VideoRestorePlan {
   readonly held: boolean;
 }
 
-/* eslint-disable @typescript-eslint/no-unused-vars -- a stub until the rules land */
-export function pausedIntent(_playback: VideoPlayback): boolean {
-  throw new Error("not implemented");
+/** `held`, cleared when the video is seen not paused. */
+const heldNow = (playback: VideoPlayback) => playback.held && playback.paused;
+
+/**
+ * Whether the video is paused by intent (M1): held by the chrome, or paused, not ended, and not an `autoplay` that
+ * hasn't started yet (Q-B: a loop still waiting for its autoplay reads as playing).
+ */
+export function pausedIntent(playback: VideoPlayback): boolean {
+  if (heldNow(playback)) return true;
+  if (!playback.paused || playback.ended) return false;
+  return !playback.autoplay || playback.played > 0 || playback.readyState === 4;
 }
 
-export function planVideoRender(_markup: VideoMarkup, _playback: VideoPlayback, _input: VideoRenderInput): VideoPlan {
-  throw new Error("not implemented");
+const isUrlWrite = (effect: VideoEffect) =>
+  effect.type === "add" || effect.type === "remove" || (effect.type === "attribute" && effect.name !== "poster");
+
+/** Appends `load`, then `pause` when paused by intent, after writes that changed a URL; the `held` note that follows. */
+function finish(effects: VideoEffect[], warnings: VideoRenderWarning[], playback: VideoPlayback): VideoPlan {
+  if (!effects.some(isUrlWrite)) return { effects, warnings, held: heldNow(playback) };
+  effects.push({ type: "load" });
+  const pause = pausedIntent(playback);
+  if (pause) effects.push({ type: "pause" });
+  return { effects, warnings, held: pause };
 }
 
+/** What a render writes into the video, and whether it loads and pauses again. */
+export function planVideoRender(markup: VideoMarkup, playback: VideoPlayback, input: VideoRenderInput): VideoPlan {
+  const effects: VideoEffect[] = [];
+  const warnings: VideoRenderWarning[] = [];
+  const set = (on: "video" | number, name: "poster" | "src" | "type", before: string | null, value: string | null) => {
+    if (before !== value) effects.push({ type: "attribute", on, name, value });
+  };
+  if (input.type === "same") return { effects, warnings, held: heldNow(playback) };
+  if (input.type === "none") {
+    set("video", "poster", markup.poster, null);
+    set("video", "src", markup.src, null);
+    markup.sources.forEach((_source, at) => effects.push({ type: "remove", at }));
+    return finish(effects, warnings, playback);
+  }
+  const { render } = input;
+  if (render.kind !== "video") return { effects, warnings: ["kind"], held: heldNow(playback) };
+  const poster = render.poster ?? null;
+  if (poster === null) warnings.push("poster");
+  set("video", "poster", markup.poster, poster);
+
+  if (markup.sources.length === 0 || markup.src !== null) {
+    set("video", "src", markup.src, render.src);
+    return finish(effects, warnings, playback);
+  }
+  const wanted: VideoSourceMarkup[] = [];
+  for (const source of render.sources ?? []) {
+    const url = source.srcset.trim();
+    if (url === "") continue;
+    if (/\s/.test(url)) {
+      if (!warnings.includes("srcset")) warnings.push("srcset");
+      continue;
+    }
+    wanted.push({ src: url, type: source.type.trim() === "" ? null : source.type.trim() });
+  }
+  if (!wanted.some((source) => source.src === render.src)) wanted.push({ src: render.src, type: null });
+  wanted.forEach((source, at) => {
+    const old = markup.sources[at];
+    if (!old) {
+      effects.push({ type: "add", src: source.src ?? "", mediaType: source.type });
+      return;
+    }
+    set(at, "src", old.src, source.src);
+    set(at, "type", old.type, source.type);
+  });
+  for (let at = wanted.length; at < markup.sources.length; at++) effects.push({ type: "remove", at });
+  return finish(effects, warnings, playback);
+}
+
+/**
+ * How restore gives a render's changes back (R3, M3, M4): the changes still in the current target video, newest first,
+ * then one `load` if a URL change was undone and the video is connected, then the pause rule. `target` null: the field
+ * has no target video now, so nothing is undone.
+ */
 export function planVideoRestore(
-  _changes: readonly RecordedVideoChange[],
-  _playback: VideoPlayback,
-  _target: { connected: boolean } | null,
+  changes: readonly RecordedVideoChange[],
+  playback: VideoPlayback,
+  target: { connected: boolean } | null,
 ): VideoRestorePlan {
-  throw new Error("not implemented");
+  const undo: number[] = [];
+  if (target) for (let at = changes.length - 1; at >= 0; at--) if (changes[at]?.inTarget) undo.push(at);
+  const url = undo.some((at) => {
+    const change = changes[at];
+    return change !== undefined && (change.kind !== "attribute" || change.name === "src" || change.name === "type");
+  });
+  const load = url && target !== null && target.connected;
+  const pause = load && pausedIntent(playback);
+  return { undo, load, pause, held: pause || heldNow(playback) };
 }
 
-export function sourcePlace(_children: readonly string[], _next: number | "end" | "gone"): number | null {
-  throw new Error("not implemented");
+/**
+ * Where a removed `<source>` goes back (M4), as the index of the child to insert before, or null to append. `children`
+ * are the video's child nodes now (`localName`, or `#text`). `next` is its old next sibling's index now, "end" when it
+ * was the last child, or "gone" when that sibling has left. Never after a `<track>`.
+ */
+export function sourcePlace(children: readonly string[], next: number | "end" | "gone"): number | null {
+  if (typeof next === "number") return next;
+  const last = children.lastIndexOf("source");
+  if (next === "gone" && last >= 0) return last + 1 < children.length ? last + 1 : null;
+  const track = children.findIndex((child, at) => at > last && child === "track");
+  return track >= 0 ? track : null;
 }
