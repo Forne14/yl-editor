@@ -247,6 +247,18 @@ test.describe("the widget's video preview", () => {
     ).toBe("resolved");
   });
 
+  test("R8: a preview with no poster shows its first frame at rest, never played", async ({ page }) => {
+    await openCover(page);
+    // The chrome reads the poster when the popover opens: without one, the preview's first frame is all it shows.
+    await loop(page).evaluate((node: HTMLVideoElement) => node.removeAttribute("poster"));
+    await openLoop(page);
+    const video = previewVideo(page);
+    await expect(previewOf(page).locator("[data-cms-poster]")).toHaveCount(0);
+    // HAVE_CURRENT_DATA: a frame is decoded. WebKit stops at HAVE_METADATA under preload="metadata" unless asked.
+    await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.readyState)).toBeGreaterThanOrEqual(2);
+    expect(await stoppedAtStart(video)).toBe(true);
+  });
+
   test("R6: a 40 MB local video gets its row preview", async ({ page }) => {
     await openCover(page);
     await openLoop(page);
