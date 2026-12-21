@@ -60,6 +60,8 @@
 //   carries out its effects. Focus leaves the control before the preview is replaced or hidden.
 // - The row thumbnail of a local video (M35, R6) is a muted blob `<video>` under a play glyph, shown once `loadeddata`
 //   fires, only for a type the engine can play and at most 50 MB; it never plays. Dropped and revoked at ready (Q-L).
+//   Both preview videos seek to the start once on `loadedmetadata` while paused with no frame, so WebKit decodes the
+//   first frame under `preload="metadata"` (`previewVideoElement`); a seek is never a `load()` (M23).
 // - Owned and released in `destroy`: two `matchMedia` listeners and one `visibilitychange` listener (only on a video
 //   field), the preview's video, the thumbnail's video and its blob URL. Teardown order (M22): detach `error`, pause,
 //   remove `src`, `load()`, remove the element, revoke last.
@@ -193,12 +195,28 @@ function icon(name: keyof typeof ICONS, size = 18): SVGSVGElement {
   return svg;
 }
 
-/** A muted, looping, inline preview video that never autoplays; `muted` goes on as a property before `src` (M16). */
+/** HTMLMediaElement.HAVE_CURRENT_DATA: a frame is decoded. */
+const HAVE_CURRENT_DATA = 2;
+
+/**
+ * A muted, looping, inline preview video that never autoplays; `muted` goes on as a property before `src` (M16).
+ * WebKit stops a `preload="metadata"` video at HAVE_METADATA: no frame is decoded and `loadeddata` never fires, so the
+ * row thumbnail stayed the glyph (M35) and a preview with no poster stayed blank (R8). One seek to the start, on its
+ * first `loadedmetadata` and only while it is paused without a frame, makes every engine decode the first frame. Bound:
+ * at most one seek per element (`once`); a released video has no `src`, so its listener never fires.
+ */
 function previewVideoElement(src: string): HTMLVideoElement {
   const video = element("video", { preload: "metadata", playsinline: true, "aria-hidden": "true" });
   video.muted = true;
   video.defaultMuted = true;
   video.loop = true;
+  video.addEventListener(
+    "loadedmetadata",
+    () => {
+      if (video.paused && video.readyState < HAVE_CURRENT_DATA) video.currentTime = 0;
+    },
+    { once: true },
+  );
   video.setAttribute("src", src);
   return video;
 }
