@@ -1,4 +1,4 @@
-# #90 video media: build policy (plan-reviewed, awaiting rulings, 2026-12-21)
+# #90 video media: build policy (ruled 2026-12-21)
 
 Ticket: #90 (Chrome: render and edit video media values, a still plus a loop). Approved board:
 `docs/specs/artefacts/2026-12-video-media.html`, **option A** (not the board's B), picks recorded on the issue
@@ -164,7 +164,10 @@ Tests, demo, docs:
 - **M37 Changelog:** the new keys; `QuickTime` becomes `MOV`; the "no content render yet" warning is gone; a
   `<video>` field is now written (opt out with `preventDefault()`); CSP needs `media-src blob:`.
 
-## Questions for Yassine (each with a recommendation)
+## Rulings (Yassine, 2026-12-21: every question as recommended)
+
+Ruled on the page https://claude.ai/artifact/XrFaToznk1jrAnZVjSxrNP. Each line below is now a rule, the recommendation as
+written; Q-K's copy ships as drafted.
 
 - **Q-A Pause control's look** (rendered frames in the board's §2.5): B's corner control in its pause state, the chip
   hidden while playing; at rest in hover mode the control shows beside "Hover to play". Focus lands on that control.
