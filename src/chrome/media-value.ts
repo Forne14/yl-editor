@@ -9,6 +9,7 @@
 //   written back as the object (ruling 4).
 import type { DiffEntry } from "../diff.ts";
 import { KEY_ID } from "./dom.ts";
+import { findTarget } from "./media-render.ts";
 import { format, type Strings } from "./strings.ts";
 
 /** A stored media value read into one form. `alt` is null when the value never wrote one (a bare id, `{ id }`). */
@@ -134,6 +135,35 @@ export function readMediaHints(field: Element, warn: (message: string) => void =
   return hints;
 }
 
+/** R5's video extensions: a fixed list (M26). */
+const VIDEO_EXTENSIONS = new Set([".mp4", ".m4v", ".webm", ".mov", ".ogv"]);
+
+/** Every token is a video MIME type (`video/*` included) or a video extension; no accept is not video. */
+export function isVideoAccept(accept: readonly string[] | undefined): boolean {
+  return (
+    accept !== undefined &&
+    accept.length > 0 &&
+    accept.every((token) => (token.startsWith(".") ? VIDEO_EXTENSIONS.has(token) : token.startsWith("video/")))
+  );
+}
+
+/**
+ * The one predicate for a video field (M28, R5): its target is a `<video>`, else its `data-edit-accept` takes only
+ * video. It drives the wording, hides Alt text, stores values as decorative, and silences every alt-missing surface.
+ */
+export function isVideoField(field: HTMLElement): boolean {
+  return findTarget(field).kind === "video" || isVideoAccept(parseAccept(field.getAttribute("data-edit-accept")));
+}
+
+/** The accept the early refusal uses: the host's, else `video/*` for a `<video>` target (Q-H), else none. */
+export function impliedAccept(
+  field: HTMLElement,
+  accept: readonly string[] | undefined,
+): readonly string[] | undefined {
+  if (accept) return accept;
+  return findTarget(field).kind === "video" ? ["video/*"] : undefined;
+}
+
 /** Whether `file` matches `accept`. An empty file type is never refused here: the server decides. */
 export function acceptsFile(accept: readonly string[] | undefined, file: { name: string; type: string }): boolean {
   if (!accept || file.type === "") return true;
@@ -151,10 +181,14 @@ export function isTooLarge(size: number, maxBytes: number | undefined): boolean 
   return maxBytes !== undefined && size > maxBytes;
 }
 
-/** The hidden file input's `accept`: the MIME types, or `image/*` when the field gives none (only extensions). */
-export function fileInputAccept(accept: readonly string[] | undefined): string {
+/**
+ * The hidden file input's `accept`: the MIME types, or `image/*` (`video/*` on a video field, M26) when the field gives
+ * none (only extensions).
+ */
+export function fileInputAccept(accept: readonly string[] | undefined, video = false): string {
   const types = (accept ?? []).filter((token) => !token.startsWith("."));
-  return types.length > 0 ? types.join(",") : "image/*";
+  if (types.length > 0) return types.join(",");
+  return video ? "video/*" : "image/*";
 }
 
 // ---------- Formatting ----------
@@ -211,13 +245,14 @@ const TYPE_NAMES: Readonly<Record<string, string>> = {
   "image/jxl": "JPEG XL",
   "video/mp4": "MP4",
   "video/webm": "WebM",
-  "video/quicktime": "QuickTime",
+  "video/quicktime": "MOV",
   ".jpg": "JPEG",
   ".jpeg": "JPEG",
   ".webp": "WebP",
   ".svg": "SVG",
   ".tif": "TIFF",
   ".tiff": "TIFF",
+  ".webm": "WebM",
 };
 
 function typeName(token: string): string {
@@ -227,16 +262,21 @@ function typeName(token: string): string {
   return (token.split("/")[1] ?? token).toUpperCase();
 }
 
-/** `{types}`: "JPEG, PNG or WebP" in the page's locale, or `mediaAnyImage` for `image/*`. */
+/** `{types}`: "JPEG, PNG or WebP" in the page's locale, `mediaAnyImage` for `image/*`, `mediaAnyVideo` for `video/*`. */
 export function describeTypes(accept: readonly string[], strings: Strings, locale?: string): string {
-  const names = [...new Set(accept.map((token) => (token === "image/*" ? strings.mediaAnyImage : typeName(token))))];
+  const nameOf = (token: string) =>
+    token === "image/*" ? strings.mediaAnyImage : token === "video/*" ? strings.mediaAnyVideo : typeName(token);
+  const names = [...new Set(accept.map(nameOf))];
   return new Intl.ListFormat(locale, { type: "disjunction" }).format(names);
 }
 
-/** The picker's line about what the field takes; undefined when it gives neither hint. */
-export function acceptsHint(hints: MediaHints, strings: Strings, locale?: string): string | undefined {
+/**
+ * The picker's line about what the field takes; undefined when it gives neither hint. A video field's line names the
+ * types only, never the size (R5: the limit appears in the refusal and nowhere else).
+ */
+export function acceptsHint(hints: MediaHints, strings: Strings, locale?: string, video = false): string | undefined {
   const types = hints.accept ? describeTypes(hints.accept, strings, locale) : undefined;
-  const limit = hints.maxBytes !== undefined ? formatBytes(hints.maxBytes, locale) : undefined;
+  const limit = hints.maxBytes !== undefined && !video ? formatBytes(hints.maxBytes, locale) : undefined;
   if (types !== undefined && limit !== undefined) return format(strings.mediaAccepts, { types, limit });
   if (types !== undefined) return format(strings.mediaAcceptsTypes, { types });
   if (limit !== undefined) return format(strings.mediaAcceptsSize, { limit });

@@ -12,8 +12,11 @@ import {
   fileInputAccept,
   foldMediaDiff,
   formatBytes,
+  impliedAccept,
   isAltMissing,
   isTooLarge,
+  isVideoAccept,
+  isVideoField,
   mediaDiffIds,
   mediaLocale,
   parseAccept,
@@ -407,5 +410,78 @@ describe("the media diff", () => {
     expect(describeMediaChange({ path: "hero", kind: "removed", before: "m1" }, nameOf, defaultStrings)).toBe(
       "removed old.jpg",
     );
+  });
+});
+
+// ---------- Video fields (#90: R5, M26, M28, Q-H, Q-K) ----------
+
+describe("isVideoField (M28, R5)", () => {
+  const field = (html: string) => {
+    document.body.innerHTML = html;
+    return document.querySelector<HTMLElement>("[data-edit-field]") as HTMLElement;
+  };
+
+  test("a <video> field, or a wrapper holding one video, is a video field", () => {
+    expect(isVideoField(field(`<video data-edit-field="k:a" data-edit-type="media"></video>`))).toBe(true);
+    expect(isVideoField(field(`<div data-edit-field="k:a" data-edit-type="media"><video></video></div>`))).toBe(true);
+  });
+
+  test("else a field whose accept tokens are all video types or video extensions", () => {
+    expect(
+      isVideoField(
+        field(`<div data-edit-field="k:a" data-edit-type="media" data-edit-accept="video/mp4, .webm"></div>`),
+      ),
+    ).toBe(true);
+    expect(
+      isVideoField(field(`<div data-edit-field="k:a" data-edit-type="media" data-edit-accept="video/*"></div>`)),
+    ).toBe(true);
+    expect(
+      isVideoField(
+        field(`<div data-edit-field="k:a" data-edit-type="media" data-edit-accept="video/mp4,image/png"></div>`),
+      ),
+    ).toBe(false);
+    expect(isVideoField(field(`<div data-edit-field="k:a" data-edit-type="media"><img src="/a.jpg"></div>`))).toBe(
+      false,
+    );
+    expect(isVideoField(field(`<div data-edit-field="k:a" data-edit-type="media"></div>`))).toBe(false);
+  });
+
+  test("M26: the video extensions are a fixed list", () => {
+    for (const ext of [".mp4", ".m4v", ".webm", ".mov", ".ogv"]) expect(isVideoAccept([ext]), ext).toBe(true);
+    expect(isVideoAccept([".mkv"])).toBe(false);
+    expect(isVideoAccept(undefined)).toBe(false);
+  });
+});
+
+describe("a video field's accept (M26, Q-H)", () => {
+  test("Q-H: a <video> target with no accept takes video/*; a host's accept wins", () => {
+    document.body.innerHTML = `<video id="v" data-edit-field="k:a" data-edit-type="media"></video>
+      <div id="w" data-edit-field="k:b" data-edit-type="media"><video></video></div>
+      <div id="i" data-edit-field="k:c" data-edit-type="media"><img src="/a.jpg"></div>`;
+    const at = (id: string) => document.getElementById(id) as HTMLElement;
+    expect(impliedAccept(at("v"), undefined)).toEqual(["video/*"]);
+    expect(impliedAccept(at("w"), undefined)).toEqual(["video/*"]);
+    expect(impliedAccept(at("v"), ["video/mp4"])).toEqual(["video/mp4"]);
+    expect(impliedAccept(at("i"), undefined)).toBeUndefined();
+    expect(acceptsFile(impliedAccept(at("v"), undefined), { name: "a.png", type: "image/png" })).toBe(false);
+  });
+
+  test("M26: the file input falls back to video/* on a video field", () => {
+    expect(fileInputAccept(undefined, true)).toBe("video/*");
+    expect(fileInputAccept([".webm"], true)).toBe("video/*");
+    expect(fileInputAccept(["video/mp4"], true)).toBe("video/mp4");
+    expect(fileInputAccept(undefined)).toBe("image/*");
+  });
+
+  test("Q-K: video/* is mediaAnyVideo; .webm is WebM and video/quicktime is MOV", () => {
+    expect(describeTypes(["video/*"], defaultStrings, "en-GB")).toBe(defaultStrings.mediaAnyVideo);
+    expect(describeTypes(["video/mp4", ".webm", "video/quicktime"], defaultStrings, "en-GB")).toBe("MP4, WebM or MOV");
+  });
+
+  test("R5: a video field's accepts line names the types and never the size", () => {
+    expect(acceptsHint({ accept: ["video/mp4", "video/webm"], maxBytes: 40_000_000 }, defaultStrings, "en", true)).toBe(
+      "MP4 or WebM",
+    );
+    expect(acceptsHint({ maxBytes: 40_000_000 }, defaultStrings, "en", true)).toBeUndefined();
   });
 });

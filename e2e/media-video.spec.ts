@@ -5,6 +5,9 @@
 // paused one stays paused across two renders, and Discard gives the markup back. The video store always answers a job
 // (media-video.ts); its polls are sped up so a render lands in a second or two.
 import type { Locator, Page } from "@playwright/test";
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, waitForEditor } from "./fixtures.ts";
 
@@ -97,5 +100,157 @@ test.describe("the content render into a <video>", () => {
     await expect.poll(() => markup(video)).toEqual(before);
     await expect.poll(() => currentSrc(video)).toMatch(/\/video\/loop\.(mp4|webm)$/);
     await expect.poll(() => isPlaying(video)).toBe(true);
+  });
+});
+
+// ---------- The widget's preview (Brief B: option A as ruled, R6, M16-M24, M21, M35) ----------
+// The popover's preview of the loop: a muted `<video>` the chrome plays under the pointer or keyboard focus, with one
+// play/pause control in its corner. Its rules are proven in media-video-core.test.ts; these are the browser facts.
+
+const previewOf = (page: Page) => popoverOf(page).locator(".cms-media__preview");
+const previewVideo = (page: Page) => previewOf(page).locator("video");
+
+/** Opens the loop's popover on its current video, then parks the pointer off the preview. */
+async function openLoop(page: Page): Promise<void> {
+  await loop(page).click();
+  await expect(previewVideo(page)).toBeAttached();
+  await page.mouse.move(0, 0);
+}
+
+/** Paused at the start: what a stop leaves (M23). */
+const stoppedAtStart = (video: Locator) =>
+  video.evaluate((node: HTMLVideoElement) => node.paused && node.currentTime === 0);
+
+/** A playable video of exactly `bytes`, built at run time from a fixture this engine plays (never committed). */
+async function largeVideo(page: Page, bytes: number): Promise<string> {
+  const webm = await page.evaluate(() => document.createElement("video").canPlayType("video/webm") !== "");
+  const name = webm ? "loop.webm" : "loop.mp4";
+  const directory = join(tmpdir(), "yl-editor-e2e-large");
+  const path = join(directory, `large-${bytes}-${name}`);
+  try {
+    if (statSync(path).size === bytes) return path;
+  } catch {
+    // Not written yet.
+  }
+  const clip = readFileSync(fixture(name));
+  const pad = bytes - clip.length;
+  // MP4: a trailing `free` box. WebM: a trailing EBML Void element with an 8-byte size. Players skip both.
+  const header = Buffer.alloc(webm ? 9 : 8);
+  if (webm) {
+    header[0] = 0xec;
+    header[1] = 0x01;
+    header.writeUIntBE(pad - 9, 3, 6);
+  } else {
+    header.writeUInt32BE(pad, 0);
+    header.write("free", 4, "ascii");
+  }
+  mkdirSync(directory, { recursive: true });
+  const partial = `${path}.${process.pid}.part`;
+  writeFileSync(partial, Buffer.concat([clip, header, Buffer.alloc(pad - header.length)]));
+  renameSync(partial, path);
+  return path;
+}
+
+/** Starts replacing the loop with `path` and returns the row thumbnail of the local file. */
+async function pickLocal(page: Page, path: string): Promise<Locator> {
+  // Kept processing, so the running view (and its thumbnail) stays up.
+  const response = await page.request.post("/__test/media", { data: { retryAfterMs: 1000, readyAfterPolls: 1000 } });
+  expect(response.ok()).toBe(true);
+  const popover = popoverOf(page);
+  const chooser = page.waitForEvent("filechooser");
+  await button(popover, "Replace").click();
+  await (await chooser).setFiles(path);
+  return popover.locator(".cms-media__thumb[data-video]");
+}
+
+test.describe("the widget's video preview", () => {
+  test("hover mode: the pointer over the preview plays it; leaving stops it at the start", async ({ page }) => {
+    await openCover(page);
+    await openLoop(page);
+    const video = previewVideo(page);
+    expect(await stoppedAtStart(video)).toBe(true);
+    await previewOf(page).hover();
+    await expect.poll(() => isPlaying(video)).toBe(true);
+    await page.mouse.move(0, 0);
+    await expect.poll(() => stoppedAtStart(video)).toBe(true);
+  });
+
+  test("keyboard focus on the control plays; Space pauses and plays again; blur stops", async ({ page }) => {
+    await openCover(page);
+    await openLoop(page);
+    const popover = popoverOf(page);
+    const video = previewVideo(page);
+    await expect(button(popover, "Replace")).toBeFocused();
+    // The control comes before Replace in the tab order.
+    await page.keyboard.press("Shift+Tab");
+    await expect(button(popover, "Pause loop")).toBeFocused();
+    await expect.poll(() => isPlaying(video)).toBe(true);
+    await page.keyboard.press("Space");
+    await expect(button(popover, "Play loop")).toBeFocused();
+    await expect.poll(() => isPlaying(video)).toBe(false);
+    await page.keyboard.press("Space");
+    await expect.poll(() => isPlaying(video)).toBe(true);
+    await page.keyboard.press("Tab");
+    await expect.poll(() => stoppedAtStart(video)).toBe(true);
+  });
+
+  test("Q-A: while it plays the pause control is visible and the chip is gone", async ({ page }) => {
+    await openCover(page);
+    await openLoop(page);
+    const preview = previewOf(page);
+    await expect(preview.getByText("Hover to play", { exact: true })).toBeVisible();
+    await preview.hover();
+    await expect(button(preview, "Pause loop")).toBeVisible();
+    await expect(preview.getByText("Hover to play", { exact: true })).toBeHidden();
+  });
+
+  test("reduced motion: the control only, nothing plays on hover or focus, a press plays", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openCover(page);
+    await openLoop(page);
+    const preview = previewOf(page);
+    const video = previewVideo(page);
+    await expect(button(preview, "Play loop")).toBeVisible();
+    await expect(preview.getByText("Hover to play", { exact: true })).toBeHidden();
+    await expect(preview.getByText("Tap to play", { exact: true })).toBeHidden();
+    await preview.hover();
+    await page.keyboard.press("Shift+Tab");
+    await expect(button(preview, "Play loop")).toBeFocused();
+    await page.mouse.move(0, 0);
+    expect(await isPlaying(video)).toBe(false);
+    await page.keyboard.press("Space");
+    await expect.poll(() => isPlaying(video)).toBe(true);
+  });
+
+  test("M16: the preview is muted, so its play() resolves", async ({ page }) => {
+    await openCover(page);
+    await openLoop(page);
+    const video = previewVideo(page);
+    expect(await video.evaluate((node: HTMLVideoElement) => node.muted)).toBe(true);
+    expect(
+      await video.evaluate((node: HTMLVideoElement) =>
+        node.play().then(
+          () => "resolved",
+          (error: Error) => error.name,
+        ),
+      ),
+    ).toBe("resolved");
+  });
+
+  test("R6: a 40 MB local video gets its row preview", async ({ page }) => {
+    await openCover(page);
+    await openLoop(page);
+    const thumb = await pickLocal(page, await largeVideo(page, 40_000_000));
+    await expect(thumb.locator("video")).toBeAttached();
+    await expect(thumb).toHaveAttribute("data-loaded", "", { timeout: 20_000 });
+  });
+
+  test("M21: under the demo's CSP (media-src blob:) the local preview loads, with no violation", async ({ page }) => {
+    await openCover(page);
+    await openLoop(page);
+    const webm = await page.evaluate(() => document.createElement("video").canPlayType("video/webm") !== "");
+    const thumb = await pickLocal(page, fixture(webm ? "loop.webm" : "loop.mp4"));
+    await expect(thumb).toHaveAttribute("data-loaded", "", { timeout: 10_000 });
+    expect(await thumb.locator("video").getAttribute("src")).toMatch(/^blob:/);
   });
 });

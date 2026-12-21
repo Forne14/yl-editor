@@ -56,6 +56,38 @@ describe("media strings", () => {
     expect(defaultStrings.mediaWrongTypeNoTypes).toBe("{ext} isn’t supported.");
   });
 
+  test("#90: the video keys say what the board (§4) and the rulings (Q-K) say", () => {
+    expect({
+      mediaAddVideo: defaultStrings.mediaAddVideo,
+      mediaEmptyVideo: defaultStrings.mediaEmptyVideo,
+      mediaChooseVideo: defaultStrings.mediaChooseVideo,
+      mediaDropHintVideo: defaultStrings.mediaDropHintVideo,
+      mediaRemoveVideo: defaultStrings.mediaRemoveVideo,
+      mediaPlayVideo: defaultStrings.mediaPlayVideo,
+      mediaPauseVideo: defaultStrings.mediaPauseVideo,
+      mediaVideoProcessing: defaultStrings.mediaVideoProcessing,
+      mediaPlayHint: defaultStrings.mediaPlayHint,
+      mediaTapHint: defaultStrings.mediaTapHint,
+      mediaReadyAnnounceVideo: defaultStrings.mediaReadyAnnounceVideo,
+      mediaMissingVideo: defaultStrings.mediaMissingVideo,
+      mediaAnyVideo: defaultStrings.mediaAnyVideo,
+    }).toEqual({
+      mediaAddVideo: "Add video",
+      mediaEmptyVideo: "No video yet. Press Enter to add one.",
+      mediaChooseVideo: "Choose video",
+      mediaDropHintVideo: "or drop a video here",
+      mediaRemoveVideo: "Remove video",
+      mediaPlayVideo: "Play loop",
+      mediaPauseVideo: "Pause loop",
+      mediaVideoProcessing: "Making a web version and a poster. You can close this and keep editing.",
+      mediaPlayHint: "Hover to play",
+      mediaTapHint: "Tap to play",
+      mediaReadyAnnounceVideo: "{label}: ready. Press Done to use it.",
+      mediaMissingVideo: "The video saved here can’t be found. Choose a new one.",
+      mediaAnyVideo: "Any video",
+    });
+  });
+
   test("the media keys match the prototype's STRINGS table", async () => {
     const { readFile } = await import("node:fs/promises");
     const html = await readFile(

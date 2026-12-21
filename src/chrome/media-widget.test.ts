@@ -1125,3 +1125,504 @@ describe("a media field at rest", () => {
     editor.destroy();
   });
 });
+
+// ---------- #90: a video field (R4-R6, M15-M28, M35, Q-E-Q-L) ----------
+
+/** A MediaQueryList the test switches by hand, counting its listeners. */
+class FakeQuery {
+  readonly listeners = new Set<() => void>();
+  constructor(
+    readonly media: string,
+    public matches: boolean,
+  ) {}
+  addEventListener(_type: string, listener: () => void) {
+    this.listeners.add(listener);
+  }
+  removeEventListener(_type: string, listener: () => void) {
+    this.listeners.delete(listener);
+  }
+  set(matches: boolean) {
+    this.matches = matches;
+    for (const listener of [...this.listeners]) listener();
+  }
+}
+
+describe("a video field (#90)", () => {
+  let hoverQuery: FakeQuery;
+  let motionQuery: FakeQuery;
+  /** Every play() the preview made, settled by hand. */
+  let plays: { video: HTMLMediaElement; resolve(): void; reject(error: unknown): void }[];
+  /** The media calls, in order, as `call:element`. */
+  let calls: string[];
+
+  const videoRender = (id: string): WireMediaRender => ({
+    kind: "video",
+    src: `/media/${id}.mp4`,
+    poster: `/media/${id}.webp`,
+    width: 1280,
+    height: 720,
+    filename: `${id}.mp4`,
+  });
+
+  const name = (node: HTMLMediaElement) => (node.closest(".cms-media__thumb") ? "thumb" : "preview");
+
+  beforeEach(() => {
+    document.body.innerHTML = `<main><video id="field" data-edit-field="pages/home:hero" data-edit-type="media" poster="/media/v1.webp" src="/media/v1.mp4" muted autoplay loop playsinline></video><p id="outside" tabindex="-1">Outside</p></main>`;
+    resolved = new Map([["v1", videoRender("v1")]]);
+    hoverQuery = new FakeQuery("(hover: hover)", true);
+    motionQuery = new FakeQuery("(prefers-reduced-motion: reduce)", false);
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => (query.includes("hover") ? hoverQuery : motionQuery)),
+    );
+    plays = [];
+    calls = [];
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function (this: HTMLMediaElement) {
+      calls.push(`play:${name(this)}`);
+      return new Promise<void>((resolve, reject) => plays.push({ video: this, resolve, reject }));
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(function (this: HTMLMediaElement) {
+      calls.push(`pause:${name(this)}`);
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(function (this: HTMLMediaElement) {
+      calls.push(`load:${name(this)}:${this.getAttribute("src") ?? "none"}`);
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) =>
+      type === "video/mp4" || type === "video/webm" ? "maybe" : "",
+    );
+  });
+
+  const previewVideo = () => popover()?.querySelector<HTMLVideoElement>(".cms-media__preview video") ?? null;
+  const control = () => popover()?.querySelector<HTMLButtonElement>(".cms-media__preview button") as HTMLButtonElement;
+  const chip = () => popover()?.querySelector<HTMLElement>(".cms-media__preview [data-cms-hint]") as HTMLElement;
+  const poster = () => popover()?.querySelector<HTMLImageElement>(".cms-media__preview img") ?? null;
+  const pointer = (target: Element, type: string, pointerType = "mouse", buttons = 0) => {
+    const event = new MouseEvent(type, { bubbles: type === "pointerdown", cancelable: true, buttons });
+    Object.defineProperty(event, "pointerType", { value: pointerType });
+    target.dispatchEvent(event);
+  };
+  const preview = () => popover()?.querySelector<HTMLElement>(".cms-media__preview") as HTMLElement;
+  const tabTo = (target: HTMLElement) => {
+    press(popover() as HTMLElement, "Tab");
+    target.focus();
+  };
+
+  describe("wording, values and focus (R4, R5, M15, M26, M28, Q-F, Q-H, Q-J)", () => {
+    test("R5, Q-H: the picker says Choose video and drop a video, Any video, and the file input takes video/*", () => {
+      document.getElementById("field")?.removeAttribute("src");
+      open(null);
+      expect(hasButton(defaultStrings.mediaChooseVideo)).toBe(true);
+      expect(popover()?.textContent).toContain(defaultStrings.mediaDropHintVideo);
+      expect(popover()?.textContent).toContain(defaultStrings.mediaAnyVideo);
+      expect(fileInput().getAttribute("accept")).toBe("video/*");
+    });
+
+    test("R5: a host accept names its types and never the size", () => {
+      const field = document.getElementById("field") as HTMLElement;
+      field.setAttribute("data-edit-accept", "video/mp4,video/webm");
+      field.setAttribute("data-edit-max-bytes", "40000000");
+      open(null);
+      expect(popover()?.textContent).toContain("MP4 or WebM");
+      expect(popover()?.textContent).not.toContain("40 MB");
+    });
+
+    test("Q-H: an image picked on a <video> with no accept is refused before sending", async () => {
+      open(null);
+      pick(makeFile("a.png", "image/png"));
+      await settle();
+      expect(uploads).toHaveLength(0);
+      expect(errorText()).toBe(
+        format(defaultStrings.mediaWrongType, { ext: "PNG", types: defaultStrings.mediaAnyVideo }),
+      );
+    });
+
+    test("R4, Q-F: no Alt text or Decorative; Done is first in running and ready; the value is decorative", async () => {
+      const { commit, announce } = open(null);
+      pick(makeFile("loop.mp4", "video/mp4"));
+      await settle();
+      expect(altInput().closest("[hidden]")).not.toBeNull();
+      expect(decorative().closest("[hidden]")).not.toBeNull();
+      expect(document.activeElement).toBe(buttonNamed(defaultStrings.done));
+      lastUpload().resolve({ status: "ready", media: { id: "v9", render: videoRender("v9") } });
+      await settle();
+      expect(document.activeElement).toBe(buttonNamed(defaultStrings.done));
+      expect(announce).toHaveBeenCalledWith(format(defaultStrings.mediaReadyAnnounceVideo, { label: "Hero image" }));
+      buttonNamed(defaultStrings.done).click();
+      expect(commit).toHaveBeenCalledWith({ id: "v9", alt: "", decorative: true });
+    });
+
+    test("R5: the processing line shows under the progress while the server processes", async () => {
+      open(null);
+      pick(makeFile("loop.mp4", "video/mp4"));
+      await settle();
+      const line = () =>
+        [...(popover()?.querySelectorAll("p") ?? [])].find(
+          (node) => node.textContent === defaultStrings.mediaVideoProcessing && !node.closest("[hidden]"),
+        );
+      expect(line()).toBeUndefined();
+      lastUpload().resolve({ status: "processing", job: "j1" });
+      await settle();
+      expect(line()).toBeDefined();
+    });
+
+    test("Q-F, M15: a filled field focuses Replace, never the preview's control, and nothing plays", () => {
+      open({ id: "v1" });
+      expect(document.activeElement).toBe(buttonNamed(defaultStrings.mediaReplace));
+      expect(calls.filter((call) => call.startsWith("play"))).toEqual([]);
+    });
+
+    test("Q-J: Remove video on a bare <video> field commits null", () => {
+      const { commit } = open({ id: "v1", alt: "", decorative: true });
+      buttonNamed(defaultStrings.mediaRemoveVideo).click();
+      expect(commit).toHaveBeenCalledWith(null);
+    });
+
+    test("a legacy { id } value left untouched writes nothing", () => {
+      const { commit, cancel } = open({ id: "v1" });
+      buttonNamed(defaultStrings.done).click();
+      expect(commit).not.toHaveBeenCalled();
+      expect(cancel).toHaveBeenCalledTimes(1);
+    });
+
+    test("M28: a saved video the store no longer resolves says mediaMissingVideo", async () => {
+      resolved = new Map();
+      open({ id: "v1" });
+      await settle();
+      expect(errorText()).toContain(defaultStrings.mediaMissingVideo);
+    });
+
+    test("M26: a video popover handles no paste", async () => {
+      open(null);
+      const data = { types: ["Files"], files: [makeFile("a.png", "image/png")], getData: () => "" };
+      const event = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "clipboardData", { value: data });
+      buttonNamed(defaultStrings.mediaChooseVideo).dispatchEvent(event);
+      document.dispatchEvent(event);
+      await settle();
+      expect(event.defaultPrevented).toBe(false);
+      expect(uploads).toHaveLength(0);
+    });
+
+    test("M28: a wrapper whose accept takes only video is a video field too", () => {
+      document.body.innerHTML = `<div id="field" data-edit-field="pages/home:hero" data-edit-type="media" data-edit-accept="video/mp4,.webm"></div>`;
+      open(null);
+      expect(hasButton(defaultStrings.mediaChooseVideo)).toBe(true);
+      expect(fileInput().getAttribute("accept")).toBe("video/mp4");
+    });
+  });
+
+  describe("the preview (Q-G, M16-M19, M22-M24)", () => {
+    test("Q-G, M16: the filled view previews the page video's source and poster, muted before its src, never autoplay", () => {
+      const order: string[] = [];
+      const muted = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "muted");
+      vi.spyOn(HTMLMediaElement.prototype, "muted", "set").mockImplementation(function (this: HTMLMediaElement, on) {
+        order.push(`muted=${on}`);
+        muted?.set?.call(this, on);
+      });
+      const setAttribute = Element.prototype.setAttribute;
+      vi.spyOn(Element.prototype, "setAttribute").mockImplementation(function (this: Element, key, value) {
+        if (this.localName === "video" && key === "src") order.push("src");
+        setAttribute.call(this, key, value);
+      });
+      open({ id: "v1" });
+      const video = previewVideo() as HTMLVideoElement;
+      expect(video.getAttribute("src")).toMatch(/\/media\/v1\.mp4$/);
+      expect(poster()?.getAttribute("src")).toMatch(/\/media\/v1\.webp$/);
+      expect(poster()?.getAttribute("alt")).toBe("");
+      expect(video.muted).toBe(true);
+      expect(order.indexOf("muted=true")).toBeGreaterThanOrEqual(0);
+      expect(order.indexOf("muted=true")).toBeLessThan(order.indexOf("src"));
+      expect(video.loop).toBe(true);
+      expect(video.hasAttribute("playsinline")).toBe(true);
+      expect(video.getAttribute("preload")).toBe("metadata");
+      expect(video.hasAttribute("autoplay")).toBe(false);
+    });
+
+    test("Q-G: a page video with no source previews the resolved render", async () => {
+      document.getElementById("field")?.removeAttribute("src");
+      open({ id: "v1" });
+      await settle();
+      expect(previewVideo()?.getAttribute("src")).toBe("/media/v1.mp4");
+      expect(poster()?.getAttribute("src")).toBe("/media/v1.webp");
+    });
+
+    test("M19: hover mode at rest: one Play loop control with the Hover to play chip beside it, in the tab order", () => {
+      open({ id: "v1" });
+      expect(popover()?.querySelectorAll(".cms-media__preview button")).toHaveLength(1);
+      expect(control().getAttribute("aria-label")).toBe(defaultStrings.mediaPlayVideo);
+      expect(control().hidden).toBe(false);
+      expect(control().tabIndex).toBe(0);
+      expect(chip().hidden).toBe(false);
+      expect(chip().textContent).toBe(defaultStrings.mediaPlayHint);
+    });
+
+    test("hover plays, the control says Pause loop and the chip goes; leaving stops at the start, poster shown", () => {
+      open({ id: "v1" });
+      pointer(preview(), "pointerenter");
+      expect(calls).toContain("play:preview");
+      expect(control().getAttribute("aria-label")).toBe(defaultStrings.mediaPauseVideo);
+      expect(chip().hidden).toBe(true);
+      expect(poster()?.hidden).toBe(true);
+      const video = previewVideo() as HTMLVideoElement;
+      video.currentTime = 2;
+      calls = [];
+      pointer(preview(), "pointerleave");
+      expect(calls).toEqual(["pause:preview"]);
+      expect(video.currentTime).toBe(0);
+      expect(poster()?.hidden).toBe(false);
+      expect(control().getAttribute("aria-label")).toBe(defaultStrings.mediaPlayVideo);
+    });
+
+    test("M18: a touch enter plays nothing; M17: pressing the control while it plays pauses it", () => {
+      open({ id: "v1" });
+      pointer(preview(), "pointerenter", "touch");
+      expect(calls).toEqual([]);
+      pointer(preview(), "pointerenter");
+      control().click();
+      expect(calls.at(-1)).toBe("pause:preview");
+      expect(control().getAttribute("aria-label")).toBe(defaultStrings.mediaPlayVideo);
+    });
+
+    test("M18: a script's focus on the control plays nothing; keyboard focus plays; blur stops", () => {
+      open({ id: "v1" });
+      control().focus();
+      expect(calls).toEqual([]);
+      buttonNamed(defaultStrings.mediaReplace).focus();
+      tabTo(control());
+      expect(calls).toEqual(["play:preview"]);
+      buttonNamed(defaultStrings.mediaReplace).focus();
+      expect(calls.at(-1)).toBe("pause:preview");
+    });
+
+    test("reduced motion: the control only, nothing plays on enter or focus, a press plays", () => {
+      motionQuery.matches = true;
+      open({ id: "v1" });
+      expect(chip().hidden).toBe(true);
+      pointer(preview(), "pointerenter");
+      tabTo(control());
+      expect(calls).toEqual([]);
+      control().click();
+      expect(calls).toEqual(["play:preview"]);
+    });
+
+    test("touch: the Tap to play chip", () => {
+      hoverQuery.matches = false;
+      open({ id: "v1" });
+      expect(chip().textContent).toBe(defaultStrings.mediaTapHint);
+    });
+
+    test("M24: no matchMedia is button mode", () => {
+      vi.stubGlobal("matchMedia", undefined);
+      open({ id: "v1" });
+      pointer(preview(), "pointerenter");
+      expect(calls).toEqual([]);
+    });
+
+    test("M24: reduced motion turning on, and a hidden tab, stop it", () => {
+      open({ id: "v1" });
+      pointer(preview(), "pointerenter");
+      motionQuery.set(true);
+      expect(calls.at(-1)).toBe("pause:preview");
+      motionQuery.set(false);
+      pointer(preview(), "pointerenter");
+      expect(calls.at(-1)).toBe("play:preview");
+      Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+      delete (document as { visibilityState?: string }).visibilityState;
+      expect(calls.at(-1)).toBe("pause:preview");
+    });
+
+    test("M22: NotAllowedError puts the control back to Play loop and the preview into button mode", async () => {
+      open({ id: "v1" });
+      pointer(preview(), "pointerenter");
+      plays.at(-1)?.reject(new DOMException("blocked", "NotAllowedError"));
+      await settle();
+      expect(control().getAttribute("aria-label")).toBe(defaultStrings.mediaPlayVideo);
+      pointer(preview(), "pointerleave");
+      pointer(preview(), "pointerenter");
+      expect(calls.filter((call) => call === "play:preview")).toHaveLength(1);
+    });
+
+    test("an AbortError changes nothing", async () => {
+      open({ id: "v1" });
+      pointer(preview(), "pointerenter");
+      plays.at(-1)?.reject(new DOMException("aborted", "AbortError"));
+      await settle();
+      expect(control().getAttribute("aria-label")).toBe(defaultStrings.mediaPauseVideo);
+    });
+
+    test("an error tiles the preview with mediaNoPreview, focus moved off the control first", () => {
+      open({ id: "v1" });
+      tabTo(control());
+      previewVideo()?.dispatchEvent(new Event("error"));
+      expect(previewVideo()).toBeNull();
+      expect(preview().textContent).toBe(defaultStrings.mediaNoPreview);
+      expect(document.activeElement).toBe(buttonNamed(defaultStrings.mediaReplace));
+    });
+
+    test("M22, M24: destroy pauses, removes src, loads once, removes the video, and releases its listeners", () => {
+      const removed = vi.spyOn(document, "removeEventListener");
+      open({ id: "v1" });
+      expect(hoverQuery.listeners.size).toBe(1);
+      expect(motionQuery.listeners.size).toBe(1);
+      const video = previewVideo() as HTMLVideoElement;
+      calls = [];
+      handle?.destroy();
+      expect(calls).toEqual(["pause:preview", "load:preview:none"]);
+      expect(video.isConnected).toBe(false);
+      expect(hoverQuery.listeners.size).toBe(0);
+      expect(motionQuery.listeners.size).toBe(0);
+      expect(removed.mock.calls.map(([type]) => type)).toContain("visibilitychange");
+    });
+
+    test("Q-L: at ready the local file is dropped and the preview is the server's render", async () => {
+      open(null);
+      pick(makeFile("loop.mp4", "video/mp4"));
+      await settle();
+      lastUpload().resolve({ status: "ready", media: { id: "v9", render: videoRender("v9") } });
+      await settle();
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:local");
+      expect(popover()?.querySelector(".cms-media__thumb video")).toBeNull();
+      expect(previewVideo()?.getAttribute("src")).toBe("/media/v9.mp4");
+      expect(poster()?.getAttribute("src")).toBe("/media/v9.webp");
+    });
+
+    test("Q-H: an image render on a video field previews as an image", async () => {
+      open(null);
+      pick(makeFile("loop.mp4", "video/mp4"));
+      await settle();
+      lastUpload().resolve({ status: "ready", media: { id: "m9", render: render("m9") } });
+      await settle();
+      expect(previewVideo()).toBeNull();
+      expect(popover()?.querySelector<HTMLImageElement>(".cms-media__preview img")?.getAttribute("src")).toBe(
+        "/media/m9",
+      );
+    });
+  });
+
+  describe("the local preview (R6, M21, M35, Q-E)", () => {
+    const thumb = () => popover()?.querySelector<HTMLElement>(".cms-media__thumb") as HTMLElement;
+    const thumbVideo = () => thumb().querySelector("video");
+
+    test("M35: a local video's row thumb is a muted blob video under the play glyph, shown once loadeddata fires", async () => {
+      open(null);
+      pick(makeFile("loop.mp4", "video/mp4"));
+      await settle();
+      const video = thumbVideo() as HTMLVideoElement;
+      expect(video.getAttribute("src")).toBe("blob:local");
+      expect(video.muted).toBe(true);
+      expect(video.getAttribute("preload")).toBe("metadata");
+      expect(thumb().querySelector("[data-cms-glyph]")).not.toBeNull();
+      expect(thumb().hasAttribute("data-loaded")).toBe(false);
+      video.dispatchEvent(new Event("loadeddata"));
+      expect(thumb().hasAttribute("data-loaded")).toBe(true);
+      expect(calls.filter((call) => call.startsWith("play"))).toEqual([]);
+    });
+
+    test("R6: no local preview over 50 MB, or for a type the engine can't play: the plain thumb with the glyph", async () => {
+      open(null);
+      pick(makeFile("big.mp4", "video/mp4", 50_000_001));
+      await settle();
+      expect(thumbVideo()).toBeNull();
+      expect(thumb().querySelector("[data-cms-glyph]")).not.toBeNull();
+      handle?.destroy();
+      open(null);
+      pick(makeFile("clip.mov", "video/quicktime"));
+      await settle();
+      expect(thumbVideo()).toBeNull();
+      handle?.destroy();
+      open(null);
+      pick(makeFile("edge.mp4", "video/mp4", 50_000_000));
+      await settle();
+      expect(thumbVideo()).not.toBeNull();
+    });
+
+    test("Q-E: an error tiles that file only; M22: the blob is revoked after the video is let go", async () => {
+      open(null);
+      pick(makeFile("hevc.mp4", "video/mp4"));
+      await settle();
+      const order: string[] = [];
+      vi.mocked(URL.revokeObjectURL).mockImplementation(() => void order.push("revoke"));
+      calls = [];
+      thumbVideo()?.dispatchEvent(new Event("error"));
+      expect(thumbVideo()).toBeNull();
+      expect([...calls, ...order]).toEqual(["pause:thumb", "load:thumb:none", "revoke"].filter(Boolean));
+      handle?.destroy();
+      open(null);
+      pick(makeFile("next.mp4", "video/mp4"));
+      await settle();
+      expect(thumbVideo()).not.toBeNull();
+    });
+
+    test("M21: a media-src violation turns video previews off for the session; img-src only images; reset both", async () => {
+      const violation = (directive: string) => {
+        const event = new Event("securitypolicyviolation", { bubbles: true });
+        Object.assign(event, { blockedURI: "blob", effectiveDirective: directive });
+        document.dispatchEvent(event);
+      };
+      open(null);
+      pick(makeFile("loop.mp4", "video/mp4"));
+      await settle();
+      violation("img-src");
+      expect(thumbVideo()).not.toBeNull();
+      violation("script-src");
+      expect(thumbVideo()).not.toBeNull();
+      violation("media-src");
+      expect(thumbVideo()).toBeNull();
+      handle?.destroy();
+      open(null);
+      pick(makeFile("again.mp4", "video/mp4"));
+      await settle();
+      expect(thumbVideo()).toBeNull();
+      handle?.destroy();
+      resetMediaWidgetSession();
+      open(null);
+      pick(makeFile("after.mp4", "video/mp4"));
+      await settle();
+      expect(thumbVideo()).not.toBeNull();
+    });
+
+    test("M21: a media-src violation leaves image previews on", async () => {
+      document.body.innerHTML = `<div id="field" data-edit-field="pages/home:hero" data-edit-type="media"></div>`;
+      open(null);
+      const event = new Event("securitypolicyviolation", { bubbles: true });
+      Object.assign(event, { blockedURI: "blob", effectiveDirective: "media-src" });
+      document.dispatchEvent(event);
+      pick(makeFile("small.jpg", "image/jpeg"));
+      await settle();
+      expect(popover()?.querySelector("img.cms-media__thumb")).not.toBeNull();
+    });
+  });
+
+  describe("at rest (M28, R4)", () => {
+    test("a legacy { id } value on a video field shows no No alt text chip and says nothing about alt", async () => {
+      const editor = await mountPage(
+        `<video id="loop" data-edit-field="pages/home:loop" data-edit-type="media" data-edit-label="Cover loop" src="/media/v1.mp4"></video>`,
+        { loop: { id: "v1" } },
+      );
+      const loop = document.getElementById("loop") as HTMLElement;
+      await load(loop);
+      loop.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      expect(document.querySelector<HTMLElement>(".cms-badge--warning")?.hidden ?? true).toBe(true);
+      expect(description(loop)).not.toContain(defaultStrings.mediaAltMissing);
+      editor.destroy();
+    });
+
+    test("R4: publishing notes no alt text for an image field, never for a video field", async () => {
+      const editor = await mountPage(
+        `<video id="loop" data-edit-field="pages/home:loop" data-edit-type="media" data-edit-label="Cover loop" src="/media/v1.mp4"></video>
+         <div id="hero" data-edit-field="pages/home:hero" data-edit-type="media" data-edit-label="Hero image"><img src="/media/m1" alt=""></div>`,
+        { loop: { id: "v1" }, hero: { id: "m1", alt: "" } },
+      );
+      const publish = [...document.querySelectorAll<HTMLButtonElement>(".cms-bar button")].find(
+        (candidate) => candidate.textContent === defaultStrings.publish,
+      );
+      publish?.click();
+      await settle();
+      const sheet = document.querySelector(".cms-sheet")?.textContent ?? "";
+      expect(sheet).toContain(format(defaultStrings.mediaPublishNoAlt, { label: "Hero image" }));
+      expect(sheet).not.toContain(format(defaultStrings.mediaPublishNoAlt, { label: "Cover loop" }));
+      editor.destroy();
+    });
+  });
+});
