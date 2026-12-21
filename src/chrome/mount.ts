@@ -111,6 +111,7 @@ import {
   describeMediaChange,
   foldMediaDiff,
   isAltMissing,
+  isVideoField,
   mediaDiffIds,
   readMediaValue,
   sameMediaValue,
@@ -762,7 +763,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     if (payload === undefined) return { altMissing: false };
     const committed = session.committedValue(record.info.key, record.info.path);
     const read = readMediaValue(committed ? committed.value : valueAtPath(payload, record.info.path));
-    return { altMissing: read.status === "media" && isAltMissing(read.media) };
+    // R4, M28: a video field has no alt text to miss, legacy `{ id }` values included.
+    return { altMissing: read.status === "media" && !isVideoField(record.element) && isAltMissing(read.media) };
   }
 
   /** The media field's aria description says empty, uploading, failed or missing alt (§8.7). */
@@ -3555,7 +3557,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   function noAltNotes(key: string, payload: unknown): HTMLElement[] {
     return mediaFieldsOf(key).flatMap((record) => {
       const read = readMediaValue(valueAtPath(payload, record.info.path));
-      if (read.status !== "media" || !isAltMissing(read.media)) return [];
+      if (read.status !== "media" || isVideoField(record.element) || !isAltMissing(read.media)) return [];
       const label = record.info.label ?? record.info.path;
       return [element("p", { class: "cms-muted" }, [format(strings.mediaPublishNoAlt, { label })])];
     });

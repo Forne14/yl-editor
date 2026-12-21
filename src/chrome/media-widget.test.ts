@@ -1255,10 +1255,14 @@ describe("a video field (#90)", () => {
       open(null);
       pick(makeFile("loop.mp4", "video/mp4"));
       await settle();
-      expect(popover()?.textContent).not.toContain(defaultStrings.mediaVideoProcessing);
+      const line = () =>
+        [...(popover()?.querySelectorAll("p") ?? [])].find(
+          (node) => node.textContent === defaultStrings.mediaVideoProcessing && !node.closest("[hidden]"),
+        );
+      expect(line()).toBeUndefined();
       lastUpload().resolve({ status: "processing", job: "j1" });
       await settle();
-      expect(popover()?.textContent).toContain(defaultStrings.mediaVideoProcessing);
+      expect(line()).toBeDefined();
     });
 
     test("Q-F, M15: a filled field focuses Replace, never the preview's control, and nothing plays", () => {
