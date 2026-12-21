@@ -15,14 +15,21 @@
 //     non-chrome child; siblings and host text stay;
 //   - for no value: a wrapper loses the element it targets; an `<img>` or `<picture>` field is never emptied;
 //   - an alt-only change (same id) writes only `alt`;
-//   - `data-cms-empty` (its value the text markEmpty was given, `mediaAdd`), only on a field dressed through markEmpty,
-//     and only to match the wrapper after a write.
-//   Render URLs go only into `src`/`srcset` of `img` and `source`, never `href` or CSS.
-// - Never touches: `sizes`, `class`, `loading`, `decoding`, `style`, any other attribute, any element outside the
-//   target, a `<video>`, an "other" target, an art direction `media` attribute. No `textContent` write.
+//   - on a `<video>` (#90): `poster`, its own `src`, and its direct `<source>` children's `src` and `type` (one added
+//     after the last source or removed), then one `load()` only when a URL changed and `pause()` right after it only
+//     when the video was paused by intent; never `play()`. The rules are video-render-core.ts's; this carries them out;
+//   - `data-cms-empty` (its value the text markEmpty was given, `mediaAdd`, or `mediaAddVideo` on a wrapper of an empty
+//     `<video>`), only on a field dressed through markEmpty, and only to match the wrapper after a write.
+//   Render URLs go only into `src`/`srcset` of `img` and `source`, and `poster`/`src` of `video`, never `href` or CSS.
+// - Never touches: `sizes`, `class`, `loading`, `decoding`, `style`, a video's `muted`, `loop`, `playsinline`,
+//   `autoplay`, `controls`, `preload`, `<track>`, any other attribute, any element outside the target, an "other"
+//   target, an art direction `media` attribute. No `textContent` write. The chrome never creates a `<video>`.
+// - A render of the other kind (an image render on a video, a video render on an image) writes nothing.
 // - Restore: applyRender returns every change in order (attribute before-values, inserted and removed nodes with their
 //   place); restoreRender undoes them in reverse, so an attribute the host never had is removed again and a removed
-//   node goes back before the same sibling. markEmpty's closure removes `data-cms-empty`, or puts back a value the
+//   node goes back before the same sibling. A video write is given back only where its element is still in the field's
+//   current target video, a removed `<source>` whose sibling left goes after the last remaining one, and one restore
+//   loads at most once, however many writes it gives back; a video write given back once is never given back again. markEmpty's closure removes `data-cms-empty`, or puts back a value the
 //   host had; calling it twice does nothing more.
 // - cms:change for media is dispatched before the write, cancelable; a listener that calls preventDefault() gets no
 //   write at all.
@@ -41,6 +48,16 @@
 import type { ContentClient } from "../http/client.ts";
 import type { WireMedia, WireMediaRender } from "../http/wire-types.ts";
 import { readMediaValue, type CanonicalMedia } from "./media-value.ts";
+import {
+  planVideoRender,
+  planVideoRestore,
+  sourcePlace,
+  type RecordedVideoChange,
+  type VideoMarkup,
+  type VideoPlayback,
+  type VideoRenderInput,
+  type VideoRenderWarning,
+} from "./video-render-core.ts";
 
 export type MediaTarget =
   | { kind: "img"; field: HTMLElement; img: HTMLImageElement }
@@ -53,6 +70,13 @@ const CANDIDATES = "img, picture, video, svg, canvas, object, embed, iframe";
 const OTHER_TAGS = new Set(["svg", "canvas", "object", "embed", "iframe"]);
 
 const isChrome = (node: Element) => node.classList.contains("cms-root");
+
+/** Whether `node` is fallback content of a `<video>` between itself and `field` (M10: not a candidate). */
+function insideVideo(node: Element, field: HTMLElement): boolean {
+  for (let at = node.parentElement; at && at !== field; at = at.parentElement)
+    if (at.localName === "video") return true;
+  return false;
+}
 
 /** Whether `node` sits in the chrome's own nodes or in another field, between itself and `field`. */
 function outsideField(node: Element, field: HTMLElement): boolean {
@@ -91,7 +115,10 @@ export function findTarget(field: HTMLElement): MediaTarget {
   );
   if (nested) return { kind: "none", field, reason: "nested" };
   const candidates = [...field.querySelectorAll(CANDIDATES)].filter(
-    (node) => !outsideField(node, field) && !(node.localName === "img" && node.parentElement?.localName === "picture"),
+    (node) =>
+      !outsideField(node, field) &&
+      !insideVideo(node, field) &&
+      !(node.localName === "img" && node.parentElement?.localName === "picture"),
   );
   const [only] = candidates;
   if (candidates.length > 1) return { kind: "none", field, reason: "many" };
@@ -101,7 +128,19 @@ export function findTarget(field: HTMLElement): MediaTarget {
     : { kind: "empty", field };
 }
 
-export type MediaWarningKind = "other" | "nested" | "picture" | "lazy" | "video" | "inline" | "art" | "item" | "kind";
+export type MediaWarningKind =
+  | "other"
+  | "nested"
+  | "picture"
+  | "lazy"
+  | "inline"
+  | "art"
+  | "item"
+  | "kind"
+  | "video-src"
+  | "autoplay"
+  | "poster"
+  | "srcset";
 export type MediaWarnings = (field: Element, kind: MediaWarningKind, message: string) => void;
 
 /** `<div data-edit-field="page:hero" data-edit-type="media">`: enough for a developer to find the element. */
@@ -141,8 +180,7 @@ export function checkMediaField(field: HTMLElement, warn: MediaWarnings): MediaT
       warn(field, "nested", `holds another media field inside it, so it ${noRender} The inner field renders.`);
     else warn(field, "picture", "is a <picture> without an <img>, so it gets no content render. Give it an <img>.");
   }
-  if (target.kind === "video")
-    warn(field, "video", `targets a <video>: video fields get no content render yet, so it ${noRender}`);
+  if (target.kind === "video") checkVideo(field, target.video, warn);
   const img = targetImage(target);
   if (img) {
     const sources = target.kind === "picture" ? [...target.picture.querySelectorAll("source")] : [];
@@ -182,6 +220,42 @@ export function checkMediaField(field: HTMLElement, warn: MediaWarnings): MediaT
   return target;
 }
 
+/** The markup warnings of a video field (R7, M14): one kind each. */
+function checkVideo(field: HTMLElement, video: HTMLVideoElement, warn: MediaWarnings): void {
+  const sources = directSources(video);
+  if (video.hasAttribute("data-src") || sources.some((source) => source.hasAttribute("data-src")))
+    warn(
+      field,
+      "lazy",
+      "has data-src (a lazy loader): the content render sets src, which the loader may overwrite. Render it from cms:change instead.",
+    );
+  if (video.hasAttribute("src") && sources.length > 0)
+    warn(
+      field,
+      "video-src",
+      "has a src and <source> children: src wins, so the content render writes src and leaves the sources. Keep one.",
+    );
+  // The property, not the attribute: React sets only the property.
+  if (video.hasAttribute("autoplay") && !video.muted)
+    warn(
+      field,
+      "autoplay",
+      "has autoplay but isn't muted: browsers won't autoplay it, so it stays on its poster. Add muted.",
+    );
+  if (sources.some((source) => source.hasAttribute("media")))
+    warn(
+      field,
+      "art",
+      "has <source media> (art direction): while editing, the new video plays at every width. Render it from cms:change to keep it.",
+    );
+  if (video.hasAttribute("data-edit-item"))
+    warn(
+      field,
+      "item",
+      "is a <video> that is a data-edit-item, which can't hold the list's item chrome. Wrap it in an element.",
+    );
+}
+
 /** What the badge and popover anchor on: the field, or its target's element when the field has no client rects. */
 export function anchorElement(field: HTMLElement): Element {
   if (field.getClientRects().length > 0) return field;
@@ -205,32 +279,50 @@ export type MarkupChange =
 export interface MediaWrite {
   readonly field: HTMLElement;
   readonly changes: readonly MarkupChange[];
+  /** The `<video>` a video write was made on: given back by the video rules (M3, M4). */
+  readonly video?: HTMLVideoElement;
 }
 
-/** Whether `field` shows nothing: an empty wrapper ("image"), or a video with no src and no `<source src>`. */
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- a stub until the video render lands
-export function emptyKind(_field: HTMLElement): "image" | "video" | undefined {
-  throw new Error("not implemented");
+const directSources = (video: HTMLVideoElement): HTMLSourceElement[] =>
+  [...video.children].filter((child): child is HTMLSourceElement => child.localName === "source");
+
+/** A video with no `src` and no `<source src>` (Q-I). */
+const videoIsEmpty = (video: HTMLVideoElement): boolean =>
+  !video.getAttribute("src")?.trim() && !directSources(video).some((source) => source.getAttribute("src")?.trim());
+
+/** Whether `field` shows nothing: an empty wrapper ("image"), or a video with no src and no `<source src>` (Q-I). */
+export function emptyKind(field: HTMLElement): "image" | "video" | undefined {
+  const target = findTarget(field);
+  if (target.kind === "empty") return "image";
+  return target.kind === "video" && videoIsEmpty(target.video) ? "video" : undefined;
 }
 
-/** Fields dressed with data-cms-empty: the value the host had on that attribute (null: none), and the text it shows. */
-const dressed = new WeakMap<HTMLElement, { before: string | null; text: string }>();
+/**
+ * Fields dressed with data-cms-empty: the value the host had on that attribute (null: none), and the text it shows on
+ * an empty wrapper and on a wrapper of an empty video.
+ */
+const dressed = new WeakMap<HTMLElement, { before: string | null; text: string; videoText: string }>();
 
-/** Matches data-cms-empty to the wrapper, on a dressed field only. Call after a cancelled cms:change too. */
+/**
+ * Matches data-cms-empty to the wrapper, on a dressed field only. Call after a cancelled cms:change too. A `<video>`
+ * field never gets it (Q-I: its description says it is empty).
+ */
 export function refreshEmpty(field: HTMLElement): void {
   const dress = dressed.get(field);
   if (!dress) return;
-  if (findTarget(field).kind === "empty") field.setAttribute("data-cms-empty", dress.text);
+  const empty = field.localName === "video" ? undefined : emptyKind(field);
+  if (empty === "image") field.setAttribute("data-cms-empty", dress.text);
+  else if (empty === "video") field.setAttribute("data-cms-empty", dress.videoText);
   else field.removeAttribute("data-cms-empty");
 }
 
 /**
- * Dresses `field` with data-cms-empty while it is an empty wrapper; its value is `text` (`mediaAdd`), which the
- * stylesheet's `::before` shows. The closure gives the attribute back.
+ * Dresses `field` with data-cms-empty while it is an empty wrapper; its value is `text` (`mediaAdd`), or `videoText`
+ * (`mediaAddVideo`) on a wrapper of an empty `<video>`, which the stylesheet's `::before` shows. The closure gives the
+ * attribute back.
  */
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- a stub until the video render lands
-export function markEmpty(field: HTMLElement, text = "", _videoText = ""): () => void {
-  if (!dressed.has(field)) dressed.set(field, { before: field.getAttribute("data-cms-empty"), text });
+export function markEmpty(field: HTMLElement, text = "", videoText = text): () => void {
+  if (!dressed.has(field)) dressed.set(field, { before: field.getAttribute("data-cms-empty"), text, videoText });
   refreshEmpty(field);
   let done = false;
   return () => {
@@ -247,15 +339,16 @@ const altOf = (value: CanonicalMedia) => (value.decorative ? "" : (value.alt ?? 
 
 /**
  * Writes `value` with `render` into `target`, within the rules at the top of this file, and returns every change so
- * restoreRender can give it back. `render` null (unresolved) or of kind video writes nothing, except an alt-only change
- * (`previous` has the same id), which needs no render.
+ * restoreRender can give it back. `render` null (unresolved) or of the other kind writes nothing, except an alt-only
+ * change (`previous` has the same id), which needs no render. `warn` hears a video render's warnings.
  */
 export function applyRender(
   target: MediaTarget,
   render: WireMediaRender | null | undefined,
   value: CanonicalMedia | null,
-  options: { previous?: CanonicalMedia | null } = {},
+  options: { previous?: CanonicalMedia | null; warn?: (kind: VideoRenderWarning) => void } = {},
 ): MediaWrite {
+  if (target.kind === "video") return applyVideoRender(target, render, value, options);
   const { field } = target;
   const changes: MarkupChange[] = [];
   const write: MediaWrite = { field, changes };
@@ -277,7 +370,7 @@ export function applyRender(
     return write;
   };
 
-  if (target.kind === "none" || target.kind === "video") return write;
+  if (target.kind === "none") return write;
   const element = target.kind === "picture" ? target.picture : target.kind === "img" ? target.img : undefined;
   if (value === null) {
     // A wrapper is emptied of what it shows; an <img> or <picture> field can't be.
@@ -352,6 +445,7 @@ export function applyRender(
 
 /** Gives back what `write` changed, in reverse order. */
 export function restoreRender(write: MediaWrite): void {
+  if (write.video) return restoreVideoWrites(write.field, [write]);
   for (const change of [...write.changes].reverse()) {
     if (change.type === "attribute") {
       if (change.before === null) change.element.removeAttribute(change.name);
@@ -360,6 +454,147 @@ export function restoreRender(write: MediaWrite): void {
     else change.parent.insertBefore(change.node, change.next?.parentNode === change.parent ? change.next : null);
   }
   refreshEmpty(write.field);
+}
+
+// ---------- A `<video>` target (#90): video-render-core.ts decides, this carries it out ----------
+
+/** The chrome's weak note per host video: it paused this video after a `load()` (M1). */
+const heldVideos = new WeakMap<HTMLVideoElement, boolean>();
+/** Video writes already given back: a second restore does nothing (R3). */
+const givenBack = new WeakSet<MediaWrite>();
+
+function markupOf(video: HTMLVideoElement): VideoMarkup {
+  return {
+    src: video.getAttribute("src"),
+    poster: video.getAttribute("poster"),
+    sources: directSources(video).map((source) => ({
+      src: source.getAttribute("src"),
+      type: source.getAttribute("type"),
+    })),
+  };
+}
+
+/** Read immediately before the first write, after cms:change and the ticket re-check (M1, M12). */
+function playbackOf(video: HTMLVideoElement): VideoPlayback {
+  return {
+    paused: video.paused,
+    ended: video.ended,
+    autoplay: video.hasAttribute("autoplay"),
+    played: video.played?.length ?? 0,
+    readyState: video.readyState,
+    held: heldVideos.get(video) ?? false,
+  };
+}
+
+function applyVideoRender(
+  target: Extract<MediaTarget, { kind: "video" }>,
+  render: WireMediaRender | null | undefined,
+  value: CanonicalMedia | null,
+  options: { previous?: CanonicalMedia | null; warn?: (kind: VideoRenderWarning) => void },
+): MediaWrite {
+  const { field, video } = target;
+  const changes: MarkupChange[] = [];
+  const write: MediaWrite = { field, changes, video };
+  const input: VideoRenderInput | undefined =
+    value === null
+      ? { type: "none" }
+      : options.previous && options.previous.id === value.id
+        ? { type: "same" }
+        : render
+          ? { type: "render", render }
+          : undefined;
+  if (!input) return write;
+  const sources = directSources(video);
+  const plan = planVideoRender(markupOf(video), playbackOf(video), input);
+  for (const kind of plan.warnings) options.warn?.(kind);
+  for (const effect of plan.effects) {
+    if (effect.type === "attribute") {
+      const element = effect.on === "video" ? video : sources[effect.on];
+      if (!element) continue;
+      changes.push({ type: "attribute", element, name: effect.name, before: element.getAttribute(effect.name) });
+      if (effect.value === null) element.removeAttribute(effect.name);
+      else element.setAttribute(effect.name, effect.value);
+    } else if (effect.type === "add") {
+      const node = video.ownerDocument.createElement("source");
+      node.setAttribute("src", effect.src);
+      if (effect.mediaType !== null) node.setAttribute("type", effect.mediaType);
+      const last = directSources(video).at(-1);
+      video.insertBefore(node, last ? last.nextSibling : video.firstChild);
+      changes.push({ type: "insert", node });
+    } else if (effect.type === "remove") {
+      const node = sources[effect.at];
+      if (!node) continue;
+      changes.push({ type: "remove", node, parent: video, next: node.nextSibling });
+      node.remove();
+    } else if (effect.type === "load") video.load();
+    else video.pause();
+  }
+  heldVideos.set(video, plan.held);
+  refreshEmpty(field);
+  return write;
+}
+
+/**
+ * Gives video `writes` back (oldest first), as video-render-core.ts's restore plan says: only where the element is still
+ * in the field's current target video, then at most one `load()` (M3, M4).
+ */
+function restoreVideoWrites(field: HTMLElement, writes: readonly MediaWrite[]): void {
+  const pending = writes.filter((write) => !givenBack.has(write));
+  for (const write of pending) givenBack.add(write);
+  const target = findTarget(field);
+  const video = target.kind === "video" ? target.video : null;
+  const changes = pending.flatMap((write) => write.changes);
+  // A source one of these writes removed from the video goes back before the changes made on it are undone.
+  const removed = new Set(
+    changes.flatMap((change) => (change.type === "remove" && change.parent === video ? [change.node] : [])),
+  );
+  const inVideo = (node: Node) => video !== null && (node === video || node.parentNode === video || removed.has(node));
+  const recorded: RecordedVideoChange[] = changes.map((change) =>
+    change.type === "attribute"
+      ? { kind: "attribute", name: change.name, inTarget: inVideo(change.element) }
+      : change.type === "insert"
+        ? { kind: "insert", inTarget: inVideo(change.node) }
+        : { kind: "remove", inTarget: change.parent === video },
+  );
+  const playback = video
+    ? playbackOf(video)
+    : { paused: false, ended: false, autoplay: false, played: 0, readyState: 0, held: false };
+  const plan = planVideoRestore(recorded, playback, video ? { connected: video.isConnected } : null);
+  for (const at of plan.undo) {
+    const change = changes[at];
+    if (!change || !video) continue;
+    if (change.type === "attribute") {
+      if (change.before === null) change.element.removeAttribute(change.name);
+      else change.element.setAttribute(change.name, change.before);
+    } else if (change.type === "insert") change.node.parentNode?.removeChild(change.node);
+    else {
+      const children = [...video.childNodes];
+      const next =
+        change.next === null
+          ? "end"
+          : change.next.parentNode === video
+            ? children.indexOf(change.next as ChildNode)
+            : "gone";
+      const place = sourcePlace(
+        children.map((child) => (child instanceof Element ? child.localName : "#text")),
+        next,
+      );
+      video.insertBefore(change.node, place === null ? null : (children[place] ?? null));
+    }
+  }
+  if (video) {
+    if (plan.load) video.load();
+    if (plan.pause) video.pause();
+    heldVideos.set(video, plan.held);
+  }
+  refreshEmpty(field);
+}
+
+/** Gives `writes` back, newest first: image writes one by one, video writes together (one `load()`, M3). */
+function restoreWrites(field: HTMLElement, writes: readonly MediaWrite[]): void {
+  for (const write of [...writes].reverse()) if (!write.video) restoreRender(write);
+  const videos = writes.filter((write) => write.video);
+  if (videos.length > 0) restoreVideoWrites(field, videos);
 }
 
 export interface MediaChangeDetail {
@@ -422,6 +657,14 @@ interface Waiter {
   resolve(render: WireMediaRender | null): void;
   reject(error: unknown): void;
 }
+
+/** A video render's warnings (R7, M11), one kind each. */
+const VIDEO_WARNINGS: Record<VideoRenderWarning, string> = {
+  kind: `got a render of kind "image" for a <video>: nothing was written. Render it from cms:change.`,
+  poster: "got a video render with no poster: the host's poster was removed, so the page shows the first frame.",
+  srcset:
+    "got a video source whose srcset holds more than one URL or a descriptor: it was skipped. A video source takes one URL.",
+};
 
 const abortError = () => new DOMException("The editor was destroyed", "AbortError");
 
@@ -515,15 +758,20 @@ export function createMediaRenderer({ client, warn }: MediaRendererOptions): Med
         return { status: "prevented" };
       }
       if (read.status === "unreadable" || render === null) return { status: "unresolved" };
-      if (render?.kind === "video") {
-        warn?.(field, "kind", `got a render of kind "video": video gets no content render yet; listen for cms:change.`);
+      const target = findTarget(field);
+      if (target.kind === "none") return { status: "skipped" };
+      if (target.kind !== "video" && render?.kind === "video") {
+        warn?.(
+          field,
+          "kind",
+          `got a render of kind "video" for an image: nothing was written. Render it from cms:change.`,
+        );
         return { status: "skipped" };
       }
-      const target = findTarget(field);
-      if (target.kind === "none" || target.kind === "video") return { status: "skipped" };
       const was = previous === undefined ? undefined : readMediaValue(previous);
       const write = applyRender(target, render, read.status === "media" ? read.media : null, {
         previous: was?.status === "media" ? was.media : null,
+        warn: (kind) => warn?.(field, kind, VIDEO_WARNINGS[kind]),
       });
       return { status: "written", write };
     },
@@ -548,7 +796,7 @@ export function createMediaRenderer({ client, warn }: MediaRendererOptions): Med
         refreshEmpty(field);
         return false;
       }
-      for (const write of [...writes].reverse()) restoreRender(write);
+      restoreWrites(field, writes);
       refreshEmpty(field);
       return true;
     },

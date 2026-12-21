@@ -721,6 +721,18 @@ describe("the content render into a <video> (#90)", () => {
     pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   });
 
+  /** The markup with each element's attributes sorted: an attribute removed and put back comes last in the DOM. */
+  const canonical = (node: Element): string => {
+    const copy = node.cloneNode(true) as Element;
+    for (const element of [copy, ...copy.querySelectorAll("*")]) {
+      const attributes = [...element.attributes]
+        .map((a) => [a.name, a.value] as const)
+        .sort(([a], [b]) => a.localeCompare(b));
+      for (const [name] of attributes) element.removeAttribute(name);
+      for (const [name, value] of attributes) element.setAttribute(name, value);
+    }
+    return copy.outerHTML;
+  };
   const playing = (video: Element) => Object.defineProperty(video, "paused", { value: false, configurable: true });
 
   test("R2: the poster and each <source>'s src and type are written in place, then one load(); restore gives the markup back", () => {
@@ -784,12 +796,12 @@ describe("the content render into a <video> (#90)", () => {
     const node = field(
       `<div ${F}><video poster="/a.webp" src="/a.mp4"><source src="/a.webm"><track src="/c.vtt"></video></div>`,
     );
-    const before = node.outerHTML;
+    const before = canonical(node);
     const write = applyRender(findTarget(node), undefined, null);
     expect(node.innerHTML).toBe(`<video><track src="/c.vtt"></video>`);
     expect(load).toHaveBeenCalledTimes(1);
     restoreRender(write);
-    expect(node.outerHTML).toBe(before);
+    expect(canonical(node)).toBe(before);
   });
 
   test("R7: an image render on a video writes nothing", () => {
