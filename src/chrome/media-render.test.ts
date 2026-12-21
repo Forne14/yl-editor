@@ -11,8 +11,10 @@ import {
   createMediaWarnings,
   dispatchMediaChange,
   findTarget,
+  emptyKind,
   markEmpty,
   previewSource,
+  refreshEmpty,
   restoreRender,
   type MediaChangeDetail,
 } from "./media-render.ts";
@@ -85,6 +87,11 @@ describe("findTarget", () => {
     expect(findTarget(field(`<canvas ${F}></canvas>`))).toMatchObject({ kind: "none", reason: "other" });
   });
 
+  test("M10: fallback content inside a video is not a candidate", () => {
+    const node = field(`<div ${F}><video><source src="/a.mp4"><img src="/fallback.jpg"></video></div>`);
+    expect(findTarget(node).kind).toBe("video");
+  });
+
   test("candidates inside another field are skipped", () => {
     const target = findTarget(
       field(
@@ -127,7 +134,11 @@ describe("warnings", () => {
     ["nested", `<div ${F}><div data-edit-field="page/home:in" data-edit-type="media"><img></div></div>`, "inside"],
     ["picture without img", `<picture ${F}><source srcset="/a.webp"></picture>`, "<img>"],
     ["a lazy loader", `<img ${F} data-src="/a.jpg">`, "data-src"],
-    ["a video", `<video ${F}></video>`, "<video>"],
+    ["a video lazy loader", `<video ${F}><source data-src="/a.mp4" type="video/mp4"></video>`, "data-src"],
+    ["a video with src and sources", `<video ${F} src="/a.mp4"><source src="/a.webm"></video>`, "src wins"],
+    ["an autoplay video that isn't muted", `<video ${F} autoplay></video>`, "muted"],
+    ["video art direction", `<video ${F}><source media="(min-width: 40em)" src="/w.mp4"></video>`, "media"],
+    ["a video that is a list item", `<video ${F} data-edit-item="page/home:list[_key=a]"></video>`, "data-edit-item"],
     [
       "art direction",
       `<picture ${F}><source media="(min-width: 40em)" srcset="/w.jpg"><img src="/a.jpg"></picture>`,
@@ -137,6 +148,24 @@ describe("warnings", () => {
   ])("%s warns", (_name, html, fragment) => {
     checkMediaField(field(html), createMediaWarnings());
     expect(messages().some((message) => message.includes(fragment))).toBe(true);
+  });
+
+  test("each video warning has its own kind (M14), and a plain video field warns nothing", () => {
+    checkMediaField(
+      field(`<video ${F} autoplay muted loop playsinline><source src="/a.mp4"></video>`),
+      createMediaWarnings(),
+    );
+    expect(messages()).toEqual([]);
+    const node = field(`<video ${F} autoplay src="/a.mp4" data-src="/b.mp4"><source src="/a.webm"></video>`);
+    checkMediaField(node, createMediaWarnings());
+    expect(messages()).toHaveLength(3);
+  });
+
+  test("autoplay without muted reads the muted property, not the attribute (M14: React sets only the property)", () => {
+    const node = field(`<video ${F} autoplay></video>`) as HTMLVideoElement;
+    node.muted = true;
+    checkMediaField(node, createMediaWarnings());
+    expect(messages()).toEqual([]);
   });
 
   test("an inline or display: contents wrapper warns, an img field does not", () => {
@@ -409,6 +438,23 @@ describe("data-cms-empty", () => {
     expect(node.hasAttribute("data-cms-empty")).toBe(false);
   });
 
+  test("Q-I: a wrapper of a video with no src and no <source src> says Add video; a <video> field gets none", () => {
+    const node = field(`<div ${F}><video autoplay muted><source type="video/mp4"></video></div>`);
+    const undress = markEmpty(node, "Add image", "Add video");
+    expect(node.getAttribute("data-cms-empty")).toBe("Add video");
+    expect(emptyKind(node)).toBe("video");
+    node.querySelector("source")?.setAttribute("src", "/a.mp4");
+    refreshEmpty(node);
+    expect(node.hasAttribute("data-cms-empty")).toBe(false);
+    expect(emptyKind(node)).toBeUndefined();
+    undress();
+    const bare = field(`<video ${F}></video>`);
+    markEmpty(bare, "Add image", "Add video");
+    expect(bare.hasAttribute("data-cms-empty")).toBe(false);
+    expect(emptyKind(bare)).toBe("video");
+    expect(emptyKind(field(`<div ${F}></div>`))).toBe("image");
+  });
+
   test("never written to a field that isn't dressed", () => {
     const node = field(`<div ${F}><img src="/a.jpg"></div>`);
     applyRender(findTarget(node), undefined, null);
@@ -648,5 +694,203 @@ describe("the renderer", () => {
     expect(result.status).toBe("skipped");
     expect(node.getAttribute("src")).toBe("/a.jpg");
     expect(warn.mock.calls.some((call) => String(call[0]).includes("video"))).toBe(true);
+  });
+});
+
+describe("the content render into a <video> (#90)", () => {
+  const VIDEO: WireMediaRender = {
+    kind: "video",
+    src: "/m/3.mp4",
+    sources: [
+      { type: "video/mp4", srcset: "/m/3.mp4" },
+      { type: "video/webm", srcset: "/m/3.webm" },
+    ],
+    poster: "/m/3.webp",
+    width: 960,
+    height: 540,
+  };
+  const HOST =
+    `<video ${F} poster="/a.webp" autoplay muted loop playsinline class="cover">` +
+    `<source src="/a.mp4" type="video/mp4"><source src="/a.webm" type="video/webm">` +
+    `<track kind="captions" src="/c.vtt"></video>`;
+  let load: MockInstance<() => void>;
+  let pause: MockInstance<() => void>;
+
+  beforeEach(() => {
+    load = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+    pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  });
+
+  const playing = (video: Element) => Object.defineProperty(video, "paused", { value: false, configurable: true });
+
+  test("R2: the poster and each <source>'s src and type are written in place, then one load(); restore gives the markup back", () => {
+    const node = field(HOST);
+    playing(node);
+    const before = node.outerHTML;
+    const write = applyRender(findTarget(node), VIDEO, media("m3"));
+    expect(node.getAttribute("poster")).toBe("/m/3.webp");
+    expect([...node.querySelectorAll("source")].map((s) => [s.getAttribute("src"), s.getAttribute("type")])).toEqual([
+      ["/m/3.mp4", "video/mp4"],
+      ["/m/3.webm", "video/webm"],
+    ]);
+    expect(node.hasAttribute("src")).toBe(false);
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(pause).not.toHaveBeenCalled();
+    restoreRender(write);
+    expect(node.outerHTML).toBe(before);
+    expect(load).toHaveBeenCalledTimes(2);
+    restoreRender(write);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  test("R2: a surplus source goes after the last <source>, never after the <track>, and comes off on restore", () => {
+    const node = field(`<video ${F}><source src="/a.mp4" type="video/mp4"><track src="/c.vtt"></video>`);
+    const before = node.outerHTML;
+    const write = applyRender(findTarget(node), VIDEO, media("m3"));
+    expect([...node.children].map((child) => child.getAttribute("src"))).toEqual(["/m/3.mp4", "/m/3.webm", "/c.vtt"]);
+    restoreRender(write);
+    expect(node.outerHTML).toBe(before);
+  });
+
+  test("R2: a video without <source> children gets src", () => {
+    const node = field(`<div ${F}><video muted></video></div>`);
+    applyRender(findTarget(node), VIDEO, media("m3"));
+    expect(node.querySelector("video")?.getAttribute("src")).toBe("/m/3.mp4");
+    expect(node.querySelectorAll("source")).toHaveLength(0);
+  });
+
+  test("M1: a paused video is paused again right after load()", () => {
+    const node = field(`<video ${F} src="/a.mp4"></video>`);
+    const order: string[] = [];
+    load.mockImplementation(() => void order.push("load"));
+    pause.mockImplementation(() => void order.push("pause"));
+    applyRender(findTarget(node), VIDEO, media("m3"));
+    expect(order).toEqual(["load", "pause"]);
+  });
+
+  test("R2: never play(), and never the host's flags", () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    const node = field(HOST);
+    const flags = () => ["autoplay", "muted", "loop", "playsinline", "class"].map((name) => node.getAttribute(name));
+    const before = flags();
+    restoreRender(applyRender(findTarget(node), VIDEO, media("m3")));
+    applyRender(findTarget(node), undefined, null);
+    expect(load).toHaveBeenCalled();
+    expect(play).not.toHaveBeenCalled();
+    expect(flags()).toEqual(before);
+  });
+
+  test("M6: no value removes the poster, the src and every <source>, never the <video>; restore puts them back", () => {
+    const node = field(
+      `<div ${F}><video poster="/a.webp" src="/a.mp4"><source src="/a.webm"><track src="/c.vtt"></video></div>`,
+    );
+    const before = node.outerHTML;
+    const write = applyRender(findTarget(node), undefined, null);
+    expect(node.innerHTML).toBe(`<video><track src="/c.vtt"></video>`);
+    expect(load).toHaveBeenCalledTimes(1);
+    restoreRender(write);
+    expect(node.outerHTML).toBe(before);
+  });
+
+  test("R7: an image render on a video writes nothing", () => {
+    const node = field(HOST);
+    const before = node.outerHTML;
+    expect(applyRender(findTarget(node), render, media("m3")).changes).toEqual([]);
+    expect(node.outerHTML).toBe(before);
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  test("M4: a source the host removed after the write is skipped; the rest is given back", () => {
+    const node = field(`<video ${F}><source src="/a.mp4" type="video/mp4"></video>`);
+    const write = applyRender(findTarget(node), VIDEO, media("m3"));
+    expect(node.querySelector("source")?.getAttribute("src")).toBe("/m/3.mp4");
+    node.querySelectorAll("source")[1]?.remove();
+    restoreRender(write);
+    expect(node.innerHTML).toBe(`<source src="/a.mp4" type="video/mp4">`);
+  });
+
+  test("M4: a video the host replaced is left alone, and nothing loads", () => {
+    const node = field(`<div ${F}><video src="/a.mp4"></video></div>`);
+    const write = applyRender(findTarget(node), VIDEO, media("m3"));
+    const old = node.querySelector("video");
+    node.innerHTML = `<video src="/host.mp4"></video>`;
+    load.mockClear();
+    restoreRender(write);
+    expect(node.innerHTML).toBe(`<video src="/host.mp4"></video>`);
+    expect(old?.getAttribute("src")).toBe("/m/3.mp4");
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  test("M4: a source the host added stays; ours are given back, a removed one after the last remaining <source>", () => {
+    const node = field(`<video ${F}><source src="/a.mp4"><source src="/a.webm"><source src="/a.ogv"></video>`);
+    const write = applyRender(findTarget(node), { ...VIDEO, sources: [] }, media("m3"));
+    expect(node.innerHTML).toBe(`<source src="/m/3.mp4">`);
+    const added = document.createElement("source");
+    added.setAttribute("src", "/host.mp4");
+    node.append(added);
+    node.append(document.createElement("track"));
+    restoreRender(write);
+    expect([...node.children].map((child) => child.getAttribute("src") ?? child.localName)).toEqual([
+      "/a.mp4",
+      "/host.mp4",
+      "/a.webm",
+      "/a.ogv",
+      "track",
+    ]);
+  });
+
+  test("M3: one load() per restore, however many writes it gives back", async () => {
+    const renderer = createMediaRenderer({
+      client: {
+        media: async (_k, ids) => new Map(ids.map((id) => [id, { ...VIDEO, src: `/m/${id}.mp4`, sources: [] }])),
+      },
+    });
+    const node = field(`<video ${F} src="/a.mp4"></video>`);
+    const request = { record: {}, field: node, key: "page/home", path: "loop" };
+    const first = await renderer.render({ ...request, value: { id: "m3", alt: "" } });
+    const second = await renderer.render({ ...request, value: { id: "m4", alt: "" }, previous: { id: "m3", alt: "" } });
+    const writes = [first, second].flatMap((result) => (result.status === "written" ? [result.write] : []));
+    load.mockClear();
+    expect(renderer.restore({ ...request, value: { id: "m1", alt: "" } }, writes)).toBe(true);
+    expect(node.getAttribute("src")).toBe("/a.mp4");
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  test("M8: the same id as last written writes nothing and doesn't load", async () => {
+    const renderer = createMediaRenderer({
+      client: { media: async (_k, ids) => new Map(ids.map((id) => [id, VIDEO])) },
+    });
+    const node = field(`<video ${F} src="/a.mp4"></video>`);
+    const result = await renderer.render({
+      record: {},
+      field: node,
+      key: "page/home",
+      path: "loop",
+      value: { id: "m3", alt: "" },
+      previous: { id: "m3", alt: "" },
+    });
+    expect(result.status === "written" && result.write.changes).toEqual([]);
+    expect(node.getAttribute("src")).toBe("/a.mp4");
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  test("R7: a render without a poster, an image render on a video, and a several-candidate source each warn once", async () => {
+    const answers: Record<string, WireMediaRender> = {
+      bare: { ...VIDEO, poster: undefined },
+      image: render,
+      many: { ...VIDEO, sources: [{ type: "video/mp4", srcset: "/m/3.mp4 1x, /m/3@2.mp4 2x" }] },
+    };
+    const renderer = createMediaRenderer({
+      client: { media: async (_k, ids) => new Map(ids.map((id) => [id, answers[id] ?? VIDEO])) },
+      warn: createMediaWarnings(),
+    });
+    const node = field(`<video ${F}><source src="/a.mp4"></video>`);
+    for (const id of ["bare", "image", "many", "bare"])
+      await renderer.render({ record: {}, field: node, key: "page/home", path: "loop", value: { id, alt: "" } });
+    const said = warn.mock.calls.map((call) => String(call[0]));
+    expect(said).toHaveLength(3);
+    expect(said.some((message) => message.includes("poster"))).toBe(true);
+    expect(said.some((message) => message.includes("kind"))).toBe(true);
+    expect(said.some((message) => message.includes("srcset"))).toBe(true);
   });
 });

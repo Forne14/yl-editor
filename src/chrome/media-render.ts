@@ -207,6 +207,12 @@ export interface MediaWrite {
   readonly changes: readonly MarkupChange[];
 }
 
+/** Whether `field` shows nothing: an empty wrapper ("image"), or a video with no src and no `<source src>`. */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- a stub until the video render lands
+export function emptyKind(_field: HTMLElement): "image" | "video" | undefined {
+  throw new Error("not implemented");
+}
+
 /** Fields dressed with data-cms-empty: the value the host had on that attribute (null: none), and the text it shows. */
 const dressed = new WeakMap<HTMLElement, { before: string | null; text: string }>();
 
@@ -222,7 +228,8 @@ export function refreshEmpty(field: HTMLElement): void {
  * Dresses `field` with data-cms-empty while it is an empty wrapper; its value is `text` (`mediaAdd`), which the
  * stylesheet's `::before` shows. The closure gives the attribute back.
  */
-export function markEmpty(field: HTMLElement, text = ""): () => void {
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- a stub until the video render lands
+export function markEmpty(field: HTMLElement, text = "", _videoText = ""): () => void {
   if (!dressed.has(field)) dressed.set(field, { before: field.getAttribute("data-cms-empty"), text });
   refreshEmpty(field);
   let done = false;
