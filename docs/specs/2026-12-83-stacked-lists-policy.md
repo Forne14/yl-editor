@@ -379,3 +379,35 @@ Rules the lead adds:
   data" and "edge" findings become known limits or a follow-up issue, listed in the PR.
 - **Known limit (round 11).** Dropping a chip next to a chip whose item repeats a `_key` places it by the first item
   with that key (F5).
+
+## #106 follow-ups from review round 12 (Yassine, 2026-12-20)
+
+- **E1 Undo from the notice lands on the stack.** The `landed` event of an undo goes to the dressed stack
+  (`liveStack(listId)`), whichever copy the removal's write resolves.
+- **E2 Host CSS that shows a hidden item's descendant: warn and document.** A descendant of an item that isn't current
+  with its own computed `visibility: visible` (Tailwind's `visible`) paints over the current item and takes clicks and
+  focus. The chrome writes nothing more to host markup (no `inert`, no `content-visibility`). At each switch it checks
+  the hidden items for such a descendant and warns once per list per mount (`host-shows`), as `host-hides` does. Host
+  contract: in edit mode, don't force `visibility` on a slide's descendants. Known limit: the stray paint stays.
+- **E3 Enter on the current chip and the row's way back reach a dressed field.** They take the first dressed, editable field
+  (`detach` set, as readiness's `focusTarget`, and not locked) of the current item in page order. With none, Enter leaves focus on the
+  chip and the way back reports nothing to go back to (Escape falls through as with no held return).
+- **E4 D9's first copy is chosen on settled nested status.** Each copy's nested status is worked out from the markup
+  before the first copy is chosen, so a nested copy earlier in markup never refuses the top-level one.
+
+## Rulings after #107 review round 2 (Yassine, 2026-12-20)
+
+Artefact: `docs/specs/artefacts/2026-12-106-review-rounds.html`.
+
+- **E5 D9 ranks copies by markup alone.** Supersedes E4. Among a stacked list's copies on the page, a copy not inside
+  any list item (`[data-edit-item]`) always beats a copy inside one; markup order decides within each group. Access
+  never changes which copy is the stack. An in-item copy is the stack only when the page has no top-level copy and it
+  is dressed at all (its outer list isn't editable, #28); when its outer list becomes editable it is a cell and there
+  is no stack. When the chosen copy is dressed, any other copy still dressed as the stack gives its markup back first.
+  Known limit: two in-item copies with no top-level copy, whose outer lists' access changes, may re-pick.
+- **E6 host-shows reads one event late.** Supersedes the transition wait added in round 1. At each switch and at Done,
+  the check reads only the items that were hidden at the previous event and still are. No promises, no timers; nothing
+  read after the first warning. Known limit: a switch or Done within a fade's duration can miss the warning, or warn
+  about a descendant still fading (console only).
+- **Round 2 finding 6 (fix).** When the stack takes an undo's landing, the announcement and focus follow the stack's
+  restored item, not the copy the undo resolved.

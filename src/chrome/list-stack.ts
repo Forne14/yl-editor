@@ -30,6 +30,16 @@
 //   list resizes.
 // - Paint order: the frame, its halo and its tag above every item whatever the host's z-index (chrome.css, stacked
 //   lists). The frame takes no pointer.
+// - E2, E6 (host-shows): at each show after the first, and at `detach` (Done, before the classes come off), the items
+//   that were hidden at the previous event and still are, and not yet read clean, are read for a descendant whose
+//   computed visibility is `visible` (host CSS such as Tailwind's `visible`). Reading one event late lets a host's
+//   fade finish: no promise, timer or animation is waited on. The first show reads nothing. Reads only: nothing is
+//   written to host markup for it. One warning per list per mount: after it (`host.warned`, which outlives this
+//   attach), nothing is read. Claim: `hiddenBefore` holds the items hidden at the last event; `clean` the items read
+//   clean and hidden since. Release: an item leaves `clean` when it is current again; both go with `detach`. Bound:
+//   each item's descendants are read at most once per stretch it stays hidden, one computed style each. Chrome nodes
+//   (`.cms-root`) are skipped. Known limit: a switch or Done within a fade's duration can miss the warning, or warn
+//   about a descendant still fading (console only).
 // - B4, B22: the skip button remembers the field focus came from (`relatedTarget` of its focus, when inside the list)
 //   and hands it to the mount on Enter, which holds it as the row's return target.
 // - Bounds, per list: one ResizeObserver on the list (a percentage radius follows its box; a host radius that changes
@@ -51,6 +61,8 @@ export interface StackHost {
   toRow(from: HTMLElement | undefined): void;
   /** A console warning, once per kind per list per mount (the mount decides). */
   warn(kind: string, message: string): void;
+  /** Whether a warning of this kind was already given for this list in this mount. */
+  warned(kind: string): boolean;
 }
 
 export function attachStack(record: ListRecord, strings: Strings, handlers: ListHandlers, host: StackHost): void {
@@ -103,6 +115,33 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
         `${record.id}: the current item is hidden by the host (visibility, opacity, pointer-events, inert or aria-hidden). While editing, render every item paintable and not inert; the chrome hides the ones that aren't current. See docs/chrome.md → Lists.`,
       );
   };
+  // E2: a descendant of a hidden item with its own `visibility: visible` paints over the current item. Read only, never
+  // fixed (no `inert`, no `content-visibility`). E6: read one event late, so a host's fade has had time to end.
+  let hiddenBefore = new Set<ItemRecord>();
+  const clean = new Set<ItemRecord>();
+  /** Reads the items hidden at the last event and still hidden (`current` isn't one), then remembers what is hidden now. */
+  const hostShows = (current: ItemRecord | undefined) => {
+    if (current) clean.delete(current);
+    const hidden = new Set(items.filter((each) => each !== current));
+    for (const each of hiddenBefore) {
+      if (host.warned("host-shows")) break;
+      if (!hidden.has(each) || clean.has(each)) continue;
+      // Still fading (or not hidden by the chrome's rule): read at a later event.
+      if (getComputedStyle(each.element).visibility !== "hidden") continue;
+      const shows = [...each.element.querySelectorAll("*")].some(
+        (node) => !node.closest(".cms-root") && getComputedStyle(node).visibility === "visible",
+      );
+      if (!shows) {
+        clean.add(each);
+        continue;
+      }
+      host.warn(
+        "host-shows",
+        `${record.id}: an item that isn't current has a descendant with visibility: visible, which paints over the current item and takes clicks and focus. While editing, don't force visibility on an item's descendants. See docs/chrome.md → Lists.`,
+      );
+    }
+    hiddenBefore = hidden;
+  };
   const show = (id: string | undefined) => {
     currentId = id !== undefined && ids.includes(id) ? id : undefined;
     // F5: the first item with the id, only: a duplicate `_key` after it stays hidden.
@@ -112,6 +151,7 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
       else removeHostClass(each.element, "cms-item--current");
     }
     if (item) hostHides(item);
+    hostShows(item);
   };
 
   // ---------- The painter (B10: the radius share of the inset; CSS does the rest) ----------
@@ -154,6 +194,10 @@ export function attachStack(record: ListRecord, strings: Strings, handlers: List
   paint();
 
   record.detach = () => {
+    // E6: Done reads the items hidden at the last show, before the classes that hide them come off.
+    hostShows(itemOf(currentId));
+    hiddenBefore.clear();
+    clean.clear();
     observer?.disconnect();
     frame.remove();
     skip.remove();
