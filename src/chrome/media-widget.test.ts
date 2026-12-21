@@ -145,6 +145,14 @@ function press(target: HTMLElement, key: string): void {
   target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
 }
 
+/** Safari: a press on a popover button takes no focus, so focus sits on body with the popover still open. */
+function focusOnBodyAfterPressOn(target: HTMLElement): void {
+  const press = new MouseEvent("pointerdown", { bubbles: true, cancelable: true });
+  Object.defineProperty(press, "pointerType", { value: "mouse" });
+  target.dispatchEvent(press);
+  (document.activeElement as HTMLElement).blur();
+}
+
 const lastUpload = () => uploads.at(-1) as PendingUpload;
 
 beforeEach(() => {
@@ -318,6 +326,20 @@ describe("a saved image the store no longer resolves", () => {
     handle?.commit?.();
     expect(commit).not.toHaveBeenCalled();
     expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  test("an image whose id resolves gets no extra render: no DOM change, focus left alone", async () => {
+    const { cancel, commit } = open({ id: "m1", alt: "A loaf" });
+    focusOnBodyAfterPressOn(buttonNamed(defaultStrings.mediaReplace));
+    const changes: MutationRecord[] = [];
+    const observer = new MutationObserver((records) => changes.push(...records));
+    observer.observe(popover() as HTMLElement, { subtree: true, childList: true, attributes: true });
+    await settle();
+    observer.disconnect();
+    expect(changes).toEqual([]);
+    expect(document.activeElement).toBe(document.body);
+    expect(cancel).not.toHaveBeenCalled();
+    expect(commit).not.toHaveBeenCalled();
   });
 
   test("a failed lookup is not a missing image", async () => {
@@ -1344,6 +1366,55 @@ describe("a video field (#90)", () => {
       await settle();
       expect(previewVideo()?.getAttribute("src")).toBe("/media/v1.mp4");
       expect(poster()?.getAttribute("src")).toBe("/media/v1.webp");
+    });
+
+    /** Makes the page video's currentSrc read `value()`, as a browser that resolves it after mount would. */
+    const stubCurrentSrc = (value: () => string) =>
+      Object.defineProperty(document.getElementById("field"), "currentSrc", { configurable: true, get: value });
+    const absolute = (path: string) => new URL(path, document.baseURI).href;
+
+    test("Q-G, M19: currentSrc appearing after mount keeps the playing preview and the focus on its control", async () => {
+      let currentSrc = "";
+      stubCurrentSrc(() => currentSrc);
+      open({ id: "v1" });
+      const video = previewVideo();
+      // The raw src is resolved against the page's base, so the key is the one currentSrc will spell.
+      expect(video?.getAttribute("src")).toBe(absolute("/media/v1.mp4"));
+      tabTo(control());
+      expect(calls).toEqual(["play:preview"]);
+      currentSrc = absolute("/media/v1.mp4");
+      await settle();
+      expect(previewVideo()).toBe(video);
+      expect(document.activeElement).toBe(control());
+      expect(calls).toEqual(["play:preview"]);
+    });
+
+    test("Q-G, R6: the fallback is the first <source> this engine may play, or one with no type", () => {
+      const field = document.getElementById("field") as HTMLVideoElement;
+      field.removeAttribute("src");
+      stubCurrentSrc(() => "");
+      field.innerHTML = `<source src="/media/v1.mkv" type="video/x-matroska"><source src="/media/v1.webm" type="video/webm">`;
+      open({ id: "v1" });
+      expect(previewVideo()?.getAttribute("src")).toBe(absolute("/media/v1.webm"));
+      handle?.destroy();
+      field.innerHTML = `<source src="/media/v1.mkv" type="video/x-matroska"><source src="/media/v1.any">`;
+      open({ id: "v1" });
+      expect(previewVideo()?.getAttribute("src")).toBe(absolute("/media/v1.any"));
+    });
+
+    test("Q-G: a page video with a source gets no render when its id resolves: no DOM change, focus left alone", async () => {
+      const { cancel } = open({ id: "v1" });
+      const video = previewVideo();
+      focusOnBodyAfterPressOn(buttonNamed(defaultStrings.mediaReplace));
+      const changes: MutationRecord[] = [];
+      const observer = new MutationObserver((records) => changes.push(...records));
+      observer.observe(popover() as HTMLElement, { subtree: true, childList: true, attributes: true });
+      await settle();
+      observer.disconnect();
+      expect(changes).toEqual([]);
+      expect(previewVideo()).toBe(video);
+      expect(document.activeElement).toBe(document.body);
+      expect(cancel).not.toHaveBeenCalled();
     });
 
     test("M19: hover mode at rest: one Play loop control with the Hover to play chip beside it, in the tab order", () => {
