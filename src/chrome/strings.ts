@@ -174,6 +174,8 @@ const base = {
   reload: "Reload",
   mediaAdd: "Add image",
   mediaEmpty: "No image yet. Press Enter to add one.",
+  mediaAddVideo: "Add video",
+  mediaEmptyVideo: "No video yet. Press Enter to add one.",
   mediaChoose: "Choose file",
   mediaDropHint: "or drop an image here, or paste one",
   mediaDropTarget: "Drop to upload",

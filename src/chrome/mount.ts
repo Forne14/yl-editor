@@ -96,7 +96,14 @@ import {
   type TaskEntry,
 } from "./media-lifecycle.ts";
 import { finishView, type CoreEffect, type CoreEntry, type World } from "./media-core.ts";
-import { checkMediaField, createMediaRenderer, createMediaWarnings, findTarget, markEmpty } from "./media-render.ts";
+import {
+  checkMediaField,
+  createMediaRenderer,
+  createMediaWarnings,
+  emptyKind,
+  findTarget,
+  markEmpty,
+} from "./media-render.ts";
 import { DropGuard, Veils, type DroppedFile, type VeilSpec } from "./media-drop.ts";
 import { backgroundUploadStatus, provideDroppedFile, provideMediaServices } from "./media-widget.ts";
 import type { WireMedia } from "../http/wire-types.ts";
@@ -749,7 +756,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const phase = entry ? tasks.phase(entry) : undefined;
     if (phase === "running") return { said: format(strings.mediaBadgeUploading, { label }), altMissing: false };
     if (phase === "failed") return { said: format(strings.mediaBadgeFailed, { label }), altMissing: false };
-    if (findTarget(record.element).kind === "empty") return { said: strings.mediaEmpty, altMissing: false };
+    const empty = emptyKind(record.element);
+    if (empty) return { said: empty === "video" ? strings.mediaEmptyVideo : strings.mediaEmpty, altMissing: false };
     const payload = session.documents.get(record.info.key)?.payload;
     if (payload === undefined) return { altMissing: false };
     const committed = session.committedValue(record.info.key, record.info.path);
@@ -763,8 +771,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const note = mediaNote(record);
     const base = badgeText(record);
     record.description.textContent =
-      note.said === strings.mediaEmpty
-        ? `${base} · ${strings.mediaEmpty}`
+      note.said === strings.mediaEmpty || note.said === strings.mediaEmptyVideo
+        ? `${base} · ${note.said}`
         : note.said !== undefined
           ? `${note.said} · ${strings.pressEnterToEdit}`
           : note.altMissing
@@ -1382,7 +1390,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     if (isMedia(record)) {
       checkMediaField(record.element, mediaWarnings);
       // data-cms-empty goes on with the field's dressing and comes off with it, whichever part lets go first.
-      const giveBack = markEmpty(record.element, strings.mediaAdd);
+      const giveBack = markEmpty(record.element, strings.mediaAdd, strings.mediaAddVideo);
       const undress = record.detach;
       record.detach = () => {
         giveBack();
