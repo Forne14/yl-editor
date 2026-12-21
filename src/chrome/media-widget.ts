@@ -62,6 +62,15 @@
 //   fires, only for a type the engine can play and at most 50 MB; it never plays. Dropped and revoked at ready (Q-L).
 //   Both preview videos seek to the start once on `loadedmetadata` while paused with no frame, so WebKit decodes the
 //   first frame under `preload="metadata"` (`previewVideoElement`); a seek is never a `load()` (M23).
+//
+// Invariants (the preview and the resolve lookup):
+// - One preview at a time, keyed by `previewShown` (kind, src, poster). Only a change of key replaces it, and a
+//   replacement moves focus out first (M19). A page source is keyed in absolute form (`currentSrc`, else the raw `src`
+//   or the first playable `<source>` resolved against the base), so `currentSrc` appearing later is the same key.
+// - At most one `video` preview element and one thumbnail video live; each is released (M22) before another is made.
+// - The resolve lookup runs once per mount and renders at most once, only when what it found changes the view: a missing
+//   id (the picker) or a video field's fallback preview whose page video has no source. Nothing else in it renders.
+// - Every async continuation checks `settled` first; `destroy` releases every listener, interval and element above.
 // - Owned and released in `destroy`: two `matchMedia` listeners and one `visibilitychange` listener (only on a video
 //   field), the preview's video, the thumbnail's video and its blob URL. Teardown order (M22): detach `error`, pause,
 //   remove `src`, `load()`, remove the element, revoke last.
@@ -719,23 +728,47 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
   };
   if (isVideo) doc.addEventListener("visibilitychange", onVisibility);
 
-  /** What the current value previews: the page's own media, no request (Q-G); else the resolved render. */
+  /** A video field's resolved render (Q-G): the preview's fallback when the page video has no source. */
   let resolvedRender: WireMediaRender | undefined;
 
-  function currentPreview(): PreviewSpec {
+  /**
+   * `raw` resolved against the page's base: the spelling `currentSrc` has, so the preview's key doesn't change when the
+   * browser fills `currentSrc` in after mount (a change of key replaces a playing preview and moves focus off it).
+   */
+  const absolute = (raw: string): string => {
+    try {
+      return new URL(raw, doc.baseURI).href;
+    } catch {
+      return raw;
+    }
+  };
+
+  /** The page's own media, no request (Q-G); null when it has no source this engine would load. */
+  function pagePreview(): PreviewSpec {
     const target = findTarget(ctx.element);
     if (target.kind === "video") {
       const video = target.video;
+      // R6: the browser skips a <source> whose type it can't play; so does the preview.
       const sourceSrc = [...video.children]
-        .find((child) => child.localName === "source" && child.getAttribute("src")?.trim())
-        ?.getAttribute("src");
-      const src = video.currentSrc || video.getAttribute("src")?.trim() || sourceSrc;
+        .find((child) => {
+          if (child.localName !== "source" || !child.getAttribute("src")?.trim()) return false;
+          const type = child.getAttribute("type")?.trim() ?? "";
+          return type === "" || canPlay(doc, type);
+        })
+        ?.getAttribute("src")
+        ?.trim();
+      const raw = video.getAttribute("src")?.trim() || sourceSrc;
+      const src = video.currentSrc || (raw ? absolute(raw) : "");
       if (src) return { kind: "video", src, poster: video.getAttribute("poster")?.trim() || null };
-    } else {
-      const src = previewSource(target);
-      if (src !== null) return { kind: "image", src };
+      return null;
     }
-    return isVideo && resolvedRender ? renderPreview(resolvedRender) : null;
+    const src = previewSource(target);
+    return src !== null ? { kind: "image", src: absolute(src) } : null;
+  }
+
+  /** What the current value previews: the page's own media, else a video field's resolved render (Q-G). */
+  function currentPreview(): PreviewSpec {
+    return pagePreview() ?? (isVideo && resolvedRender ? renderPreview(resolvedRender) : null);
   }
 
   // ---------- The row thumbnail ----------
@@ -1337,9 +1370,11 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
         if (settled) return;
         const known = found.get(current.id);
         if (known) {
-          // Q-G: the preview falls back to it when the page's own media has no source.
+          // Q-G: a video field's preview falls back to it when the page video has no source. Only then does it render:
+          // a render the preview doesn't need can still move focus (the `lost` check), so an image never gets one.
+          if (!isVideo) return;
           resolvedRender = known;
-          if (view() === "current") render();
+          if (view() === "current" && pagePreview() === null) render();
           return;
         }
         if (upload || touched || notice !== undefined) return;
