@@ -1118,6 +1118,48 @@
         padding-block: 12px 16px;
       }
 
+      /* ---- 2.5 option A as ruled: chip beside the control, a still focus ring, the empty frame ---- */
+      :where(.cms-root .cms-media__hint--beside) {
+        inset-inline-start: calc(var(--cms-control-h) + var(--cms-space-2) * 2);
+        inset-block-end: calc(var(--cms-space-2) + (var(--cms-control-h) - 1.9em) / 2);
+      }
+      .cms-media__play.is-focus {
+        outline: medium solid var(--cms-accent);
+        outline-offset: var(--cms-space-1);
+      }
+      .ruled {
+        max-inline-size: 100%;
+      }
+      .ruled .stage[data-size="phone"] {
+        max-inline-size: 390px;
+      }
+      .ruled .frame {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .ruled .frame:not(:has(.host)) {
+        inline-size: min(100%, 352px);
+      }
+      .host--empty {
+        display: grid;
+        gap: 8px;
+        max-inline-size: 640px;
+      }
+      .host--empty .cover {
+        margin-block: 30px 6px;
+      }
+      .host--empty .cms-field {
+        display: block;
+      }
+      .host--empty video {
+        display: block;
+        inline-size: 100%;
+        aspect-ratio: 16 / 9;
+      }
+      .host--empty .wrap video {
+        display: block;
+        block-size: 0;
+      }
+
       /* Hide the board when a single mock is asked for (the screenshots). */
       body[data-shot] main,
       body[data-shot] > header {
@@ -1748,6 +1790,31 @@
         <label><input type="checkbox" id="t-touch" /> No hover (touch)</label>
       </div>
       <div class="trygrid" id="trygrid"></div>
+
+      <h3 id="ruled">2.5 Option A as ruled (for approval)</h3>
+      <p>
+        <strong>Recommendation:</strong> the pause control is B's corner control in its pause state; the chip hides
+        while playing.
+      </p>
+      <p>
+        Yassine picked A, with a WCAG 2.2.2 build condition: playback stops on pointer leave and on blur, and a visible
+        pause control shows while it plays. The board drew A with a "Playing" chip and no pause control; these frames
+        replace it. The control is B's 44 px round button at the corner of the preview (label "Play loop", or "Pause
+        loop" while playing). The chip sits beside it and is only a hint, so it goes while the loop plays.
+      </p>
+      <div id="ruled-1280"></div>
+      <div id="ruled-390"></div>
+      <details>
+        <summary>Dark, 1280 and 390</summary>
+        <div id="ruled-1280-dark"></div>
+        <div id="ruled-390-dark"></div>
+      </details>
+      <h4>7. An empty video field on the page, in edit mode</h4>
+      <div id="ruled-empty"></div>
+      <details>
+        <summary>Dark</summary>
+        <div id="ruled-empty-dark"></div>
+      </details>
 
       <h2 id="states">3. The states, beside the image ones</h2>
       <p>
@@ -2410,6 +2477,37 @@
           "a-rest": [0, `<span class="cms-media__hint">Hover to play</span>`, ""],
           "a-touch": [0, `<span class="cms-media__hint">Tap to play</span>`, ""],
           "a-hover": [0.2, `<span class="cms-media__hint">Playing</span>`, " data-hover"],
+          // 2.5: the ruled A. The chip sits beside B's control and goes while the loop plays.
+          "ar-rest": [
+            0,
+            `<span class="cms-media__hint cms-media__hint--beside">Hover to play</span><button class="cms-media__play" type="button" aria-label="Play loop">${ICON.play}</button>`,
+            "",
+          ],
+          "ar-hover": [
+            0.2,
+            `<button class="cms-media__play" type="button" aria-label="Pause loop">${ICON.pause}</button>`,
+            " data-hover",
+          ],
+          "ar-focus": [
+            0.2,
+            `<button class="cms-media__play is-focus" type="button" aria-label="Pause loop">${ICON.pause}</button>`,
+            "",
+          ],
+          "ar-paused": [
+            0,
+            `<button class="cms-media__play" type="button" aria-label="Play loop">${ICON.play}</button>`,
+            "",
+          ],
+          "ar-touch": [
+            0,
+            `<span class="cms-media__hint cms-media__hint--beside">Tap to play</span><button class="cms-media__play" type="button" aria-label="Play loop">${ICON.play}</button>`,
+            "",
+          ],
+          "ar-reduced": [
+            0,
+            `<button class="cms-media__play" type="button" aria-label="Play loop">${ICON.play}</button>`,
+            "",
+          ],
           "a-reduced": [
             0,
             `<button class="cms-media__play" type="button" aria-label="Play loop">${ICON.play}</button>`,
@@ -2594,6 +2692,48 @@
           .map(([ctl, fr, cap], i) => frameBox(cap, popover("video", "ready", ctl, fr)))
           .join("");
         return `<div class="stage" data-shot data-theme="${theme}" data-size="${size}"><div class="frames">${frames}</div></div>`;
+      }
+
+      const RULED_FRAMES = [
+        [
+          "rest",
+          "<strong>1. Hover mode, at rest.</strong> The poster, the chip \u201cHover to play\u201d and the corner control in its play state.",
+        ],
+        [
+          "hover",
+          "<strong>2. Hover mode, playing under the pointer.</strong> The chip is gone and the corner control shows pause.",
+        ],
+        [
+          "focus",
+          "<strong>3. Keyboard focus on the corner control, playing.</strong> The same as 2, with the visible focus ring.",
+        ],
+        [
+          "paused",
+          "<strong>4. Paused by the owner, pointer still over it.</strong> The poster, with the control back in its play state.",
+        ],
+        ["touch", "<strong>5. Touch.</strong> The chip \u201cTap to play\u201d beside the control."],
+        ["reduced", "<strong>6. Reduced motion.</strong> The control only, no chip."],
+      ];
+
+      function ruledShot(theme, size) {
+        const frames = RULED_FRAMES.map(([fr, cap]) => frameBox(cap, popover("video", "ready", "ar", fr))).join("");
+        return `<div class="ruled"><div class="stage" data-shot data-theme="${theme}" data-size="${size}"><div class="frames">${frames}</div></div></div>`;
+      }
+
+      function ruledEmptyShot(theme) {
+        const heading = `<h3>Lantern Festival</h3><p class="sub">3D site \u00b7 2026</p>`;
+        const said = "No video yet. Press Enter to add one.";
+        const bare = `<div class="cover"><span class="cms-root cms-badge">Cover loop \u00b7 media \u00b7 ${said}</span><div class="cms-field" tabindex="0"><video aria-label="Cover loop"></video></div></div>`;
+        const wrapped = `<div class="cover"><span class="cms-root cms-badge">Trailer \u00b7 media \u00b7 ${said}</span><div class="cms-field wrap" data-cms-empty="Add video" tabindex="0"><video aria-label="Trailer"></video></div></div>`;
+        const one = (cap, inner) =>
+          `<div class="frame"><div class="host host--empty">${heading}${inner}</div><p class="cap">${cap}</p></div>`;
+        return `<div class="ruled"><div class="stage" data-shot data-theme="${theme}" data-size="desktop"><div class="frames">${one(
+          "<strong>A bare empty video.</strong> The host sizes it (16:9); it shows the dashed outline like any field, and the badge carries the empty description.",
+          bare,
+        )}${one(
+          "<strong>A wrapper holding an empty video.</strong> The wrapper shows \u201cAdd video\u201d the way the image wrapper shows \u201cAdd image\u201d.",
+          wrapped,
+        )}</div></div></div>`;
       }
 
       const STATE_ORDER = [
@@ -2942,6 +3082,16 @@
       } else {
         renderTables();
         mountTry();
+        const put = (id, html) => {
+          const el = document.getElementById(id);
+          if (el) el.innerHTML = html;
+        };
+        put("ruled-1280", ruledShot("light", "desktop"));
+        put("ruled-390", ruledShot("light", "phone"));
+        put("ruled-1280-dark", ruledShot("dark", "desktop"));
+        put("ruled-390-dark", ruledShot("dark", "phone"));
+        put("ruled-empty", ruledEmptyShot("light"));
+        put("ruled-empty-dark", ruledEmptyShot("dark"));
       }
     </script>
   </body>
