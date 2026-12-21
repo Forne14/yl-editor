@@ -23,6 +23,10 @@ async function openCover(page: Page): Promise<void> {
 const loop = (page: Page) => page.locator("#cover-loop");
 const popoverOf = (page: Page) => page.locator(".cms-popover.cms-media");
 const button = (scope: Locator, name: string) => scope.getByRole("button", { name, exact: true });
+// On macOS's default keyboard setting, WebKit's plain Tab skips buttons; Option+Tab reaches them, as a Safari keyboard
+// user presses it (keyboard.spec.ts pins this down). The control is a button, so WebKit needs the Option variant.
+const tabKey = (browserName: string): string => (browserName === "webkit" ? "Alt+Tab" : "Tab");
+const shiftTab = (browserName: string): string => (browserName === "webkit" ? "Alt+Shift+Tab" : "Shift+Tab");
 
 /** Whether the video is playing: not paused, and its clock moves. */
 async function isPlaying(video: Locator): Promise<boolean> {
@@ -175,14 +179,17 @@ test.describe("the widget's video preview", () => {
     await expect.poll(() => stoppedAtStart(video)).toBe(true);
   });
 
-  test("keyboard focus on the control plays; Space pauses and plays again; blur stops", async ({ page }) => {
+  test("keyboard focus on the control plays; Space pauses and plays again; blur stops", async ({
+    page,
+    browserName,
+  }) => {
     await openCover(page);
     await openLoop(page);
     const popover = popoverOf(page);
     const video = previewVideo(page);
     await expect(button(popover, "Replace")).toBeFocused();
     // The control comes before Replace in the tab order.
-    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press(shiftTab(browserName));
     await expect(button(popover, "Pause loop")).toBeFocused();
     await expect.poll(() => isPlaying(video)).toBe(true);
     await page.keyboard.press("Space");
@@ -190,7 +197,7 @@ test.describe("the widget's video preview", () => {
     await expect.poll(() => isPlaying(video)).toBe(false);
     await page.keyboard.press("Space");
     await expect.poll(() => isPlaying(video)).toBe(true);
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(tabKey(browserName));
     await expect.poll(() => stoppedAtStart(video)).toBe(true);
   });
 
@@ -204,7 +211,10 @@ test.describe("the widget's video preview", () => {
     await expect(preview.getByText("Hover to play", { exact: true })).toBeHidden();
   });
 
-  test("reduced motion: the control only, nothing plays on hover or focus, a press plays", async ({ page }) => {
+  test("reduced motion: the control only, nothing plays on hover or focus, a press plays", async ({
+    page,
+    browserName,
+  }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await openCover(page);
     await openLoop(page);
@@ -214,7 +224,7 @@ test.describe("the widget's video preview", () => {
     await expect(preview.getByText("Hover to play", { exact: true })).toBeHidden();
     await expect(preview.getByText("Tap to play", { exact: true })).toBeHidden();
     await preview.hover();
-    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press(shiftTab(browserName));
     await expect(button(preview, "Play loop")).toBeFocused();
     await page.mouse.move(0, 0);
     expect(await isPlaying(video)).toBe(false);
@@ -235,6 +245,18 @@ test.describe("the widget's video preview", () => {
         ),
       ),
     ).toBe("resolved");
+  });
+
+  test("R8: a preview with no poster shows its first frame at rest, never played", async ({ page }) => {
+    await openCover(page);
+    // The chrome reads the poster when the popover opens: without one, the preview's first frame is all it shows.
+    await loop(page).evaluate((node: HTMLVideoElement) => node.removeAttribute("poster"));
+    await openLoop(page);
+    const video = previewVideo(page);
+    await expect(previewOf(page).locator("[data-cms-poster]")).toHaveCount(0);
+    // HAVE_CURRENT_DATA: a frame is decoded. WebKit stops at HAVE_METADATA under preload="metadata" unless asked.
+    await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.readyState)).toBeGreaterThanOrEqual(2);
+    expect(await stoppedAtStart(video)).toBe(true);
   });
 
   test("R6: a 40 MB local video gets its row preview", async ({ page }) => {
