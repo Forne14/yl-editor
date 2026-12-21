@@ -55,9 +55,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   contract suite's `writeFields` cases run when the store has the method. **Hosts on the SQLite store:** upgrading
   mounts `POST fields` with no opt-in. If you wrap `writeField` to sanitise, audit or check paths, wrap `writeFields`
   too, or leave it out of the store you pass to the handlers.
+- Video media fields (#90, Chrome: render and edit video media values, a still plus a loop). A media field whose
+  element is a `<video>`, or a wrapper holding one, now gets a content render: the chrome writes `poster`, each
+  direct `<source>`'s `src` and `type` (or the video's `src` when it has no sources), then calls `load()` once when a
+  URL changed. A video that was paused stays paused; one that was playing plays again through the host's own
+  `autoplay`. The chrome never calls `play()` on host markup and never touches `muted`, `loop`, `playsinline`,
+  `autoplay` or `controls`. Done, `destroy()`, Discard, Restore and Take theirs give the markup back exactly. The default
+  widget previews a video with its poster first; hovering or focusing the preview plays it muted, leaving or blurring
+  stops it, and a pause control shows while it plays. Touch and reduced motion get a play button instead. A video
+  field has no alt text (its value is stored as decorative). A video's render keeps one URL in each
+  `sources[i].srcset` (`docs/store.md` → Media). New `defaultStrings` keys: `mediaAddVideo`, `mediaEmptyVideo`,
+  `mediaChooseVideo`, `mediaDropHintVideo`, `mediaRemoveVideo`, `mediaPlayVideo`, `mediaPauseVideo`,
+  `mediaVideoProcessing`, `mediaPlayHint`, `mediaTapHint`, `mediaReadyAnnounceVideo`, `mediaMissingVideo`,
+  `mediaAnyVideo`. **CSP:** the local preview of a video file needs `media-src blob:` (beside `img-src blob:`).
 
 ### Changed
 
+- **A `<video>` media field is now written by the chrome** (#90). Hosts that followed the old warning ("video fields
+  get no content render yet") and render video from `cms:change` should call `preventDefault()` on that event to keep
+  rendering it themselves. The warning is gone; new warnings cover `src` beside `<source>` children, `autoplay`
+  without `muted`, a ready video with no poster, and a video source `srcset` holding more than one URL. The type name
+  for `video/quicktime` is now `MOV` (was `QuickTime`), and `.webm` reads `WebM`.
 - A draft that fails its own schema is now held back by the Publish sheet as not ready, with the schema's messages and
   Go to field, instead of being sent and refused with a `422` (#84). This applies on every host, with or without
   `publishSchema`; the server still refuses it as before.

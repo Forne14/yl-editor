@@ -321,7 +321,8 @@ both in `Allow`.
   nobody asked for. An id such as `__proto__` is an ordinary key.
 - Only `id` and the render's own keys (`kind`, `src`, `srcset`, `sources`, `width`, `height`, `poster`, `filename`)
   leave the server. `variants`, and anything else a store puts in `render`, never do.
-- A `sources` entry with an empty `type` or `srcset` is dropped; the other entries are kept.
+- A `sources` entry with an empty `type` or `srcset` is dropped; the other entries are kept. For a video render each
+  entry's `srcset` is one URL (`docs/store.md` → Media); the chrome skips one holding several, with a warning.
 - A render that breaks its shape (a `kind` other than `"image"` or `"video"`, a `src` that is not a string or is blank,
   a `width` or `height` that is not a positive integer, or a wrong `srcset`, `sources`, `poster` or `filename`) is never sent.
   `GET media` leaves that id out, like an unknown one; `POST media` and `GET media-job` answer `500 internal` instead

@@ -483,15 +483,20 @@ type MediaJobState<V> =
   ```ts
   interface MediaRender {
     kind: "image" | "video";
-    src: string; // shown at once: the preview and <img src>
-    srcset?: string; // <img srcset>
-    sources?: { type: string; srcset: string }[]; // <picture><source type>, best first
+    src: string; // shown at once: the preview and <img src>; for video, the fallback file
+    srcset?: string; // <img srcset>; ignored for video
+    sources?: { type: string; srcset: string }[]; // <picture><source type>, best first; video: one URL in srcset
     width: number; // intrinsic size, a positive integer
     height: number;
     poster?: string; // video
     filename?: string; // for the publish diff and the popover
   }
   ```
+
+  For `kind: "video"`, each `sources` entry is one file: its `srcset` holds a single URL, which the chrome writes as
+  `<source src>`. `src` is a video URL too; when the host's `<video>` has `<source>` children, the chrome writes
+  `sources` in order and then `src` as a last `<source>` unless it is already listed. `poster` is optional: without it
+  the browser shows the first frame, and the chrome warns once.
 
 - **Batched resolve.** `resolve(ids)` answers a `Map`; an id it doesn't know is left out.
 - **Refusing.** Throw `MediaRefusal(code, message, detail?)` from `accept` or `upload`: `too_large` (with
