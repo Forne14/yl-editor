@@ -40,6 +40,8 @@ export function contentSecurityPolicy(tenantId: string): string {
     "style-src 'self'",
     // blob: for the media widget's local preview of a file being uploaded (docs/chrome.md → Media fields).
     "img-src 'self' blob:",
+    // blob: for the local preview of a video being uploaded; 'self' for the cover loop of `?video=1` (#90).
+    "media-src 'self' blob:",
     "connect-src 'self'",
     "object-src 'none'",
     "base-uri 'none'",

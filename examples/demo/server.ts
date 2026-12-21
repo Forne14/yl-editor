@@ -10,6 +10,9 @@
 // progress) and holdAfterBytes (an upload body is read up to that many bytes, then held until it is set back to null,
 // so a spec sees a mid-upload state whatever the socket buffers swallow), any subset; it answers the mode now in force. A new store first holds two seeded images (m1, m2), which
 // pages/gallery's seed names; `?media=1` renders that page, resolving its ids through the store at page render.
+// `?video=1` renders pages/cover (#90): video uploads (MP4, WebM, MOV) go to a third handlers instance with a 60 MB
+// limit, always through the job path, and answer a render of kind video (media-video.ts); images keep 40 MB. The
+// cover's fixtures (public/video/) and uploaded videos are served with byte ranges, which WebKit needs to play them.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
@@ -17,8 +20,18 @@ import { fileURLToPath } from "node:url";
 import { MediaRefusal, type MediaRender } from "@yl/editor";
 import { createContentHandlers, type ContentHandlers } from "@yl/editor/http";
 import { createTestMediaStore, type TestMediaMode, type TestMediaStore } from "../../src/media-test-store.ts";
-import { access, canEditAnything, PROJECT_CARDS, PROJECTS_DOC, registry, STORY_DOC, type Session } from "./content.ts";
+import {
+  access,
+  canEditAnything,
+  COVER_DOC,
+  PROJECT_CARDS,
+  PROJECTS_DOC,
+  registry,
+  STORY_DOC,
+  type Session,
+} from "./content.ts";
 import { buns, loaf, makePng } from "./media-images.ts";
+import { ranged, VIDEO_MAX_BYTES, VIDEO_TYPES, withVideo } from "./media-video.ts";
 import { renderPage } from "./render.ts";
 import { richTextBundle } from "./richtext-bundle.ts";
 import { TENANT_ID, existingTenant, tenantFor, type Tenant } from "./tenants.ts";
@@ -36,6 +49,8 @@ const MEDIA_ROUTES = new Set(["/api/content/media", "/api/content/media-job"]);
 interface TenantMedia {
   store: TestMediaStore;
   handlers: ContentHandlers;
+  /** The same store with the video limit, for uploads whose Content-Type is a video type. */
+  videoHandlers: ContentHandlers;
   /** Demo switch (`POST /__test/media { throttleMs }`): each chunk of an upload body waits this long, so a spec sees progress. */
   throttleMs: number;
   /**
@@ -68,16 +83,26 @@ async function seedMedia(store: TestMediaStore): Promise<void> {
 function mediaFor(tenant: Tenant): Promise<TenantMedia> {
   let media = tenantMedia.get(tenant);
   if (!media) {
-    const store = createTestMediaStore({ MediaRefusal, maxBytes: MEDIA_MAX_BYTES });
-    const handlers = createContentHandlers({
-      store: tenant.store,
-      registry,
-      access,
-      locals: (request) => sessionOf(request),
-      actor: (locals) => (locals as Session).actor,
-      media: { store, maxBytes: MEDIA_MAX_BYTES },
-    });
-    media = seedMedia(store).then(() => ({ store, handlers, throttleMs: 0, holdAfterBytes: null, held: new Set() }));
+    const store = withVideo(createTestMediaStore({ MediaRefusal, maxBytes: MEDIA_MAX_BYTES }), MediaRefusal);
+    const handlersFor = (maxBytes: number) =>
+      createContentHandlers({
+        store: tenant.store,
+        registry,
+        access,
+        locals: (request) => sessionOf(request),
+        actor: (locals) => (locals as Session).actor,
+        media: { store, maxBytes },
+      });
+    const handlers = handlersFor(MEDIA_MAX_BYTES);
+    const videoHandlers = handlersFor(VIDEO_MAX_BYTES);
+    media = seedMedia(store).then(() => ({
+      store,
+      handlers,
+      videoHandlers,
+      throttleMs: 0,
+      holdAfterBytes: null,
+      held: new Set(),
+    }));
     tenantMedia.set(tenant, media);
   }
   return media;
@@ -160,13 +185,28 @@ async function setMediaMode(request: Request, tenant: Tenant): Promise<Response>
   return json({ ...store.mode, throttleMs: media.throttleMs, holdAfterBytes: media.holdAfterBytes });
 }
 
-async function serveMedia(tenant: Tenant, id: string): Promise<Response> {
+async function serveMedia(request: Request, tenant: Tenant, id: string): Promise<Response> {
   const file = (await mediaFor(tenant)).store.file(id);
   if (!file) return notFound();
+  if (file.type.startsWith("video/")) return ranged(request, file.bytes, file.type);
   return new Response(file.bytes as BlobPart, { headers: { "content-type": file.type, "cache-control": "no-cache" } });
 }
 
 const publicDirectory = fileURLToPath(new URL("./public/", import.meta.url));
+const videoDirectory = fileURLToPath(new URL("./public/video/", import.meta.url));
+const VIDEO_FILES: Record<string, string> = {
+  "loop.mp4": "video/mp4",
+  "loop.webm": "video/webm",
+  "other.mp4": "video/mp4",
+  "poster.webp": "image/webp",
+};
+
+/** The cover's fixtures, by name from a fixed list, with byte ranges. */
+async function serveVideoFixture(request: Request, name: string): Promise<Response> {
+  const type = VIDEO_FILES[name];
+  if (!type) return notFound();
+  return ranged(request, new Uint8Array(await readFile(`${videoDirectory}${name}`)), type);
+}
 const distDirectory = fileURLToPath(new URL("../../dist/", import.meta.url));
 const themesDirectory = fileURLToPath(new URL("../themes/", import.meta.url));
 
@@ -242,21 +282,24 @@ async function renderHome(request: Request, tenant: Tenant): Promise<Response> {
   const nolead = url.searchParams.get("nolead") === "1";
   const groups = url.searchParams.get("groups") === "1";
   const media = url.searchParams.get("media") === "1";
+  const video = url.searchParams.get("video") === "1";
   const publishrule = url.searchParams.get("publishrule") === "1";
   // The only accepted value; it picks a stylesheet from a fixed list and is never put into the page as given.
   const theme = url.searchParams.get("theme") === "editorial" ? ("editorial" as const) : undefined;
-  const [home, about, settings, team, crew, stackDoc, gallery, projects, story, ...projectCards] = await Promise.all([
-    read("pages/home"),
-    read("pages/about"),
-    read("settings/site"),
-    lists ? read("pages/team") : null,
-    rowlist ? read("pages/crew") : null,
-    stack ? read("pages/stack") : null,
-    media ? read("pages/gallery") : null,
-    valuelist ? read(PROJECTS_DOC) : null,
-    publishrule ? read(STORY_DOC) : null,
-    ...Object.keys(PROJECT_CARDS).map((slug) => (valuelist ? read(`pages/${slug}`) : null)),
-  ]);
+  const [home, about, settings, team, crew, stackDoc, gallery, projects, story, cover, ...projectCards] =
+    await Promise.all([
+      read("pages/home"),
+      read("pages/about"),
+      read("settings/site"),
+      lists ? read("pages/team") : null,
+      rowlist ? read("pages/crew") : null,
+      stack ? read("pages/stack") : null,
+      media ? read("pages/gallery") : null,
+      valuelist ? read(PROJECTS_DOC) : null,
+      publishrule ? read(STORY_DOC) : null,
+      video ? read(COVER_DOC) : null,
+      ...Object.keys(PROJECT_CARDS).map((slug) => (valuelist ? read(`pages/${slug}`) : null)),
+    ]);
   const cards = Object.fromEntries(
     Object.keys(PROJECT_CARDS).map((slug, index) => [slug, projectCards[index] ?? null]),
   );
@@ -267,15 +310,19 @@ async function renderHome(request: Request, tenant: Tenant): Promise<Response> {
     typeof document?.payload === "object" && document.payload !== null
       ? (document.payload as Record<string, unknown>)[name]
       : undefined;
-  const renders = media
-    ? await resolveMedia(tenant, [field(gallery, "hero"), field(gallery, "card"), field(settings, "logo")])
-    : new Map<string, MediaRender>();
+  const renders =
+    media || video
+      ? await resolveMedia(tenant, [
+          ...(media ? [field(gallery, "hero"), field(gallery, "card"), field(settings, "logo")] : []),
+          ...(video ? [field(cover, "still"), field(cover, "loop"), field(cover, "clip")] : []),
+        ])
+      : new Map<string, MediaRender>();
   const timeout = Number(url.searchParams.get("mediaJobTimeout"));
   // Test-only: the hero's maxBytes hint, so a spec can upload a body larger than any socket buffer.
   const heroMaxBytes = Number(url.searchParams.get("heroMaxBytes"));
   return html(
     renderPage(
-      { home, about, settings, team, crew, stack: stackDoc, gallery, projects, cards, story },
+      { home, about, settings, team, crew, stack: stackDoc, gallery, projects, cards, story, cover },
       {
         session,
         editing,
@@ -289,6 +336,7 @@ async function renderHome(request: Request, tenant: Tenant): Promise<Response> {
         nolead,
         groups,
         media,
+        video,
         publishrule,
         ...(theme ? { theme } : {}),
         renders,
@@ -322,12 +370,17 @@ async function route(request: Request): Promise<Response> {
   if (pathname === "/__test/media" && request.method === "POST")
     return TEST_HOOKS ? setMediaMode(request, await tenantFor(tenantId, sessionOf)) : notFound();
   if (pathname.startsWith("/__test/")) return TEST_HOOKS ? handleTestHook(request, tenantId) : notFound();
-  if (MEDIA_ROUTES.has(pathname))
-    return (await mediaFor(await tenantFor(tenantId, sessionOf))).handlers.handle(request);
+  if (MEDIA_ROUTES.has(pathname)) {
+    const media = await mediaFor(await tenantFor(tenantId, sessionOf));
+    const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
+    const isVideo = request.method === "POST" && VIDEO_TYPES.has(type);
+    return (isVideo ? media.videoHandlers : media.handlers).handle(request);
+  }
   if (pathname.startsWith("/api/content/")) return (await tenantFor(tenantId, sessionOf)).handlers.handle(request);
   if (request.method !== "GET") return notFound();
   if (pathname.startsWith("/media/"))
-    return serveMedia(await tenantFor(tenantId, sessionOf), pathname.slice("/media/".length));
+    return serveMedia(request, await tenantFor(tenantId, sessionOf), pathname.slice("/media/".length));
+  if (pathname.startsWith("/video/")) return serveVideoFixture(request, pathname.slice("/video/".length));
   if (pathname === "/") return renderHome(request, await tenantFor(tenantId, sessionOf));
   if (pathname === "/richtext.js") {
     return new Response(await richTextBundle(), {

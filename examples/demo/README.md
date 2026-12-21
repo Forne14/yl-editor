@@ -32,7 +32,13 @@ generated PNGs, `m1` and `m2`, which the gallery's seed names, so uploads get `m
 passes `media: { jobTimeoutMs }` to `mountEditor`, to reach the "still processing" give-up in seconds. `&heroMaxBytes=<n>` raises the hero's `maxBytes` hint, for a spec that needs a body larger than any socket buffer. Beside the
 fields, `host-tools.js` adds the host's own drop zone, file input and a page image outside any field, which the
 editor's drop guard must leave alone (each writes what it got into `#host-result`). The CSP allows
-`img-src blob:` for the widget's local preview. Visitors
+`img-src blob:` and `media-src 'self' blob:` for the widget's local previews.
+`&video=1` (`/?edit=1&video=1`) renders `pages/cover` (#90): a cover box holding a still `<img>` field (`m1`) under a
+`<video autoplay muted loop playsinline>` loop field with an MP4 and a WebM `<source>` and a poster (the store's
+built-in `loop` id, files in `public/video/`, served with byte ranges), plus a wrapper field holding an empty `<video>`.
+Video uploads (MP4, WebM, MOV, up to 60 MB; images keep 40 MB) always go through a job, which settles after the
+store's `readyAfterPolls`, and answer a render of kind video: the uploaded file as its one source (`/media/v<n>`) and a
+fixed poster. `public/video/other.mp4` is a second clip for the specs to upload. Visitors
 see the published versions and no `data-edit-*` attributes, script or stylesheet; editors see drafts.
 
 ## Host theme

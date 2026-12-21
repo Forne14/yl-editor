@@ -8,8 +8,12 @@ import {
   ROLE_LABELS,
   STATUS_OPTIONS,
   STORY_DOC,
+  COVER_DOC,
   type Session,
 } from "./content.ts";
+
+/** The accept list the video fields give, as a hint for an early refusal. */
+export const VIDEO_ACCEPT = ["video/mp4", "video/webm"];
 
 export const escapeHtml = (value: string): string =>
   value.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
@@ -54,6 +58,8 @@ export interface PageDocuments {
   cards?: Readonly<Record<string, StoredDocument | null>>;
   /** Rendered only with `media`. */
   gallery?: StoredDocument | null;
+  /** Rendered only with `video`. */
+  cover?: StoredDocument | null;
   /** Rendered only with `publishrule`. */
   story?: StoredDocument | null;
   settings: StoredDocument | null;
@@ -89,6 +95,8 @@ export interface RenderOptions {
   theme?: "editorial";
   /** Render the `pages/gallery` media fields and the footer logo (`?media=1`). */
   media?: boolean;
+  /** Render the `pages/cover` video fields: a still under a loop, and a wrapper of an empty video (`?video=1`). */
+  video?: boolean;
   /** Render the `stories/atlas` cover fields, whose publish rule needs them and a category the page doesn't show (`?publishrule=1`). */
   publishrule?: boolean;
   /** The renders of the media ids on the page, resolved by the store at page render. */
@@ -242,6 +250,39 @@ export function renderPage(documents: PageDocuments, options: RenderOptions): st
     ...galleryField("card", "media", { label: "Card image" }),
     ...(card ? imageAttributes(card) : { alt: "" }),
   })}>`;
+  const coverField = editable(editing ? COVER_DOC : undefined);
+  const coverDoc = payloadOf(documents.cover ?? null);
+  const still = mediaOf(coverDoc["still"], options.renders);
+  const loop = mediaOf(coverDoc["loop"], options.renders);
+  const clip = mediaOf(coverDoc["clip"], options.renders);
+  // A video's sources and poster from its render, as a host would write them: each source holds one URL.
+  const videoInner = (media: ReturnType<typeof mediaOf>) =>
+    media?.render.kind === "video"
+      ? (media.render.sources ?? [{ type: "", srcset: media.render.src }])
+          .map(
+            (source) => `<source${attributes({ src: source.srcset, ...(source.type ? { type: source.type } : {}) })}>`,
+          )
+          .join("")
+      : "";
+  const posterOf = (media: ReturnType<typeof mediaOf>): Record<string, string> =>
+    media?.render.kind === "video" && media.render.poster ? { poster: media.render.poster } : {};
+  const loopFlags = { autoplay: "", muted: "", loop: "", playsinline: "" };
+  // The still and the loop share one box; the loop is on top, so it takes the click and the still is reached by Tab.
+  const coverHtml = `<div class="cover" id="cover">
+          <img class="cover__still" id="cover-still"${attributes({
+            ...coverField("still", "media", { label: "Cover still" }),
+            ...(still ? imageAttributes(still) : { alt: "" }),
+          })}>
+          <video class="cover__loop" id="cover-loop"${attributes({
+            ...coverField("loop", "media", { label: "Cover loop", accept: VIDEO_ACCEPT }),
+            ...posterOf(loop),
+            ...loopFlags,
+          })}>${videoInner(loop)}</video>
+        </div>
+        <div class="cover__clip" id="cover-clip"${attributes(
+          coverField("clip", "media", { label: "Clip", accept: VIDEO_ACCEPT }),
+        )}><video${attributes({ class: "cover__clip-video", ...posterOf(clip), ...loopFlags })}>${videoInner(clip)}</video></div>`;
+
   const logoHtml = `<div class="footer__logo" id="site-logo"${attributes(
     settingsField("logo", "media", { label: "Logo" }),
   )}>${logo ? `<img${attributes(imageAttributes(logo))}>` : ""}</div>`;
@@ -354,6 +395,14 @@ export function renderPage(documents: PageDocuments, options: RenderOptions): st
         ${heroHtml}
         ${cardHtml}
         ${hostToolsHtml}
+      </section>`
+          : ""
+      }${
+        options.video
+          ? `
+      <section class="cover-section" aria-labelledby="cover-title">
+        <h2 id="cover-title"${attributes(coverField("title", "text", { label: "Cover heading" }))}>${escapeHtml(text(coverDoc["title"]))}</h2>
+        ${coverHtml}
       </section>`
           : ""
       }${
