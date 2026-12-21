@@ -134,6 +134,21 @@ export function readMediaHints(field: Element, warn: (message: string) => void =
   return hints;
 }
 
+export function isVideoAccept(_accept: readonly string[] | undefined): boolean {
+  throw new Error("not implemented");
+}
+
+export function isVideoField(_field: HTMLElement): boolean {
+  throw new Error("not implemented");
+}
+
+export function impliedAccept(
+  _field: HTMLElement,
+  _accept: readonly string[] | undefined,
+): readonly string[] | undefined {
+  throw new Error("not implemented");
+}
+
 /** Whether `file` matches `accept`. An empty file type is never refused here: the server decides. */
 export function acceptsFile(accept: readonly string[] | undefined, file: { name: string; type: string }): boolean {
   if (!accept || file.type === "") return true;
@@ -152,7 +167,7 @@ export function isTooLarge(size: number, maxBytes: number | undefined): boolean 
 }
 
 /** The hidden file input's `accept`: the MIME types, or `image/*` when the field gives none (only extensions). */
-export function fileInputAccept(accept: readonly string[] | undefined): string {
+export function fileInputAccept(accept: readonly string[] | undefined, _video = false): string {
   const types = (accept ?? []).filter((token) => !token.startsWith("."));
   return types.length > 0 ? types.join(",") : "image/*";
 }
@@ -234,7 +249,7 @@ export function describeTypes(accept: readonly string[], strings: Strings, local
 }
 
 /** The picker's line about what the field takes; undefined when it gives neither hint. */
-export function acceptsHint(hints: MediaHints, strings: Strings, locale?: string): string | undefined {
+export function acceptsHint(hints: MediaHints, strings: Strings, locale?: string, _video = false): string | undefined {
   const types = hints.accept ? describeTypes(hints.accept, strings, locale) : undefined;
   const limit = hints.maxBytes !== undefined ? formatBytes(hints.maxBytes, locale) : undefined;
   if (types !== undefined && limit !== undefined) return format(strings.mediaAccepts, { types, limit });

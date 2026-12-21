@@ -448,6 +448,21 @@ describe("the drop guard", () => {
     paste(byId("logo"), transfer({ files: [file] }));
     expect(host.open).toHaveBeenCalledWith(records.get(byId("logo")), expect.anything());
   });
+
+  test("M26: a paste on a video field does nothing, so it never aborts a running upload", () => {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<video id="loop" data-edit-field="k:loop" data-edit-type="media"></video>
+       <div id="clip" data-edit-field="k:clip" data-edit-type="media" data-edit-accept="video/mp4,.webm"></div>`,
+    );
+    records.set(byId("loop"), record("loop", true));
+    records.set(byId("clip"), record("clip", true));
+    guard.set(true);
+    const file = image();
+    expect(paste(byId("loop"), transfer({ files: [file] })).defaultPrevented).toBe(false);
+    expect(paste(byId("clip"), transfer({ files: [file] })).defaultPrevented).toBe(false);
+    expect(host.open).not.toHaveBeenCalled();
+  });
 });
 
 // ---------- Veils ----------

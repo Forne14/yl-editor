@@ -257,6 +257,17 @@ const base = {
   mediaAnyImage: "Any image",
   mediaUrlDrop: "Drop a file from your computer. Links to images can’t be uploaded.",
   mediaThisFile: "This file",
+  mediaChooseVideo: "",
+  mediaDropHintVideo: "",
+  mediaRemoveVideo: "",
+  mediaPlayVideo: "",
+  mediaPauseVideo: "",
+  mediaVideoProcessing: "",
+  mediaPlayHint: "",
+  mediaTapHint: "",
+  mediaReadyAnnounceVideo: "",
+  mediaMissingVideo: "",
+  mediaAnyVideo: "",
 };
 
 /** Every visible word of the chrome. Override any key with `mountEditor({ strings })`. */
