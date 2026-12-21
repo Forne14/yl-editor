@@ -1756,8 +1756,8 @@
   inset: 0;
   display: grid;
   place-items: center;
-  color: var(--cms-bg);
-  filter: drop-shadow(0 0 var(--cms-space-1) var(--cms-fg));
+  color: var(--cms-fg);
+  filter: drop-shadow(0 0 var(--cms-space-1) var(--cms-bg));
 }
 
 /* Native <progress>, so assistive technology reads its value; restyled from tokens. */
