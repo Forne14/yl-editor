@@ -23,7 +23,8 @@
 //   swallowed with `mediaUrlDrop`; elsewhere it is left alone. A drag started here over a media field is refused.
 // - Paste. On a focused media field (the event's target inside it, or the focused element: Firefox fires it on the
 //   body), never when the target or the focused element is a text entry, a clipboard image (`clipboardImage`, ruling
-//   6: ignored beside RTF or HTML beyond one img) opens it the same way; text is ignored.
+//   6: ignored beside RTF or HTML beyond one img) opens it the same way; text is ignored. A video field (`isVideoField`)
+//   takes no paste (M26).
 // - Started here (`fromHere`, a claim): set only by a dragstart nobody cancelled, which also writes the STARTED_HERE
 //   type into its own drag store when that already has data (never into an empty one, which Firefox would then
 //   drag; an empty store can't carry Files, so the backstop never needs it there); data a host adds in its own
@@ -54,6 +55,7 @@
 //   observer, the listeners and the frame.
 import { addHostClass, element, removeHostClass } from "./dom.ts";
 import type { FieldRecord } from "./fields.ts";
+import { isVideoField } from "./media-value.ts";
 
 /** A file taken from a drop or a paste, with what the popover says about it. */
 export interface DroppedFile {
@@ -341,7 +343,8 @@ export class DropGuard {
     const focused = this.view.document.activeElement;
     if (event.defaultPrevented || isTextEntry(event.target) || isTextEntry(focused)) return;
     const record = this.fieldOf(event.target) ?? this.fieldOf(focused);
-    if (!record) return;
+    // A video field takes no paste (M26): a clipboard rarely holds a video, and an image would abort its upload.
+    if (!record || isVideoField(record.element)) return;
     const file = clipboardImage(event.clipboardData);
     if (!file) return;
     event.preventDefault();

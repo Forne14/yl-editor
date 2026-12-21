@@ -212,6 +212,41 @@ body:has(.stack-hero) {
   aspect-ratio: 4 / 3;
 }
 
+/* `?video=1` (#90): a still <img> and a <video> loop stacked in one box, the loop on top, and a wrapper holding an
+   empty <video>, which the host sizes (an empty video has no box of its own to click). */
+.cover-section {
+  display: grid;
+  gap: 1.5rem;
+  margin: 2rem 0;
+}
+
+.cover {
+  position: relative;
+  max-inline-size: 32rem;
+  aspect-ratio: 16 / 9;
+}
+
+.cover__still,
+.cover__loop {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+.cover__clip {
+  display: block;
+  max-inline-size: 20rem;
+}
+
+.cover__clip-video {
+  display: block;
+  inline-size: 100%;
+  aspect-ratio: 16 / 9;
+  background: #e8e1d6;
+}
+
 .footer__logo {
   display: block;
   min-block-size: 3rem;

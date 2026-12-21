@@ -888,7 +888,8 @@ What the content render targets is worked out from the markup at every render, n
   Host text in an empty wrapper stays beside the image the render inserts.
 - Nothing, with a warning and `cms:change` only, for anything else: other element children, more than one image, an
   `svg`, `canvas`, `object`, `embed` or `iframe`, a `<picture>` without an `<img>`, and a media field inside a media
-  field (the inner one renders). A `<video>`, or a render of kind `"video"`, gets no content render yet.
+  field (the inner one renders). A `<video>`, or a wrapper holding exactly one `<video>`, is a video field (Video
+  fields, below). Content inside a `<video>` (its fallback) never counts as a candidate.
 
 Candidates inside another `[data-edit-field]` are skipped. Use a wrapper for an optional image: an `<img>` field can't
 be emptied and has no Remove button. A caption is its own text field, grouped with `data-edit-group` on the figure.
@@ -944,6 +945,70 @@ Supported unchanged: `object-fit`, `object-position`, `aspect-ratio`, `sizes`, l
 editing the new image shows one crop at every width), CSS `background-image` fields, and lazy-loader libraries that read
 `data-src`. Render those from `cms:change`.
 
+#### Video fields
+
+The design is `docs/specs/artefacts/2026-12-video-media.html` (option A, §2.5) and the build policy
+`docs/specs/2026-12-90-video-media-policy.md`. Markup decides: a field that is a `<video>`, or a wrapper holding exactly
+one `<video>`, is a video field. Keep the `<video>` in the markup even with no value, and give it a box
+(`aspect-ratio` or a height): the chrome never creates or removes a `<video>`, so an empty wrapper is still an image
+field. `muted`, `loop`, `playsinline`, `autoplay`, `preload`, `controls`, `class` and aria are the host's.
+
+```html
+<div class="cover">
+  <img ${edit("still", "media")} src="still.webp" alt="Lantern Festival" />
+  <video ${edit("loop", "media", { label: "Cover loop", accept: ["video/mp4", "video/webm"] })}
+    poster="loop.webp" autoplay muted loop playsinline>
+    <source src="loop.mp4" type="video/mp4" />
+  </video>
+</div>
+```
+
+What the content render writes, only on the `<video>`, and only when a render lands:
+
+- `poster` from the render, removed when it has none;
+- with `<source>` children (direct children only): each gets `src` and `type` from `render.sources` in order, in
+  place, then `render.src` as a last source unless already listed; surplus sources are added after the last one or
+  removed. The video's own `src` is never added. Without `<source>` children: the video's `src`;
+- no value (Remove, Discard to none): `poster`, `src` and every `<source>` come off; the element stays;
+- then `load()` once, only when a `src`, a source's `src` or `type`, or the set of sources changed (a poster-only change
+  doesn't reload). A relative host URL replaced by the same absolute URL counts as a change once.
+- A video the host had paused stays paused after `load()`. One that was playing, or whose `autoplay` hasn't started
+  yet, is left to the host's `autoplay`. The chrome never calls `play()` on host markup, so a video started by a host
+  script (or `controls`) stops at a render: restart it from `cms:change`, or `preventDefault()` and render it
+  yourself. A host that holds its loop paused (say under `prefers-reduced-motion`) removes `autoplay`, or pauses again
+  on `cms:change`: the media query itself doesn't stop `autoplay` in any engine.
+- The same id as the last write writes nothing.
+
+Discard, Restore, Esc-after-save and Take theirs give the host's markup back: every attribute's earlier value and
+every inserted or removed `<source>` in its place (a source whose neighbour has gone goes after the last remaining
+`<source>`, never after a `<track>`), with at most one `load()`, only on a video still connected and still the field's
+target. A host change to `poster`, `src` or a source after the chrome's write is overwritten by the restore, as for
+images.
+
+Empty: a video target with no `src` and no `<source src>`. A wrapper holding one gets `data-cms-empty="Add video"`
+(`mediaAddVideo`); a bare `<video>` field gets the description `mediaEmptyVideo` only.
+
+The popover for a video field (a `<video>` target, or a field whose `accept` is all video types or the extensions
+`.mp4`, `.m4v`, `.webm`, `.mov`, `.ogv`) says video (`mediaChooseVideo`, `mediaDropHintVideo`, `mediaRemoveVideo`),
+offers no Alt text or Decorative (the value is stored `{ id, alt: "", decorative: true }`, and no "No alt text" chip,
+description or publish note shows), takes no paste, and treats a `<video>` with no `accept` as `video/*`. Its preview
+is muted and starts on the poster:
+
+- **Hover mode** (a hover-capable pointer and motion allowed): a mouse or pen over the preview, or keyboard focus on
+  its play button, plays it; the chip `mediaPlayHint` hides and the button shows pause (`mediaPauseVideo`). Leaving and
+  blurring stop it and show the poster again. Pressing pause keeps it paused until both the pointer and focus have
+  left. A touch never plays on hover.
+- **Button mode** (touch, or `prefers-reduced-motion: reduce`): the button only (with `mediaTapHint` on touch); only a
+  press plays or pauses.
+- It stops on close, Replace, a hidden tab and reduced motion turning on. First focus is Done while uploading and when
+  ready, Replace when filled. The filled view previews the page video's own source and poster. A local preview runs
+  for a file the browser says it can play, up to 50 MB.
+
+Known limits: a still and a loop stacked in one box (the top one takes the click, the other is reached by Tab); no
+transcoding, codec detection or duration; a render without a poster shows the first frame the browser decodes; real
+iOS is untested (Playwright's WebKit is a desktop build); CSS `background-image` posters, `data-src` loaders and
+`<source media>` art direction render from `cms:change`.
+
 #### Warnings
 
 Each is one `console.warn` per field element per kind per mount, re-checked on refresh and swap, like the group
@@ -954,7 +1019,12 @@ warnings:
 - a media field inside a media field (the outer gets no render);
 - a `<picture>` without an `<img>`;
 - an `<img>` or `<picture>` with `data-src` or `data-srcset` (a lazy loader);
-- a `<video>` target, or a render of kind `"video"`;
+- a render whose kind doesn't match its target (an image render on a `<video>`, a video render on an image): nothing
+  is written;
+- a `<video>` with a `src` and `<source>` children (`src` wins; the chrome writes `src`);
+- a `<video>` with `autoplay` that isn't muted (browsers won't autoplay it);
+- a ready video render with no `poster`;
+- a video `sources` entry whose `srcset` holds more than one URL (skipped);
 - a `<picture>` with `<source media>` (art direction);
 - an `<img>` or `<picture>` that is itself a `data-edit-item`;
 - an inline or `display: contents` wrapper (the badge and popover then anchor on its image);
@@ -1665,5 +1735,7 @@ only inline styles it sets are computed custom properties (`--cms-badge-top`, `-
 `style-src` policy permits through the CSSOM. The rich text widget turns off TipTap's injected `<style>` tag
 (`injectCSS: false`); the few rules ProseMirror needs are in `chrome.css` under `.cms-richtext`.
 It loads nothing from other origins and makes requests only to `base`. The media widget's local preview of a file
-being uploaded is a `blob:` URL: allow `img-src blob:` to see it; without it the widget shows a plain tile until the
-server's preview arrives.
+being uploaded is a `blob:` URL: allow `img-src blob:` to see it, and `media-src blob:` for a video file; without them
+the widget shows a plain tile until the server's preview arrives. A `media-src` violation turns local video previews
+off for the rest of the session; an `img-src` one turns off image previews. A video file the browser can't decode
+shows the tile for that file only.

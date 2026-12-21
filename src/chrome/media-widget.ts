@@ -42,8 +42,38 @@
 // writes nothing to host markup: the chrome's content render shows the committed value.
 //
 // Session state: `uploads` (weak, per task: the file, the draft alt, what was announced, the progress floor), so a
-// reopened popover mounts from `ctx.background`; `blobPreviews`, off for the rest of the session after the first blob
-// `error` or `securitypolicyviolation`. Bounds: one record per task, collected with it.
+// reopened popover mounts from `ctx.background`; `blobPreviews` (images), off for the rest of the session after the
+// first blob `error` or an `img-src` `securitypolicyviolation`; `videoBlobPreviews`, off after a `media-src` one only
+// (M21, Q-E: a video `error` tiles that one file). `resetMediaWidgetSession()` resets both. Bounds: one record per
+// task, collected with it.
+//
+// A video field (#90, `isVideoField`: docs/specs/2026-12-90-video-media-policy.md R4-R6, M15-M28, M35, Q-E-Q-L):
+// - Wording follows the target: Choose video, drop a video, Remove video (a bare `<video>` too, Q-J), the missing and
+//   ready lines, the processing line under the progress. No Alt text or Decorative: every value it writes is
+//   `{ id, alt: "", decorative: true }`. No paste (M26). A `<video>` with no accept takes `video/*` (Q-H); the file input
+//   falls back to `video/*`. First focus (Q-F, M15): Done in running and ready, Replace in current; never the preview's
+//   control, so nothing plays at open or at ready.
+// - The preview (current: the page video's currentSrc and poster, else the resolved render, Q-G; ready: the render, of
+//   whichever kind, Q-H, Q-L) is a muted, looping `<video>` (`muted` set as a property before `src`, M16) under a poster
+//   layer, with one persistent play/pause control and the hint chip beside it (M19, Q-A). Its playback rules are
+//   media-video-core.ts's; this file feeds it pointer, focus, press, promise, `error`, mode and visibility events and
+//   carries out its effects. Focus leaves the control before the preview is replaced or hidden.
+// - The row thumbnail of a local video (M35, R6) is a muted blob `<video>` under a play glyph, shown once `loadeddata`
+//   fires, only for a type the engine can play and at most 50 MB; it never plays. Dropped and revoked at ready (Q-L).
+//   Both preview videos seek to the start once on `loadedmetadata` while paused with no frame, so WebKit decodes the
+//   first frame under `preload="metadata"` (`previewVideoElement`); a seek is never a `load()` (M23).
+//
+// Invariants (the preview and the resolve lookup):
+// - One preview at a time, keyed by `previewShown` (kind, src, poster). Only a change of key replaces it, and a
+//   replacement moves focus out first (M19). A page source is keyed in absolute form (`currentSrc`, else the raw `src`
+//   or the first playable `<source>` resolved against the base), so `currentSrc` appearing later is the same key.
+// - At most one `video` preview element and one thumbnail video live; each is released (M22) before another is made.
+// - The resolve lookup runs once per mount and renders at most once, only when what it found changes the view: a missing
+//   id (the picker) or a video field's fallback preview whose page video has no source. Nothing else in it renders.
+// - Every async continuation checks `settled` first; `destroy` releases every listener, interval and element above.
+// - Owned and released in `destroy`: two `matchMedia` listeners and one `visibilitychange` listener (only on a video
+//   field), the preview's video, the thumbnail's video and its blob URL. Teardown order (M22): detach `error`, pause,
+//   remove `src`, `load()`, remove the element, revoke last.
 import {
   contextMediaOptions,
   discardBackground,
@@ -63,7 +93,9 @@ import {
   fileExtLabel,
   fileInputAccept,
   formatBytes,
+  impliedAccept,
   isTooLarge,
+  isVideoField,
   mediaLocale,
   readMediaHints,
   readMediaValue,
@@ -73,6 +105,16 @@ import {
   type MediaHints,
 } from "./media-value.ts";
 import { clipboardImage, droppedFile, hasFiles, isTextEntry, type DroppedFile } from "./media-drop.ts";
+import {
+  initialPreview,
+  previewStep,
+  previewView,
+  type FocusVia,
+  type PreviewEffect,
+  type PreviewEvent,
+  type PreviewInputs,
+  type PreviewState,
+} from "./media-video-core.ts";
 import { button, element, uniqueId } from "./dom.ts";
 import { format, type Strings } from "./strings.ts";
 import type { BackgroundTask, Widget, WidgetContext, WidgetHandle } from "./types.ts";
@@ -127,15 +169,81 @@ interface Upload {
 const uploads = new WeakMap<BackgroundTask, Upload>();
 
 let blobPreviews = true;
+let videoBlobPreviews = true;
 
-/** Lets blob previews run again: the session flag a blob error turns off. For tests. */
+/** Lets blob previews run again: both session switches, the image one and the video one (M21). For tests. */
 export function resetMediaWidgetSession(): void {
   blobPreviews = true;
+  videoBlobPreviews = true;
 }
 
 const BLOB_PREVIEW_MAX_BYTES = 20_000_000;
+/** R6: a local video previews up to 50 MB (a blob URL is a reference to the file, not a copy). */
+const VIDEO_PREVIEW_MAX_BYTES = 50_000_000;
 /** Types every engine here shows as an image; anything else (HEIC, TIFF) gets the tile until the server's preview. */
 const SHOWABLE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp"]);
+
+const SVG = "http://www.w3.org/2000/svg";
+/** The control's two faces and the thumbnail's glyph (the board's §2.5 icons). */
+const ICONS = { play: "M8 5.5v13l11-6.5z", pause: "M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" } as const;
+
+function icon(name: keyof typeof ICONS, size = 18): SVGSVGElement {
+  const svg = document.createElementNS(SVG, "svg");
+  for (const [attribute, value] of Object.entries({
+    viewBox: "0 0 24 24",
+    width: String(size),
+    height: String(size),
+    "aria-hidden": "true",
+    focusable: "false",
+  }))
+    svg.setAttribute(attribute, value);
+  const path = document.createElementNS(SVG, "path");
+  path.setAttribute("d", ICONS[name]);
+  path.setAttribute("fill", "currentColor");
+  svg.append(path);
+  return svg;
+}
+
+/** HTMLMediaElement.HAVE_CURRENT_DATA: a frame is decoded. */
+const HAVE_CURRENT_DATA = 2;
+
+/**
+ * A muted, looping, inline preview video that never autoplays; `muted` goes on as a property before `src` (M16).
+ * WebKit stops a `preload="metadata"` video at HAVE_METADATA: no frame is decoded and `loadeddata` never fires, so the
+ * row thumbnail stayed the glyph (M35) and a preview with no poster stayed blank (R8). One seek to the start, on its
+ * first `loadedmetadata` and only while it is paused without a frame, makes every engine decode the first frame. Bound:
+ * at most one seek per element (`once`); a released video has no `src`, so its listener never fires.
+ */
+function previewVideoElement(src: string): HTMLVideoElement {
+  const video = element("video", { preload: "metadata", playsinline: true, "aria-hidden": "true" });
+  video.muted = true;
+  video.defaultMuted = true;
+  video.loop = true;
+  video.addEventListener(
+    "loadedmetadata",
+    () => {
+      if (video.paused && video.readyState < HAVE_CURRENT_DATA) video.currentTime = 0;
+    },
+    { once: true },
+  );
+  video.setAttribute("src", src);
+  return video;
+}
+
+/** Lets a video go (M22): pause, remove `src`, one `load()` to free the decoder, remove the element. */
+function releaseVideo(video: HTMLVideoElement): void {
+  video.pause();
+  video.removeAttribute("src");
+  video.load();
+  video.remove();
+}
+
+/** Whether this engine says it may play `type` (R6): never for an empty type. */
+function canPlay(doc: Document, type: string): boolean {
+  if (type === "") return false;
+  const probe = doc.createElement("video");
+  return typeof probe.canPlayType === "function" && probe.canPlayType(type) !== "";
+}
 
 const warnedHints = new WeakSet<Element>();
 
@@ -223,6 +331,15 @@ export function provideDroppedFile(ctx: WidgetContext, dropped: DroppedFile): vo
 
 type View = "picker" | "current" | "running" | "failed" | "ready";
 
+/** What the preview shows: an image, a video with its poster, or nothing (the tile). */
+type PreviewSpec = { kind: "image"; src: string } | { kind: "video"; src: string; poster: string | null } | null;
+
+/** The preview of a render: of its own kind (Q-H: the preview follows `render.kind`). */
+const renderPreview = (render: WireMediaRender): PreviewSpec =>
+  render.kind === "video"
+    ? { kind: "video", src: render.src, poster: render.poster ?? null }
+    : { kind: "image", src: render.src };
+
 function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
   const label = fieldLabel(ctx);
   const locale = mediaLocale();
@@ -233,6 +350,24 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
   const current = stored.status === "media" ? stored.media : undefined;
   const canRemove = ctx.element.localName !== "img" && ctx.element.localName !== "picture";
   const doc = ctx.element.ownerDocument;
+  const isVideo = isVideoField(ctx.element);
+  /** The host's accept, else `video/*` on a `<video>` target (Q-H). */
+  const accept = impliedAccept(ctx.element, hints.accept);
+  const words = isVideo
+    ? {
+        choose: strings.mediaChooseVideo,
+        dropHint: strings.mediaDropHintVideo,
+        remove: strings.mediaRemoveVideo,
+        missing: strings.mediaMissingVideo,
+        ready: strings.mediaReadyAnnounceVideo,
+      }
+    : {
+        choose: strings.mediaChoose,
+        dropHint: strings.mediaDropHint,
+        remove: strings.mediaRemove,
+        missing: strings.mediaMissing,
+        ready: strings.mediaReadyAnnounce,
+      };
 
   let settled = false;
   let handedOver = false;
@@ -244,7 +379,11 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
   /** `upload.task` is the chrome's `ctx.background`: the chrome owns it, the popover only shows it. */
   let fromBackground = false;
   let unsubscribe: (() => void) | undefined;
-  let draft: Draft = { alt: current?.alt ?? "", decorative: current?.decorative ?? false, altFromPrevious: false };
+  /** A video field's value is decorative, with no alt (R4). */
+  const videoDraft = (): Draft => ({ alt: "", decorative: true, altFromPrevious: false });
+  let draft: Draft = isVideo
+    ? videoDraft()
+    : { alt: current?.alt ?? "", decorative: current?.decorative ?? false, altFromPrevious: false };
 
   // ---------- The popover's parts, made once, shown and hidden by render ----------
 
@@ -261,15 +400,15 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
 
   const fileInput = element("input", {
     type: "file",
-    accept: fileInputAccept(hints.accept),
+    accept: fileInputAccept(accept, isVideo),
     hidden: true,
     tabindex: "-1",
     "aria-hidden": "true",
   });
   const openDialog = () => fileInput.click();
-  const chooseButton = button(strings.mediaChoose, openDialog, "primary");
-  const dropHint = element("p", { class: "cms-media__drop-hint cms-muted" }, [strings.mediaDropHint]);
-  const accepts = acceptsHint(hints, strings, locale);
+  const chooseButton = button(words.choose, openDialog, "primary");
+  const dropHint = element("p", { class: "cms-media__drop-hint cms-muted" }, [words.dropHint]);
+  const accepts = acceptsHint({ ...hints, ...(accept ? { accept } : {}) }, strings, locale, isVideo);
   const dropZone = element("div", { class: "cms-media__drop" }, [
     chooseButton,
     dropHint,
@@ -282,6 +421,8 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
   const fileRow = element("div", { class: "cms-media__file" }, [thumb, element("div", {}, [fileName, fileMeta])]);
   const progress = element("progress", { class: "cms-progress", max: "100" });
   const busyLine = element("p", { class: "cms-media__status cms-media__status--warn" });
+  /** A video takes longer than an image: one line under the progress while the server processes (R5). */
+  const processingLine = element("p", { class: "cms-media__status cms-muted" }, [strings.mediaVideoProcessing]);
   const preview = element("figure", { class: "cms-media__preview" });
   const readyMeta = element("p", { class: "cms-media__meta" });
 
@@ -300,7 +441,7 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
   const keepWaitingButton = button(strings.mediaKeepWaiting, () => upload?.task.media.keepWaiting(), "primary");
   const chooseAnotherButton = button(strings.mediaChooseAnother, openDialog);
   const replaceButton = button(strings.mediaReplace, openDialog);
-  const removeButton = button(strings.mediaRemove, () => remove(), "danger");
+  const removeButton = button(words.remove, () => remove(), "danger");
   const discardButton = button(strings.mediaDiscardUpload, () => discardUpload(), "danger");
   const cancelUploadButton = button(strings.mediaCancelUpload, () => stop(), "danger");
   const cancelButton = button(strings.cancel, () => stop(), "ghost");
@@ -322,6 +463,7 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
     dropZone,
     fileRow,
     progress,
+    processingLine,
     busyLine,
     errorNote,
     preview,
@@ -356,10 +498,10 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
     upload ? uploadStatusText(upload, state, strings) : undefined;
 
   const wrongType = (file: MediaUploadFile) =>
-    hints.accept
+    accept
       ? format(strings.mediaWrongType, {
           ext: fileExtLabel(file, strings),
-          types: describeTypes(hints.accept, strings, locale),
+          types: describeTypes(accept, strings, locale),
         })
       : format(strings.mediaWrongTypeNoTypes, { ext: fileExtLabel(file, strings) });
 
@@ -411,14 +553,24 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
   const tile = () => element("p", { class: "cms-muted" }, [strings.mediaNoPreview]);
   let previewShown: string | null | undefined;
 
-  function setPreview(src: string | null): void {
-    if (src === previewShown) return;
-    previewShown = src;
-    if (src === null) {
+  /** Moves focus to the view's primary control when it is in `node`, before `node` goes (M19, §8.10). */
+  function focusOutOf(node: Element): void {
+    const active = doc.activeElement;
+    if (active && node.contains(active)) focusPrimary();
+  }
+
+  function showPreview(spec: PreviewSpec): void {
+    const key = spec === null ? null : `${spec.kind}\n${spec.src}\n${spec.kind === "video" ? (spec.poster ?? "") : ""}`;
+    if (key === previewShown) return;
+    previewShown = key;
+    focusOutOf(preview);
+    closeVideoPreview();
+    if (spec === null) {
       preview.replaceChildren(tile());
       return;
     }
-    const img = element("img", { alt: "", src });
+    if (spec.kind === "video") return openVideoPreview(spec.src, spec.poster);
+    const img = element("img", { alt: "", src: spec.src });
     // Broken is decided by the error event or a decode() rejection, never by naturalWidth.
     const broken = () => {
       if (preview.contains(img)) preview.replaceChildren(tile());
@@ -428,23 +580,235 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
     if (typeof img.decode === "function") img.decode().catch(broken);
   }
 
+  // ---------- The video preview (option A as ruled: media-video-core.ts) ----------
+
+  /** The one play/pause control (M19) and the hint chip beside it, made once and moved into each video preview. */
+  const playControl = element("button", { type: "button", "data-cms-play": true });
+  const playHint = element("span", { "data-cms-hint": true, "aria-hidden": "true" });
+
+  interface VideoPreview {
+    readonly video: HTMLVideoElement;
+    readonly poster: HTMLImageElement | null;
+    readonly onError: () => void;
+    core: PreviewState;
+  }
+  let videoPreview: VideoPreview | undefined;
+
+  const hoverQuery = isVideo && typeof globalThis.matchMedia === "function" ? matchMedia("(hover: hover)") : undefined;
+  const motionQuery =
+    isVideo && typeof globalThis.matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : undefined;
+  /** No matchMedia is button mode (M24). */
+  const previewInputs = (): PreviewInputs => ({
+    canHover: hoverQuery?.matches ?? false,
+    reducedMotion: motionQuery?.matches ?? false,
+  });
+
+  function openVideoPreview(src: string, poster: string | null): void {
+    const video = previewVideoElement(src);
+    const posterLayer = poster !== null ? element("img", { alt: "", src: poster, "data-cms-poster": true }) : null;
+    const shown: VideoPreview = {
+      video,
+      poster: posterLayer,
+      onError: () => dispatch(shown, { type: "error" }),
+      core: initialPreview(previewInputs()),
+    };
+    video.addEventListener("error", shown.onError);
+    videoPreview = shown;
+    preview.setAttribute("data-video", "");
+    preview.replaceChildren(video, ...(posterLayer ? [posterLayer] : []), playHint, playControl);
+    paintControl(shown);
+  }
+
+  /** Closes the video preview now (every path: replaced, hidden, failed, destroy). */
+  function closeVideoPreview(): void {
+    const shown = videoPreview;
+    if (!shown) return;
+    dispatch(shown, { type: "close" });
+  }
+
+  function dispatch(shown: VideoPreview, event: PreviewEvent): void {
+    const { state, effects } = previewStep(shown.core, event);
+    shown.core = state;
+    for (const effect of effects) carry(shown, effect);
+    if (videoPreview === shown) paintControl(shown);
+  }
+
+  function carry(shown: VideoPreview, effect: PreviewEffect): void {
+    const { video } = shown;
+    switch (effect.type) {
+      case "play": {
+        const { generation } = effect;
+        const failed = (error: unknown) =>
+          dispatch(shown, { type: "playFailed", generation, name: String((error as { name?: unknown })?.name ?? "") });
+        try {
+          Promise.resolve(video.play()).then(() => dispatch(shown, { type: "played", generation }), failed);
+        } catch (error) {
+          failed(error);
+        }
+        return;
+      }
+      case "stop":
+        // M23: back to the start under the poster; never load() on stop.
+        video.pause();
+        video.currentTime = 0;
+        return;
+      case "fail":
+        focusOutOf(preview);
+        teardown(shown);
+        preview.replaceChildren(tile());
+        return;
+      case "teardown":
+        teardown(shown);
+    }
+  }
+
+  /** M22: detach `error` first, so the teardown's own load() is never a failure, then let the video go. */
+  function teardown(shown: VideoPreview): void {
+    shown.video.removeEventListener("error", shown.onError);
+    releaseVideo(shown.video);
+    shown.poster?.remove();
+    if (videoPreview === shown) {
+      videoPreview = undefined;
+      preview.removeAttribute("data-video");
+    }
+  }
+
+  function paintControl(shown: VideoPreview): void {
+    const view = previewView(shown.core);
+    playControl.setAttribute("aria-label", view.playing ? strings.mediaPauseVideo : strings.mediaPlayVideo);
+    playControl.replaceChildren(icon(view.playing ? "pause" : "play"));
+    playHint.textContent =
+      view.chip === "play" ? strings.mediaPlayHint : view.chip === "tap" ? strings.mediaTapHint : "";
+    playHint.hidden = view.chip === null;
+    if (shown.poster) shown.poster.hidden = view.playing;
+  }
+
+  const toPreview = (event: PreviewEvent) => {
+    if (videoPreview) dispatch(videoPreview, event);
+  };
+  /** A Tab pressed in the popover since the last focus: the next focus on the control is the keyboard's (M18). */
+  let tabbed = false;
+
+  if (isVideo) {
+    const pointerOf = (event: Event) => event as Partial<PointerEvent>;
+    preview.addEventListener("pointerenter", (event) =>
+      toPreview({
+        type: "pointerenter",
+        pointerType: pointerOf(event).pointerType ?? "mouse",
+        buttons: pointerOf(event).buttons ?? 0,
+      }),
+    );
+    preview.addEventListener("pointerleave", (event) =>
+      toPreview({ type: "pointerleave", pointerType: pointerOf(event).pointerType ?? "mouse" }),
+    );
+    playControl.addEventListener("pointerdown", () => toPreview({ type: "pointerdown" }));
+    playControl.addEventListener("click", () => toPreview({ type: "press" }));
+    playControl.addEventListener("focus", () => {
+      const via: FocusVia = tabbed ? "keyboard" : "script";
+      toPreview({ type: "focus", via });
+    });
+    playControl.addEventListener("blur", () => toPreview({ type: "blur" }));
+    root.addEventListener("keydown", (event) => {
+      if (event.key === "Tab") tabbed = true;
+    });
+    // After the control's own focus listener: whatever focus comes next needs a Tab of its own.
+    root.addEventListener("focusin", () => {
+      tabbed = false;
+    });
+    root.addEventListener("pointerdown", () => {
+      tabbed = false;
+    });
+  }
+
+  const onInputs = () => toPreview({ type: "inputs", ...previewInputs() });
+  hoverQuery?.addEventListener("change", onInputs);
+  motionQuery?.addEventListener("change", onInputs);
+  const onVisibility = () => {
+    if (doc.visibilityState === "hidden") toPreview({ type: "hidden" });
+  };
+  if (isVideo) doc.addEventListener("visibilitychange", onVisibility);
+
+  /** A video field's resolved render (Q-G): the preview's fallback when the page video has no source. */
+  let resolvedRender: WireMediaRender | undefined;
+
+  /**
+   * `raw` resolved against the page's base: the spelling `currentSrc` has, so the preview's key doesn't change when the
+   * browser fills `currentSrc` in after mount (a change of key replaces a playing preview and moves focus off it).
+   */
+  const absolute = (raw: string): string => {
+    try {
+      return new URL(raw, doc.baseURI).href;
+    } catch {
+      return raw;
+    }
+  };
+
+  /** The page's own media, no request (Q-G); null when it has no source this engine would load. */
+  function pagePreview(): PreviewSpec {
+    const target = findTarget(ctx.element);
+    if (target.kind === "video") {
+      const video = target.video;
+      // R6: the browser skips a <source> whose type it can't play; so does the preview.
+      const sourceSrc = [...video.children]
+        .find((child) => {
+          if (child.localName !== "source" || !child.getAttribute("src")?.trim()) return false;
+          const type = child.getAttribute("type")?.trim() ?? "";
+          return type === "" || canPlay(doc, type);
+        })
+        ?.getAttribute("src")
+        ?.trim();
+      const raw = video.getAttribute("src")?.trim() || sourceSrc;
+      const src = video.currentSrc || (raw ? absolute(raw) : "");
+      if (src) return { kind: "video", src, poster: video.getAttribute("poster")?.trim() || null };
+      return null;
+    }
+    const src = previewSource(target);
+    return src !== null ? { kind: "image", src: absolute(src) } : null;
+  }
+
+  /** What the current value previews: the page's own media, else a video field's resolved render (Q-G). */
+  function currentPreview(): PreviewSpec {
+    return pagePreview() ?? (isVideo && resolvedRender ? renderPreview(resolvedRender) : null);
+  }
+
+  // ---------- The row thumbnail ----------
+
   let thumbFor: Upload | undefined;
   let thumbUrl: string | undefined;
+  /** The local video under the thumbnail's glyph (M35), and the upload whose file failed to show (Q-E). */
+  let thumbVideo: { video: HTMLVideoElement; onError: () => void; onLoaded: () => void } | undefined;
+  let thumbFailedFor: Upload | undefined;
 
   const plainThumb = () => element("span", { class: "cms-media__thumb", "aria-hidden": "true" });
+  /** A video's thumb: the play glyph over the tile, the first frame under it once loaded (M35). */
+  const glyphThumb = () =>
+    element("span", { class: "cms-media__thumb", "aria-hidden": "true", "data-video": true }, [
+      element("span", { "data-cms-glyph": true }, [icon("play", 16)]),
+    ]);
 
   function placeThumb(next: HTMLElement): void {
     thumb.replaceWith(next);
     thumb = next;
   }
 
+  /** Lets the thumbnail's video go, then revokes its blob URL last (M22). */
   function revokeThumb(): void {
+    if (thumbVideo) {
+      const { video, onError, onLoaded } = thumbVideo;
+      thumbVideo = undefined;
+      video.removeEventListener("error", onError);
+      video.removeEventListener("loadeddata", onLoaded);
+      releaseVideo(video);
+    }
     if (thumbUrl !== undefined) URL.revokeObjectURL(thumbUrl);
     thumbUrl = undefined;
   }
 
+  const isVideoFile = (file: MediaUploadFile) => isVideo || file.type.toLowerCase().startsWith("video/");
+
   function setThumb(): void {
     const file = upload?.file;
+    if (file !== undefined && isVideoFile(file)) return setVideoThumb(file);
     const wanted =
       file !== undefined &&
       blobPreviews &&
@@ -453,7 +817,7 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
       typeof URL.createObjectURL === "function";
     if (!wanted) {
       thumbFor = undefined;
-      if (thumb instanceof HTMLImageElement) placeThumb(plainThumb());
+      if (thumb instanceof HTMLImageElement || thumb.hasAttribute("data-video")) placeThumb(plainThumb());
       revokeThumb();
       return;
     }
@@ -463,7 +827,7 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
     thumbUrl = URL.createObjectURL(file);
     const img = element("img", { class: "cms-media__thumb", alt: "", src: thumbUrl });
     img.addEventListener("error", () => {
-      // The first blob error stops blob previews for the session (a CSP without img-src blob:, say).
+      // The first blob error stops image blob previews for the session (a CSP without img-src blob:, say).
       blobPreviews = false;
       setThumb();
     });
@@ -474,10 +838,47 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
       });
   }
 
+  /** R6, M35: a local video under the glyph, for a type this engine plays and at most 50 MB; else the glyph alone. */
+  function setVideoThumb(file: MediaUploadFile): void {
+    const wanted =
+      videoBlobPreviews &&
+      thumbFailedFor !== upload &&
+      view() !== "ready" &&
+      file.size <= VIDEO_PREVIEW_MAX_BYTES &&
+      canPlay(doc, file.type.toLowerCase()) &&
+      typeof URL.createObjectURL === "function";
+    if (wanted && thumbFor === upload && thumbVideo) return;
+    revokeThumb();
+    thumbFor = upload;
+    const next = glyphThumb();
+    placeThumb(next);
+    if (!wanted) return;
+    thumbUrl = URL.createObjectURL(file);
+    const video = previewVideoElement(thumbUrl);
+    video.removeAttribute("loop");
+    video.loop = false;
+    const record = upload;
+    const onLoaded = () => next.setAttribute("data-loaded", "");
+    // Q-E: an error (HEVC, a corrupt or empty file) tiles this file only; previews stay on for the next one.
+    const onError = () => {
+      thumbFailedFor = record;
+      if (thumbVideo?.video === video) revokeThumb();
+    };
+    video.addEventListener("loadeddata", onLoaded);
+    video.addEventListener("error", onError);
+    thumbVideo = { video, onError, onLoaded };
+    next.prepend(video);
+  }
+
+  /** M21: the directive decides which switch a blob violation flips; anything else flips neither. */
   const handleViolation = (event: Event) => {
-    const blocked = String((event as SecurityPolicyViolationEvent).blockedURI ?? "");
+    const violation = event as Partial<SecurityPolicyViolationEvent>;
+    const blocked = String(violation.blockedURI ?? "");
     if (!blocked.startsWith("blob")) return;
-    blobPreviews = false;
+    const directive = String(violation.effectiveDirective ?? violation.violatedDirective ?? "");
+    if (directive.startsWith("img-src")) blobPreviews = false;
+    else if (directive.startsWith("media-src")) videoBlobPreviews = false;
+    else return;
     setThumb();
   };
   doc.addEventListener("securitypolicyviolation", handleViolation);
@@ -492,6 +893,8 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
   function primary(shown: View): HTMLElement {
     if (shown === "picker") return chooseButton;
     if (shown === "failed") return taskState()?.phase === "gave-up" ? keepWaitingButton : retryButton;
+    // Q-F, M15: never the preview's control (focus plays it in hover mode).
+    if (isVideo) return shown === "current" ? replaceButton : doneButton;
     return draft.decorative ? decorativeBox : altInput;
   }
 
@@ -519,7 +922,9 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
     const state = taskState();
     const failed =
       shown === "failed" && state && (state.phase === "failed" || state.phase === "gave-up") ? state : undefined;
-    const withAlt = shown === "current" || shown === "running" || shown === "ready";
+    const withForm = shown === "current" || shown === "running" || shown === "ready";
+    // R4: a video field has no Alt text or Decorative.
+    const withAlt = withForm && !isVideo;
     const errorText = shown === "picker" ? notice : failed && upload ? failureText(failed, upload.file) : undefined;
 
     const parts: [HTMLElement, boolean][] = [
@@ -527,6 +932,7 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
       [dropZone, shown === "picker"],
       [fileRow, shown === "running" || shown === "failed"],
       [progress, shown === "running"],
+      [processingLine, isVideo && shown === "running" && state?.phase === "processing"],
       [busyLine, shown === "running" && state?.phase === "busy"],
       [errorNote, errorText !== undefined],
       [preview, shown === "current" || shown === "ready"],
@@ -543,10 +949,10 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
       [discardButton, shown === "ready" && fromBackground],
       [cancelUploadButton, shown === "running"],
       [cancelButton, shown !== "running"],
-      [doneButton, withAlt],
+      [doneButton, withForm],
     ];
 
-    setError(missingNote, shown === "picker" && missing && notice === undefined ? strings.mediaMissing : undefined);
+    setError(missingNote, shown === "picker" && missing && notice === undefined ? words.missing : undefined);
     setError(errorNote, errorText);
 
     if (upload && (shown === "running" || shown === "failed")) {
@@ -577,10 +983,12 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
       busyTimer = undefined;
     }
 
-    if (shown === "current") setPreview(previewSource(findTarget(ctx.element)));
+    if (shown === "current") showPreview(currentPreview());
     if (shown === "ready" && state?.phase === "ready" && upload) {
       const { render: media } = state.media;
-      setPreview(media.src);
+      // Q-L: the local file is let go at ready; the preview is the server's render.
+      if (isVideoFile(upload.file)) revokeThumb();
+      showPreview(renderPreview(media));
       readyMeta.textContent = format(strings.mediaFileMeta, {
         name: nameOf(upload.file),
         width: media.width,
@@ -609,6 +1017,11 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
     const lost = active === null || active === doc.body || active === doc.documentElement;
     if (losing || lost) focusPrimary();
     for (const [node, on] of parts) if (!on) node.hidden = true;
+    // A hidden preview stops and lets its video go; it is made again when it shows (M24: close on every path).
+    if (shown !== "current" && shown !== "ready" && videoPreview) {
+      closeVideoPreview();
+      previewShown = undefined;
+    }
   }
 
   // ---------- The task ----------
@@ -637,7 +1050,7 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
         record.announced.add("remembered");
         services.remember?.(state.media);
       }
-      once("ready", format(strings.mediaReadyAnnounce, { label }));
+      once("ready", format(words.ready, { label }));
     }
   }
 
@@ -694,7 +1107,7 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
 
   async function beginUpload(file: MediaUploadFile): Promise<void> {
     if (settled) return;
-    if (!acceptsFile(hints.accept, file)) return refuse(wrongType(file));
+    if (!acceptsFile(accept, file)) return refuse(wrongType(file));
     if (isTooLarge(file.size, hints.maxBytes)) return refuse(tooLarge(file, hints.maxBytes));
     if (!(await readable(file))) {
       if (!settled) refuse(format(strings.mediaUnreadable, { name: nameOf(file) }));
@@ -703,7 +1116,7 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
     if (settled) return;
     dropTask();
     const previous = draft.decorative ? "" : altInput.value;
-    draft = { alt: previous, decorative: false, altFromPrevious: previous.trim() !== "" };
+    draft = isVideo ? videoDraft() : { alt: previous, decorative: false, altFromPrevious: previous.trim() !== "" };
     altInput.value = previous;
     selectOnFocus = draft.altFromPrevious;
     notice = undefined;
@@ -882,7 +1295,6 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
     event.preventDefault();
     void beginUpload(file);
   };
-  root.addEventListener("paste", onPaste);
   // Firefox fires a paste with a button focused (Choose file, Replace) on the body, never reaching the popover: one
   // whose focused element is in this popover is its own.
   const onDocumentPaste = (event: ClipboardEvent) => {
@@ -890,12 +1302,16 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
     const focused = doc.activeElement;
     if (focused && root.contains(focused)) onPaste(event);
   };
-  doc.addEventListener("paste", onDocumentPaste);
+  // M26: a video field's popover handles no paste (it would abort a running upload).
+  if (!isVideo) {
+    root.addEventListener("paste", onPaste);
+    doc.addEventListener("paste", onDocumentPaste);
+  }
 
   let dragDepth = 0;
   const setOver = (over: boolean) => {
     dropZone.toggleAttribute("data-over", over);
-    dropHint.textContent = over ? strings.mediaDropTarget : strings.mediaDropHint;
+    dropHint.textContent = over ? strings.mediaDropTarget : words.dropHint;
   };
   root.addEventListener("dragenter", (event) => {
     if (!hasFiles(event.dataTransfer)) return;
@@ -937,7 +1353,7 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
   const background = ctx.background;
   const adopted = background ? uploads.get(background) : undefined;
   if (adopted) {
-    draft = { ...adopted.draft };
+    draft = isVideo ? videoDraft() : { ...adopted.draft };
     altInput.value = draft.decorative ? "" : draft.alt;
     selectOnFocus = draft.altFromPrevious;
     touched = true;
@@ -951,7 +1367,17 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
   if (current && !adopted && services.resolve)
     services.resolve([current.id]).then(
       (found) => {
-        if (settled || upload || touched || notice !== undefined || found.has(current.id)) return;
+        if (settled) return;
+        const known = found.get(current.id);
+        if (known) {
+          // Q-G: a video field's preview falls back to it when the page video has no source. Only then does it render:
+          // a render the preview doesn't need can still move focus (the `lost` check), so an image never gets one.
+          if (!isVideo) return;
+          resolvedRender = known;
+          if (view() === "current" && pagePreview() === null) render();
+          return;
+        }
+        if (upload || touched || notice !== undefined) return;
         missing = true;
         render();
       },
@@ -972,7 +1398,11 @@ function mountMedia(ctx: WidgetContext, strings: Strings): WidgetHandle {
       settled = true;
       if (busyTimer !== undefined) clearInterval(busyTimer);
       busyTimer = undefined;
+      closeVideoPreview();
       revokeThumb();
+      hoverQuery?.removeEventListener("change", onInputs);
+      motionQuery?.removeEventListener("change", onInputs);
+      doc.removeEventListener("visibilitychange", onVisibility);
       doc.removeEventListener("securitypolicyviolation", handleViolation);
       doc.removeEventListener("paste", onDocumentPaste);
       popover.close();

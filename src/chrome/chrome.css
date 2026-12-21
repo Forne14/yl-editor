@@ -1675,6 +1675,91 @@
   font-size: var(--cms-size-sm);
 }
 
+/*
+ * A video preview (#90, option A as ruled: the board's §2.5). The muted loop under its poster layer, B's round control
+ * in the corner (Play loop, or Pause loop while it plays), and the hint chip beside it, gone while it plays.
+ */
+:where(.cms-root .cms-media__preview[data-video]) {
+  position: relative;
+  display: block;
+}
+
+:where(.cms-root .cms-media__preview[data-video] > video) {
+  display: block;
+  inline-size: 100%;
+  min-block-size: calc(var(--cms-control-h) * 3);
+  max-block-size: calc(var(--cms-control-h) * 5);
+  object-fit: contain;
+}
+
+/* The poster shown at rest and after every stop (M23), over the video. */
+:where(.cms-root .cms-media__preview[data-video] > [data-cms-poster]) {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  max-block-size: none;
+  background: var(--cms-list-tint);
+}
+
+:where(.cms-root .cms-media__preview [data-cms-play]) {
+  position: absolute;
+  inset-block-end: var(--cms-space-2);
+  inset-inline-start: var(--cms-space-2);
+  display: grid;
+  place-items: center;
+  inline-size: var(--cms-control-h);
+  block-size: var(--cms-control-h);
+  padding: 0;
+  border: thin solid color-mix(in srgb, var(--cms-fg) 28%, transparent);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--cms-bg) 88%, transparent);
+  color: var(--cms-fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+:where(.cms-root .cms-media__preview [data-cms-hint]) {
+  position: absolute;
+  inset-inline-start: calc(var(--cms-control-h) + var(--cms-space-2) * 2);
+  inset-block-end: calc(var(--cms-space-2) + (var(--cms-control-h) - 1.9em) / 2);
+  padding: var(--cms-space-1) var(--cms-space-2);
+  border-radius: var(--cms-radius);
+  background: color-mix(in srgb, var(--cms-bg) 88%, transparent);
+  color: var(--cms-fg);
+  font-size: var(--cms-size-sm);
+  font-weight: 600;
+  pointer-events: none;
+}
+
+/* A local video's row thumbnail (M35): the play glyph over the tile, the first frame under it once it has loaded. */
+:where(.cms-root .cms-media__thumb[data-video]) {
+  position: relative;
+  overflow: hidden;
+}
+
+:where(.cms-root .cms-media__thumb[data-video] > video) {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  visibility: hidden;
+}
+
+:where(.cms-root .cms-media__thumb[data-video][data-loaded] > video) {
+  visibility: visible;
+}
+
+:where(.cms-root .cms-media__thumb [data-cms-glyph]) {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--cms-fg);
+  filter: drop-shadow(0 0 var(--cms-space-1) var(--cms-bg));
+}
+
 /* Native <progress>, so assistive technology reads its value; restyled from tokens. */
 :where(.cms-root .cms-progress) {
   appearance: none;

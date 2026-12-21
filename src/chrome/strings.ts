@@ -174,6 +174,8 @@ const base = {
   reload: "Reload",
   mediaAdd: "Add image",
   mediaEmpty: "No image yet. Press Enter to add one.",
+  mediaAddVideo: "Add video",
+  mediaEmptyVideo: "No video yet. Press Enter to add one.",
   mediaChoose: "Choose file",
   mediaDropHint: "or drop an image here, or paste one",
   mediaDropTarget: "Drop to upload",
@@ -255,6 +257,17 @@ const base = {
   mediaAnyImage: "Any image",
   mediaUrlDrop: "Drop a file from your computer. Links to images can’t be uploaded.",
   mediaThisFile: "This file",
+  mediaChooseVideo: "Choose video",
+  mediaDropHintVideo: "or drop a video here",
+  mediaRemoveVideo: "Remove video",
+  mediaPlayVideo: "Play loop",
+  mediaPauseVideo: "Pause loop",
+  mediaVideoProcessing: "Making a web version and a poster. You can close this and keep editing.",
+  mediaPlayHint: "Hover to play",
+  mediaTapHint: "Tap to play",
+  mediaReadyAnnounceVideo: "{label}: ready. Press Done to use it.",
+  mediaMissingVideo: "The video saved here can’t be found. Choose a new one.",
+  mediaAnyVideo: "Any video",
 };
 
 /** Every visible word of the chrome. Override any key with `mountEditor({ strings })`. */

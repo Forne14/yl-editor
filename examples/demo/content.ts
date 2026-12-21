@@ -28,6 +28,10 @@ export const pageSchema = z.object({
   // Media fields (`?media=1`): a hero in a wrapper, which may be emptied, and a card that is the <img> itself.
   hero: mediaValue().nullable().optional(),
   card: mediaValue().optional(),
+  // Video fields (`?video=1`, #90): a cover with a still <img> under a <video> loop, and a wrapper of an empty <video>.
+  still: mediaValue().nullable().optional(),
+  loop: mediaValue().nullable().optional(),
+  clip: mediaValue().nullable().optional(),
 });
 
 /**
@@ -42,6 +46,8 @@ export const PROJECT_ORDER = ["pages/scout", "pages/ghost", "pages/atlas", "page
 
 /** The ids the demo's media store holds from the start, in the order it stores them (see server.ts). */
 export const SEEDED_MEDIA = { hero: "m1", card: "m2" } as const;
+/** `pages/cover` of `?video=1`. */
+export const COVER_DOC = "pages/cover";
 
 export const settingsSchema = z.object({
   footer: z.string(),
@@ -152,6 +158,16 @@ export const defaultSeed: readonly SeedContent[] = [
       title: "Gallery",
       hero: { id: SEEDED_MEDIA.hero, alt: "A sourdough loaf on a floured board" },
       card: { id: SEEDED_MEDIA.card, alt: "Cardamom buns cooling on a rack" },
+    },
+  },
+  {
+    type: "page",
+    slug: "cover",
+    payload: {
+      title: "Cover",
+      still: { id: SEEDED_MEDIA.hero, alt: "A sourdough loaf on a floured board" },
+      // The demo media store's built-in loop (media-video.ts), served from public/video/.
+      loop: { id: "loop", alt: "", decorative: true },
     },
   },
   { type: "settings", slug: "site", payload: { footer: "Demo Bakery Ltd" } },
