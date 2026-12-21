@@ -92,18 +92,127 @@ export interface PreviewView {
   chip: "play" | "tap" | null;
 }
 
-export function initialPreview(_inputs: PreviewInputs): PreviewState {
-  throw new Error("not implemented");
+export function initialPreview(inputs: PreviewInputs): PreviewState {
+  return {
+    canHover: inputs.canHover,
+    reducedMotion: inputs.reducedMotion,
+    forcedButton: false,
+    hover: false,
+    focus: false,
+    pressed: false,
+    userPaused: false,
+    armed: false,
+    playing: false,
+    generation: 0,
+    live: null,
+    failed: false,
+    closed: false,
+  };
 }
 
-export function previewMode(_state: PreviewState): PreviewMode {
-  throw new Error("not implemented");
+export function previewMode(state: PreviewState): PreviewMode {
+  return state.canHover && !state.reducedMotion && !state.forcedButton ? "hover" : "button";
 }
 
-export function previewStep(_state: PreviewState, _event: PreviewEvent): PreviewStep {
-  throw new Error("not implemented");
+/** Whether the rules want it playing now. */
+function wants(state: PreviewState): boolean {
+  if (state.closed || state.failed) return false;
+  if (previewMode(state) === "button") return state.pressed;
+  return (state.hover || state.focus || state.pressed) && !state.userPaused;
 }
 
-export function previewView(_state: PreviewState): PreviewView {
-  throw new Error("not implemented");
+/** Plays or stops to match `wants`, each with a new generation. */
+function settle(state: PreviewState): PreviewStep {
+  const on = wants(state);
+  if (on && !state.playing) {
+    const generation = state.generation + 1;
+    return {
+      state: { ...state, playing: true, generation, live: generation },
+      effects: [{ type: "play", generation }],
+    };
+  }
+  if (!on && state.playing)
+    return {
+      state: { ...state, playing: false, generation: state.generation + 1, live: null },
+      effects: [{ type: "stop" }],
+    };
+  return { state, effects: [] };
+}
+
+/** Stopped until a new enter, keyboard focus or press (M24). */
+const forget = (state: PreviewState): PreviewState => ({
+  ...state,
+  hover: false,
+  focus: false,
+  pressed: false,
+  userPaused: false,
+  armed: false,
+});
+
+/** Hover mode: with the pointer and focus both gone, the owner's pause and a tap's play end (M17). */
+function leftBoth(state: PreviewState): PreviewState {
+  if (previewMode(state) !== "hover" || state.hover || state.focus) return state;
+  return { ...state, pressed: false, userPaused: false };
+}
+
+export function previewStep(state: PreviewState, event: PreviewEvent): PreviewStep {
+  if (state.closed) return { state, effects: [] };
+  switch (event.type) {
+    case "pointerenter":
+      if (event.pointerType === "touch" || event.buttons !== 0) return { state, effects: [] };
+      return settle({ ...state, hover: true });
+    case "pointerleave":
+      if (event.pointerType === "touch") return { state, effects: [] };
+      return settle(leftBoth({ ...state, hover: false, armed: false }));
+    case "pointerdown":
+      return { state: { ...state, armed: true }, effects: [] };
+    case "focus":
+      if (event.via !== "keyboard" || state.armed) return { state, effects: [] };
+      return settle({ ...state, focus: true });
+    case "blur":
+      return settle(leftBoth({ ...state, focus: false, armed: false }));
+    case "press": {
+      if (state.failed) return { state: { ...state, armed: false }, effects: [] };
+      const disarmed = { ...state, armed: false };
+      if (!state.playing) return settle({ ...disarmed, userPaused: false, pressed: true });
+      const hover = previewMode(state) === "hover";
+      return settle({ ...disarmed, pressed: false, userPaused: hover });
+    }
+    case "played":
+      if (event.generation !== state.live) return { state, effects: [] };
+      return { state: { ...state, live: null }, effects: [] };
+    case "playFailed": {
+      if (event.generation !== state.live) return { state, effects: [] };
+      if (event.name === "AbortError") return { state: { ...state, live: null }, effects: [] };
+      if (event.name === "NotAllowedError") return settle(forget({ ...state, forcedButton: true }));
+      // Any other rejection: back to play. In hover mode it counts as a pause while the pointer or focus is there.
+      const held = previewMode(state) === "hover" && (state.hover || state.focus);
+      return settle({ ...state, pressed: false, userPaused: held });
+    }
+    case "error":
+      if (state.failed) return { state, effects: [] };
+      return {
+        state: { ...state, failed: true, playing: false, live: null, generation: state.generation + 1 },
+        effects: [{ type: "fail" }],
+      };
+    case "inputs":
+      if (event.canHover === state.canHover && event.reducedMotion === state.reducedMotion)
+        return { state, effects: [] };
+      return settle(forget({ ...state, canHover: event.canHover, reducedMotion: event.reducedMotion }));
+    case "hidden":
+      return settle(forget(state));
+    case "close":
+      return {
+        state: { ...state, closed: true, playing: false, live: null, generation: state.generation + 1 },
+        effects: [{ type: "teardown" }],
+      };
+  }
+}
+
+export function previewView(state: PreviewState): PreviewView {
+  if (state.playing) return { playing: true, chip: null };
+  if (previewMode(state) === "hover") return { playing: false, chip: "play" };
+  // Button mode: touch says Tap to play; reduced motion and the NotAllowedError switch say nothing.
+  const tap = !state.canHover && !state.reducedMotion && !state.forcedButton;
+  return { playing: false, chip: tap ? "tap" : null };
 }
