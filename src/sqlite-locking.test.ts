@@ -6,23 +6,16 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { contractRegistry } from "./contract.ts";
 import { createSqliteContentStore } from "./sqlite-store.ts";
 import { makeTestDb } from "./test-support.ts";
-import type { ContentStore, RegistryEntry, SchemaRegistry } from "./types.ts";
+import { ConflictError, type ContentStore } from "./types.ts";
 
-// The store validates between its read and its write, so a validation that writes through a second connection lands
+// The store reads the clock between its read and its write, so a clock that writes through a second connection lands
 // exactly there, with no timing involved. The second connection never waits: a refusal is immediate.
 let interleave: (() => void) | undefined;
-const note = contractRegistry.entry("note") as RegistryEntry;
-const hooked: RegistryEntry = {
-  ...note,
-  schema: note.schema.superRefine(() => {
-    const run = interleave;
-    interleave = undefined;
-    run?.();
-  }),
-};
-const registry: SchemaRegistry = {
-  entry: (type) => (type === hooked.type ? hooked : undefined),
-  byCollection: (collection) => (collection === hooked.collection ? hooked : undefined),
+const clock = () => {
+  const run = interleave;
+  interleave = undefined;
+  run?.();
+  return new Date();
 };
 
 let directory: string;
@@ -39,7 +32,7 @@ beforeEach(() => {
   db.pragma("foreign_keys = ON");
   db.exec("CREATE TABLE other_writes (id INTEGER PRIMARY KEY)");
   other = new Database(file, { timeout: 0 });
-  store = createSqliteContentStore(db, registry);
+  store = createSqliteContentStore(db, contractRegistry, { clock });
   interleave = undefined;
 });
 
@@ -51,7 +44,7 @@ afterEach(() => {
 
 const otherWrite = () => other.prepare("INSERT INTO other_writes DEFAULT VALUES").run();
 
-/** Has the second connection write during the store's next validation; returns what became of that write. */
+/** Has the second connection write at the store's next clock reading; returns what became of that write. */
 function writeMidway(): { outcome?: string } {
   const result: { outcome?: string } = {};
   interleave = () => {
@@ -120,6 +113,18 @@ describe("a store call inside the host's own transaction (#109)", () => {
     });
     expect(() => outer.immediate()).toThrow("host gives up");
     await pending;
+    expect((await store.get("notes/first", { draft: true }))?.payload).toEqual({ title: "A", tags: [] });
+  });
+
+  test("keeps the host's own writes when the store refuses the call", async () => {
+    await store.create("note", "first", { title: "A", tags: [] });
+    let pending: Promise<unknown> | undefined;
+    db.transaction(() => {
+      db.prepare("INSERT INTO other_writes DEFAULT VALUES").run();
+      pending = store.writeField("notes/first", "title", "B", { expectedVersion: 99 });
+    }).immediate();
+    await expect(pending).rejects.toBeInstanceOf(ConflictError);
+    expect(db.prepare("SELECT count(*) AS n FROM other_writes").get()).toEqual({ n: 1 });
     expect((await store.get("notes/first", { draft: true }))?.payload).toEqual({ title: "A", tags: [] });
   });
 });
