@@ -82,6 +82,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A save no longer fails at once with "database is locked" when another connection writes to the same SQLite file
+  (#109, store: immediate transactions). The SQLite store now takes the write lock before it reads, so `busy_timeout`
+  applies. A host that calls the store inside its own transaction must begin that one as immediate: see
+  `docs/store.md` → Transactions.
 - Stacked lists (#106, stacked lists, rare-data and edge follow-ups from #83 review round 12): an undo from the
   notice now makes the restored item current on the stack when a plain copy of the list comes first in markup, and
   its announcement and focus follow the stack, never moving focus into the plain copy (an undo pressed in the plain
