@@ -511,6 +511,10 @@ export class Session {
     this.adopt(document);
   }
 
+  foreignVersion(key: string): number | undefined {
+    throw new Error(`not implemented: ${key}`);
+  }
+
   /** Whether a field save of the document is queued or on the wire. Its document may not be `touched` yet. */
   isSaving(key: string): boolean {
     for (const slot of this.slots.values()) if (slot.key === key && (slot.pending || slot.sending)) return true;

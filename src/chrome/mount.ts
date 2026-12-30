@@ -5018,6 +5018,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
 
   const api: EditorApi = {
     documents: () => session.documents,
+    document: () => Promise.reject(new Error("not implemented")),
+    writeField: () => Promise.reject(new Error("not implemented")),
+    writeFields: () => Promise.reject(new Error("not implemented")),
     async publish(key, publishOptions) {
       try {
         await publish(key, publishOptions?.at);
