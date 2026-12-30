@@ -27,6 +27,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   toolbar that hovering brought up. A tap that brings a toolbar up doesn't also press the button that appears under it.
   On a touch screen, opening an item's actions closes the open ones of any other list.
   No new exports, attributes or strings for hosts. See `docs/chrome.md` → Lists.
+- A field inside a list no longer goes back to its old text after a save (#98). When a list was redrawn from a page
+  rendered before the save, or Undo brought an item back, a field of another document in it could show the old value
+  while the draft held the new one.
 
 ## [2.1.0] - 2026-12-30
 

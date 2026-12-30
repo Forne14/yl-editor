@@ -1511,8 +1511,11 @@ async function editSeoTitle(
   stored: HTMLElement,
 ) {
   let { version } = await api.document(key);
+  let saving = false;
   save.addEventListener("click", async () => {
-    save.disabled = true;
+    if (saving) return;
+    saving = true;
+    save.setAttribute("aria-disabled", "true"); // `disabled` would drop the keyboard user's focus
     try {
       await api.writeField(key, "seo.title", input.value, { basedOn: version });
     } catch (error) {
@@ -1520,11 +1523,16 @@ async function editSeoTitle(
       if (!(error instanceof ContentRequestError)) return;
       if (error.code === "not_found" || error.code === "bad_request") stored.textContent = error.message;
       if (error.code !== "conflict") return;
-      const now = await api.document(key);
+      const now = await api.document(key).catch(() => undefined);
+      if (!now) {
+        stored.textContent = "Couldn't read the page. Save again to retry.";
+        return;
+      }
       version = now.version;
       stored.textContent = `Saved now: ${(now.payload as { seo?: { title?: string } }).seo?.title ?? ""}`;
     } finally {
-      save.disabled = false;
+      saving = false;
+      save.removeAttribute("aria-disabled");
     }
   });
 }

@@ -526,6 +526,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         conflictToasts.set(slot.id, shown);
       },
       took(document) {
+        noteLanded(document.key);
         readiness.dispatch({ type: "catchUp", key: document.key });
         // That slot's save goes out after the take whatever the widget does, and the widget started from it.
         const open = active;
@@ -2486,7 +2487,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   // Markup that comes back (#98): a page rendered before a write landed (a swap), or an element taken off the page before
   // it (Undo), still shows the value from before.
   // - One rule: whatever puts a value on the page from the session stamps its paths here (a field's save, a panel's
-  //   write, a document taken whole in `repaint`), and whoever brings older markup in shows the fields stamped since
+  //   write, a document taken whole: `took`, `repaint`), and whoever brings older markup in shows the fields stamped since
   //   again, from the draft (`showLanded`). A field nothing was written to stays as the host rendered it.
   // - Bound: one number per path written this mount.
   let landings = 0;
@@ -2504,10 +2505,23 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   /** Shows again the fields inside `within` that a write landed at after `mark` (a reading of `landings`). */
   function showLanded(mark: number, within: readonly HTMLElement[]): void {
     for (const [key, known] of landedAt) {
-      const payload = session.documents.get(key)?.payload;
       const since = [...known].filter(([, landing]) => landing > mark).map(([path]) => path);
-      if (payload !== undefined && since.length > 0)
+      if (since.length === 0) continue;
+      const show = () => {
+        const payload = session.documents.get(key)?.payload;
+        if (payload === undefined) return false;
         showWritten(key, since.includes(WHOLE) ? undefined : since, payload, within);
+        return true;
+      };
+      const shown = fields.some(
+        (record) => record.info.key === key && within.some((node) => node.contains(record.element)),
+      );
+      // A refresh that found another editor's version dropped the draft: one read, no retry.
+      if (shown && !show() && !destroyed)
+        void session.document(key).then(
+          () => !destroyed && show(),
+          () => undefined,
+        );
     }
   }
 
@@ -2985,6 +2999,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const versions = versionsWithin(targets);
     refreshing.add(key);
     let page: Document | undefined;
+    const asked = landings;
     try {
       page = await fetchPage();
     } finally {
@@ -3025,7 +3040,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const copy = shown ? copiesOf(wanted.listId).indexOf(shown.list) : -1;
     const before = shown ? shown.list.items.indexOf(shown.item) : -1;
     const hadFocus = shown?.element !== undefined && document.activeElement === shown.element;
-    applySwap(pairs);
+    showLanded(asked, applySwap(pairs));
     const fresh = copiesOf(wanted.listId)[copy];
     const moved = itemByKey(fresh, wanted.itemKey);
     if (!fresh || !moved) return;
