@@ -23,6 +23,9 @@
 // - ONCE. At most one `send` per call, and nothing for a call that has ended: a late event for its id does nothing.
 // - LAST ACTION WINS. While a path is held no overlapping field opens and no overlapping ready upload is saved, so no
 //   page edit can slip into an earlier place on the chain; a Retry or Keep mine joins behind the call and wins.
+// - BOTH. A `foreign` answer is another editor's document and this session's write at once: it does all a catch-up does
+//   (taken, the page repainted, the Undo windows gone) and all an own write does (counted, a review at the version it
+//   was sent with moved on, uploads of a replaced list dropped).
 // - BOUNDS. One entry per call still on a chain; no timer, retry or cache.
 // - OVERLAP is conservative: an index and a key at one depth count as the same item, as in `pathsOverlap` (path.ts,
 //   which brings zod in; a parity test holds the two together). A malformed path overlaps nothing.
@@ -128,9 +131,12 @@ export type Refusal = { code: "bad_request" | "not_found" | "conflict"; message:
 /** A copy of `value` as JSON carries it, or undefined when it can't. */
 function copied(value: unknown): { value: unknown } | undefined {
   try {
-    const text = JSON.stringify(value, (_, held: unknown) => {
+    const text = JSON.stringify(value, function (this: Record<string, unknown>, name, held: unknown) {
+      // JSON would write null in place of these. `this[name]` is the value before its `toJSON`, as an invalid date's.
+      const given = this[name];
+      if (held === undefined && Array.isArray(this)) throw new TypeError("not JSON");
+      if (given instanceof Date && Number.isNaN(given.getTime())) throw new TypeError("not JSON");
       if (typeof held === "function" || typeof held === "symbol") throw new TypeError("not JSON");
-      // JSON would write null in its place.
       if (typeof held === "number" && !Number.isFinite(held)) throw new TypeError("not JSON");
       return held;
     }) as string | undefined;
@@ -349,9 +355,12 @@ function landed({ destroyed }: PanelState, as: AnswerAs): PanelEffect[] {
   if (destroyed) return content;
   return [
     ...content,
-    { kind: "listsLanded" },
-    ...(as === "own" ? [{ kind: "askAgain" } as const, { kind: "dataOrder" } as const] : []),
+    ...(as === "own"
+      ? [{ kind: "askAgain" } as const, { kind: "dataOrder" } as const]
+      : [{ kind: "forgetUndo" } as const]),
     { kind: "saved" },
+    // After the Saved toast, so its note about a dropped upload is the one that shows.
+    { kind: "listsLanded" },
     { kind: "recheck" },
   ];
 }

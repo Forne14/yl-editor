@@ -68,6 +68,7 @@ export const seoPanel = {
         .map((row) => ({ row, path: row.path, value: row.input.value }));
       if (entries.length === 0) return;
       saving = true;
+      problem.textContent = "";
       // Not `disabled`, which would drop the focus of a keyboard user who pressed it.
       save.setAttribute("aria-disabled", "true");
       try {

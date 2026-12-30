@@ -103,7 +103,7 @@ export class Session {
    * the first load, a newer version found by `load`, a document taken from a 409, a summary taken without one, and the
    * version this session wrote on top of without having held it (`tookForeign`). This session's own writes never move
    * it. `load` can read an own write before its answer lands: `over` is what stood before a `load` recorded, and the
-   * answer to an own write of that very version puts it back (`adopt`). Bound: one per document, gone with it.
+   * answer to an own write of that version, or an older one, puts it back (`adopt`). Bound: one per document, gone with it.
    */
   private readonly foreign = new Map<string, { version: number; over?: number }>();
   private readonly storageKey: string;
@@ -442,9 +442,8 @@ export class Session {
   }
 
   /**
-   * Accept the other edit. Returns the payload of the document the hold stands against, which `take` has made the one
-   * the session stands on for this hold (`take` re-points every hold of the key), so the caller can repaint the field
-   * from it.
+   * Accept the other edit. Returns the payload the session stands on now, so the caller can repaint the field from it:
+   * the held document's when it is taken, else that of this session's own later write.
    */
   takeTheirs(slot: SaveSlot): unknown {
     const current = slot.conflict;
@@ -453,7 +452,8 @@ export class Session {
     this.setConflict(slot, undefined);
     slot.failedValue = undefined;
     this.setState(slot, "idle");
-    return current?.payload;
+    // Not taken: the session's own writes have passed the hold, and the page shows what they left.
+    return current && !taken ? (this.documents.get(slot.key)?.payload ?? current.payload) : current?.payload;
   }
 
   /**
@@ -517,8 +517,9 @@ export class Session {
     this.noteWrite(document.key);
     this.fetched.set(document.key, Promise.resolve(document));
     const foreign = this.foreign.get(document.key);
-    // `load` read this session's own write before its answer: nobody else's change is in it.
-    if (foreign?.over !== undefined && foreign.version === document.version)
+    // `load` read this session's own write before its answer: nobody else's change is in it. Or it read a later one, and
+    // the session is back behind that: the next write's 409 brings it.
+    if (foreign?.over !== undefined && foreign.version >= document.version)
       this.foreign.set(document.key, { version: foreign.over });
     const state = this.documents.get(document.key);
     if (!state) return;
@@ -535,9 +536,13 @@ export class Session {
    * version leaves the review behind, and the publish then conflicts, because something unreviewed lies between them.
    */
   applyWrite(expected: number | undefined, document: WireDocument): void {
+    this.advanceReview(expected, document);
+    this.adopt(document);
+  }
+
+  private advanceReview(expected: number | undefined, document: WireDocument): void {
     const review = this.reviews.get(document.key);
     if (review && expected !== undefined && review.version === expected) review.version = document.version;
-    this.adopt(document);
   }
 
   /**
@@ -546,6 +551,7 @@ export class Session {
    * answer's: what lies between is this write alone.
    */
   applyForeignWrite(expected: number, document: WireDocument): void {
+    this.advanceReview(expected, document);
     this.take(document);
     this.tookForeign(document.key, expected);
   }

@@ -143,9 +143,9 @@ export function createPanelWrites(host: PanelWriteHost): PanelWrites {
   async function turn(id: number, method: Method, call: PanelCall): Promise<void> {
     const { key, entries } = call;
     // An old text is about to be refused, and a `load` dropped the content the page must then show: one read, no retry.
-    // Before the step, so the paths stay held meanwhile. A failed read leaves the page as it is.
+    // Before the step, so the paths stay held meanwhile. A failed read leaves the page as it is. None after `destroy()`.
     const foreign = session.foreignVersion(key);
-    const behind = call.basedOn !== undefined && foreign !== undefined && call.basedOn < foreign;
+    const behind = !state.destroyed && call.basedOn !== undefined && foreign !== undefined && call.basedOn < foreign;
     if (behind && session.documents.get(key)?.payload === undefined) await session.document(key).catch(() => undefined);
     const known = session.documents.get(key);
     const effects = step({

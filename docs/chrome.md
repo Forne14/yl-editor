@@ -1208,7 +1208,7 @@ Every label is a key of `defaultStrings` in `src/chrome/strings.ts`, overridable
 actions added these: `restore`, `restoreRevisionLabel`, `restoreConfirm`, `restored`, `unpublish`, `unpublishConfirm`,
 `unpublished`, `schedule`, `publishAt`, `scheduled`, `scheduledFor`, `publishNow`, `loadingChanges`, `changesFailed`,
 `firstPublish`, `noDifferences`, `diffRoot`, `diffAdded`, `diffRemoved`, `diffChanged`, `loadFieldFailed`,
-`loadFieldFallback`, `actionConflict`, `publishConflict`, `reviewChanges`, `bulkDone`, `bulkPartial`, `bulkStopped`,
+`loadFieldFallback`, `actionConflict`, `panelConflict`, `publishConflict`, `reviewChanges`, `bulkDone`, `bulkPartial`, `bulkStopped`,
 `scheduleInPast`, `scheduleIncomplete`, `changesKeptMoving`, `changesUnreadable`, `discardDeletes`, `bulkLeftOut`.
 The tags widget added `tagRemoved` ("Removed {tag}.", announced after each removal) and `removeTagHint` ("Press
 Delete to remove.", each chip's description). The number and date widgets added `invalidValue` (Enter on a half-typed date or invalid number) and `invalidValueKept`
