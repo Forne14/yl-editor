@@ -128,6 +128,9 @@ export interface PanelCall {
 
 export type Refusal = { code: "bad_request" | "not_found" | "conflict"; message: string };
 
+/** The objects JSON carries (a date is a string by then): plain ones, arrays and boxed values. */
+const JSON_OBJECT = /^\[object (Object|Array|String|Number|Boolean)\]$/;
+
 /** A copy of `value` as JSON carries it, or undefined when it can't. */
 function copied(value: unknown): { value: unknown } | undefined {
   try {
@@ -136,6 +139,9 @@ function copied(value: unknown): { value: unknown } | undefined {
       const given = this[name];
       if (held === undefined && Array.isArray(this)) throw new TypeError("not JSON");
       if (given instanceof Date && Number.isNaN(given.getTime())) throw new TypeError("not JSON");
+      // A Map, a Set or a file: JSON would write `{}`.
+      if (typeof held === "object" && held !== null && !JSON_OBJECT.test(Object.prototype.toString.call(held)))
+        throw new TypeError("not JSON");
       if (typeof held === "function" || typeof held === "symbol") throw new TypeError("not JSON");
       if (typeof held === "number" && !Number.isFinite(held)) throw new TypeError("not JSON");
       return held;

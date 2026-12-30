@@ -1501,15 +1501,26 @@ together. Don't call the content API yourself: the editor wouldn't count the cha
 
 ```ts
 import type { EditorApi } from "@yl/editor/chrome";
+import { ContentRequestError } from "@yl/editor/client";
 
-async function editSeoTitle(api: EditorApi, key: string, input: HTMLInputElement, save: HTMLButtonElement) {
-  const { version } = await api.document(key);
+async function editSeoTitle(
+  api: EditorApi,
+  key: string,
+  input: HTMLInputElement,
+  save: HTMLButtonElement,
+  stored: HTMLElement,
+) {
+  let { version } = await api.document(key);
   save.addEventListener("click", async () => {
     save.disabled = true;
     try {
       await api.writeField(key, "seo.title", input.value, { basedOn: version });
-    } catch {
+    } catch (error) {
       // The bar has said why. The input still holds the text.
+      if (!(error instanceof ContentRequestError) || error.code !== "conflict") return;
+      const now = await api.document(key);
+      version = now.version;
+      stored.textContent = `Saved now: ${(now.payload as { seo: { title: string } }).seo.title}`;
     } finally {
       save.disabled = false;
     }

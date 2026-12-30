@@ -837,8 +837,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
 
   /** The media field a file drag is over now, as the drop guard last said: the badge follows it. */
   let dragOver: FieldRecord | undefined;
-  /** A file dropped on `record` would upload now: editable, and not inside a list waiting for the page. */
-  const takesDrop = (record: FieldRecord) => record.editable && !isBusy(record.element);
+  /** A file dropped on `record` would upload now: editable, no list or panel's write in the way. */
+  const takesDrop = (record: FieldRecord) =>
+    record.editable && !isBusy(record.element) && !panelWrites.holds(record.info.key, record.info.path);
   const dropGuard = renderer
     ? new DropGuard({
         fieldAt(node) {
@@ -2461,7 +2462,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   }
 
   /** Puts the fetched markup in, every place matched before any is replaced, then dresses only what is new. */
-  function applySwap(pairs: readonly [ListRecord, Element][]): void {
+  function applySwap(pairs: readonly [ListRecord, Element][]): HTMLElement[] {
     // A drag the swap ends is put back and writes nothing: the editor hears why (#68, D6).
     const endsDrag = lists.some(
       (list) => list.dragging() && pairs.some(([target]) => target.element.contains(list.element)),
@@ -2475,21 +2476,39 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       swapped.push(imported);
     }
     if (swapped.length > 0) rescanWithin(swapped, "needs-page");
+    return swapped;
   }
+
+  /**
+   * The panel writes that landed since the running swap asked for its page (#98), which may have been rendered before
+   * them: the swap shows their fields again from the draft. A page's own field can't save meanwhile, its list is locked.
+   * Set only while a swap runs, and swaps run one at a time (`swapChain`).
+   */
+  let landedInSwap: { key: string; paths: readonly string[] }[] | undefined;
 
   async function swapOnce(keys: ReadonlySet<string>): Promise<void> {
     // Queued behind a run that `destroy()` overtook: no page request.
     if (!may("needs-page", "page") || !lists.some((list) => keys.has(list.info.key))) return;
     // One budget for the whole swap: the page and the documents it brings in.
     const signal = AbortSignal.timeout(SWAP_TIMEOUT_MS);
-    const page = await fetchPage(signal);
-    if (!may("needs-page", "page")) return;
-    await loadArriving(page, signal);
-    if (!may("needs-page", "page")) return;
-    // Read after the fetch: the lists on the page now.
-    const { pairs, missing } = matchSwap(page, swapTargets(keys));
-    if (missing && may("needs-page", "toast")) showListReload();
-    applySwap(pairs);
+    const landed: { key: string; paths: readonly string[] }[] = [];
+    landedInSwap = landed;
+    try {
+      const page = await fetchPage(signal);
+      if (!may("needs-page", "page")) return;
+      await loadArriving(page, signal);
+      if (!may("needs-page", "page")) return;
+      // Read after the fetch: the lists on the page now.
+      const { pairs, missing } = matchSwap(page, swapTargets(keys));
+      if (missing && may("needs-page", "toast")) showListReload();
+      const swapped = applySwap(pairs);
+      for (const { key, paths } of landed) {
+        const payload = session.documents.get(key)?.payload;
+        if (payload !== undefined) showWritten(key, paths, payload, swapped);
+      }
+    } finally {
+      landedInSwap = undefined;
+    }
   }
 
   /**
@@ -5055,6 +5074,19 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     if (editing) attachRecord(record);
   }
 
+  /** Shows a panel's landed write in the fields it overlaps: every one, or those inside `within`. */
+  function showWritten(key: string, paths: readonly string[], payload: unknown, within?: readonly HTMLElement[]): void {
+    for (const record of fields) {
+      const { info } = record;
+      if (info.key !== key || !paths.some((path) => overlaps(path, info.path))) continue;
+      if (within && !within.some((node) => node.contains(record.element))) continue;
+      // A Retry or Keep mine queued behind it shows its own value, and wins.
+      if (active?.record === record || session.committedValue(key, info.path)) continue;
+      render(record, valueAtPath(payload, info.path), true);
+      showField(record, session.slot(key, info.path).state);
+    }
+  }
+
   // The page's side of a panel write (#98). The rules, and what may run after `destroy()`, are panel-write-core.ts's:
   // it asks for nothing here but `repaint` and `dropFailed` then, and `repaint` writes only content.
   const panelWrites = createPanelWrites({
@@ -5092,14 +5124,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         repaint(key, payload, false);
         return;
       }
-      for (const record of fields) {
-        const { info } = record;
-        if (info.key !== key || !paths.some((path) => overlaps(path, info.path))) continue;
-        // A Retry or Keep mine queued behind it shows its own value, and wins.
-        if (active?.record === record || session.committedValue(key, info.path)) continue;
-        render(record, valueAtPath(payload, info.path), true);
-        showField(record, session.slot(key, info.path).state);
-      }
+      landedInSwap?.push({ key, paths });
+      showWritten(key, paths, payload);
     },
     listsLanded(key, paths) {
       for (const path of paths) listLanded(key, path);

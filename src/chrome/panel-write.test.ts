@@ -333,17 +333,16 @@ test("a media field a write is on its way to doesn't say it takes a dropped file
   const api = await mount();
   const release = hold(FIELD);
   const saving = api.writeField(KEY, "image", { id: "panel" });
-  const over = () => {
-    const event = new Event("dragover", { bubbles: true, cancelable: true });
-    const dataTransfer = { types: ["Files"], files: [], items: [], dropEffect: "none" };
-    Object.defineProperty(event, "dataTransfer", { value: dataTransfer });
+  const drag = (type: "dragenter" | "dragover") => {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", { value: { types: ["Files"], files: [], items: [] } });
     field("image").dispatchEvent(event);
-    return dataTransfer.dropEffect;
+    return field("image").classList.contains("cms-field--drop");
   };
-  expect(over()).toBe("none");
+  expect(drag("dragenter")).toBe(false);
   release();
   await saving;
-  expect(over()).toBe("copy");
+  expect(drag("dragover")).toBe(true);
 });
 
 describe("a write that is refused", () => {
