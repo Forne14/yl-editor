@@ -155,6 +155,8 @@ describe("a call's arguments (rule 9)", () => {
     ["a number JSON writes as null", KEY, [{ path: "title", value: { size: Number.NaN } }], undefined],
     ["a hole JSON writes as null", KEY, [{ path: "tags", value: ["a", undefined] }], undefined],
     ["a date JSON writes as null", KEY, [{ path: "title", value: { at: new Date(Number.NaN) } }], undefined],
+    ["a Map, which JSON empties", KEY, [{ path: "meta", value: new Map([["a", 1]]) }], undefined],
+    ["a file, which JSON empties", KEY, [{ path: "meta", value: { file: new Blob(["x"]) } }], undefined],
     ["a cycle", KEY, [{ path: "title", value: cycle }], undefined],
   ])("refuses %s as a bad request", (_, key, entries, options) => {
     expect(readCall("writeFields", key, entries, options)).toMatchObject({

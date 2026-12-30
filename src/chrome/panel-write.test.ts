@@ -34,6 +34,8 @@ let server: { version: number; payload: Payload; exists: boolean; canEdit: boole
 /** Answers the next request to a route instead of the server; a promise holds it on the wire. */
 let answers: Record<string, ((() => Response | undefined) | (() => Promise<Response | undefined>))[]>;
 let pageFetches: number;
+/** The list's `data-edit-list-order`: a date-ordered one fetches the page again by itself after a write. */
+let listOrder: "data" | "manual";
 let handle: EditorHandle | undefined;
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -84,7 +86,9 @@ function installFetch(): void {
       const route = `${init.method ?? "GET"} ${url.pathname}`;
       if (!url.pathname.startsWith("/api/")) {
         pageFetches += 1;
-        return new Response(`<!doctype html><html><body>${pageHtml()}</body></html>`);
+        const rendered = pageHtml();
+        await answers["page"]?.shift()?.();
+        return new Response(`<!doctype html><html><body>${rendered}</body></html>`);
       }
       const body = (typeof init.body === "string" ? JSON.parse(init.body) : {}) as Record<string, unknown>;
       calls.push({ route, body });
@@ -123,7 +127,7 @@ function pageHtml(): string {
     ({ _key, bio }) =>
       `<li data-edit-item="${KEY}:artists[_key=${_key}]">${text(`artists[_key=${_key}].bio`, bio)}</li>`,
   );
-  return `<main>${text("title", title)}${text("lede", lede)}${text("seo.title", seo.title)}<div data-edit-field="${KEY}:image" data-edit-type="media"></div><ul data-edit-list="${KEY}:artists" data-edit-list-order="data">${items.join("")}</ul></main>`;
+  return `<main>${text("title", title)}${text("lede", lede)}${text("seo.title", seo.title)}<div data-edit-field="${KEY}:image" data-edit-type="media"></div><ul data-edit-list="${KEY}:artists" data-edit-list-order="${listOrder}">${items.join("")}</ul></main>`;
 }
 
 async function settle(): Promise<void> {
@@ -178,6 +182,7 @@ beforeEach(() => {
   calls = [];
   answers = {};
   pageFetches = 0;
+  listOrder = "data";
   server = {
     version: 4,
     payload: {
@@ -305,6 +310,40 @@ describe("a write that lands", () => {
     expect(order).toEqual(["Tobias", "Zed"]);
     expect(document.activeElement).toBe(outside);
   });
+});
+
+test("a page fetched before the write, for a list, doesn't put the old value back when it arrives", async () => {
+  listOrder = "manual";
+  document.body.innerHTML = pageHtml();
+  const api = await mount();
+  server.version += 1;
+  const release = hold("page");
+  expect(await ending(api.writeField(KEY, "title", "Mine"))).toMatchObject({ code: "conflict" });
+  await settle();
+  expect(pageFetches).toBe(1);
+  await api.writeField(KEY, "artists[_key=a].bio", "New");
+  const old = field("artists[_key=a].bio");
+  release();
+  await settle();
+  expect(field("artists[_key=a].bio")).not.toBe(old);
+  expect([text("artists[_key=a].bio"), text("artists[_key=b].bio")]).toEqual(["New", "Tobias"]);
+});
+
+test("a media field a write is on its way to doesn't say it takes a dropped file", async () => {
+  const api = await mount();
+  const release = hold(FIELD);
+  const saving = api.writeField(KEY, "image", { id: "panel" });
+  const over = () => {
+    const event = new Event("dragover", { bubbles: true, cancelable: true });
+    const dataTransfer = { types: ["Files"], files: [], items: [], dropEffect: "none" };
+    Object.defineProperty(event, "dataTransfer", { value: dataTransfer });
+    field("image").dispatchEvent(event);
+    return dataTransfer.dropEffect;
+  };
+  expect(over()).toBe("none");
+  release();
+  await saving;
+  expect(over()).toBe("copy");
 });
 
 describe("a write that is refused", () => {
