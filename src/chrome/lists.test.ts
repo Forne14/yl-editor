@@ -37,6 +37,8 @@ let note: string;
 let fieldCalls: string[];
 /** Holds the answer to a field save of `other/list`, once it is stored. */
 let fieldGate: Promise<void> | undefined;
+/** The next field save of `other/list` meets another editor's change. */
+let fieldConflict: boolean;
 let version: number;
 let canEdit: boolean;
 let listAttrs: EditableListAttrs;
@@ -149,6 +151,10 @@ function installFetch(): void {
         fieldCalls.push((JSON.parse(String(init.body)) as { path: string }).path);
         if (failFields) return json({ error: { code: "internal", message: "down" } }, 500);
         const written = JSON.parse(String(init.body)) as { key: string; path: string; value: unknown };
+        if (written.key === OTHER && fieldConflict) {
+          fieldConflict = false;
+          return json({ error: { code: "conflict", message: "moved", current: otherDocument() } }, 409);
+        }
         if (written.key === OTHER) {
           note = String(written.value);
           otherVersion += 1;
@@ -209,6 +215,7 @@ beforeEach(() => {
   crew = undefined;
   note = "Old";
   fieldGate = undefined;
+  fieldConflict = false;
   guests = undefined;
   otherVersion = 2;
   fieldCalls = [];
@@ -873,6 +880,70 @@ describe("rearranging the page's own markup", () => {
       open();
       await settle();
       expect(shown().textContent).toBe("Typed");
+    });
+
+    /** The same field again, outside the list. */
+    const outside = () => {
+      const copy = document.createElement("p");
+      copy.dataset.editField = `${OTHER}:note`;
+      copy.dataset.editType = "text";
+      copy.textContent = note;
+      document.getElementById("page")?.prepend(copy);
+      return copy;
+    };
+    const inList = () => list().querySelector<HTMLElement>(`[data-edit-field="${OTHER}:note"]`);
+
+    test("Take theirs while the item was removed, then Undo", async () => {
+      const copy = outside();
+      await mount();
+      toolButton(0, "remove").click();
+      await settle();
+      otherVersion = 8;
+      note = "Theirs";
+      fieldConflict = true;
+      copy.click();
+      copy.textContent = "Mine";
+      copy.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      await settle();
+      [...document.querySelectorAll<HTMLButtonElement>(".cms-toast button")]
+        .find((node) => node.textContent === defaultStrings.takeTheirs)
+        ?.click();
+      expect(copy.textContent).toBe("Theirs");
+      list().querySelector<HTMLButtonElement>(".cms-list__undo")?.click();
+      await settle();
+      expect(inList()?.textContent).toBe("Theirs");
+    });
+
+    test("a write, then a refresh that dropped the draft it read, then Undo", async () => {
+      outside();
+      await mount();
+      toolButton(0, "remove").click();
+      await settle();
+      await handle?.api.writeField(OTHER, "note", "New");
+      otherVersion += 1;
+      await handle?.api.refresh();
+      document.querySelector<HTMLButtonElement>(".cms-list__undo")?.click();
+      await settle();
+      expect(inList()?.textContent).toBe("New");
+    });
+
+    test("a write while a date-ordered list waits for the page that brings the field in", async () => {
+      listAttrs = { ...listAttrs, order: "data" };
+      document.body.innerHTML = `<main id="page">${renderOne("artists", artists)}</main>`;
+      outside();
+      await mount();
+      const { held, open } = gate();
+      const rendered = `<!doctype html><html><body>${pageWithNote()}</body></html>`;
+      pageAnswer = () => held.then(() => new Response(rendered));
+      const name = list().querySelector("h3") as HTMLElement;
+      name.click();
+      name.textContent = "Zed";
+      name.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      await settle();
+      await handle?.api.writeField(OTHER, "note", "New");
+      open();
+      await settle();
+      expect(inList()?.textContent).toBe("New");
     });
 
     test("a panel's write while the item was removed, then Undo", async () => {
