@@ -424,6 +424,25 @@ describe("another editor's change (rules 4 and 6)", () => {
     expect([sent(FIELD).length, text("title"), text("seo.title")]).toEqual([0, "Theirs", "Theirs"]);
   });
 
+  test("after destroy, an old text is refused with no read for a page that is no longer the editor's", async () => {
+    const api = await mount();
+    const { version } = await api.document(KEY);
+    theirs();
+    await api.refresh();
+    let release!: () => void;
+    (answers[FIELD] ??= []).push(() => new Promise((resolve) => (release = () => resolve(refusal("validation", 422)))));
+    const first = ending(api.writeField(KEY, "title", "First"));
+    await settle();
+    const late = ending(api.writeField(KEY, "seo.title", "Mine", { basedOn: version }));
+    handle?.destroy();
+    handle = undefined;
+    calls = [];
+    release();
+    await first;
+    expect(await late).toMatchObject({ code: "conflict" });
+    expect(calls.map((call) => call.route)).toEqual([]);
+  });
+
   test("this session's own writes since don't make a basedOn old", async () => {
     const api = await mount();
     const { version } = await api.document(KEY);
@@ -701,6 +720,41 @@ describe("the last foreign version the session took (rule 6, P9)", () => {
     answer(doc(5));
     await saving;
     expect(made.foreignVersion(KEY)).toBe(4);
+  });
+
+  test("an own write answered after a load read a newer version: the session is back behind it, and so is this", async () => {
+    const made = await session();
+    let open!: () => void;
+    gate = new Promise((resolve) => (open = resolve));
+    let answer!: (document: WireDocument) => void;
+    fieldAnswer = () => new Promise((resolve) => (answer = resolve));
+    // Theirs, on top of this session's own 5.
+    summary = summaryOf(6);
+    const loading = made.load([KEY]);
+    await settle();
+    const saving = made.save(KEY, "title", "A");
+    open();
+    await loading;
+    answer(doc(5));
+    await saving;
+    // Else a panel that reads 5 is refused for being older than 6, every time.
+    expect([made.documents.get(KEY)?.version, made.foreignVersion(KEY)]).toEqual([5, 4]);
+  });
+
+  test("a review standing at the version a foreign write was sent with moves on with it", async () => {
+    const made = await session();
+    const review = made.startReview(KEY);
+    review.version = 7;
+    made.applyForeignWrite(7, doc(8));
+    expect([review.version, made.foreignVersion(KEY)]).toEqual([8, 7]);
+  });
+
+  test("Take theirs on a hold the session has moved past gives the document it stands on", async () => {
+    const made = await session();
+    made.catchUp(doc(5));
+    made.holdConflict(KEY, "title", "Mine", doc(5));
+    made.applyWrite(5, { ...doc(6), payload: { title: "Panel" } });
+    expect(made.takeTheirs(made.slot(KEY, "title"))).toEqual({ title: "Panel" });
   });
 
   test("it goes with the document", async () => {

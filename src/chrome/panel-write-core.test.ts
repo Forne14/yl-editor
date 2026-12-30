@@ -153,10 +153,19 @@ describe("a call's arguments (rule 9)", () => {
     ["a symbol", KEY, [{ path: "title", value: [Symbol("x")] }], undefined],
     ["a bigint", KEY, [{ path: "title", value: 1n }], undefined],
     ["a number JSON writes as null", KEY, [{ path: "title", value: { size: Number.NaN } }], undefined],
+    ["a hole JSON writes as null", KEY, [{ path: "tags", value: ["a", undefined] }], undefined],
+    ["a date JSON writes as null", KEY, [{ path: "title", value: { at: new Date(Number.NaN) } }], undefined],
     ["a cycle", KEY, [{ path: "title", value: cycle }], undefined],
   ])("refuses %s as a bad request", (_, key, entries, options) => {
     expect(readCall("writeFields", key, entries, options)).toMatchObject({
       refusal: { code: "bad_request", message: expect.stringMatching(/^writeFields: /) as string },
+    });
+  });
+
+  test("a date is sent as JSON writes it, and an undefined property is left out", () => {
+    const value = { at: new Date(0), alt: undefined };
+    expect(readCall("writeField", KEY, [{ path: "image", value }], undefined)).toEqual({
+      call: { key: KEY, entries: [{ path: "image", value: { at: "1970-01-01T00:00:00.000Z" } }] },
     });
   });
 
@@ -288,10 +297,10 @@ describe("the outcome (rules 3, 4, 8)", () => {
       { kind: "count" },
       { kind: "dropFailed" },
       { kind: "repaint", what: "paths" },
-      { kind: "listsLanded" },
       { kind: "askAgain" },
       { kind: "dataOrder" },
       { kind: "saved" },
+      { kind: "listsLanded" },
       { kind: "recheck" },
     ]);
     expect(holds(state, KEY)).toBe(false);
@@ -303,8 +312,9 @@ describe("the outcome (rules 3, 4, 8)", () => {
       { kind: "count" },
       { kind: "dropFailed" },
       { kind: "repaint", what: "document" },
-      { kind: "listsLanded" },
+      { kind: "forgetUndo" },
       { kind: "saved" },
+      { kind: "listsLanded" },
       { kind: "recheck" },
     ]);
   });
