@@ -118,7 +118,7 @@ import {
   sameMediaValue,
 } from "./media-value.ts";
 import { createPanelWrites } from "./panel-write.ts";
-import { covers, itemPathIn, overlaps } from "./panel-write-core.ts";
+import { itemPathIn, overlaps, replaces } from "./panel-write-core.ts";
 import { confirmPlan, rowView, type Issue } from "./readiness-core.ts";
 import { createReadiness, focusTarget, type ResolvedIssue } from "./readiness.ts";
 import { ChangesUnavailableError, Session, type Review, type SaveSlot, type SaveState } from "./session.ts";
@@ -5081,7 +5081,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     guarded,
     dropFailed(key, paths) {
       // The landing's own toast replaces a Retry; a conflict's toast is known by its token, and goes with it.
-      for (const id of session.clearFailed(key, (path) => paths.some((written) => covers(written, path)))) {
+      for (const id of session.clearFailed(key, (path) => paths.some((written) => replaces(written, path)))) {
         const shown = conflictToasts.get(id);
         conflictToasts.delete(id);
         if (shown !== undefined && !destroyed) toast.hideIf(shown);

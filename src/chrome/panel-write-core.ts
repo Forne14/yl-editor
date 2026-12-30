@@ -78,6 +78,16 @@ export function covers(outer: string, inner: string): boolean {
   return a !== undefined && b !== undefined && a.length <= b.length && overlap(a, b);
 }
 
+/**
+ * Whether a landed write to `written` surely replaced what is at `path`: a failed value there is dropped (5). Unlike
+ * `overlaps`, an index and a key are not the same item here: when it isn't clear, the editor's text is kept.
+ */
+export function replaces(written: string, path: string): boolean {
+  if (!covers(written, path)) return false;
+  const inner = segmentsOf(path) as Segment[];
+  return (segmentsOf(written) as Segment[]).every((step, index) => typeof step === typeof inner[index]);
+}
+
 /** Whether writing `path` replaces the list at `list`: it equals it, contains it, or is one whole item of it (7). */
 export function writesList(path: string, list: string): boolean {
   if (covers(path, list)) return true;

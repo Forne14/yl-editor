@@ -112,6 +112,8 @@ Plan review 2026-12-30: 15 findings, 0 false positives, folded in (P1 to P15).
 ## Known limits
 
 - A document deleted and recreated while a panel is open restarts at version 1: `basedOn` can't tell.
-- The overlap rule is conservative: an index and a key at one depth count as the same item.
+- The overlap rule is conservative: an index and a key at one depth count as the same item. It decides what waits,
+  never what is lost: a failed page value is dropped only where the written path surely names it, else it is kept.
+- A refusal's toast can be replaced at once by the toast of the write before it; the promise still rejects.
 - Closing a panel while its save is refused loses the text, unless the panel keeps it.
 - No list operations, whole lists or documents the page hasn't loaded (Q1, Q6).
