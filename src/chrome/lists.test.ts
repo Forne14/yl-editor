@@ -8,6 +8,7 @@ import { applyArrayOp, parsePath } from "../path.ts";
 import type { ArrayOp } from "../types.ts";
 import { addHostClass, element, removeHostClass } from "./dom.ts";
 import { mountEditor } from "./index.ts";
+import type { ItemTools } from "./item-tools.ts";
 import { attachList, scanLists, type ListHandlers } from "./lists.ts";
 import { defaultStrings } from "./strings.ts";
 import type { EditorHandle, EditorOptions } from "./types.ts";
@@ -2981,5 +2982,222 @@ describe("the list tag's label", () => {
     await mount({ strings: { listTag: "{label} " } });
     expect(tag()?.textContent).toBe("Artists ");
     expect(tag()?.lastElementChild?.textContent).toBe(" ");
+  });
+});
+
+// The mount's wiring of the item toolbars (#105): what each lifecycle event of a list tells the shell. The rules are
+// item-tools-core.test.ts's, the shell's effects item-tools.test.ts's.
+describe("one item's toolbar shows at a time (#105)", () => {
+  const active = () => [...document.querySelectorAll("[data-cms-active]")];
+  let x = 0;
+  /** A mouse event of its own coordinates, inside `target`. */
+  const point = (target: Element, type = "pointermove", init: PointerEventInit = {}) => {
+    x += 1;
+    target.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX: x,
+        clientY: 5000,
+        pointerType: "mouse",
+        ...init,
+      }),
+    );
+  };
+  const escape = (target: Element = document.body) =>
+    target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  const field = (index: number) => items()[index]?.querySelector("h3") as HTMLElement;
+  const doneButton = () =>
+    [...document.querySelectorAll<HTMLButtonElement>(".cms-bar button")].find(
+      (node) => node.textContent === defaultStrings.done,
+    );
+
+  test("the hovered item is active, and Done gives its markup back", async () => {
+    const before = document.querySelector("main")?.innerHTML;
+    await mount();
+    point(field(1));
+    expect(active()).toEqual([items()[1]]);
+    doneButton()?.click();
+    await settle();
+    expect(document.querySelector("main")?.innerHTML).toBe(before);
+    point(field(0));
+    expect(active()).toEqual([]);
+    document.querySelector<HTMLButtonElement>(".cms-enter")?.click();
+    expect(active()).toEqual([]);
+    point(field(0));
+    expect(active()).toEqual([items()[0]]);
+  });
+
+  test("a Move keeps the moved item active, before its list's first paint", async () => {
+    await mount();
+    point(field(1));
+    const moved = items()[1] as HTMLElement;
+    const painted: boolean[] = [];
+    moved.getBoundingClientRect = () => {
+      painted.push(moved.hasAttribute("data-cms-active"));
+      return new DOMRect(0, 0, 0, 0);
+    };
+    toolButton(1, "up").click();
+    await settle();
+    expect(names()).toEqual(["Tobias", "Mara"]);
+    expect(active()).toEqual([moved]);
+    expect(painted.length).toBeGreaterThan(0);
+    expect(painted).not.toContain(false);
+  });
+
+  test("a swap leaves no item hovered: the added item's focus makes it active", async () => {
+    await mount();
+    point(field(0));
+    addButton()?.click();
+    await settle();
+    expect(items()).toHaveLength(3);
+    expect(active()).toEqual([items()[2]]);
+    document.body.focus();
+    (document.activeElement as HTMLElement | null)?.blur();
+    await settle();
+    expect(active()).toEqual([]);
+  });
+
+  test("a refresh keeps the item under a still pointer active", async () => {
+    await mount();
+    point(field(1));
+    const refreshed = handle?.api.refresh();
+    expect(active()).toEqual([]);
+    await refreshed;
+    expect(active()).toEqual([items()[1]]);
+  });
+
+  test("a refresh with the pointer still on a toolbar button, which it replaces, keeps that item active", async () => {
+    await mount();
+    point(toolButton(1, "remove"));
+    const old = toolButton(1, "remove");
+    document.elementFromPoint = () => toolButton(1, "remove");
+    await handle?.api.refresh();
+    expect(old.isConnected).toBe(false);
+    expect(active()).toEqual([items()[1]]);
+    Reflect.deleteProperty(document, "elementFromPoint");
+  });
+
+  test("a refused drag reports no start to the shell; a real one reports its start and its end", () => {
+    const [record] = scanLists(document.body);
+    if (!record) throw new Error("no list");
+    const told: unknown[][] = [];
+    const shell: ItemTools = {
+      register: () => () => undefined,
+      dragStart: (item) => told.push(["start", item]),
+      dragEnd: (pointerType) => told.push(["end", pointerType]),
+      opened() {},
+      closed() {},
+      mayPress: () => true,
+      edit() {},
+      done() {},
+      undress() {},
+      dressed() {},
+      destroy() {},
+    };
+    let busy = true;
+    const handlers: ListHandlers = {
+      actions: true,
+      canAdd: false,
+      add() {},
+      canUndo: false,
+      undo() {},
+      act() {},
+      dragStart: () => !busy,
+      drop: async () => false,
+    };
+    attachList(record, defaultStrings, handlers, shell);
+    const grip = toolButton(0, "grip");
+    point(grip, "pointerdown");
+    busy = false;
+    point(grip, "pointerdown", { button: 2 });
+    expect(told).toEqual([]);
+    point(grip, "pointerdown", { pointerType: "touch" });
+    expect(told).toEqual([["start", items()[0]]]);
+    point(grip, "pointerup", { pointerType: "touch" });
+    expect(told).toEqual([
+      ["start", items()[0]],
+      ["end", "touch"],
+    ]);
+    record.detach?.();
+  });
+
+  test("an Escape that closes a sheet leaves the hovered toolbar; the next one hides it", async () => {
+    await mount();
+    [...document.querySelectorAll<HTMLButtonElement>(".cms-bar button")]
+      .find((node) => node.textContent === defaultStrings.publish)
+      ?.click();
+    await settle();
+    const sheet = document.querySelector<HTMLElement>(".cms-sheet");
+    expect(sheet?.hidden).toBe(false);
+    point(field(1));
+    escape();
+    expect(sheet?.hidden).toBe(true);
+    expect(active()).toEqual([items()[1]]);
+    (document.activeElement as HTMLElement | null)?.blur();
+    escape();
+    expect(active()).toEqual([]);
+  });
+
+  test("a tap beside an item whose click lands on Remove removes nothing (T11); Enter and a tap on Remove do", async () => {
+    listAttrs = { ...listAttrs, min: 0 };
+    document.body.innerHTML = `<main id="page">${renderList()}</main>`;
+    await mount();
+    const click = (target: Element) =>
+      target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    point(list(), "pointerdown", { pointerType: "touch" });
+    click(toolButton(1, "remove"));
+    await settle();
+    expect(names()).toEqual(["Mara", "Tobias"]);
+    point(list(), "pointerdown", { pointerType: "touch" });
+    toolButton(1, "remove").click();
+    await settle();
+    expect(names()).toEqual(["Mara"]);
+    point(toolButton(0, "remove"), "pointerdown", { pointerType: "touch" });
+    click(toolButton(0, "remove"));
+    await settle();
+    expect(names()).toEqual([]);
+  });
+
+  test("Done then Edit while a refresh loads: the hovered item shows its toolbar", async () => {
+    await mount();
+    const real = globalThis.fetch;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+      await gate;
+      return real(input, init);
+    });
+    const refreshed = handle?.api.refresh();
+    doneButton()?.click();
+    await settle();
+    document.querySelector<HTMLButtonElement>(".cms-enter")?.click();
+    point(field(1));
+    expect(active()).toEqual([items()[1]]);
+    release();
+    await refreshed;
+    expect(active()).toEqual([items()[1]]);
+  });
+
+  test("opening a chip closes the open one of another list", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("hover: none"),
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    crew = [{ _key: "z", name: "Zoe" }];
+    document.body.innerHTML = `<main id="page">${renderList()}</main>`;
+    await mount();
+    const chips = [...document.querySelectorAll<HTMLButtonElement>(".cms-item__chip")];
+    const other = document.querySelector<HTMLElement>(`[data-edit-list="${KEY}:crew"] [data-edit-item]`);
+    chips[0]?.click();
+    expect(items()[0]?.hasAttribute("data-cms-open")).toBe(true);
+    chips[2]?.click();
+    expect(items()[0]?.hasAttribute("data-cms-open")).toBe(false);
+    expect(chips.map((chip) => chip.getAttribute("aria-expanded"))).toEqual(["false", "false", "true"]);
+    expect(other?.hasAttribute("data-cms-open")).toBe(true);
+    expect(active()).toEqual([other]);
   });
 });

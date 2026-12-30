@@ -932,11 +932,11 @@
  *     z 1         each item at rest, then the tag (later in the tree, so above them), then the Add row (so Add, its
  *                 reason and Undo paint above the tag). On touch (hover: none) every chip shows at rest, so every
  *                 item is at z 2 there;
- *     z 2         a hovered item and an item with focus inside, so its toolbar paints above its neighbours. One
- *                 tier for both: with one item focused and another hovered, tree order decides, as before #74 (a
- *                 focus tier above hover would paint the focused item's band over the hovered one's toolbar);
- *     z 3         an open item ([data-cms-open]) and the one being dragged, so a drag doesn't depend on an engine
- *                 keeping :hover under pointer capture.
+ *     z 2         the active item, so its toolbar paints above its neighbours: the one item in the mount that carries
+ *                 data-cms-active (#105). Only item-tools.ts writes it, and the tint, the toolbar and this tier come
+ *                 from it alone: no rule here reads an item's :hover or :focus-within to say which one it is;
+ *     z 3         an open item ([data-cms-open], only without hover: with it the attribute means nothing here) and
+ *                 the one being dragged.
  *   The active item wins (ruled on #74): its toolbar stays whole where it covers a neighbour at rest, and its band's
  *   tint may lie over half of a neighbour's control (bands take no pointer events, so never a tap).
  *   Each item and the Add row is a stacking context of its own, so its band (z -1), separators and toolbar (z 2) are
@@ -1001,7 +1001,7 @@
   z-index: 1;
 }
 
-:where(.cms-item:hover, .cms-item:focus-within) {
+:where(.cms-item[data-cms-active]) {
   z-index: 2;
 }
 
@@ -1011,9 +1011,13 @@
   :where(.cms-item) {
     z-index: 2;
   }
+
+  :where(.cms-item[data-cms-open]) {
+    z-index: 3;
+  }
 }
 
-:where(.cms-item[data-cms-open], .cms-item--dragging) {
+:where(.cms-item--dragging) {
   z-index: 3;
 }
 
@@ -1042,8 +1046,15 @@
   border-left: var(--cms-list-line);
 }
 
-:where(.cms-item:hover, .cms-item:focus-within, .cms-item[data-cms-open]) > :where(.cms-root).cms-item__band {
+:where(.cms-item[data-cms-active]) > :where(.cms-root).cms-item__band {
   background: var(--cms-list-tint);
+}
+
+/* Before the dragged item's highlight, which wins on an item that is open too (same, zero, specificity). */
+@media (hover: none) {
+  :where(.cms-item[data-cms-open]) > :where(.cms-root).cms-item__band {
+    background: var(--cms-list-tint);
+  }
 }
 
 :where(.cms-root.cms-item__sep) {
@@ -1222,7 +1233,7 @@
   pointer-events: none;
 }
 
-:where(.cms-item:hover, .cms-item:focus-within, .cms-item[data-cms-open]) > :where(.cms-root).cms-item__tools {
+:where(.cms-item[data-cms-active]) > :where(.cms-root).cms-item__tools {
   opacity: 1;
   pointer-events: auto;
 }
@@ -1298,10 +1309,6 @@
 
   :where(.cms-item[data-cms-open] > .cms-root.cms-item__tools > .cms-btn) {
     display: inline-flex;
-  }
-
-  :where(.cms-item:hover:not([data-cms-open], :focus-within)) > :where(.cms-root).cms-item__band {
-    background: none;
   }
 }
 

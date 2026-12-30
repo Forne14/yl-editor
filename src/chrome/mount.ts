@@ -79,6 +79,7 @@ import { attachStack, stackId, type StackHost } from "./list-stack.ts";
 import { initialStack, stackStep, type StackEvent, type StackState } from "./list-stack-core.ts";
 import { initialRow, onScreen, rowStep, type RowEvent } from "./list-stack-row-core.ts";
 import { createStackRow, rowHasButton } from "./list-stack-row.ts";
+import { createItemTools } from "./item-tools.ts";
 import { attachGroup, createOutlineWatch, createWarnings, scanGroups, type GroupRecord } from "./groups.ts";
 import {
   addressExists,
@@ -1326,6 +1327,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       chrome.style.removeProperty("--cms-bar-h");
     }
     if (next) {
+      itemTools.edit();
       for (const record of fields) attachRecord(record);
       for (const list of lists) attachListRecord(list);
       attachGroups();
@@ -1353,6 +1355,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       hideBadge();
       // Not editing: no guard, no veil (§8.7).
       syncMediaChrome();
+      itemTools.done();
       for (const record of fields) record.detach?.();
       for (const list of lists) list.detach?.();
       for (const group of groups) group.detach?.();
@@ -1485,6 +1488,21 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       drop: (item, place, putBack) => dropItem(list, item, place, putBack),
     });
   }
+
+  /**
+   * Which item shows its toolbar, for every list of the mount (#105, item-tools.ts). Told: Edit and Done (before the
+   * lists let go), a refresh's undressing and dressing, and `destroy()` (after they have). The lists tell it the rest.
+   */
+  const itemTools = createItemTools({
+    escapeTaken: () =>
+      active !== null ||
+      (opening !== undefined && opening.ticket === openTicket) ||
+      sheet.isOpen ||
+      lists.some((list) => list.dragging() || stackRow.dragging(list.id)) ||
+      stackRow.node.contains(document.activeElement),
+  });
+  // The mount starts editing (`editing` is true until Done).
+  itemTools.edit();
 
   /** Lists the console has already warned about. */
   const warned = new Set<string>();
@@ -1873,7 +1891,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   /** Dresses a list: a stacked one through the core (Edit on its first dressing, a re-dress after), any other as before. */
   function dressList(list: ListRecord, handlers: ListHandlers): void {
     if (list.info.layout !== "stack") {
-      attachList(list, strings, handlers);
+      attachList(list, strings, handlers, itemTools);
       return;
     }
     // D9, E5: one copy of a stacked list in the editor's render, picked from the markup alone (`stackCopy`); any other
@@ -2014,7 +2032,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const orderable = list.items.filter(
       (item) => item.value !== undefined && item.value !== "" && stored.has(item.value) && !isInert(item),
     );
-    attachList(list, strings, {
+    const valueHandlers: ListHandlers = {
       actions: actions && payload !== undefined,
       canAdd: false,
       canUndo: false,
@@ -2024,7 +2042,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       dragStart: () => !refuseBusy(list.element),
       drop: (item, place, putBack) => dropItem(list, item, place, putBack),
       orderable,
-    });
+    };
+    attachList(list, strings, valueHandlers, itemTools);
   }
 
   /**
@@ -4975,6 +4994,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       // The stacked lists the refresh dressed, or no longer dresses, reach the row (B9, Q9).
       queueRowLists();
     }
+    itemTools.dressed();
     updateBar();
     syncMediaChrome();
     readiness.sync();
@@ -5021,6 +5041,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       );
       openTicket += 1;
       closeActive(false, true);
+      itemTools.undress();
       scan();
       undressed = true;
       loadError = undefined;
@@ -5093,6 +5114,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       toast.endTick();
       for (const record of fields) record.detach?.();
       for (const list of lists) list.detach?.();
+      itemTools.destroy();
       for (const group of groups) group.detach?.();
       outlines.destroy();
       for (const removal of removals) clearTimeout(removal.timer);
