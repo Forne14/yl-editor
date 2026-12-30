@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 
 const css = readFileSync(new URL("./chrome.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 
@@ -181,4 +181,33 @@ test("an empty media wrapper shows its data-cms-empty text, and the No alt text 
   const chip = rules.find((rule) => rule.selector.includes(".cms-badge--warning"));
   expect(chip?.selector).toContain(".cms-root .cms-badge--warning");
   expect(chip?.body).toContain("background: var(--cms-warning)");
+});
+
+// #105 (an item's toolbar can be reached by pointer, and only one shows at a time), T1 and T9.
+describe("which item shows its toolbar is the attribute's to say (#105)", () => {
+  test("no rule for an item, its band or its toolbar reads the item's hover or focus", () => {
+    const read = rules.filter((rule) =>
+      /\.cms-item(\[[^\]]*\]|:not\([^)]*\))*:(hover|focus-within)/.test(rule.selector),
+    );
+    expect(read.map((rule) => rule.selector)).toEqual([]);
+  });
+
+  test("data-cms-active alone gives the tier, the tint and the toolbar", () => {
+    const body = (selector: string) => rules.find((rule) => rule.selector === selector)?.body ?? "";
+    expect(body(":where(.cms-item[data-cms-active])")).toContain("z-index: 2");
+    expect(body(":where(.cms-item[data-cms-active]) > :where(.cms-root).cms-item__band")).toContain(
+      "background: var(--cms-list-tint)",
+    );
+    expect(body(":where(.cms-item[data-cms-active]) > :where(.cms-root).cms-item__tools")).toMatch(
+      /opacity: 1;\s+pointer-events: auto/,
+    );
+  });
+
+  test("an open item's tint, tier and buttons apply only without hover", () => {
+    const outside = css.replace(/@media \(hover: none\)\s*\{[\s\S]*?\n\}/g, "");
+    const open = [...outside.matchAll(/([^{}]*\[data-cms-open\][^{}]*)\{/g)].map((match) => (match[1] ?? "").trim());
+    // The chip's two texts: the chip itself shows only without hover.
+    expect(open.filter((selector) => !selector.includes(".cms-item__chip-"))).toEqual([]);
+    expect(css).toMatch(/@media \(hover: none\)\s*\{[\s\S]*?:where\(\.cms-item\[data-cms-open\]\)\s*\{\s*z-index: 3;/);
+  });
 });

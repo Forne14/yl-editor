@@ -2983,3 +2983,135 @@ describe("the list tag's label", () => {
     expect(tag()?.lastElementChild?.textContent).toBe(" ");
   });
 });
+
+// The mount's wiring of the item toolbars (#105): what each lifecycle event of a list tells the shell. The rules are
+// item-tools-core.test.ts's, the shell's effects item-tools.test.ts's.
+describe("one item's toolbar shows at a time (#105)", () => {
+  const active = () => [...document.querySelectorAll("[data-cms-active]")];
+  let x = 0;
+  /** A mouse event of its own coordinates, inside `target`. */
+  const point = (target: Element, type = "pointermove", init: PointerEventInit = {}) => {
+    x += 1;
+    target.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX: x,
+        clientY: 5000,
+        pointerType: "mouse",
+        ...init,
+      }),
+    );
+  };
+  const escape = (target: Element = document.body) =>
+    target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  const field = (index: number) => items()[index]?.querySelector("h3") as HTMLElement;
+  const doneButton = () =>
+    [...document.querySelectorAll<HTMLButtonElement>(".cms-bar button")].find(
+      (node) => node.textContent === defaultStrings.done,
+    );
+
+  test("the hovered item is active, and Done gives its markup back", async () => {
+    const before = document.querySelector("main")?.innerHTML;
+    await mount();
+    point(field(1));
+    expect(active()).toEqual([items()[1]]);
+    doneButton()?.click();
+    await settle();
+    expect(document.querySelector("main")?.innerHTML).toBe(before);
+    point(field(0));
+    expect(active()).toEqual([]);
+    document.querySelector<HTMLButtonElement>(".cms-enter")?.click();
+    expect(active()).toEqual([]);
+    point(field(0));
+    expect(active()).toEqual([items()[0]]);
+  });
+
+  test("a Move keeps the moved item active, before its list's first paint", async () => {
+    await mount();
+    point(field(1));
+    const moved = items()[1] as HTMLElement;
+    const painted: boolean[] = [];
+    moved.getBoundingClientRect = () => {
+      painted.push(moved.hasAttribute("data-cms-active"));
+      return new DOMRect(0, 0, 0, 0);
+    };
+    toolButton(1, "up").click();
+    await settle();
+    expect(names()).toEqual(["Tobias", "Mara"]);
+    expect(active()).toEqual([moved]);
+    expect(painted.length).toBeGreaterThan(0);
+    expect(painted).not.toContain(false);
+  });
+
+  test("a swap leaves no item hovered: the added item's focus makes it active", async () => {
+    await mount();
+    point(field(0));
+    addButton()?.click();
+    await settle();
+    expect(items()).toHaveLength(3);
+    expect(active()).toEqual([items()[2]]);
+    document.body.focus();
+    (document.activeElement as HTMLElement | null)?.blur();
+    await settle();
+    expect(active()).toEqual([]);
+  });
+
+  test("a refresh keeps the item under a still pointer active", async () => {
+    await mount();
+    point(field(1));
+    const refreshed = handle?.api.refresh();
+    expect(active()).toEqual([]);
+    await refreshed;
+    expect(active()).toEqual([items()[1]]);
+  });
+
+  test("a drag refused by the list starts nothing; one that runs keeps its item active until the next pointer event", async () => {
+    await mount();
+    const [first, second] = items() as [HTMLElement, HTMLElement];
+    const grip = toolButton(0, "grip");
+    point(grip, "pointerdown", { button: 2 });
+    point(second);
+    expect(active()).toEqual([second]);
+    point(grip, "pointerdown");
+    point(second);
+    expect(active()).toEqual([first]);
+    escape();
+    expect(active()).toEqual([first]);
+    point(second);
+    expect(active()).toEqual([second]);
+  });
+
+  test("Escape hides a hovered toolbar, but not while a field is open", async () => {
+    await mount();
+    field(0).click();
+    await settle();
+    point(field(1));
+    escape(field(0));
+    expect(active()).toEqual([items()[1]]);
+    await settle();
+    point(field(1));
+    escape();
+    expect(active()).not.toContain(items()[1]);
+  });
+
+  test("opening a chip closes the open one of another list", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("hover: none"),
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    crew = [{ _key: "z", name: "Zoe" }];
+    document.body.innerHTML = `<main id="page">${renderList()}</main>`;
+    await mount();
+    const chips = [...document.querySelectorAll<HTMLButtonElement>(".cms-item__chip")];
+    const other = document.querySelector<HTMLElement>(`[data-edit-list="${KEY}:crew"] [data-edit-item]`);
+    chips[0]?.click();
+    expect(items()[0]?.hasAttribute("data-cms-open")).toBe(true);
+    chips[2]?.click();
+    expect(items()[0]?.hasAttribute("data-cms-open")).toBe(false);
+    expect(chips.map((chip) => chip.getAttribute("aria-expanded"))).toEqual(["false", "false", "true"]);
+    expect(other?.hasAttribute("data-cms-open")).toBe(true);
+    expect(active()).toEqual([other]);
+  });
+});
