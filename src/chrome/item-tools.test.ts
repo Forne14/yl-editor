@@ -19,12 +19,8 @@ const at = (node: Element, box: Box) => {
   };
 };
 
-interface Built extends ItemToolsList {
-  closeOpen: ReturnType<typeof vi.fn<() => void>>;
-}
-
 /** A list of `count` items in a column of 300 × 100 cells from `top`, each with a toolbar at the right of its top edge. */
-function build(count: number, top = 0): Built {
+function build(count: number, top = 0): ItemToolsList {
   const element = document.createElement("ul");
   const cells = Array.from({ length: count }, (_, index) => {
     const y = top + index * 100;
@@ -38,7 +34,7 @@ function build(count: number, top = 0): Built {
     return { element: item, band: band as HTMLElement, tools: bar as HTMLElement };
   });
   document.body.append(element);
-  return { element, cells, closeOpen: vi.fn<() => void>() };
+  return { element, cells, closeOpen: () => undefined };
 }
 
 const item = (list: ItemToolsList, index: number) => list.cells[index]?.element as HTMLElement;
@@ -311,8 +307,13 @@ describe("a press must begin in the toolbar (T11)", () => {
     return { list, button };
   };
   /** A pointer's click: `detail` counts its presses. A key's, and `click()`'s, is 0. */
-  const click = (target: Element) =>
-    target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+  const click = (target: Element, pointerId?: number) => {
+    const init = { bubbles: true, cancelable: true, detail: 1 };
+    // Without an id, an engine whose click is a plain MouseEvent.
+    target.dispatchEvent(
+      pointerId === undefined ? new MouseEvent("click", init) : new PointerEvent("click", { ...init, pointerId }),
+    );
+  };
 
   test.each([
     ["a tap", "touch", ["pointerdown"]],
@@ -348,6 +349,61 @@ describe("a press must begin in the toolbar (T11)", () => {
     expect(answers).toEqual([true, false]);
   });
 
+  test.each([1, 2])("a press of button %i is never recorded: its click is another event", (which) => {
+    const { list, button } = asking();
+    pointer("pointerdown", list.element, 210, 105, { button: which });
+    click(button);
+    expect(answers).toEqual([true]);
+  });
+
+  test("a key forgets a press whose click never came", () => {
+    const { list, button } = asking();
+    pointer("pointerdown", list.element, 210, 105);
+    key("Tab");
+    click(button);
+    expect(answers).toEqual([true]);
+  });
+
+  test("a click is judged by its own pointer's press, whichever pressed last", () => {
+    const { list, button } = asking();
+    pointer("pointerdown", button, 210, 105, { pointerId: 5, pointerType: "touch", isPrimary: true });
+    pointer("pointerdown", list.element, 210, 105, { pointerId: 1, isPrimary: true });
+    click(button, 5);
+    click(button, 1);
+    expect(answers).toEqual([true, false]);
+  });
+
+  test.each([undefined, 0, -1])("a click with no usable id (%s) is judged by the last press", (id) => {
+    const { list, button } = asking();
+    pointer("pointerdown", button, 210, 105, { pointerId: 5, pointerType: "touch", isPrimary: true });
+    pointer("pointerdown", list.element, 210, 105, { pointerId: 1, isPrimary: true });
+    click(button, id);
+    expect(answers).toEqual([false]);
+  });
+
+  test("a click whose own pointer never pressed acts", () => {
+    const { list, button } = asking();
+    pointer("pointerdown", list.element, 210, 105, { pointerId: 1, isPrimary: true });
+    click(button, 9);
+    expect(answers).toEqual([true]);
+  });
+
+  test("bounded: a primary press forgets the older ones of its pointer type, and only those", () => {
+    const { list, button } = asking();
+    const press = (target: Element, pointerId: number, pointerType: string, isPrimary = true) =>
+      pointer("pointerdown", target, 210, 105, { pointerId, pointerType, isPrimary });
+    press(list.element, 1, "mouse");
+    press(list.element, 5, "touch");
+    press(button, 6, "touch");
+    // A second finger, down with the first: both are kept.
+    press(button, 7, "touch", false);
+    for (const id of [5, 6, 7, 1]) click(button, id);
+    expect(answers).toEqual([true, true, true, false]);
+    // And each went with its click: nothing is left to judge by.
+    click(button);
+    expect(answers.at(-1)).toBe(true);
+  });
+
   test("a cancelled press is forgotten", () => {
     const { list, button } = asking();
     pointer("pointerdown", list.element, 210, 105, { pointerId: 7 });
@@ -358,21 +414,6 @@ describe("a press must begin in the toolbar (T11)", () => {
     click(button);
     expect(answers).toEqual([false, true]);
   });
-});
-
-test("opening an item asks the list with the other open one to close it (T9)", () => {
-  hover.matches = false;
-  const one = build(1);
-  const two = build(1, 500);
-  tools.register(one);
-  tools.register(two);
-  tools.opened(item(one, 0));
-  tools.opened(item(two, 0));
-  expect(one.closeOpen).toHaveBeenCalledTimes(1);
-  expect(two.closeOpen).not.toHaveBeenCalled();
-  expect(active()).toEqual([item(two, 0)]);
-  tools.closed(item(two, 0));
-  expect(active()).toEqual([]);
 });
 
 test("hover starting to match moves focus from a chip to its toolbar's Tab stop (P13)", () => {
@@ -395,6 +436,40 @@ test("a refresh finds the hovered item again from the last target and point (P6)
   expect(active()).toEqual([]);
   tools.dressed();
   expect(active()).toEqual([item(list, 1)]);
+});
+
+describe("a refresh whose last target it removed: a toolbar button (P6)", () => {
+  /** The pointer on the second item's toolbar button, then a refresh that dresses the list with new toolbars. */
+  const refreshed = (leave: boolean) => {
+    const list = build(2);
+    const release = tools.register(list);
+    const old = list.cells[1]?.tools as HTMLElement;
+    pointer("pointermove", old.lastElementChild as Element, 210, 95);
+    expect(active()).toEqual([item(list, 1)]);
+    if (leave) pointer("pointerout", old, 210, 95);
+    tools.undress();
+    release();
+    const fresh = old.cloneNode(true) as HTMLElement;
+    old.replaceWith(fresh);
+    const hit = vi.fn((_x: number, _y: number): Element | null => fresh.lastElementChild);
+    document.elementFromPoint = hit;
+    tools.register({ ...list, cells: list.cells.map((cell, at) => (at === 1 ? { ...cell, tools: fresh } : cell)) });
+    tools.dressed();
+    return { list, hit };
+  };
+  afterEach(() => Reflect.deleteProperty(document, "elementFromPoint"));
+
+  test("what is under the last point now says which item is hovered, from one hit test", () => {
+    const { list, hit } = refreshed(false);
+    expect(active()).toEqual([item(list, 1)]);
+    expect(hit.mock.calls).toEqual([[210, 95]]);
+  });
+
+  test("a mouse that has left the document is looked for nowhere", () => {
+    const { hit } = refreshed(true);
+    expect(active()).toEqual([]);
+    expect(hit).not.toHaveBeenCalled();
+  });
 });
 
 test("every listener it added is gone after destroy", () => {

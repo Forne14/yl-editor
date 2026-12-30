@@ -3066,6 +3066,17 @@ describe("one item's toolbar shows at a time (#105)", () => {
     expect(active()).toEqual([items()[1]]);
   });
 
+  test("a refresh with the pointer still on a toolbar button, which it replaces, keeps that item active", async () => {
+    await mount();
+    point(toolButton(1, "remove"));
+    const old = toolButton(1, "remove");
+    document.elementFromPoint = () => toolButton(1, "remove");
+    await handle?.api.refresh();
+    expect(old.isConnected).toBe(false);
+    expect(active()).toEqual([items()[1]]);
+    Reflect.deleteProperty(document, "elementFromPoint");
+  });
+
   test("a drag refused by the list starts nothing; one that runs keeps its item active until the next pointer event", async () => {
     await mount();
     const [first, second] = items() as [HTMLElement, HTMLElement];

@@ -589,11 +589,11 @@ describe("T9: touch", () => {
 
 describe("T11: a press must begin in the toolbar", () => {
   test.each([
-    ["a pointer's click whose press began in this toolbar acts", true, { pointer: 1, tools: A }, true],
-    ["one whose press began outside every toolbar doesn't", true, { pointer: 1, tools: undefined }, false],
-    ["one whose press began in another item's toolbar doesn't", true, { pointer: 1, tools: B }, false],
+    ["a pointer's click whose press began in this toolbar acts", true, { tools: A }, true],
+    ["one whose press began outside every toolbar doesn't", true, { tools: undefined }, false],
+    ["one whose press began in another item's toolbar doesn't", true, { tools: B }, false],
     ["a click with no press before it acts", true, undefined, true],
-    ["a key's click acts, whatever was pressed before it", false, { pointer: 1, tools: undefined }, true],
+    ["a key's click acts, whatever was pressed before it", false, { tools: undefined }, true],
   ] as const)("%s", (_name, byPointer, press, acts) => {
     expect(clickActs(byPointer, press, A)).toBe(acts);
   });

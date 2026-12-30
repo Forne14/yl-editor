@@ -237,9 +237,8 @@ export function measures(state: ToolsState, found: ItemId | undefined): ItemId[]
   return [...ids];
 }
 
-/** The last `pointerdown`, until its click has come. */
+/** A pointer's press, until its click has come. */
 export interface Press {
-  pointer: number;
   /** The item whose toolbar it landed in, if any. */
   tools: ItemId | undefined;
 }

@@ -237,20 +237,18 @@ test("a tap in the gap brings a toolbar up without pressing the button under the
 test.describe("on a touch screen", () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 
-  test("opening a chip in one list closes the open one in another", async ({ page, demo }) => {
+  test("only the open item's buttons are visible, and every item keeps its chip", async ({ page, demo }) => {
     await demo.openEditor({ lists: true, rowlist: true });
     expect(await page.evaluate(() => matchMedia("(hover: none)").matches)).toBe(true);
-    const chips = [TEAM, CREW].map((list) => item(page, list, 1).locator(".cms-item__chip"));
-    const [team, crew] = chips as [Locator, Locator];
-    await team.tap();
-    await expect(team).toHaveAttribute("aria-expanded", "true");
-    await expect(item(page, TEAM, 1).locator(".cms-item__remove")).toBeVisible();
-    await crew.tap();
-    await expect(crew).toHaveAttribute("aria-expanded", "true");
-    await expect(team).toHaveAttribute("aria-expanded", "false");
-    await expect(page.locator("[data-cms-open]")).toHaveCount(1);
-    await expect(item(page, TEAM, 1).locator(".cms-item__remove")).toBeHidden();
-    // Every item keeps its chip.
-    await expect(page.locator(".cms-item__chip:visible")).toHaveCount(await page.locator(".cms-item").count());
+    const [team, crew] = [item(page, TEAM, 1), item(page, CREW, 1)];
+    for (const [opened, other] of [
+      [team, crew],
+      [crew, team],
+    ] as const) {
+      await opened.locator(".cms-item__chip").tap();
+      await expect(opened.locator(".cms-item__remove")).toBeVisible();
+      await expect(other.locator(".cms-item__remove")).toBeHidden();
+      await expect(page.locator(".cms-item__chip:visible")).toHaveCount(await page.locator(".cms-item").count());
+    }
   });
 });

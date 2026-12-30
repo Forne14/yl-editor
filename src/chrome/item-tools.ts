@@ -104,7 +104,7 @@ export function createItemTools(host: ItemToolsHost): ItemTools {
   let lastTarget: WeakRef<Node> | undefined;
 
   /** The last pointer press whose click hasn't come. */
-  let press: Press | undefined;
+  let press: (Press & { pointer: number }) | undefined;
   /** The press each pointer's click came from, for the button's own handler to ask about. */
   const pressOf = new WeakMap<Event, Press>();
 
