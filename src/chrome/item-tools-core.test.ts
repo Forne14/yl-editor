@@ -650,13 +650,42 @@ describe("lists dressed while a refresh loads work as at any time", () => {
       dismissed: [],
     },
     {
-      name: "with no cell registered an event leaves focus first and the dismissed items alone",
+      name: "with no cell registered, a pointer event after the focus puts the hovered item first",
       run: (s) => {
-        s.start().move(inB).escape().focus(A).send({ type: "undress" }).release(A, B, C).move(inC);
+        loading(s).focus(A).move(inC);
         s.register(A, B, C).send({ type: "dressed", found: C });
       },
-      active: A,
+      active: C,
       hovered: C,
+    },
+    {
+      name: "with no cell registered, focus after the last pointer event puts the focused item first",
+      run: (s) => {
+        // The shell reads no focused item while none is registered.
+        loading(s).move(inB).send({ type: "focus", entered: true });
+        s.focused = A;
+        s.register(A, B, C).send({ type: "dressed", found: B });
+      },
+      active: A,
+      hovered: B,
+    },
+    {
+      name: "with no cell registered, a key after the last pointer event puts the focused item first",
+      run: (s) => {
+        loading(s).move(inB).send({ type: "key", escape: false, taken: false });
+        s.focused = A;
+        s.register(A, B, C).send({ type: "dressed", found: B });
+      },
+      active: A,
+      hovered: B,
+    },
+    {
+      name: "with no cell registered, a pointer event leaves the dismissed items alone",
+      run: (s) => {
+        s.start().move(inB).escape().send({ type: "undress" }).release(A, B, C).move(inC);
+        s.register(A, B, C).send({ type: "dressed", found: C });
+      },
+      active: C,
       dismissed: [B],
     },
   ]);
