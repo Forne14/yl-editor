@@ -120,15 +120,20 @@ Tag, never publish. The `release` workflow makes the tag on GitHub, so nobody ru
    pinned version here and in [`docs/adopting.md`](docs/adopting.md).
 2. Wait until that commit's `verify` run is green, e2e included. Merge nothing else until the tag is pushed: the
    workflow only releases the tip of `main`.
-3. Rehearse, which does everything except the push, then release:
+3. Rehearse. This does everything except the push, and its summary lists the commits that will ship:
 
 ```sh
 sha="$(gh api repos/Forne14/yl-editor/commits/main --jq .sha)"
 gh workflow run release --ref main -f tag=vX.Y.Z -f sha="$sha"
+```
+
+4. When the rehearsal is green and its list is right, release the same commit, in the same shell:
+
+```sh
 gh workflow run release --ref main -f tag=vX.Y.Z -f sha="$sha" -f dry_run=false
 ```
 
-4. Watch each run with `gh run watch`, then check the tag: `git ls-remote --tags origin vX.Y.Z`.
+5. Watch each run with `gh run watch`, then check the tag: `git ls-remote --tags origin vX.Y.Z`.
 
 The workflow runs `npm run release`. It refuses unless the tree is clean, the tag matches `package.json`, the tag is new and the changelog
 has the version's section. It runs `verify` and a clean `build`, then adds a release commit with `dist/` on top of

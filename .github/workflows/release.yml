@@ -65,6 +65,16 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Say what will ship
+        run: |
+          bump="$(git log -1 --format=%H -- package.json)"
+          {
+            echo "### $TAG from $SHA"
+            echo
+            echo "Commits from the last change to package.json to this one. Anything unexpected here ships too:"
+            echo
+            git log --format='- %h %s' "$bump^..$SHA"
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -99,10 +109,12 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: release-bundle
-          path: ${{ runner.temp }}
+          path: ${{ runner.temp }}/release
       - name: The tag is the named commit plus dist/, and nothing else
         run: |
-          git fetch "$RUNNER_TEMP/release.bundle" "refs/tags/$TAG:refs/tags/$TAG"
+          bundle="$RUNNER_TEMP/release/release.bundle"
+          [ -f "$bundle" ] || { echo "::error::the artifact is not one bundle file"; exit 1; }
+          git fetch "$bundle" "refs/tags/$TAG:refs/tags/$TAG"
           [ "$(git rev-list --parents -n 1 "$TAG" | cut -d' ' -f2-)" = "$SHA" ] || {
             echo "::error::$TAG is not one commit on top of $SHA"
             exit 1
