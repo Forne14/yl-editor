@@ -17,6 +17,9 @@ export const pageSchema = z.object({
   date: z.string().nullable().optional(),
   link: z.string().nullable().optional(),
   body: z.string().optional(),
+  // Edited only by the SEO panel (`?seo=1`): the page doesn't show them.
+  seoTitle: z.string().optional(),
+  seoDescription: z.string().optional(),
   // A keyed list: the chrome adds, removes, reorders and duplicates its items.
   team: keyedItems(z.object({ name: z.string(), role: z.string().optional() })).optional(),
   // A second keyed list, laid out as a row that wraps into a grid (`?rowlist=1`).
