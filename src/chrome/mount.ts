@@ -408,6 +408,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     element: HTMLElement;
     parent: Node;
     next: Node | null;
+    /** `landings` when it was taken out: what landed since is shown again when it returns. */
+    mark: number;
   }
   /** One removal Undo can put back. */
   interface Removal {
@@ -481,6 +483,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         if (dataRefreshes.has(slot.key)) queueRecheck();
       },
       saved(slot, value) {
+        noteLanded(slot.key, [slot.path]);
         if (destroyed) return;
         for (const record of recordsFor(slot)) {
           record.cleared = undefined;
@@ -2233,6 +2236,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           render(record, valueAtPath({ items: stored }, `items${record.info.path.slice(list.info.path.length)}`), true);
         }
       }
+      showLanded(restore.mark, [restore.element]);
     }
     return true;
   }
@@ -2479,36 +2483,48 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     return swapped;
   }
 
-  /**
-   * The panel writes that landed since the running swap asked for its page (#98), which may have been rendered before
-   * them: the swap shows their fields again from the draft. A page's own field can't save meanwhile, its list is locked.
-   * Set only while a swap runs, and swaps run one at a time (`swapChain`).
-   */
-  let landedInSwap: { key: string; paths: readonly string[] }[] | undefined;
+  // Markup that comes back (#98): a page rendered before a write landed (a swap), or an element taken off the page before
+  // it (Undo), still shows the value from before.
+  // - One rule: whatever puts a value on the page from the session stamps its paths here (a field's save, a panel's
+  //   write, a document taken whole in `repaint`), and whoever brings older markup in shows the fields stamped since
+  //   again, from the draft (`showLanded`). A field nothing was written to stays as the host rendered it.
+  // - Bound: one number per path written this mount.
+  let landings = 0;
+  /** Per document, the last landing at each path; the whole document's under `WHOLE`. */
+  const landedAt = new Map<string, Map<string, number>>();
+  const WHOLE = "";
+
+  function noteLanded(key: string, paths: readonly string[] = [WHOLE]): void {
+    landings += 1;
+    const known = landedAt.get(key) ?? new Map<string, number>();
+    for (const path of paths) known.set(path, landings);
+    landedAt.set(key, known);
+  }
+
+  /** Shows again the fields inside `within` that a write landed at after `mark` (a reading of `landings`). */
+  function showLanded(mark: number, within: readonly HTMLElement[]): void {
+    for (const [key, known] of landedAt) {
+      const payload = session.documents.get(key)?.payload;
+      const since = [...known].filter(([, landing]) => landing > mark).map(([path]) => path);
+      if (payload !== undefined && since.length > 0)
+        showWritten(key, since.includes(WHOLE) ? undefined : since, payload, within);
+    }
+  }
 
   async function swapOnce(keys: ReadonlySet<string>): Promise<void> {
     // Queued behind a run that `destroy()` overtook: no page request.
     if (!may("needs-page", "page") || !lists.some((list) => keys.has(list.info.key))) return;
     // One budget for the whole swap: the page and the documents it brings in.
     const signal = AbortSignal.timeout(SWAP_TIMEOUT_MS);
-    const landed: { key: string; paths: readonly string[] }[] = [];
-    landedInSwap = landed;
-    try {
-      const page = await fetchPage(signal);
-      if (!may("needs-page", "page")) return;
-      await loadArriving(page, signal);
-      if (!may("needs-page", "page")) return;
-      // Read after the fetch: the lists on the page now.
-      const { pairs, missing } = matchSwap(page, swapTargets(keys));
-      if (missing && may("needs-page", "toast")) showListReload();
-      const swapped = applySwap(pairs);
-      for (const { key, paths } of landed) {
-        const payload = session.documents.get(key)?.payload;
-        if (payload !== undefined) showWritten(key, paths, payload, swapped);
-      }
-    } finally {
-      landedInSwap = undefined;
-    }
+    const asked = landings;
+    const page = await fetchPage(signal);
+    if (!may("needs-page", "page")) return;
+    await loadArriving(page, signal);
+    if (!may("needs-page", "page")) return;
+    // Read after the fetch: the lists on the page now.
+    const { pairs, missing } = matchSwap(page, swapTargets(keys));
+    if (missing && may("needs-page", "toast")) showListReload();
+    showLanded(asked, applySwap(pairs));
   }
 
   /**
@@ -3285,7 +3301,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       if (!element?.parentNode || item.itemKey === undefined) continue;
       let next = element.nextSibling;
       while (next instanceof Element && next.classList.contains("cms-root")) next = next.nextSibling;
-      places.set(each.element, { key: item.itemKey, element, parent: element.parentNode, next });
+      places.set(each.element, { key: item.itemKey, element, parent: element.parentNode, next, mark: landings });
     }
     let dropped: string[] = [];
     const outcome = await listWriteAndSettle(
@@ -4827,6 +4843,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     // A catch-up landing (list-landing.ts). After `destroy()` only the content: no widget, field state or page request
     // (#68, review round 2).
     const fieldState = may("caught-up", "field-state");
+    noteLanded(key);
     for (const record of fields) {
       if (record.info.key !== key || session.committedValue(key, record.info.path)) continue;
       if (fieldState && active?.record === record) {
@@ -5074,11 +5091,16 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     if (editing) attachRecord(record);
   }
 
-  /** Shows a panel's landed write in the fields it overlaps: every one, or those inside `within`. */
-  function showWritten(key: string, paths: readonly string[], payload: unknown, within?: readonly HTMLElement[]): void {
+  /** Shows a panel's landed write in the fields it overlaps (all of the document's without `paths`), or those inside `within`. */
+  function showWritten(
+    key: string,
+    paths: readonly string[] | undefined,
+    payload: unknown,
+    within?: readonly HTMLElement[],
+  ): void {
     for (const record of fields) {
       const { info } = record;
-      if (info.key !== key || !paths.some((path) => overlaps(path, info.path))) continue;
+      if (info.key !== key || (paths && !paths.some((path) => overlaps(path, info.path)))) continue;
       if (within && !within.some((node) => node.contains(record.element))) continue;
       // A Retry or Keep mine queued behind it shows its own value, and wins.
       if (active?.record === record || session.committedValue(key, info.path)) continue;
@@ -5124,7 +5146,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         repaint(key, payload, false);
         return;
       }
-      landedInSwap?.push({ key, paths });
+      noteLanded(key, paths);
       showWritten(key, paths, payload);
     },
     listsLanded(key, paths) {

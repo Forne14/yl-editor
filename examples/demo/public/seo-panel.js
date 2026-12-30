@@ -81,7 +81,8 @@ export const seoPanel = {
         for (const { row, value } of entries) row.read = value;
         await read().catch(readFailed);
       } catch (error) {
-        // The bar says why, and the controls keep the text.
+        // The bar says why, but for a call refused before it was sent. The controls keep the text.
+        if (error.code === "not_found" || error.code === "bad_request") problem.textContent = error.message;
         if (error.code === "conflict") await read({ sayStored: true }).catch(readFailed);
       } finally {
         saving = false;

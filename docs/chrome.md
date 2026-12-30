@@ -1516,11 +1516,13 @@ async function editSeoTitle(
     try {
       await api.writeField(key, "seo.title", input.value, { basedOn: version });
     } catch (error) {
-      // The bar has said why. The input still holds the text.
-      if (!(error instanceof ContentRequestError) || error.code !== "conflict") return;
+      // The bar has said why, but for a call refused before it was sent. The input still holds the text.
+      if (!(error instanceof ContentRequestError)) return;
+      if (error.code === "not_found" || error.code === "bad_request") stored.textContent = error.message;
+      if (error.code !== "conflict") return;
       const now = await api.document(key);
       version = now.version;
-      stored.textContent = `Saved now: ${(now.payload as { seo: { title: string } }).seo.title}`;
+      stored.textContent = `Saved now: ${(now.payload as { seo?: { title?: string } }).seo?.title ?? ""}`;
     } finally {
       save.disabled = false;
     }
@@ -1540,7 +1542,8 @@ async function editSeoTitle(
   until the save is done, then repaints and fires `cms:change`. Focus stays in the panel.
 - **What a panel can write.** Fields of documents the page has loaded, inside a list item too
   (`artists[_key=a1].bio`). A document the page hasn't loaded rejects with `not_found`. A whole list shown on the page,
-  or one whole item of it, rejects with `bad_request`, because the page couldn't redraw it. Both also `console.warn`.
+  or one whole item of it, rejects with `bad_request`, because the page couldn't redraw it. Nothing is sent and
+  the bar says nothing, so show the error's `message` in your panel. Both also `console.warn`.
 - **`writeFields`** saves every entry or none. It needs a store with `writeFields`: without it the call rejects with
   `route_not_found` and never falls back to several saves.
 - A document deleted and created again while a panel is open restarts at version 1, which `basedOn` can't tell.
