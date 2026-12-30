@@ -161,34 +161,248 @@ export const initialTools: ToolsState = {
   token: 0,
 };
 
-/** Whether the point is in the convex hull of `from` and the toolbar's box grown by HULL_MARGIN. */
-export function inHull(_point: Point, _from: Point, _tools: Rect): boolean {
-  throw new Error("not implemented");
+/** Inclusive. A box with no area (not rendered) holds nothing. */
+const contains = (box: Rect, { x, y }: Point): boolean =>
+  box.r > box.l && box.b > box.t && x >= box.l && x <= box.r && y >= box.t && y <= box.b;
+
+const inCellOrTools = (boxes: ItemBoxes, point: Point): boolean =>
+  contains(boxes.cell, point) || (boxes.tools !== undefined && contains(boxes.tools, point));
+
+/** 0 inside the box. */
+const distance = ({ x, y }: Point, box: Rect): number =>
+  Math.hypot(Math.max(box.l - x, 0, x - box.r), Math.max(box.t - y, 0, y - box.b));
+
+/** Which side of the line from `a` to `b` the point is on: the sign; 0 is on it. */
+const side = (a: Point, b: Point, p: Point): number => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+
+function inTriangle(p: Point, a: Point, b: Point, c: Point): boolean {
+  // Flat: its points are on an edge of the triangle beside it.
+  if (side(a, b, c) === 0) return false;
+  const sides = [side(a, b, p), side(b, c, p), side(c, a, p)];
+  return sides.every((value) => value >= 0) || sides.every((value) => value <= 0);
+}
+
+/**
+ * Whether the point is in the convex hull of `from` and the toolbar's box grown by HULL_MARGIN: in the box, or in one of
+ * the triangles from `from` to its edges.
+ */
+export function inHull(point: Point, from: Point, tools: Rect): boolean {
+  const l = tools.l - HULL_MARGIN;
+  const r = tools.r + HULL_MARGIN;
+  const t = tools.t - HULL_MARGIN;
+  const b = tools.b + HULL_MARGIN;
+  if (contains({ l, r, t, b }, point)) return true;
+  const corners: [Point, Point, Point, Point] = [
+    { x: l, y: t },
+    { x: r, y: t },
+    { x: r, y: b },
+    { x: l, y: b },
+  ];
+  return corners.some((corner, index) => inTriangle(point, from, corner, corners[(index + 1) % 4] as Point));
 }
 
 /** T3 (b): the item whose cell holds the point, the current one first where cells meet. */
 export function cellAt(
-  _point: Point,
-  _cells: readonly { id: ItemId; cell: Rect }[],
-  _current: ItemId | undefined,
+  point: Point,
+  cells: readonly { id: ItemId; cell: Rect }[],
+  current: ItemId | undefined,
 ): ItemId | undefined {
-  throw new Error("not implemented");
+  const holding = cells.filter(({ cell }) => contains(cell, point));
+  return (holding.find(({ id }) => id === current) ?? holding[0])?.id;
+}
+
+/**
+ * T5: whether a pointer event counts. A press always does, at the last coordinates too (a mouse presses where it last
+ * moved, and T4 has that press end a hold); a move only with new ones. By touch only a press, and only with hover.
+ */
+function counts(state: ToolsState, { press, touch, point }: PointerInput, now: Now): boolean {
+  if (press) return !touch || now.hoverable;
+  return !touch && (state.last === undefined || state.last.x !== point.x || state.last.y !== point.y);
 }
 
 /** Whether a pointer event needs the item at its point: false for one that is ignored or only moves the last point. */
-export function needsItem(_state: ToolsState, _input: PointerInput, _now: Now): boolean {
-  throw new Error("not implemented");
+export function needsItem(state: ToolsState, input: PointerInput, now: Now): boolean {
+  return state.editing && !state.refreshing && state.dragging === undefined && counts(state, input, now);
 }
 
 /** The items whose boxes a pointer event that found `found` is judged by. */
-export function measures(_state: ToolsState, _found: ItemId | undefined): ItemId[] {
-  throw new Error("not implemented");
+export function measures(state: ToolsState, found: ItemId | undefined): ItemId[] {
+  const ids = new Set(state.dismissed);
+  if (state.hovered !== undefined && state.hovered !== found) ids.add(state.hovered);
+  return [...ids];
+}
+
+/** T2: the one active item. An id whose cell isn't registered doesn't exist. */
+function activeOf(state: ToolsState, now: Now): ItemId | undefined {
+  if (!state.editing) return undefined;
+  const exists = (id: ItemId | undefined) => (id !== undefined && state.cells.has(id) ? id : undefined);
+  const focused = exists(now.focused);
+  const hovered = exists(state.hovered);
+  return (
+    exists(state.dragging) ??
+    (now.hoverable ? undefined : exists(state.open)) ??
+    (state.focusFirst ? focused : undefined) ??
+    (hovered !== undefined && !state.dismissed.includes(hovered) ? hovered : undefined) ??
+    focused
+  );
+}
+
+/** Ends a hold: the item then hovered is the one the last pointer event found. */
+const endHold = (state: ToolsState): ToolsState =>
+  state.hold ? { ...state, hovered: state.hold.found, hold: undefined } : state;
+
+/** A pointer event that counts (T3's `found`, T4). */
+function point(state: ToolsState, event: Extract<ToolsEvent, { type: "pointer" }>): ToolsState {
+  const { found, boxes } = event;
+  const at = event.point;
+  const next: ToolsState = {
+    ...state,
+    last: at,
+    focusFirst: false,
+    // T7: until the pointer is outside both the cell and the toolbar's box.
+    dismissed: state.dismissed.filter((id) => {
+      const box = boxes.get(id);
+      return box === undefined || inCellOrTools(box, at);
+    }),
+  };
+  const over: ToolsState = { ...next, hovered: found, hold: undefined };
+  const { hovered, hold, last } = state;
+  if (event.press || hovered === undefined || hovered === found || state.dismissed.includes(hovered)) return over;
+  const box = boxes.get(hovered);
+  if (!box?.tools || !contains(box.tools, { x: box.tools.l, y: box.tools.t })) return over;
+  const near = distance(at, box.tools);
+  if (hold) {
+    if (hold.scrolled || !inHull(at, hold.from, box.tools)) return over;
+    if (near > hold.near - CLOSER) return { ...next, hold: { ...hold, found } };
+    const token = state.token + 1;
+    return { ...next, token, hold: { ...hold, found, near, token } };
+  }
+  // P1: a scroll or a Move took the item from under the pointer, so the pointer isn't on its way out of it.
+  if (!last || !(contains(box.item, last) || inCellOrTools(box, last)) || !inHull(at, last, box.tools)) return over;
+  const token = state.token + 1;
+  return { ...next, token, hold: { from: last, found, near, token, scrolled: false } };
+}
+
+/** What an event does to the state, before `active` is worked out again. */
+function reduce(state: ToolsState, event: ToolsEvent, now: Now, effects: ToolsEffect[]): ToolsState {
+  // What the mount and the lists report counts whether or not the editor is editing; anything else only while editing.
+  switch (event.type) {
+    case "edit":
+      return { ...state, editing: true };
+    case "done":
+      return { ...initialTools, cells: state.cells, refreshing: state.refreshing, token: state.token };
+    case "undress":
+      return { ...endHold(state), refreshing: true };
+    case "dressed":
+      return {
+        ...state,
+        refreshing: false,
+        hovered: state.editing ? event.found : undefined,
+        hold: undefined,
+        dismissed: state.dismissed.filter((id) => state.cells.has(id)),
+      };
+    case "register": {
+      const next = { ...endHold(state), cells: new Set([...state.cells, ...event.ids]) };
+      return state.editing && state.refreshing && event.inside !== undefined
+        ? { ...next, hovered: event.inside }
+        : next;
+    }
+    case "release": {
+      const gone = new Set(event.ids);
+      const has = (id: ItemId | undefined) => id !== undefined && gone.has(id);
+      return {
+        ...(has(state.hovered) ? endHold(state) : state),
+        cells: new Set([...state.cells].filter((id) => !gone.has(id))),
+        open: has(state.open) ? undefined : state.open,
+        dragging: has(state.dragging) ? undefined : state.dragging,
+      };
+    }
+    case "settle": {
+      if (state.refreshing) return state;
+      const kept = (id: ItemId | undefined) => (id !== undefined && state.cells.has(id) ? id : undefined);
+      return {
+        ...state,
+        hovered: kept(state.hovered),
+        hold: state.hold && { ...state.hold, found: kept(state.hold.found) },
+        dismissed: state.dismissed.filter((id) => state.cells.has(id)),
+      };
+    }
+  }
+  if (!state.editing) return state;
+  switch (event.type) {
+    case "pointer":
+      if (state.dragging !== undefined) return { ...state, last: event.point };
+      if (!counts(state, event, now)) return event.press && !event.inTools ? endHold(state) : state;
+      if (state.refreshing) return { ...state, last: event.point, hovered: undefined };
+      return point(state, event);
+    case "leave":
+      if (state.dragging !== undefined) return state;
+      return { ...state, hovered: undefined, hold: undefined, dismissed: [] };
+    case "scroll":
+      return state.hold ? { ...state, hold: { ...state.hold, scrolled: true } } : state;
+    case "focus": {
+      if (!event.entered || now.focused === undefined) return state;
+      return { ...(now.focused === state.hovered ? state : endHold(state)), focusFirst: true };
+    }
+    case "key": {
+      // Dismissing needs the hovered item active and focus outside it, so not through focus, a drag or an open chip.
+      const uses = event.taken || state.dragging !== undefined || (!now.hoverable && state.open !== undefined);
+      const { hovered } = state;
+      if (
+        event.escape &&
+        !uses &&
+        hovered !== undefined &&
+        now.focused !== hovered &&
+        activeOf(state, now) === hovered
+      ) {
+        const next = endHold(state);
+        return next.hovered === undefined ? next : { ...next, dismissed: [...next.dismissed, next.hovered] };
+      }
+      return now.focused === undefined ? state : { ...state, focusFirst: true };
+    }
+    case "expire":
+      return state.hold?.token === event.token ? endHold(state) : state;
+    case "dragStart":
+      if (!state.cells.has(event.id)) return state;
+      return {
+        ...state,
+        dragging: event.id,
+        hovered: event.id,
+        hold: undefined,
+        dismissed: state.dismissed.filter((id) => id !== event.id),
+      };
+    case "dragEnd":
+      if (state.dragging === undefined) return state;
+      return {
+        ...state,
+        dragging: undefined,
+        hovered: event.touch && !now.hoverable ? undefined : state.dragging,
+      };
+    case "open":
+      if (!state.cells.has(event.id)) return state;
+      if (state.open !== undefined && state.open !== event.id) effects.push({ type: "closeOpen", id: state.open });
+      return { ...state, open: event.id };
+    case "close":
+      return state.open === event.id ? { ...state, open: undefined } : state;
+    case "hover":
+      if (now.hoverable && event.chip !== undefined && state.cells.has(event.chip))
+        effects.push({ type: "focusStop", id: event.chip });
+      return state;
+  }
 }
 
 export function toolsStep(
-  _state: ToolsState,
-  _event: ToolsEvent,
-  _now: Now,
+  before: ToolsState,
+  event: ToolsEvent,
+  now: Now,
 ): { state: ToolsState; effects: ToolsEffect[] } {
-  throw new Error("not implemented");
+  const effects: ToolsEffect[] = [];
+  const reduced = reduce(before, event, now, effects);
+  const active = activeOf(reduced, now);
+  const state = active === reduced.active ? reduced : { ...reduced, active };
+  if (active !== before.active) effects.unshift({ type: "active", id: active });
+  if (state.hold?.token !== before.hold?.token) {
+    effects.push(state.hold ? { type: "startTimer", token: state.hold.token, ms: HOLD_MS } : { type: "clearTimer" });
+  }
+  return { state, effects };
 }

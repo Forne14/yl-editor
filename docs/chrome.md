@@ -356,11 +356,18 @@ chrome creates (see docs/paths.md).
   stay as the single-pointer alternative (WCAG 2.5.7). With focus on the handle, Arrow Up and Arrow Down move the item
   one place. While the list is updating, a drag is refused with `listBusy`.
 - Each item has a toolbar on its top line: the drag handle and Move up and Move down (in a `manual` list), Duplicate
-  (when on) and Remove, 44px each. It shows on
-  hover and on focus inside the item, which also tints the item. It is one Tab stop (`role="toolbar"`), with Left,
+  (when on) and Remove, 44px each. One item at a time shows its toolbar, with a tint on the item, across all the lists
+  of the page (#105): the item you point at, else the one holding focus. Focus or a key press brings it back to the
+  focused item until the pointer moves again. An item counts as pointed at anywhere in its cell (the area that gets the
+  tint), so there is no gap to cross on the way to its toolbar, and it keeps the toolbar while the pointer heads for
+  it across a neighbour's corner. The pointer turning away, stopping for 300ms or pressing hands over to the item under
+  it. A scroll under a still mouse changes nothing until the mouse moves. While an item is dragged, its toolbar is the
+  one that shows. Escape hides a toolbar that pointing brought up, until the pointer leaves the item and its toolbar;
+  it does nothing here while a field, a sheet or a drag uses it, or with focus inside that item. It is one Tab stop (`role="toolbar"`), with Left,
   Right, Home and End between its buttons, and it comes before the item's fields in Tab order. On a device without
-  hover (`@media (hover: none)`) each item shows a chip ("⋯ 2 of 3") on its line instead; tapping it opens the toolbar,
-  and Escape closes it.
+  hover (`@media (hover: none)`) each item shows a chip ("⋯ 2 of 3") on its line instead; tapping it opens the toolbar
+  and closes any other open one on the page, and Escape closes it. Known limits: a list its page clips can cut a
+  toolbar off; a long, shallow path across a wide column can still lose it; two mounts on one page can show one each.
 - The Add button is the list's last row, in the empty state too ("No artists yet."). Add puts the new item last and
   opens its first field with the text selected. Duplicate puts the copy straight after the original and opens it the
   same way.
@@ -407,13 +414,13 @@ chrome creates (see docs/paths.md).
 - The chrome adds `.cms-list` to the list and `.cms-item` to each item, and its own `.cms-root` children:
   `.cms-list__frame` (the outline and `.cms-list__tag`), `.cms-list__add`, and in each item `.cms-item__tools`,
   `.cms-item__band` and `.cms-item__sep`. While editing, the list is its own stacking context (`isolation: isolate`)
-  and each item gets `z-index: 1` (2 while hovered or focused, 3 while open or dragged; 2 at rest on a touch screen,
-  where every chip shows), so toolbars and chips paint
+  and each item gets `z-index: 1` (2 while its toolbar shows, 3 while dragged; on a touch screen, where every
+  chip shows, 2 at rest and 3 while open or dragged), so toolbars and chips paint
   above the outline, the lines and the other items. The active item wins: an open toolbar wider than its cell covers
   part of the next item's chip while it is open, and its band's tint can lie over half of a neighbour's control (it
   never takes a tap). These rules have zero specificity, so a `z-index` of your own on
   items wins: keep it at 1 or more while editing, or the outline is drawn through the toolbar again. A host element
-  positioned inside the list, between items, needs `z-index: 2` to rise above items at rest (3 on a touch screen), 3 above a hovered or focused one, and 4 above an
+  positioned inside the list, between items, needs `z-index: 2` to rise above items at rest (3 on a touch screen), 3 above the one showing its toolbar, and 4 above an
   open or dragged one, and
   nothing inside the list rises above content after it. A list element with `display: contents` is not supported.
   The tag reaches about 25px below the list's box, so an ancestor with `overflow: hidden` that ends closer than that
@@ -570,7 +577,7 @@ with `keyedItems`. Without it, duplicates resolve to the first match.
   `docs/specs/artefacts/2026-12-value-list-geometry.html`). The outline is drawn around the list element's own box,
   padded by `--cms-list-pad` above and below, so every card in it is inside, ordered or not and however deeply nested:
   the pinned lead, unstored and inert cards, and cards rendered without `edit.item`, in a wrapper of yours or not.
-  Each orderable card gets a band: its own border box plus `--cms-list-pad` on every side, tinted on hover and focus,
+  Each orderable card gets a band: its own border box plus `--cms-list-pad` on every side, tinted while its toolbar shows,
   with its toolbar centred on the band's top edge at the card's left. Nothing else is drawn: no dashed lines between
   cards or between the fields of a card, and the list gets no `cms-list--row` or `cms-list--grid` class. Each band
   depends on its own card's box only, so no other card (a lead spanning two rows, one stored card per row) moves it.
@@ -1673,7 +1680,11 @@ open an issue so it can be promoted here.
 
 Internal: `cms-badge`, `cms-bar`, `cms-bar__actions`, `cms-bar__actor`, `cms-bar__changes`, `cms-bar__schedule`, `cms-bar__scheduled`, `cms-bar__state`, `cms-btn`, `cms-chip`, `cms-chip__cell`, `cms-chip__label`, `cms-chip__remove`, `cms-chips`, `cms-diff`, `cms-enter`, `cms-error`, `cms-field-label`, `cms-input`, `cms-item`, `cms-item__chip`, `cms-item__grip`, `cms-item__remove`, `cms-item__tools`, `cms-list__add-button`, `cms-list__empty`, `cms-list__reason`, `cms-list__tag`, `cms-list__tag-label`, `cms-list__undo`, `cms-list__chip`, `cms-list__chip-n`, `cms-list__chip-name`, `cms-list__chips`, `cms-list__chipset`, `cms-list__close`, `cms-list__index`, `cms-list__more`, `cms-list__tool`, `cms-list__tool-word`, `cms-list__tools`, `cms-media`, `cms-media-veil`, `cms-media-veil__text`, `cms-media__drop`, `cms-media__drop-hint`, `cms-media__file`, `cms-media__meta`, `cms-media__name`, `cms-media__preview`, `cms-media__status`, `cms-media__thumb`, `cms-muted`, `cms-panel`, `cms-popover__actions`, `cms-popover__title`, `cms-progress`, `cms-readiness`, `cms-readiness__item`, `cms-readiness__list`, `cms-readiness__text`, `cms-readiness__title`, `cms-revisions`, `cms-richtext`, `cms-sheet`, `cms-sheet__actions`, `cms-sheet__body`, `cms-sheet__header`, `cms-sheet__title`, `cms-switch`, `cms-tags`, `cms-toast`, `cms-toast__actions`, `cms-toast__message`, `cms-toggle`, `cms-toolbar__actions`, `cms-toolbar__btn`, `cms-toolbar__group`, `cms-toolbar__italic`, `cms-toolbar__link`, `cms-toolbar__link-row`, `cms-toolbar__paste`, `cms-toolbar__sep`, `cms-tooltip`, `cms-badge--locked`, `cms-badge--ready`, `cms-badge--warning`, `cms-btn--danger`, `cms-btn--ghost`, `cms-btn--primary`, `cms-field--drop`, `cms-field--editing`, `cms-field--failed`, `cms-field--locked`, `cms-field--saved`, `cms-field--saving`, `cms-group--locked`, `cms-item--current`, `cms-item--dragging`, `cms-item--stacked`, `cms-list--stack`, `cms-media__status--warn`, `cms-popover--note`.
 
-Layout helpers are internal too, listed as patterns: `cms-item__band*` (the hover band behind a list item),
+The attribute `data-cms-active` is internal as well: the chrome puts it on the one item whose toolbar shows, and takes
+it off on Done and `destroy()`. Your own `.cms-item:hover` rules still match, but hover no longer says which item shows
+its toolbar.
+
+Layout helpers are internal too, listed as patterns: `cms-item__band*` (the tinted band behind a list item),
 `cms-item__sep*` and `cms-group__sep*` (the lines between items and between fields), `cms-item__chip-open` and
 `cms-item__chip-closed` (the chip's two texts), `cms-list--row` and `cms-list--grid` (a list's axis),
 `cms-list__add-line` (the row holding the Add button), `cms-visually-hidden` and `cms-live` (screen-reader-only text

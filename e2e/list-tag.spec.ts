@@ -48,7 +48,8 @@ async function probe(page: Page, list: string, scroll = true): Promise<Probe> {
           const tools = control.closest(".cms-item__tools");
           return !tools || getComputedStyle(tools).pointerEvents !== "none";
         });
-        const ACTIVE = "[data-cms-open], .cms-item--dragging, :focus-within, :hover";
+        // One item is active at a time (#105); an open one counts only without hover.
+        const ACTIVE = "[data-cms-active], [data-cms-open], .cms-item--dragging";
         const misses: string[] = [];
         for (const control of controls) {
           // Centred, clear of the fixed editing bar. A test that holds a hover passes `scroll: false` and scrolls first:
@@ -64,7 +65,7 @@ async function probe(page: Page, list: string, scroll = true): Promise<Probe> {
           for (const [point, y] of points) {
             const hit = document.elementFromPoint(x, y);
             if (hit && control.contains(hit)) continue;
-            // Ruled on #74: an active item (open, dragged, focused, hovered) paints above its neighbours, so a control of
+            // Ruled on #74: an active item (open, dragged, hovered or focused) paints above its neighbours, so a control of
             // an item at rest may sit under it. An active item's own controls must always win.
             const coveringItem = hit?.closest(".cms-item");
             const ownItem = control.closest(".cms-item");
@@ -134,18 +135,24 @@ test.describe("the list tag sits clear of every control", () => {
     await expectControlsOnTop(page, TEAM, { minimum: buttons + 1, focused: true });
   });
 
-  test("one item focused, the next hovered: the hovered toolbar is whole", async ({ page, demo }) => {
+  test("one item focused, the next hovered: only the hovered toolbar shows, and it is whole (#105)", async ({
+    page,
+    demo,
+  }) => {
     await demo.openEditor({ lists: true });
     const members = page.locator(`${TEAM} .team__member`);
     await page.locator(TEAM).evaluate((list) => list.scrollIntoView({ block: "center" }));
     const buttons = await focusGrip(members.first());
-    // Its toolbar sits on the line it shares with the focused item, half inside that item's band.
+    // Its toolbar sits on the line it shares with the focused item, whose own goes.
     await members.nth(1).hover({ position: { x: 8, y: 8 } });
     await expect(members.nth(1).locator(".cms-item__tools")).toHaveCSS("opacity", "1");
+    await expect(members.first().locator(".cms-item__tools")).toHaveCSS("opacity", "0");
+    // One toolbar's buttons, not two.
     await expect
       .poll(async () => {
         const { probed, misses } = await probe(page, TEAM, false);
-        return misses.length > 0 ? misses : probed.length >= 2 * buttons ? [] : [`probed ${probed.length}`];
+        const tools = probed.filter((control) => control.includes("cms-item__"));
+        return misses.length > 0 ? misses : tools.length === buttons ? [] : [`probed ${tools.length}:`, ...tools];
       })
       .toEqual([]);
   });

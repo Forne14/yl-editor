@@ -776,8 +776,10 @@ function random(seed: number): () => number {
 
 describe("invariants over random event sequences", () => {
   const LISTS = [[A, B, C], [D]] as const;
+  /** In B, just under the line it shares with A, left of its toolbar: a short move on from here can start a hold. */
+  const belowTheLine: Point = { x: 150, y: 104 };
 
-  test.each(Array.from({ length: 40 }, (_, seed) => seed))("seed %i", (seed) => {
+  test.each(Array.from({ length: 12 }, (_, seed) => seed))("seed %i", (seed) => {
     const next = random(seed);
     const pick = <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)] as T;
     const sim = new Sim().start();
@@ -786,19 +788,28 @@ describe("invariants over random event sequences", () => {
     let since = 0;
     let nearest = Infinity;
     let holds = 0;
+    let renewals = 0;
+    let expiries = 0;
 
-    for (let count = 0; count < 400; count += 1) {
+    for (let count = 0; count < 5000; count += 1) {
+      // Back to a dressed, editing mount now and then: the random lifecycle events mostly leave it.
+      if (next() < 0.1) sim.start(...LISTS.flat()).send({ type: "dressed", found: undefined });
       const before = sim.state.hold;
-      const kind = next();
+      // A hold sees mostly moves and time, and one event in five of any kind.
+      const kind = next() * (before && next() < 0.8 ? 0.65 : 1);
       // Mostly short moves, so that holds start and go on.
       if (kind < 0.5) {
-        at =
-          next() < 0.2
-            ? pick([inA, inB, inC, inD, nowhere])
-            : { x: at.x + next() * 24 - 6, y: at.y + next() * 24 - 14 };
+        const jump = next() < 0.2;
+        // While a toolbar is held, mostly towards it (B's), sometimes back: that is what renews a hold.
+        const along = next() * 0.4 - 0.1;
+        if (jump) at = pick([inA, inB, inC, inD, nowhere, belowTheLine, belowTheLine]);
+        else if (before || at === belowTheLine) at = { x: at.x + (250 - at.x) * along, y: at.y + (80 - at.y) * along };
+        else at = { x: at.x + next() * 24 - 6, y: at.y + next() * 24 - 14 };
         sim.pointer(at, { press: next() < 0.05, touch: next() < 0.05 });
-      } else if (kind < 0.65) sim.wait(next() * 200);
-      else if (kind < 0.7) sim.focus(pick([A, B, C, D, undefined]));
+      } else if (kind < 0.65) {
+        sim.wait(next() * 400);
+        if (before && !sim.state.hold) expiries += 1;
+      } else if (kind < 0.7) sim.focus(pick([A, B, C, D, undefined]));
       else if (kind < 0.75) sim.key(next() < 0.6, next() < 0.2);
       else if (kind < 0.8) sim.redress([...pick(LISTS)]);
       else if (kind < 0.82) sim.release(...pick(LISTS)).send({ type: "settle" });
@@ -833,8 +844,10 @@ describe("invariants over random event sequences", () => {
       expect(sim.timer?.token).toBe(hold?.token);
       // No hold outlives its bound, counted from its start or from the last time its pointer got closer.
       if (hold && (!before || hold.near < nearest)) {
-        if (before) expect(hold.near).toBeLessThanOrEqual(nearest - CLOSER);
-        else holds += 1;
+        if (before) {
+          expect(hold.near).toBeLessThanOrEqual(nearest - CLOSER);
+          renewals += 1;
+        } else holds += 1;
         since = sim.clock;
       }
       nearest = hold?.near ?? Infinity;
@@ -843,7 +856,7 @@ describe("invariants over random event sequences", () => {
     sim.send({ type: "done" });
     expect(sim.marked).toBeUndefined();
     expect(sim.timer).toBeUndefined();
-    // Not a vacuous pass: this sequence held something.
-    expect(holds).toBeGreaterThan(0);
+    // Not a vacuous pass: holds started, were renewed and ran out.
+    expect(Math.min(holds, renewals, expiries)).toBeGreaterThan(0);
   });
 });

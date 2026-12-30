@@ -3082,17 +3082,21 @@ describe("one item's toolbar shows at a time (#105)", () => {
     expect(active()).toEqual([second]);
   });
 
-  test("Escape hides a hovered toolbar, but not while a field is open", async () => {
+  test("an Escape that closes a sheet leaves the hovered toolbar; the next one hides it", async () => {
     await mount();
-    field(0).click();
+    [...document.querySelectorAll<HTMLButtonElement>(".cms-bar button")]
+      .find((node) => node.textContent === defaultStrings.publish)
+      ?.click();
     await settle();
-    point(field(1));
-    escape(field(0));
-    expect(active()).toEqual([items()[1]]);
-    await settle();
+    const sheet = document.querySelector<HTMLElement>(".cms-sheet");
+    expect(sheet?.hidden).toBe(false);
     point(field(1));
     escape();
-    expect(active()).not.toContain(items()[1]);
+    expect(sheet?.hidden).toBe(true);
+    expect(active()).toEqual([items()[1]]);
+    (document.activeElement as HTMLElement | null)?.blur();
+    escape();
+    expect(active()).toEqual([]);
   });
 
   test("opening a chip closes the open one of another list", async () => {

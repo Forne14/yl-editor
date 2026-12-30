@@ -7,6 +7,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- An item's toolbar can be reached with the pointer, and only one shows at a time (#105). An item in a list now counts
+  as pointed at anywhere in its cell, the area that gets the tint, so the gap between an item and its toolbar no longer
+  hides the toolbar, and it stays while the pointer heads for it across a neighbour's corner. With one item focused and
+  another hovered, only the hovered one shows its toolbar; a key press brings it back to the focused one. Escape hides a
+  toolbar that hovering brought up. On a touch screen, opening an item's actions closes the open ones of any other list.
+  No new exports, attributes or strings for hosts. See `docs/chrome.md` → Lists.
+
 ## [2.1.0] - 2026-12-30
 
 ### Added

@@ -214,8 +214,12 @@ describe("the timer (T4)", () => {
     // A scroller's own event doesn't bubble: the shell hears it in capture.
     list.element.dispatchEvent(new Event("scroll"));
     expect(active()).toEqual([item(list, 1)]);
+    const removed = vi.spyOn(document, "removeEventListener");
     pointer("pointermove", list.element, 180, 95);
     expect(active()).toEqual([item(list, 0)]);
+    // It listens to scroll only while a hold runs.
+    expect(removed.mock.calls.map(([type]) => type)).toEqual(["scroll"]);
+    removed.mockRestore();
   });
 
   test.each(["done", "destroy"] as const)("%s clears it", (end) => {

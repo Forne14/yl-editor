@@ -23,8 +23,13 @@
 // - Claims and releases: one drag per list (`endDrag`, cleared before it runs); one paint per animation frame
 //   (`frameRequest`); `detach` releases the drag, the observer, the resize listener, the frame request, every node and
 //   host class it added, and runs at most once per attach.
+// - Which item shows its toolbar is never decided here (#105): the mount's shell (item-tools.ts) is, and is the only
+//   writer of `data-cms-active`. A list hands it its cells before its first paint and takes them back in `detach`, after
+//   its drag has ended; it reports a drag's start (past `startDrag`'s guards) and end, and its chips' opening and
+//   closing. `data-cms-open` is the list's own: `closeOpen` is the one way it comes off while attached.
 import { KEY_ID, addHostClass, element, isItemKey, removeHostClass, uniqueId } from "./dom.ts";
 import { splitAddress } from "./fields.ts";
+import type { ItemTools } from "./item-tools.ts";
 import { format, type Strings } from "./strings.ts";
 import { paddingBoxOf, valueBands } from "./value-bands.ts";
 
@@ -524,8 +529,11 @@ export function buildListTag(info: ListInfo, strings: Strings, total: number, by
   );
 }
 
-/** Adds the outline, the tag, each item's toolbar and band, and the Add row. */
-export function attachList(record: ListRecord, strings: Strings, handlers: ListHandlers): void {
+/**
+ * Adds the outline, the tag, each item's toolbar and band, and the Add row. `itemTools`: the mount's shell, which shows
+ * one item's toolbar at a time; without it no toolbar shows.
+ */
+export function attachList(record: ListRecord, strings: Strings, handlers: ListHandlers, itemTools?: ItemTools): void {
   record.detach?.();
   const host = record.element;
   const { info, items } = record;
@@ -592,6 +600,7 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
   const startDrag = (event: PointerEvent, item: ItemRecord) => {
     if (event.button !== 0 || endDrag || !handlers.dragStart()) return;
     event.preventDefault();
+    itemTools?.dragStart(item.element);
     const pointer = event.pointerId;
     const node = item.element;
     const parent = node.parentNode;
@@ -720,8 +729,13 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
         // Already released.
       }
       node.classList.remove("cms-item--dragging");
+      itemTools?.dragEnd(event.pointerType);
       settleDrop(outcome);
     };
+  };
+  const closeOpen = () => {
+    for (const other of items) other.element.removeAttribute("data-cms-open");
+    for (const other of toolbars) other?.querySelector(".cms-item__chip")?.setAttribute("aria-expanded", "false");
   };
   items.forEach((item) => {
     const index = ordered.indexOf(item);
@@ -799,9 +813,12 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
     );
     chip.addEventListener("click", () => {
       const opening = !item.element.hasAttribute("data-cms-open");
-      for (const other of items) other.element.removeAttribute("data-cms-open");
-      for (const other of toolbars) other?.querySelector(".cms-item__chip")?.setAttribute("aria-expanded", "false");
-      if (opening) item.element.setAttribute("data-cms-open", "");
+      closeOpen();
+      if (opening) {
+        // Any other list's open one closes too (T9).
+        itemTools?.opened(item.element);
+        item.element.setAttribute("data-cms-open", "");
+      } else itemTools?.closed(item.element);
       chip.setAttribute("aria-expanded", String(opening));
     });
     const tools = element(
@@ -1017,7 +1034,7 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
       });
     });
   };
-  /** The items a value list dresses (its orderable ones), with their band and toolbar. */
+  /** The items the chrome dresses (in a value list its orderable ones), with their band and toolbar. */
   const drawn = items.flatMap((item, index) => {
     const band = bands[index];
     return band ? [{ row: item.element, band, tools: toolbars[index] }] : [];
@@ -1078,10 +1095,17 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
   window.addEventListener("resize", schedule);
   record.paint = paint;
   record.dragging = () => endDrag !== undefined;
+  // Before the first paint, which reads layout: an item active again after a re-dress never fades its toolbar in.
+  const releaseCells = itemTools?.register({
+    element: host,
+    cells: drawn.map(({ row, band, tools }) => ({ element: row, band, tools })),
+    closeOpen,
+  });
   paint();
 
   record.detach = () => {
     endDrag?.("cancel");
+    releaseCells?.();
     observer?.disconnect();
     window.removeEventListener("resize", schedule);
     if (frameRequest !== undefined) cancelAnimationFrame(frameRequest);
