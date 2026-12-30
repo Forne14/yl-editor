@@ -99,7 +99,8 @@ class Sim {
     const found = needsItem(this.state, input, now) ? this.find(point) : undefined;
     const boxes = new Map(
       measures(this.state, found).flatMap((id) => {
-        const box = this.layout.get(id);
+        // As the shell's: an item with no registered cell has no box.
+        const box = this.state.cells.has(id) ? this.layout.get(id) : undefined;
         return box ? [[id, box] as const] : [];
       }),
     );

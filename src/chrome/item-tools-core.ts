@@ -10,10 +10,11 @@
 //   that didn't come back (the item was removed, or its element replaced). A refresh leaves its lists undressed for
 //   longer: `awaited` is the cells it took, and `settle` spares those. Claim: `undress` sets it. Release: each id as its
 //   cell registers again, the rest at `dressed`. A list dressed before that (Done then Edit, a swap) is out of it, so
-//   every event treats it as at any time; only while no cell at all is registered does a pointer event move nothing but
-//   the last point. Bound: the cells registered when the refresh began.
+//   every event treats it as at any time. While no cell is registered nothing special holds either: a pointer event finds
+//   no item, and `dressed` resolves the last one. Bound: the cells registered when the refresh began.
 // - Focus is never remembered (P4): each event comes with what holds it now (`Now`). Only `focusFirst`, whether focus
-//   or a key came after the last pointer event that counted, is state.
+//   or a key came after the last pointer event that counted, is state. It is recorded wherever focus is, with no
+//   registered item too (a list may be undressed while it loads): `activeOf` alone asks whether an item holds focus.
 // - The hold (T4). Claim: only `pointer` starts one, for the hovered item, when that item has a toolbar, isn't dismissed
 //   and still holds the previous point. Release: back in the item, a press, the pointer leaving the hull, the first
 //   pointer event after a scroll, focus entering another item, a dressing, the held cell's release, a drag, a mouse
@@ -355,8 +356,6 @@ function reduce(state: ToolsState, event: ToolsEvent, now: Now, effects: ToolsEf
     case "pointer":
       if (state.dragging !== undefined) return { ...state, last: event.point };
       if (!counts(state, event, now)) return event.press && !event.inTools ? endHold(state) : state;
-      // Undressed by a refresh: only the last point (and the shell's target), for `dressed` to resolve.
-      if (state.awaited && state.cells.size === 0) return { ...state, last: event.point, hovered: undefined };
       return point(state, event);
     case "leave":
       if (state.dragging !== undefined) return state;
@@ -364,8 +363,9 @@ function reduce(state: ToolsState, event: ToolsEvent, now: Now, effects: ToolsEf
     case "scroll":
       return state.hold ? { ...state, hold: { ...state.hold, scrolled: true } } : state;
     case "focus": {
-      if (!event.entered || now.focused === undefined) return state;
-      return { ...(now.focused === state.hovered ? state : endHold(state)), focusFirst: true };
+      if (!event.entered) return state;
+      const stays = now.focused === undefined || now.focused === state.hovered;
+      return { ...(stays ? state : endHold(state)), focusFirst: true };
     }
     case "key": {
       // Dismissing needs the hovered item active and focus outside it, so not through focus, a drag or an open chip.
@@ -381,7 +381,7 @@ function reduce(state: ToolsState, event: ToolsEvent, now: Now, effects: ToolsEf
         const next = endHold(state);
         return next.hovered === undefined ? next : { ...next, dismissed: [...next.dismissed, next.hovered] };
       }
-      return now.focused === undefined ? state : { ...state, focusFirst: true };
+      return { ...state, focusFirst: true };
     }
     case "expire":
       return state.hold?.token === event.token ? endHold(state) : state;
