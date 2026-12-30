@@ -199,6 +199,41 @@ test("in the gap between two items the one whose half holds the pointer shows, a
   await expectOnly(page, second);
 });
 
+// A touch laptop: `(hover: hover)` and a finger. Only Chromium can send a touch without turning hover off (CDP).
+test("a tap in the gap brings a toolbar up without pressing the button under the finger (T11)", async ({
+  page,
+  demo,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", "touch input needs CDP");
+  await demo.openEditor({ lists: true });
+  expect(await page.evaluate(() => matchMedia("(hover: hover)").matches)).toBe(true);
+  await settle(page, TEAM);
+  const ben = item(page, TEAM, 1);
+  const remove = await box(toolbar(ben).locator('[data-action="remove"]'));
+  // The lower half of Remove, still hidden: in Ben's cell, under the line.
+  const at = { x: Math.round(remove.x + remove.width / 2), y: Math.round(remove.y + remove.height - 8) };
+  await page.evaluate(() => {
+    const seen = window as unknown as { clicks: number };
+    seen.clicks = 0;
+    window.addEventListener("click", () => (seen.clicks += 1), true);
+  });
+  const clicks = () => page.evaluate(() => (window as unknown as { clicks: number }).clicks);
+  const cdp = await page.context().newCDPSession(page);
+  const tap = async () => {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...at, id: 1 }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  };
+  await tap();
+  // Not a vacuous pass: the tap's click came.
+  await expect.poll(clicks).toBe(1);
+  await expectOnly(page, ben);
+  await expect(page.locator(`${TEAM} .team__member`)).toHaveCount(2);
+  await tap();
+  await expect(page.locator(`${TEAM} .team__member`)).toHaveCount(1);
+  await cdp.detach();
+});
+
 test.describe("on a touch screen", () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 

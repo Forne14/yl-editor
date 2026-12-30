@@ -26,7 +26,8 @@
 // - Which item shows its toolbar is never decided here (#105): the mount's shell (item-tools.ts) is, and is the only
 //   writer of `data-cms-active`. A list hands it its cells before its first paint and takes them back in `detach`, after
 //   its drag has ended; it reports a drag's start (past `startDrag`'s guards) and end, and its chips' opening and
-//   closing. `data-cms-open` is the list's own: `closeOpen` is the one way it comes off while attached.
+//   closing. Every button of an item's toolbar asks it before acting on a click (`mayPress`, T11); the handle acts on a
+//   press, which began on it. `data-cms-open` is the list's own: `closeOpen` is the one way it comes off while attached.
 import { KEY_ID, addHostClass, element, isItemKey, removeHostClass, uniqueId } from "./dom.ts";
 import { splitAddress } from "./fields.ts";
 import type { ItemTools } from "./item-tools.ts";
@@ -759,6 +760,8 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
     const name = itemName(record, item, strings);
     const position = index + 1;
     const placement = { item: name, position, count: total };
+    /** T11: a press that only brought the toolbar up never also presses one of its buttons. */
+    const mayPress = (click: MouseEvent) => itemTools?.mayPress(click, item.element) ?? true;
     const toolButton = (action: ItemAction, label: string, inert: boolean, reason?: string) => {
       const node = element("button", {
         type: "button",
@@ -770,7 +773,11 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
         tabindex: "-1",
       });
       node.append(icon(action));
-      if (action !== "grip") node.addEventListener("click", () => handlers.act(item, action, node));
+      if (action !== "grip") {
+        node.addEventListener("click", (event) => {
+          if (mayPress(event)) handlers.act(item, action, node);
+        });
+      }
       return node;
     };
     const buttons: HTMLButtonElement[] = [];
@@ -811,7 +818,8 @@ export function attachList(record: ListRecord, strings: Strings, handlers: ListH
         element("span", { class: "cms-item__chip-open", "aria-hidden": "true" }, [strings.itemChipOpen]),
       ],
     );
-    chip.addEventListener("click", () => {
+    chip.addEventListener("click", (event) => {
+      if (!mayPress(event)) return;
       const opening = !item.element.hasAttribute("data-cms-open");
       closeOpen();
       if (opening) {

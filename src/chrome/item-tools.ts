@@ -18,11 +18,16 @@
 //   is all a scroll can end.
 // - Focus is read from `document.activeElement` at each step. `focusin`, a `focusout` to nowhere and a dressing queue
 //   one read per microtask.
+// - The press (T11). Claim: every `pointerdown` while editing replaces it. Release: its click (forgotten in capture,
+//   before any handler, with the answer kept for that event in a `WeakMap`), its `pointercancel`, or Done. A click with
+//   `detail` 0 (a key, assistive technology, `click()`) is no pointer's: it always acts and releases nothing. The press
+//   names its item by id, so it holds no element. Bound: one press.
 // - Bounds. One timer. Per pointer event that counts: at most one pass over the cells of the lists that hold the target
 //   or are inside it, only when the target is in no item; then the boxes of the hovered item when it would change, and
 //   of the dismissed ones. No layout is read while no cell is registered, or for an event the core ignores.
 import {
   cellAt,
+  clickActs,
   initialTools,
   measures,
   needsItem,
@@ -31,6 +36,7 @@ import {
   type ItemId,
   type Now,
   type Point,
+  type Press,
   type Rect,
   type ToolsEffect,
   type ToolsEvent,
@@ -96,6 +102,11 @@ export function createItemTools(host: ItemToolsHost): ItemTools {
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** What the last pointer event that moved `state.last` was on: a refresh resolves the hovered item from the two. */
   let lastTarget: WeakRef<Node> | undefined;
+
+  /** The last pointer press whose click hasn't come. */
+  let press: Press | undefined;
+  /** The press each pointer's click came from, for the button's own handler to ask about. */
+  const pressOf = new WeakMap<Event, Press>();
 
   const ids = new WeakMap<Element, ItemId>();
   let given = 0;
@@ -207,6 +218,11 @@ export function createItemTools(host: ItemToolsHost): ItemTools {
     const { target } = event;
     const point: Point = { x: event.clientX, y: event.clientY };
     const input = { press: event.type === "pointerdown", touch: event.pointerType === "touch", point };
+    if (input.press) {
+      const id = itemOf(target);
+      const own = id !== undefined && cells.get(id)?.tools?.contains(target) === true;
+      press = { pointer: event.pointerId, tools: own ? id : undefined };
+    }
     const at = now();
     const needed = needsItem(state, input, at);
     const found = needed ? itemAt(target, point) : undefined;
@@ -220,6 +236,14 @@ export function createItemTools(host: ItemToolsHost): ItemTools {
     if (!state.editing || event.pointerType !== "mouse" || event.relatedTarget !== null) return;
     lastTarget = undefined;
     step({ type: "leave" });
+  };
+  const onCancel = (event: PointerEvent) => {
+    if (event.pointerId === press?.pointer) press = undefined;
+  };
+  const onClick = (event: MouseEvent) => {
+    if (event.detail === 0 || !press) return;
+    pressOf.set(event, press);
+    press = undefined;
   };
   const onScroll = () => step({ type: "scroll" });
   const onFocusIn = () => {
@@ -245,6 +269,8 @@ export function createItemTools(host: ItemToolsHost): ItemTools {
   document.addEventListener("pointerover", onPointer, true);
   document.addEventListener("pointerdown", onPointer, true);
   document.addEventListener("pointerout", onOut, true);
+  document.addEventListener("pointercancel", onCancel, true);
+  document.addEventListener("click", onClick, true);
   document.addEventListener("focusin", onFocusIn, true);
   document.addEventListener("focusout", onFocusOut, true);
   window.addEventListener("keydown", onKey, true);
@@ -274,13 +300,12 @@ export function createItemTools(host: ItemToolsHost): ItemTools {
     dragEnd: (pointerType) => step({ type: "dragEnd", touch: pointerType === "touch" }),
     opened: (item) => step({ type: "open", id: idFor(item) }),
     closed: (item) => step({ type: "close", id: idFor(item) }),
-    mayPress() {
-      throw new Error("not implemented");
-    },
+    mayPress: (click, item) => clickActs(click.detail !== 0, pressOf.get(click), idFor(item)),
     edit: () => step({ type: "edit" }),
     done() {
       step({ type: "done" });
       lastTarget = undefined;
+      press = undefined;
     },
     undress: () => step({ type: "undress" }),
     dressed() {
@@ -299,6 +324,8 @@ export function createItemTools(host: ItemToolsHost): ItemTools {
       document.removeEventListener("pointerover", onPointer, true);
       document.removeEventListener("pointerdown", onPointer, true);
       document.removeEventListener("pointerout", onOut, true);
+      document.removeEventListener("pointercancel", onCancel, true);
+      document.removeEventListener("click", onClick, true);
       document.removeEventListener("focusin", onFocusIn, true);
       document.removeEventListener("focusout", onFocusOut, true);
       window.removeEventListener("keydown", onKey, true);

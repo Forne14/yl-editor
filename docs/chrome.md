@@ -361,11 +361,12 @@ chrome creates (see docs/paths.md).
   focused item until the pointer moves again. An item counts as pointed at anywhere in its cell (the area that gets the
   tint), so there is no gap to cross on the way to its toolbar, and it keeps the toolbar while the pointer heads for
   it across a neighbour's corner. The pointer turning away, stopping for 300ms or pressing hands over to the item under
-  it. A scroll under a still mouse changes nothing until the mouse moves. While an item is dragged, its toolbar is the
+  it. A tap that brings a toolbar up never also presses the button that appears under it: a button acts on a pointer
+  only when the press began in its toolbar. A scroll under a still mouse changes nothing until the mouse moves. While an item is dragged, its toolbar is the
   one that shows. Escape hides a toolbar that pointing brought up, until the pointer leaves the item and its toolbar;
   it does nothing here while a field, a sheet or a drag uses it, or with focus inside that item. It is one Tab stop (`role="toolbar"`), with Left,
   Right, Home and End between its buttons, and it comes before the item's fields in Tab order. On a device without
-  hover (`@media (hover: none)`) each item shows a chip ("⋯ 2 of 3") on its line instead; tapping it opens the toolbar
+  hover (`@media (hover: none)`) each item shows a chip ("⋯ 2 of 3") on its line instead, and pointing at an item shows nothing; tapping the chip opens the toolbar
   and closes any other open one on the page, and Escape closes it. Known limits: a list its page clips can cut a
   toolbar off; a long, shallow path across a wide column can still lose it; two mounts on one page can show one each.
 - The Add button is the list's last row, in the empty state too ("No artists yet."). Add puts the new item last and

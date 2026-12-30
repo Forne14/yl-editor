@@ -1050,6 +1050,13 @@
   background: var(--cms-list-tint);
 }
 
+/* Before the dragged item's highlight, which wins on an item that is open too (same, zero, specificity). */
+@media (hover: none) {
+  :where(.cms-item[data-cms-open]) > :where(.cms-root).cms-item__band {
+    background: var(--cms-list-tint);
+  }
+}
+
 :where(.cms-root.cms-item__sep) {
   position: absolute;
   top: var(--cms-sep-top);
@@ -1302,10 +1309,6 @@
 
   :where(.cms-item[data-cms-open] > .cms-root.cms-item__tools > .cms-btn) {
     display: inline-flex;
-  }
-
-  :where(.cms-item[data-cms-open]) > :where(.cms-root).cms-item__band {
-    background: var(--cms-list-tint);
   }
 }
 

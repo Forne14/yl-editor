@@ -1,5 +1,5 @@
 // Which list item shows its toolbar (#105, an item's toolbar can be reached by pointer, and only one shows at a time):
-// the rules, pure. The policy is docs/specs/2026-12-105-item-toolbar-policy.md (T1 to T10 and the lifecycle table). No
+// the rules, pure. The policy is docs/specs/2026-12-105-item-toolbar-policy.md (T1 to T12 and the lifecycle table). No
 // DOM, timer or clock here: ids, points and boxes come in, effects go out, and item-tools.ts carries them out.
 //
 // Invariants of the area:
@@ -8,16 +8,21 @@
 // - An id whose cell isn't registered doesn't exist (T2). A list releases its cells and registers them again in one
 //   task when it is dressed again, so `hovered` and `dismissed` outlive a release until `settle`, which drops the ids
 //   that didn't come back (the item was removed, or its element replaced). A refresh leaves its lists undressed for
-//   longer: `refreshing` holds `settle` off until `dressed`.
+//   longer: `awaited` is the cells it took, and `settle` spares those. Claim: `undress` sets it. Release: each id as its
+//   cell registers again, the rest at `dressed`. A list dressed before that (Done then Edit, a swap) is out of it, so
+//   every event treats it as at any time; only while no cell at all is registered does a pointer event move nothing but
+//   the last point. Bound: the cells registered when the refresh began.
 // - Focus is never remembered (P4): each event comes with what holds it now (`Now`). Only `focusFirst`, whether focus
 //   or a key came after the last pointer event that counted, is state.
 // - The hold (T4). Claim: only `pointer` starts one, for the hovered item, when that item has a toolbar, isn't dismissed
 //   and still holds the previous point. Release: back in the item, a press, the pointer leaving the hull, the first
 //   pointer event after a scroll, focus entering another item, a dressing, the held cell's release, a drag, a mouse
 //   leaving the document, Escape, Done, or its timer. The item then hovered is the one the last pointer event found.
-// - Bound: at most one timer, and it runs exactly while a hold does (`finish` derives it from the hold's token). It is
+// - Bound: at most one timer, and it runs exactly while a hold does (`toolsStep` derives it from the hold's token). It is
 //   started again only when the pointer got CLOSER (0.5 px) or more to the toolbar than ever in this hold, so a hold
 //   can't be renewed without end. Each start has a token of its own: a callback with another token does nothing.
+// - Without hover the hovered item is tracked but never active (T12), so hover starting to match only re-evaluates.
+// - A press (T11) is judged by `clickActs` alone. The shell keeps the last one until its click has come: at most one.
 // - The open item is held here so that opening one closes another list's, but counts only without hover (T9). It goes
 //   with its cell: a list that is undressed takes `data-cms-open` off.
 
@@ -73,8 +78,8 @@ export interface Hold {
 
 export interface ToolsState {
   editing: boolean;
-  /** Between a refresh's undressing and its dressing. */
-  refreshing: boolean;
+  /** Between a refresh's undressing and its dressing: the cells it took that haven't registered again. */
+  awaited: ReadonlySet<ItemId> | undefined;
   cells: ReadonlySet<ItemId>;
   /** The hovered item; during a hold, the held one. */
   hovered: ItemId | undefined;
@@ -148,7 +153,7 @@ export type ToolsEffect =
 
 export const initialTools: ToolsState = {
   editing: false,
-  refreshing: false,
+  awaited: undefined,
   cells: new Set(),
   hovered: undefined,
   hold: undefined,
@@ -222,7 +227,7 @@ function counts(state: ToolsState, { press, touch, point }: PointerInput, now: N
 
 /** Whether a pointer event needs the item at its point: false for one that is ignored or only moves the last point. */
 export function needsItem(state: ToolsState, input: PointerInput, now: Now): boolean {
-  return state.editing && !state.refreshing && state.dragging === undefined && counts(state, input, now);
+  return state.editing && state.dragging === undefined && counts(state, input, now);
 }
 
 /** The items whose boxes a pointer event that found `found` is judged by. */
@@ -240,8 +245,8 @@ export interface Press {
 }
 
 /** T11: whether a click on a button in `item`'s toolbar acts. */
-export function clickActs(_byPointer: boolean, _press: Press | undefined, _item: ItemId): boolean {
-  throw new Error("not implemented");
+export function clickActs(byPointer: boolean, press: Press | undefined, item: ItemId): boolean {
+  return !byPointer || press === undefined || press.tools === item;
 }
 
 /** T2: the one active item. An id whose cell isn't registered doesn't exist. */
@@ -249,7 +254,8 @@ function activeOf(state: ToolsState, now: Now): ItemId | undefined {
   if (!state.editing) return undefined;
   const exists = (id: ItemId | undefined) => (id !== undefined && state.cells.has(id) ? id : undefined);
   const focused = exists(now.focused);
-  const hovered = exists(state.hovered);
+  // T12: only where the device hovers.
+  const hovered = now.hoverable ? exists(state.hovered) : undefined;
   return (
     exists(state.dragging) ??
     (now.hoverable ? undefined : exists(state.open)) ??
@@ -302,22 +308,27 @@ function reduce(state: ToolsState, event: ToolsEvent, now: Now, effects: ToolsEf
     case "edit":
       return { ...state, editing: true };
     case "done":
-      return { ...initialTools, cells: state.cells, refreshing: state.refreshing, token: state.token };
+      return { ...initialTools, cells: state.cells, awaited: state.awaited, token: state.token };
     case "undress":
-      return { ...endHold(state), refreshing: true };
+      return { ...endHold(state), awaited: new Set([...(state.awaited ?? []), ...state.cells]) };
     case "dressed":
       return {
         ...state,
-        refreshing: false,
+        awaited: undefined,
         hovered: state.editing ? event.found : undefined,
         hold: undefined,
         dismissed: state.dismissed.filter((id) => state.cells.has(id)),
       };
     case "register": {
-      const next = { ...endHold(state), cells: new Set([...state.cells, ...event.ids]) };
-      return state.editing && state.refreshing && event.inside !== undefined
-        ? { ...next, hovered: event.inside }
-        : next;
+      const { awaited } = state;
+      const next = {
+        ...endHold(state),
+        cells: new Set([...state.cells, ...event.ids]),
+        awaited: awaited && new Set([...awaited].filter((id) => !event.ids.includes(id))),
+      };
+      // Back from a refresh: active before its list's first paint when the last target is in it (P6).
+      const back = event.inside !== undefined && event.ids.includes(event.inside) && awaited?.has(event.inside);
+      return state.editing && back ? { ...next, hovered: event.inside } : next;
     }
     case "release": {
       const gone = new Set(event.ids);
@@ -330,13 +341,13 @@ function reduce(state: ToolsState, event: ToolsEvent, now: Now, effects: ToolsEf
       };
     }
     case "settle": {
-      if (state.refreshing) return state;
-      const kept = (id: ItemId | undefined) => (id !== undefined && state.cells.has(id) ? id : undefined);
+      const stays = (id: ItemId) => state.cells.has(id) || state.awaited?.has(id) === true;
+      const kept = (id: ItemId | undefined) => (id !== undefined && stays(id) ? id : undefined);
       return {
         ...state,
         hovered: kept(state.hovered),
         hold: state.hold && { ...state.hold, found: kept(state.hold.found) },
-        dismissed: state.dismissed.filter((id) => state.cells.has(id)),
+        dismissed: state.dismissed.filter(stays),
       };
     }
   }
@@ -345,7 +356,8 @@ function reduce(state: ToolsState, event: ToolsEvent, now: Now, effects: ToolsEf
     case "pointer":
       if (state.dragging !== undefined) return { ...state, last: event.point };
       if (!counts(state, event, now)) return event.press && !event.inTools ? endHold(state) : state;
-      if (state.refreshing) return { ...state, last: event.point, hovered: undefined };
+      // Undressed by a refresh: only the last point (and the shell's target), for `dressed` to resolve.
+      if (state.awaited && state.cells.size === 0) return { ...state, last: event.point, hovered: undefined };
       return point(state, event);
     case "leave":
       if (state.dragging !== undefined) return state;
