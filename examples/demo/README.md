@@ -41,6 +41,13 @@ store's `readyAfterPolls`, and answer a render of kind video: the uploaded file 
 fixed poster. `public/video/other.mp4` is a second clip for the specs to upload. Visitors
 see the published versions and no `data-edit-*` attributes, script or stylesheet; editors see drafts.
 
+## SEO panel
+
+`&seo=1` (`/?edit=1&seo=1`) adds the host's own "SEO" panel to the bar (`public/seo-panel.js`, #98). It edits
+`seoTitle` and `seoDescription` of `pages/about`, which the page doesn't show, and the About heading, which it does,
+through `api.document`, `writeField` and `writeFields` with `basedOn`. A refused save keeps the typed text; after a
+conflict the panel reads the page again and shows what is stored now beside each field that changed.
+
 ## Host theme
 
 `&theme=editorial` (`/?edit=1&theme=editorial`) links `/themes/editorial.css`, the example host theme from
