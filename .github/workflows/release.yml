@@ -1,19 +1,25 @@
 name: release
 
-# Tags a release from main, by hand only: `gh workflow run release --ref main -f tag=vX.Y.Z -f dry_run=false`.
-# A dry run (the default) does everything except tag and push.
+# Tags a release on GitHub, started by hand. The steps are in README.md → Releasing.
 #
-# When it goes red: nothing is pushed until the last step, and that step pushes one new tag without force, so a red run
-# leaves no tag behind and can be started again. It never retries. To stop a run, cancel it before the last step.
+# Two jobs, because npm packages run code: `build` runs them and can only read the repo; `push` can write to it and runs
+# no npm and nothing from the repo. A rehearsal (the default) stops after `build`.
+#
+# It never retries and never forces. Red or cancelled before the push leaves no tag. If it ends badly after that, look
+# with `git ls-remote --tags origin` before starting again.
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "The tag, vX.Y.Z: it must match package.json and a dated changelog section"
+        description: "The tag, vX.Y.Z, matching package.json"
+        required: true
+        type: string
+      sha:
+        description: "The full commit to release: it must be the tip of main, with a green verify run that ran e2e"
         required: true
         type: string
       dry_run:
-        description: "Rehearse: everything except the tag and the push"
+        description: "Rehearse: everything except the push"
         type: boolean
         default: true
 
@@ -21,32 +27,40 @@ concurrency:
   group: release
   cancel-in-progress: false
 
-permissions:
-  actions: read
-  contents: write
+permissions: {}
+
+env:
+  TAG: ${{ inputs.tag }}
+  SHA: ${{ inputs.sha }}
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      TAG: ${{ inputs.tag }}
+    permissions:
+      actions: read
+      contents: read
     steps:
-      - name: Only from main
-        if: github.ref != 'refs/heads/main'
+      - name: The named commit is the tip of main
         run: |
-          echo "::error::start this from main, not $GITHUB_REF"
-          exit 1
-      # scripts/release.mjs runs no browser tests, so this commit needs its own green `verify` run. That run includes
-      # e2e unless scripts/ci-scope.ts found that nothing in the push can reach it.
-      - name: This commit's checks are green
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::start this from main, not $GITHUB_REF"; exit 1; }
+          [ "$SHA" = "$GITHUB_SHA" ] || { echo "::error::main is at $GITHUB_SHA, not $SHA"; exit 1; }
+      # A push that cannot reach e2e skips it and is still green (scripts/ci-scope.ts), so look at the e2e job itself.
+      - name: Its latest verify run is green, e2e included
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          green="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow verify.yml --branch main --commit "$GITHUB_SHA" \
-            --status success --json databaseId --jq length)"
-          [ "$green" -gt 0 ] || { echo "::error::no green verify run for $GITHUB_SHA"; exit 1; }
-      # No credentials stay in the checkout: install scripts and tests run before the push and never see the token.
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/verify.yml/runs?head_sha=$SHA&branch=main&per_page=1" \
+            --jq '.workflow_runs[0] | select(.conclusion == "success") | .id')"
+          e2e=""
+          if [ -n "$run" ]; then
+            e2e="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" \
+              --jq '.jobs[] | select(.name == "e2e") | .conclusion')"
+          fi
+          [ "$e2e" = success ] || {
+            echo "::error::no green verify run with e2e for $SHA. Start one: gh workflow run verify --ref main"
+            exit 1
+          }
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -56,17 +70,44 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # The tag exists only on this runner until `push` takes it from the bundle.
       - name: Verify, build and tag
-        env:
-          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [ "$DRY_RUN" = "false" ]; then npm run release -- "$TAG"; else npm run release -- "$TAG" --dry-run; fi
-      - name: Push the tag
-        if: ${{ !inputs.dry_run }}
-        env:
-          GH_TOKEN: ${{ github.token }}
+          npm run release -- "$TAG"
+          git bundle create "$RUNNER_TEMP/release.bundle" "refs/tags/$TAG" "^$SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle
+          path: ${{ runner.temp }}/release.bundle
+          if-no-files-found: error
+          retention-days: 7
+
+  push:
+    needs: build
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-bundle
+          path: ${{ runner.temp }}
+      - name: The tag is the named commit plus dist/, and nothing else
         run: |
-          git -c credential.helper='!gh auth git-credential' push origin "refs/tags/$TAG:refs/tags/$TAG"
-          echo "Released $TAG from $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"
+          git fetch "$RUNNER_TEMP/release.bundle" "refs/tags/$TAG:refs/tags/$TAG"
+          [ "$(git rev-list --parents -n 1 "$TAG" | cut -d' ' -f2-)" = "$SHA" ] || {
+            echo "::error::$TAG is not one commit on top of $SHA"
+            exit 1
+          }
+          other="$(git diff --name-only "$SHA" "$TAG" -- ':(exclude)dist')"
+          [ -z "$other" ] || { echo "::error::$TAG changes more than dist/: $other"; exit 1; }
+      - name: Push the tag
+        run: git push origin "refs/tags/$TAG:refs/tags/$TAG"
