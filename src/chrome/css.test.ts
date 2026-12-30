@@ -203,6 +203,14 @@ describe("which item shows its toolbar is the attribute's to say (#105)", () => 
     );
   });
 
+  test("a dragged item's highlight comes after every other band background: an open item keeps it by touch", () => {
+    const bands = rules.filter((rule) => rule.selector.includes(".cms-item__band") && /\bbackground:/.test(rule.body));
+    expect(bands.length).toBeGreaterThan(2);
+    // All at zero specificity: the last one wins.
+    expect(bands.at(-1)?.selector).toBe(":where(.cms-item--dragging) > :where(.cms-root).cms-item__band");
+    expect(bands.at(-1)?.body).toContain("var(--cms-accent) 16%");
+  });
+
   test("an open item's tint, tier and buttons apply only without hover", () => {
     const outside = css.replace(/@media \(hover: none\)\s*\{[\s\S]*?\n\}/g, "");
     const open = [...outside.matchAll(/([^{}]*\[data-cms-open\][^{}]*)\{/g)].map((match) => (match[1] ?? "").trim());

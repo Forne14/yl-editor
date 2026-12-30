@@ -299,6 +299,67 @@ test("a drag keeps its item active whatever the pointer is over (T8)", () => {
   expect(active()).toEqual([item(list, 1)]);
 });
 
+describe("a press must begin in the toolbar (T11)", () => {
+  let answers: boolean[];
+  /** A list whose last button asks the shell, as the list's own buttons do. */
+  const asking = () => {
+    const list = build(2);
+    tools.register(list);
+    answers = [];
+    const button = item(list, 1).querySelector("[tabindex='0']") as HTMLButtonElement;
+    button.addEventListener("click", (event) => answers.push(tools.mayPress(event, item(list, 1))));
+    return { list, button };
+  };
+  /** A pointer's click: `detail` counts its presses. A key's, and `click()`'s, is 0. */
+  const click = (target: Element) =>
+    target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+
+  test.each([
+    ["a tap", "touch", ["pointerdown"]],
+    ["a hoverless pen", "pen", ["pointerover", "pointerdown"]],
+  ] as const)(
+    "%s in the gap brings the toolbar up and presses nothing in it; the next one does",
+    (_name, type, events) => {
+      const { list, button } = asking();
+      for (const event of events) pointer(event, list.element, 210, 105, { pointerType: type });
+      expect(active()).toEqual([item(list, 1)]);
+      click(button);
+      pointer("pointerdown", button, 210, 105, { pointerType: type });
+      click(button);
+      expect(answers).toEqual([false, true]);
+    },
+  );
+
+  test("the press is forgotten once its click has come, wherever that was", () => {
+    const { list, button } = asking();
+    pointer("pointerdown", list.element, 210, 105);
+    click(list.element);
+    click(button);
+    expect(answers).toEqual([true]);
+  });
+
+  test("a press with no click of its own never stops a key's click or click()", () => {
+    const { list, button } = asking();
+    pointer("pointerdown", list.element, 210, 105);
+    button.click();
+    expect(answers).toEqual([true]);
+    // Nor did that click use the press up: its own still comes.
+    click(button);
+    expect(answers).toEqual([true, false]);
+  });
+
+  test("a cancelled press is forgotten", () => {
+    const { list, button } = asking();
+    pointer("pointerdown", list.element, 210, 105, { pointerId: 7 });
+    pointer("pointercancel", list.element, 210, 105, { pointerId: 8 });
+    click(button);
+    pointer("pointerdown", list.element, 210, 105, { pointerId: 7 });
+    pointer("pointercancel", list.element, 210, 105, { pointerId: 7 });
+    click(button);
+    expect(answers).toEqual([false, true]);
+  });
+});
+
 test("opening an item asks the list with the other open one to close it (T9)", () => {
   hover.matches = false;
   const one = build(1);

@@ -232,6 +232,18 @@ export function measures(state: ToolsState, found: ItemId | undefined): ItemId[]
   return [...ids];
 }
 
+/** The last `pointerdown`, until its click has come. */
+export interface Press {
+  pointer: number;
+  /** The item whose toolbar it landed in, if any. */
+  tools: ItemId | undefined;
+}
+
+/** T11: whether a click on a button in `item`'s toolbar acts. */
+export function clickActs(_byPointer: boolean, _press: Press | undefined, _item: ItemId): boolean {
+  throw new Error("not implemented");
+}
+
 /** T2: the one active item. An id whose cell isn't registered doesn't exist. */
 function activeOf(state: ToolsState, now: Now): ItemId | undefined {
   if (!state.editing) return undefined;

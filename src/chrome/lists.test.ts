@@ -3099,6 +3099,48 @@ describe("one item's toolbar shows at a time (#105)", () => {
     expect(active()).toEqual([]);
   });
 
+  test("a tap beside an item whose click lands on Remove removes nothing (T11); Enter and a tap on Remove do", async () => {
+    listAttrs = { ...listAttrs, min: 0 };
+    document.body.innerHTML = `<main id="page">${renderList()}</main>`;
+    await mount();
+    const click = (target: Element) =>
+      target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    point(list(), "pointerdown", { pointerType: "touch" });
+    click(toolButton(1, "remove"));
+    await settle();
+    expect(names()).toEqual(["Mara", "Tobias"]);
+    point(list(), "pointerdown", { pointerType: "touch" });
+    toolButton(1, "remove").click();
+    await settle();
+    expect(names()).toEqual(["Mara"]);
+    point(toolButton(0, "remove"), "pointerdown", { pointerType: "touch" });
+    click(toolButton(0, "remove"));
+    await settle();
+    expect(names()).toEqual([]);
+  });
+
+  test("Done then Edit while a refresh loads: the hovered item shows its toolbar", async () => {
+    await mount();
+    const real = globalThis.fetch;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+      await gate;
+      return real(input, init);
+    });
+    const refreshed = handle?.api.refresh();
+    doneButton()?.click();
+    await settle();
+    document.querySelector<HTMLButtonElement>(".cms-enter")?.click();
+    point(field(1));
+    expect(active()).toEqual([items()[1]]);
+    release();
+    await refreshed;
+    expect(active()).toEqual([items()[1]]);
+  });
+
   test("opening a chip closes the open one of another list", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query.includes("hover: none"),

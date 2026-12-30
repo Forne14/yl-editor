@@ -4,6 +4,7 @@
 import { describe, expect, test } from "vitest";
 import {
   cellAt,
+  clickActs,
   CLOSER,
   HOLD_MS,
   inHull,
@@ -293,7 +294,8 @@ describe("T4: heading for the toolbar", () => {
         s.hoverable = false;
         heading(s.start()).press({ x: 170, y: 95 }, true);
       },
-      active: A,
+      active: undefined,
+      hovered: A,
       held: false,
     },
     {
@@ -583,6 +585,81 @@ describe("T9: touch", () => {
     sim.send({ type: "hover", chip: A });
     expect(sim.stops).toEqual([]);
   });
+});
+
+describe("T11: a press must begin in the toolbar", () => {
+  test.each([
+    ["a pointer's click whose press began in this toolbar acts", true, { pointer: 1, tools: A }, true],
+    ["one whose press began outside every toolbar doesn't", true, { pointer: 1, tools: undefined }, false],
+    ["one whose press began in another item's toolbar doesn't", true, { pointer: 1, tools: B }, false],
+    ["a click with no press before it acts", true, undefined, true],
+    ["a key's click acts, whatever was pressed before it", false, { pointer: 1, tools: undefined }, true],
+  ] as const)("%s", (_name, byPointer, press, acts) => {
+    expect(clickActs(byPointer, press, A)).toBe(acts);
+  });
+});
+
+describe("T12: without hover the hovered item is never the active one", () => {
+  const hoverless = (run: (sim: Sim) => unknown) => (sim: Sim) => {
+    sim.hoverable = false;
+    run(sim);
+  };
+  table([
+    { name: "a mouse or pen over an item", run: hoverless((s) => s.start().move(inB)), active: undefined, hovered: B },
+    { name: "it leaves the focused item active", run: hoverless((s) => s.start().focus(A).move(inB)), active: A },
+    {
+      name: "a drag by mouse there leaves no item active once it ends",
+      run: hoverless((s) => s.start().send({ type: "dragStart", id: A }).send({ type: "dragEnd", touch: false })),
+      active: undefined,
+    },
+    {
+      name: "hover ending takes it off",
+      run: (s) => {
+        s.start().move(inB);
+        s.hoverable = false;
+        s.send({ type: "hover", chip: undefined });
+      },
+      active: undefined,
+    },
+  ]);
+});
+
+describe("lists dressed while a refresh loads work as at any time", () => {
+  /** A refresh undresses the lists; Done then Edit dresses them before the load ends. */
+  const loading = (sim: Sim) => sim.start().send({ type: "undress" }).release(A, B, C).send({ type: "settle" });
+  const editedAgain = (sim: Sim) => loading(sim).send({ type: "done" }).start();
+  table([
+    { name: "a pointer event finds the hovered item", run: (s) => editedAgain(s).move(inB), active: B },
+    { name: "heading for the toolbar holds it", run: (s) => heading(editedAgain(s)), active: B, held: true },
+    {
+      name: "a dismissed item shows again after leaving and coming back",
+      run: (s) => editedAgain(s).move(inB).escape().move(inA, inB),
+      active: B,
+      dismissed: [],
+    },
+    {
+      name: "an item removed and put back by Undo isn't hovered",
+      run: (s) => editedAgain(s).move(inB).redress([A, B, C], [A, C]).redress([A, C], [A, B, C]),
+      active: undefined,
+      hovered: undefined,
+    },
+    {
+      name: "an item removed while dismissed is no longer dismissed when Undo puts it back",
+      run: (s) => editedAgain(s).move(inB).escape().redress([A, B, C], [A, C]).redress([A, C], [A, B, C]),
+      active: undefined,
+      dismissed: [],
+    },
+    {
+      name: "with no cell registered an event leaves focus first and the dismissed items alone",
+      run: (s) => {
+        s.start().move(inB).escape().focus(A).send({ type: "undress" }).release(A, B, C).move(inC);
+        s.register(A, B, C).send({ type: "dressed", found: C });
+      },
+      active: A,
+      hovered: C,
+      dismissed: [B],
+    },
+  ]);
 });
 
 describe("the lifecycle table", () => {

@@ -60,6 +60,8 @@ export interface ItemTools {
   /** The item's chip opened its toolbar: any other list's open one closes. */
   opened(item: HTMLElement): void;
   closed(item: HTMLElement): void;
+  /** Whether a click on a button of the item's toolbar acts: a pointer's only when its press began there (T11). */
+  mayPress(click: MouseEvent, item: HTMLElement): boolean;
   edit(): void;
   /** Before the lists' detach. */
   done(): void;
@@ -272,6 +274,9 @@ export function createItemTools(host: ItemToolsHost): ItemTools {
     dragEnd: (pointerType) => step({ type: "dragEnd", touch: pointerType === "touch" }),
     opened: (item) => step({ type: "open", id: idFor(item) }),
     closed: (item) => step({ type: "close", id: idFor(item) }),
+    mayPress() {
+      throw new Error("not implemented");
+    },
     edit: () => step({ type: "edit" }),
     done() {
       step({ type: "done" });
