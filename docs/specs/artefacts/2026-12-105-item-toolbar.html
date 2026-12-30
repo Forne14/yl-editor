@@ -1,0 +1,4303 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Item toolbar: reach and one at a time (#105)</title>
+    <meta
+      name="claude:search"
+      content="A clickable prototype of the toolbar that appears over a list item while editing a web page. Switch between ways of reaching it with the pointer, watch a drawn cursor try each path, compare the measured results, then copy your picks."
+    />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@600&display=swap"
+    />
+    <style>
+      /*
+ * @yl/editor/chrome stylesheet.
+ *
+ * TOKENS. Every visual value is a --cms-* custom property declared in the token blocks below, on the chrome's
+ * surfaces (.cms-root) and on each highlighted host element (.cms-field), which lives in the host page outside
+ * .cms-root. A host restyles the chrome from its own stylesheet:
+ *
+ *   .cms-root, .cms-field { --cms-accent: #c2410c; --cms-font: "Inter", sans-serif; }
+ *
+ * Every rule is wrapped in :where(), so it has zero specificity and any host selector wins without a fight.
+ * Outside the token blocks there are no raw colours, pixel sizes or radii.
+ *
+ * SAFE AREA. A surface keeps max(its gap token, env(safe-area-inset-X)) from each edge of the window it is held to. The
+ * popover and the toolbar also follow a field: the chrome passes the field's rendered place in custom properties, and a
+ * transform holds the surface inside the window, its percentages being the surface's own rendered size.
+ */
+
+      :where(.cms-root, .cms-field) {
+        --cms-font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+        --cms-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        --cms-size-sm: 0.8125rem;
+        --cms-size-md: 0.9375rem;
+        --cms-line: 1.4;
+        --cms-bg: #ffffff;
+        --cms-fg: #16181d;
+        --cms-muted: #5b6170;
+        --cms-border: #d5d8e0;
+        --cms-input-border: #878c98;
+        --cms-accent: #2557d6;
+        --cms-accent-fg: #ffffff;
+        --cms-danger: #b42318;
+        --cms-success: #1f7a45;
+        --cms-warning: #a15c07;
+        --cms-outline: 2px dashed #2557d6;
+        --cms-radius: 6px;
+        --cms-space-1: 4px;
+        --cms-space-2: 8px;
+        --cms-space-3: 12px;
+        --cms-space-4: 16px;
+        --cms-space-5: 24px;
+        --cms-shadow: 0 8px 28px rgb(15 18 30 / 18%);
+        --cms-z: 1000;
+        --cms-control-h: 44px;
+        --cms-sheet-max-h: 70vh;
+        /* The toast's widest, before the window less its gaps. A theme sets this, not max-width, to keep the window clamp. */
+        --cms-toast-max-w: 40rem;
+        --cms-list-pad: 12px;
+        --cms-list-line: thin dashed var(--cms-accent);
+        --cms-list-tint: color-mix(in srgb, var(--cms-accent) 7%, transparent);
+      }
+
+      @media not all {
+        :where(.cms-root, .cms-field) {
+          --cms-bg: #1b1d24;
+          --cms-fg: #f3f4f8;
+          --cms-muted: #aab0bf;
+          --cms-border: #3a3e4a;
+          --cms-input-border: #6e7383;
+          --cms-accent: #6b9bff;
+          --cms-accent-fg: #0b1020;
+          --cms-danger: #ff8a7a;
+          --cms-success: #5fd394;
+          --cms-warning: #f0b429;
+          --cms-outline: 2px dashed #6b9bff;
+          --cms-shadow: 0 10px 30px rgb(0 0 0 / 45%);
+        }
+      }
+
+      /* ---------- Fields: the host's own elements while editing ---------- */
+
+      :where(.cms-field) {
+        outline: var(--cms-outline);
+        outline-offset: var(--cms-space-1);
+        border-radius: var(--cms-radius);
+        cursor: text;
+      }
+
+      :where(.cms-field:hover, .cms-field:focus-visible) {
+        outline-color: var(--cms-fg);
+      }
+
+      :where(.cms-field--editing) {
+        outline-style: solid;
+        outline-color: var(--cms-accent);
+      }
+
+      :where(.cms-field--locked) {
+        outline-color: var(--cms-muted);
+        cursor: not-allowed;
+      }
+
+      :where(.cms-field--saving) {
+        outline-color: var(--cms-warning);
+      }
+
+      :where(.cms-field--failed) {
+        outline-style: solid;
+        outline-color: var(--cms-danger);
+      }
+
+      /* ---------- Shared surfaces ---------- */
+
+      :where(.cms-root) {
+        font-family: var(--cms-font);
+        font-size: var(--cms-size-md);
+        line-height: var(--cms-line);
+        color: var(--cms-fg);
+      }
+
+      /* The one rule with real specificity: a hidden surface stays hidden whatever display a host gives it. */
+      .cms-root [hidden] {
+        display: none;
+      }
+
+      :where(.cms-root *, .cms-root *::before, .cms-root *::after) {
+        box-sizing: border-box;
+      }
+
+      :where(.cms-btn) {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: var(--cms-space-1);
+        min-height: var(--cms-control-h);
+        min-width: var(--cms-control-h);
+        padding: 0 var(--cms-space-3);
+        border: thin solid var(--cms-border);
+        border-radius: var(--cms-radius);
+        background: var(--cms-bg);
+        color: var(--cms-fg);
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      :where(.cms-btn--primary) {
+        border-color: var(--cms-accent);
+        background: var(--cms-accent);
+        color: var(--cms-accent-fg);
+      }
+
+      :where(.cms-btn--danger) {
+        border-color: var(--cms-danger);
+        color: var(--cms-danger);
+      }
+
+      :where(.cms-btn--ghost) {
+        background: transparent;
+      }
+
+      :where(.cms-btn:disabled) {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      /*
+ * Date inputs need :focus-within: Chromium focuses a segment inside the input's shadow tree and WebKit doesn't match
+ * :focus-visible on them, so neither would draw a ring otherwise.
+ */
+      :where(
+        .cms-root :focus-visible,
+        .cms-field:focus-visible,
+        .cms-root input:is([type="date"], [type="datetime-local"]):focus-within
+      ) {
+        outline: medium solid var(--cms-accent);
+        outline-offset: var(--cms-space-1);
+      }
+
+      /* The focus rule's `outline` shorthand comes last and would paint the accent; keep the state's colour while focused. */
+      :where(.cms-field--saving:focus-visible) {
+        outline-color: var(--cms-warning);
+      }
+
+      :where(.cms-field--failed:focus-visible) {
+        outline-color: var(--cms-danger);
+      }
+
+      /* A background upload that is ready waits for the editor's word: solid, in the success colour, also while focused. */
+      :where(.cms-field[data-cms-state="ready"], .cms-field[data-cms-state="ready"]:focus-visible) {
+        outline-style: solid;
+        outline-color: var(--cms-success);
+      }
+
+      :where(.cms-input) {
+        min-height: var(--cms-control-h);
+        width: 100%;
+        padding: 0 var(--cms-space-2);
+        border: thin solid var(--cms-input-border);
+        border-radius: var(--cms-radius);
+        background: var(--cms-bg);
+        color: var(--cms-fg);
+        font: inherit;
+      }
+
+      /* Without a rule the browser paints a placeholder in its own grey, which no token reaches. */
+      :where(.cms-root .cms-input)::placeholder {
+        color: var(--cms-muted);
+        opacity: 1;
+      }
+
+      /* WebKit ignores min-height on a native select but honours height. */
+      :where(select.cms-input) {
+        height: var(--cms-control-h);
+      }
+
+      :where(.cms-muted) {
+        color: var(--cms-muted);
+      }
+
+      :where(.cms-error) {
+        color: var(--cms-danger);
+      }
+
+      :where(.cms-visually-hidden, .cms-live) {
+        position: absolute;
+        inline-size: 1em;
+        block-size: 1em;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+
+      /* ---------- Bar ---------- */
+
+      :where(.cms-bar) {
+        position: fixed;
+        right: max(var(--cms-space-4), env(safe-area-inset-right));
+        bottom: max(var(--cms-space-4), env(safe-area-inset-bottom));
+        left: max(var(--cms-space-4), env(safe-area-inset-left));
+        z-index: var(--cms-z);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--cms-space-2) var(--cms-space-4);
+        padding: var(--cms-space-2) var(--cms-space-4);
+        border-radius: var(--cms-radius);
+        background: var(--cms-bg);
+        box-shadow: var(--cms-shadow);
+      }
+
+      :where(.cms-bar__state) {
+        display: grid;
+        flex: 1 1 18em;
+        min-width: 0;
+      }
+
+      :where(.cms-bar__changes) {
+        color: var(--cms-muted);
+        font-size: var(--cms-size-sm);
+      }
+
+      :where(.cms-bar__scheduled) {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--cms-space-2);
+        margin: 0;
+        color: var(--cms-warning);
+      }
+
+      :where(.cms-bar__actions) {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--cms-space-2);
+      }
+
+      :where(.cms-enter) {
+        position: fixed;
+        right: max(var(--cms-space-4), env(safe-area-inset-right));
+        bottom: max(var(--cms-space-4), env(safe-area-inset-bottom));
+        z-index: var(--cms-z);
+        box-shadow: var(--cms-shadow);
+      }
+
+      /* ---------- Badge ---------- */
+
+      :where(.cms-badge) {
+        position: fixed;
+        top: var(--cms-badge-top, 0);
+        left: var(--cms-badge-left, 0);
+        z-index: var(--cms-z);
+        transform: translateY(calc(-100% - var(--cms-space-1)));
+        padding: var(--cms-space-1) var(--cms-space-2);
+        border-radius: var(--cms-radius);
+        background: var(--cms-accent);
+        color: var(--cms-accent-fg);
+        font-size: var(--cms-size-sm);
+        white-space: nowrap;
+        pointer-events: none;
+      }
+
+      :where(.cms-badge--locked) {
+        background: var(--cms-muted);
+        color: var(--cms-bg);
+      }
+
+      /* "{label} · ready to save": a background upload waiting for the editor's word. */
+      :where(.cms-root .cms-badge--ready) {
+        background: var(--cms-success);
+        color: var(--cms-bg);
+      }
+
+      /* A Publish sheet row's "not ready" block: the host's messages, each with Go to field (#84). */
+      :where(.cms-root .cms-readiness) {
+        margin-block-start: var(--cms-space-2);
+        padding-inline-start: var(--cms-space-3);
+        border-inline-start: medium solid var(--cms-warning);
+        font-size: var(--cms-size-sm);
+      }
+
+      :where(.cms-root .cms-readiness__title) {
+        display: flex;
+        align-items: center;
+        gap: var(--cms-space-2);
+        margin: 0;
+        color: var(--cms-warning);
+        font-weight: 600;
+      }
+
+      :where(.cms-root .cms-readiness__list) {
+        display: grid;
+        gap: var(--cms-space-1);
+        margin: var(--cms-space-1) 0 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      :where(.cms-root .cms-readiness__item) {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--cms-space-1) var(--cms-space-3);
+      }
+
+      :where(.cms-root .cms-readiness__text) {
+        flex: 1 1 10em;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+
+      /* ---------- Toast ---------- */
+
+      :where(.cms-root .cms-toast) {
+        position: fixed;
+        top: max(var(--cms-space-4), env(safe-area-inset-top));
+        left: 50%;
+        z-index: var(--cms-z);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--cms-space-2) var(--cms-space-3);
+        /* As wide as its content, so its centring doesn't halve the room it wraps in. Centred, so the larger side inset counts
+   * on both sides. */
+        width: max-content;
+        max-width: min(
+          var(--cms-toast-max-w),
+          100vw - 2 * max(var(--cms-space-4), env(safe-area-inset-left), env(safe-area-inset-right))
+        );
+        padding: var(--cms-space-2) var(--cms-space-4);
+        transform: translateX(-50%);
+        border-radius: var(--cms-radius);
+        border-inline-start: medium solid var(--cms-accent);
+        background: var(--cms-bg);
+        box-shadow: var(--cms-shadow);
+      }
+
+      :where(.cms-root .cms-toast[data-kind="saving"]) {
+        border-inline-start-color: var(--cms-warning);
+      }
+
+      :where(.cms-root .cms-toast[data-kind="saved"]) {
+        border-inline-start-color: var(--cms-success);
+      }
+
+      :where(.cms-root .cms-toast[data-kind="error"]) {
+        border-inline-start-color: var(--cms-danger);
+      }
+
+      :where(.cms-root .cms-toast__message) {
+        margin: 0;
+        /* A word wider than the cap (a URL, a path) wraps rather than running out of the toast. */
+        overflow-wrap: anywhere;
+      }
+
+      :where(.cms-toast__actions, .cms-popover__actions, .cms-sheet__actions) {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--cms-space-2);
+      }
+
+      /* A toast with no buttons has no actions row, nor the gap before it. */
+      :where(.cms-root .cms-toast__actions:empty) {
+        display: none;
+      }
+
+      /* ---------- Sheet and panels ---------- */
+
+      :where(.cms-sheet) {
+        position: fixed;
+        right: max(var(--cms-space-4), env(safe-area-inset-right));
+        /* Two controls and a gap up, or the bar's height (--cms-bar-h, from the chrome, B18) and a gap each side when the
+   * bar is taller (the slide index row, the schedule line), then what the inset lifts the bar. Its height then stops
+   * at the top inset: the same sum, from 100%. */
+        bottom: calc(
+          max(var(--cms-control-h) * 2 + var(--cms-space-5), var(--cms-bar-h, 0rem) + 2 * var(--cms-space-4)) +
+            max(0rem, env(safe-area-inset-bottom) - var(--cms-space-4))
+        );
+        z-index: var(--cms-z);
+        width: min(
+          28em,
+          100vw - max(var(--cms-space-4), env(safe-area-inset-left)) -
+            max(var(--cms-space-4), env(safe-area-inset-right))
+        );
+        max-height: min(
+          var(--cms-sheet-max-h),
+          100% - max(var(--cms-control-h) * 2 + var(--cms-space-5), var(--cms-bar-h, 0rem) + 2 * var(--cms-space-4)) -
+            max(0rem, env(safe-area-inset-bottom) - var(--cms-space-4)) - env(safe-area-inset-top)
+        );
+        overflow: auto;
+        padding: var(--cms-space-4);
+        border-radius: var(--cms-radius);
+        background: var(--cms-bg);
+        box-shadow: var(--cms-shadow);
+      }
+
+      :where(.cms-sheet__header) {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--cms-space-3);
+        margin-bottom: var(--cms-space-3);
+      }
+
+      :where(.cms-sheet__title) {
+        margin: 0;
+        font-size: var(--cms-size-md);
+      }
+
+      :where(.cms-sheet__body) {
+        display: grid;
+        gap: var(--cms-space-3);
+      }
+
+      /* The chrome's own lists, in its surfaces. A host list carries .cms-list too while it is dressed, and is never inside a
+ * .cms-root: it keeps its own layout. Two :where()s, not one with a descendant inside, so engines that skip a combinator
+ * inside :where() still match it. */
+      :where(.cms-root) :where(.cms-list) {
+        display: grid;
+        gap: var(--cms-space-2);
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      :where(.cms-diff) {
+        margin-block-start: var(--cms-space-1);
+        font-size: var(--cms-size-sm);
+        overflow-wrap: anywhere;
+      }
+
+      :where(.cms-diff p) {
+        margin: 0;
+      }
+
+      :where(.cms-root .cms-diff code) {
+        font-family: var(--cms-font-mono);
+      }
+
+      :where(.cms-field-label) {
+        display: grid;
+        gap: var(--cms-space-1);
+        margin-block: var(--cms-space-3);
+        font-size: var(--cms-size-sm);
+      }
+
+      :where(.cms-revisions time) {
+        color: var(--cms-muted);
+        font-size: var(--cms-size-sm);
+      }
+
+      /* ---------- Widgets ---------- */
+
+      /* A .cms-root itself, so content-box: its padding is outside its width, which leaves room for it. */
+      :where(.cms-popover) {
+        position: absolute;
+        top: calc(var(--cms-popover-top, 0) + var(--cms-space-2));
+        left: var(--cms-popover-left, 0);
+        z-index: var(--cms-z);
+        display: grid;
+        gap: var(--cms-space-2);
+        /* Back from the right edge, but never past the left inset. Its place is in its containing block's coordinates, and
+     --cms-popover-scroll is the window's left edge in the same ones (the page's sideways scroll, for a static body). */
+        transform: translateX(
+          max(
+            env(safe-area-inset-left) + var(--cms-popover-scroll, 0rem) - var(--cms-popover-left, 0rem),
+            min(
+              0rem,
+              100vw - max(var(--cms-space-4), env(safe-area-inset-right)) + var(--cms-popover-scroll, 0rem) -
+                var(--cms-popover-left, 0rem) - 100%
+            )
+          )
+        );
+        width: min(
+          22em,
+          100vw - max(var(--cms-space-4), env(safe-area-inset-left)) -
+            max(var(--cms-space-4), env(safe-area-inset-right)) - 2 * var(--cms-space-3)
+        );
+        padding: var(--cms-space-3);
+        border-radius: var(--cms-radius);
+        background: var(--cms-bg);
+        box-shadow: var(--cms-shadow);
+      }
+
+      :where(.cms-popover--note) {
+        color: var(--cms-muted);
+        font-size: var(--cms-size-sm);
+      }
+
+      /* Scrolled back into view when the popover grows (the incomplete-value line): keep the popover's padding below it, and
+ * the bottom inset clear. */
+      :where(.cms-popover__actions) {
+        scroll-margin-block-end: calc(var(--cms-space-3) + env(safe-area-inset-bottom));
+      }
+
+      :where(.cms-popover__title) {
+        margin: 0;
+        font-size: var(--cms-size-sm);
+        font-weight: 600;
+      }
+
+      :where(.cms-toggle) {
+        display: flex;
+        align-items: center;
+        gap: var(--cms-space-2);
+        min-height: var(--cms-control-h);
+      }
+
+      :where(.cms-switch) {
+        inline-size: var(--cms-space-5);
+        block-size: var(--cms-space-5);
+        accent-color: var(--cms-accent);
+      }
+
+      /*
+ * Tags (#81, docs/specs/artefacts/2026-12-compact-chips-r2.html, picked 2026-12-13): compact chips, each with a remove
+ * badge on its top end corner, shown on hover and focus and always on touch. The badge is drawn in the button's
+ * ::before; the button's own box is the target: space-5 (24px) with a pointer, control-h (44px) on touch, centred on the
+ * badge. Motion uses only the chrome's fixed 160ms ease and 120ms linear; with reduced motion it is opacity only.
+ */
+
+      /* minmax(0, 1fr): a chip's text never widens the popover. */
+      :where(.cms-root .cms-tags) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--cms-space-2);
+      }
+
+      /* One APG layout grid: one Tab stop, ← → Home End between chips. The start padding keeps the badges of the first row
+   inside the popover, the end padding those of a full-width chip. */
+      :where(.cms-root .cms-chips) {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--cms-space-3);
+        padding-block: var(--cms-space-2) 0;
+        padding-inline: 0 var(--cms-space-2);
+      }
+
+      :where(.cms-root .cms-chip) {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        max-width: 100%;
+        padding-block: var(--cms-space-1);
+        /* The end side clears the badge and the part of its target that reaches into the chip. */
+        padding-inline: var(--cms-space-2) var(--cms-space-3);
+        border: thin solid var(--cms-border);
+        border-radius: var(--cms-radius);
+        background: color-mix(in srgb, var(--cms-fg) 5%, var(--cms-bg));
+        font-size: var(--cms-size-sm);
+        cursor: default;
+      }
+
+      /* A long tag wraps inside its chip; nothing is cut off. */
+      :where(.cms-root .cms-chip__cell) {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+
+      /* The target is the button's own box, space-5 (24px) square, centred on the chip's top end corner; the badge drawn in
+   it is space-4 (16px). z-index 1 keeps a target above the chips after it. Hidden until the chip is hovered or holds
+   focus; it takes no pointer while hidden. */
+      :where(.cms-root .cms-chip__remove) {
+        position: absolute;
+        z-index: 1;
+        inset-block-start: calc(var(--cms-space-5) / -2);
+        inset-inline-end: calc(var(--cms-space-5) / -2);
+        display: grid;
+        place-items: center;
+        inline-size: var(--cms-space-5);
+        block-size: var(--cms-space-5);
+        margin: 0;
+        padding: 0;
+        border: 0;
+        border-radius: var(--cms-radius);
+        background: transparent;
+        color: var(--cms-bg);
+        font: inherit;
+        font-weight: 600;
+        line-height: 1;
+        cursor: pointer;
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      :where(.cms-root .cms-chip__remove)::before {
+        content: "";
+        position: absolute;
+        inset: calc((var(--cms-space-5) - var(--cms-space-4)) / 2);
+        z-index: -1;
+        border-radius: var(--cms-radius);
+        background: var(--cms-fg);
+      }
+
+      :where(.cms-root .cms-chip:hover, .cms-root .cms-chip:focus-within) :where(.cms-chip__remove) {
+        opacity: 1;
+        pointer-events: auto;
+      }
+
+      /* Under the pointer, and while pressed (the only feedback a finger gets), the badge is the danger colour. */
+      :where(.cms-root .cms-chip__remove:hover, .cms-root .cms-chip__remove:active)::before {
+        background: var(--cms-danger);
+      }
+
+      /* No hover to reveal it: every badge shows. */
+      :where(.touch) {
+        :where(.cms-root .cms-chip__remove) {
+          opacity: 1;
+          pointer-events: auto;
+        }
+      }
+
+      /* The reveal: the badge grows in from 70% as it fades in, the popover's own 160ms ease. */
+      :where(.cms-root .cms-chip__remove) {
+        transform: scale(0.7);
+        transition:
+          opacity 160ms ease,
+          transform 160ms ease;
+      }
+
+      :where(.cms-root .cms-chip:hover, .cms-root .cms-chip:focus-within) :where(.cms-chip__remove) {
+        transform: none;
+      }
+
+      :where(.touch) {
+        :where(.cms-root .cms-chip__remove) {
+          transform: none;
+        }
+      }
+
+      /* Under the pointer the fill swells from 16px to 20px and turns danger; a press gives back to 18px. */
+      :where(.cms-root .cms-chip__remove)::before {
+        transition:
+          transform 160ms ease,
+          background-color 120ms linear;
+      }
+
+      :where(.cms-root .cms-chip__remove:hover)::before {
+        transform: scale(1.25);
+      }
+
+      :where(.cms-root .cms-chip__remove:active)::before {
+        transform: scale(1.1);
+        transition-duration: 120ms;
+      }
+
+      /* The preview: while its × is under the pointer or pressed, the chip about to go takes the danger colour. Without
+   :has() the chip simply doesn't tint. The tint eases only while the pointer is on the chip: a transition on the chip
+   at rest would also fade a light/dark switch, and a check that reads the colours mid-fade (axe in WebKit, PR #85) sees
+   a background that is neither. */
+      :where(.cms-root .cms-chip:hover) {
+        transition:
+          border-color 120ms linear,
+          background-color 120ms linear;
+      }
+
+      :where(.cms-root .cms-chip:has(.cms-chip__remove:hover), .cms-root .cms-chip:has(.cms-chip__remove:active)) {
+        border-color: var(--cms-danger);
+        background: color-mix(in srgb, var(--cms-danger) 10%, var(--cms-bg));
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        :where(.cms-root .cms-chip__remove) {
+          transform: none;
+          transition: opacity 120ms linear;
+        }
+
+        :where(.cms-root .cms-chip__remove:hover, .cms-root .cms-chip__remove:active)::before {
+          transform: none;
+        }
+
+        :where(.cms-root .cms-chip__remove)::before {
+          transition: none;
+        }
+
+        :where(.cms-root .cms-chip:hover) {
+          transition: none;
+        }
+      }
+
+      /* On touch the target is 44px centred on the badge, so it reaches 22px past its chip's top and end: chips and rows keep
+   space-5 (24px) apart. */
+      :where(.touch) {
+        /* The first row's targets reach 22px above it: with the popover's space-2 gap, the grid's top padding keeps them off
+     the title. */
+        :where(.cms-root .cms-chips) {
+          gap: var(--cms-space-5);
+          padding-block-start: calc(var(--cms-control-h) / 2 - var(--cms-space-2));
+          padding-inline-end: var(--cms-space-5);
+        }
+
+        /* ...and 22px into its own chip, so the chip keeps space-5 after its text: a tap on the text never removes. */
+        :where(.cms-root .cms-chip) {
+          padding-inline-end: var(--cms-space-5);
+        }
+
+        :where(.cms-root .cms-chip__remove) {
+          inset-block-start: calc(var(--cms-control-h) / -2);
+          inset-inline-end: calc(var(--cms-control-h) / -2);
+          inline-size: var(--cms-control-h);
+          block-size: var(--cms-control-h);
+          padding: calc((var(--cms-control-h) - var(--cms-space-5)) / 2);
+        }
+
+        :where(.cms-root .cms-chip__remove)::before {
+          inset: calc((var(--cms-control-h) - var(--cms-space-4)) / 2);
+        }
+      }
+
+      /* Keyboard focus: the chrome's own ring, 2px out from the chip; its badge shows. */
+      :where(.cms-root .cms-chip:focus-visible) {
+        outline-offset: calc(var(--cms-space-1) / 2);
+      }
+
+      /* ---------- Rich text (@yl/editor/richtext) ---------- */
+
+      /* The host element itself is the editable; these are the few rules ProseMirror needs to behave. */
+      :where(.cms-richtext) {
+        white-space: pre-wrap;
+        white-space: break-spaces;
+        overflow-wrap: break-word;
+        font-variant-ligatures: none;
+        font-feature-settings: "liga" 0;
+      }
+
+      :where(.cms-richtext img[class~="ProseMirror-separator"]) {
+        display: inline;
+        inline-size: 0;
+        block-size: 0;
+        margin: 0;
+        border: none;
+      }
+
+      /* The toolbar is a .cms-root itself, so the [hidden] rule above, which reaches descendants, doesn't cover it. */
+      .cms-toolbar[hidden] {
+        display: none;
+      }
+
+      /* Above the field, over the badge, which sits in the same place. Held inside the window while the field is past an edge
+ * of it or scrolls by. Its padding is outside its max-width (a .cms-root itself, it is content-box). */
+      :where(.cms-toolbar) {
+        position: fixed;
+        top: 0;
+        left: 0;
+        z-index: calc(var(--cms-z) + 1);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--cms-space-1);
+        max-width: calc(
+          100vw - max(var(--cms-space-4), env(safe-area-inset-left)) -
+            max(var(--cms-space-4), env(safe-area-inset-right)) - 2 * var(--cms-space-1)
+        );
+        padding: var(--cms-space-1);
+        transform: translate(
+          max(
+            var(--cms-space-4),
+            env(safe-area-inset-left),
+            min(var(--cms-toolbar-left, 0rem), 100vw - max(var(--cms-space-4), env(safe-area-inset-right)) - 100%)
+          ),
+          max(var(--cms-space-1), env(safe-area-inset-top), var(--cms-toolbar-top, 0rem) - 100% - var(--cms-space-1))
+        );
+        border-radius: var(--cms-radius);
+        background: var(--cms-bg);
+        box-shadow: var(--cms-shadow);
+      }
+
+      :where(.cms-toolbar__btn) {
+        position: relative;
+        padding: 0 var(--cms-space-2);
+        border-color: transparent;
+        background: transparent;
+      }
+
+      :where(.cms-toolbar__btn:hover) {
+        border-color: var(--cms-border);
+      }
+
+      :where(.cms-toolbar__btn[aria-pressed="true"]) {
+        border-color: var(--cms-accent);
+        background: var(--cms-accent);
+        color: var(--cms-accent-fg);
+      }
+
+      :where(.cms-toolbar__btn svg) {
+        inline-size: 1.15em;
+        block-size: 1.15em;
+      }
+
+      :where(.cms-root .cms-toolbar__italic) {
+        font-style: italic;
+      }
+
+      :where(.cms-toolbar__sep) {
+        align-self: stretch;
+        margin-block: var(--cms-space-2);
+        border-inline-start: thin solid var(--cms-border);
+      }
+
+      :where(.cms-toolbar__group, .cms-toolbar__actions) {
+        display: flex;
+        gap: var(--cms-space-1);
+      }
+
+      :where(.cms-toolbar__actions) {
+        margin-inline-start: auto;
+      }
+
+      :where(.cms-toolbar__paste) {
+        display: flex;
+        flex: 1 0 100%;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--cms-space-2);
+        padding: var(--cms-space-1) var(--cms-space-2);
+        border-block-start: thin solid var(--cms-border);
+        font-size: var(--cms-size-sm);
+      }
+
+      :where(.cms-toolbar__paste p) {
+        margin: 0 auto 0 0;
+        color: var(--cms-muted);
+      }
+
+      :where(.cms-toolbar__link) {
+        display: grid;
+        flex: 1 0 100%;
+        gap: var(--cms-space-2);
+        padding: var(--cms-space-2);
+        border-block-start: thin solid var(--cms-border);
+      }
+
+      :where(.cms-toolbar__link .cms-field-label) {
+        margin: 0;
+      }
+
+      :where(.cms-toolbar__link-row) {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--cms-space-2);
+      }
+
+      :where(.cms-toolbar__link-row .cms-input) {
+        flex: 1 1 14em;
+        width: auto;
+      }
+
+      /* Centred under its button, slid inward only as far as keeps it max(8px, the side's inset) from the window's edges.
+ * The script passes the button's centre and the toolbar's padding box left, both in window x; percentages in the
+ * translate are the tooltip's own width. Wider than the window less its gaps, it wraps. */
+      :where(.cms-root .cms-tooltip) {
+        position: absolute;
+        top: calc(var(--cms-tooltip-top, 100%) + var(--cms-space-2));
+        left: 0;
+        z-index: 1;
+        width: max-content;
+        max-width: calc(
+          100vw - max(var(--cms-space-2), env(safe-area-inset-left)) -
+            max(var(--cms-space-2), env(safe-area-inset-right))
+        );
+        transform: translateX(
+          calc(
+            max(
+                var(--cms-space-2),
+                env(safe-area-inset-left),
+                min(var(--cms-tooltip-centre) - 50%, 100vw - max(var(--cms-space-2), env(safe-area-inset-right)) - 100%)
+              ) -
+              var(--cms-tooltip-bar-left)
+          )
+        );
+        padding: var(--cms-space-1) var(--cms-space-2);
+        border-radius: var(--cms-radius);
+        background: var(--cms-fg);
+        color: var(--cms-bg);
+        font-size: var(--cms-size-sm);
+        font-weight: 400;
+        pointer-events: none;
+      }
+
+      :where(.cms-root .cms-tooltip kbd) {
+        margin-inline-start: var(--cms-space-2);
+        font: inherit;
+        white-space: nowrap;
+        opacity: 0.75;
+      }
+
+      /* ---------- Lists: [data-edit-list] and its items ----------
+ * One dashed outline per list (.cms-list__frame). In a keyed list, a single dashed line inside it separates one item
+ * from the next (each cell's top and left edge, by the list's axis) and one field from the next inside an item
+ * (.cms-item__sep). A value list (`keyBy: "value"`, option B) draws no lines: each orderable item gets its own band,
+ * its border box plus the pad, and no separators. Nothing nests or crosses: fields in a list lose their own outline,
+ * and their states are solid and inset, inside their cell. Every position comes from custom properties the chrome sets
+ * from the boxes on the page.
+ *
+ * The tag and the stacking (#74, option B: docs/specs/artefacts/2026-12-list-tag.html). Invariants:
+ * - The tag sits on the outline's bottom edge, at its inline end. That edge is free by construction: toolbars and
+ *   chips sit on an item's top line, badges above a field, and the Add row ends --cms-list-pad above the line, at the
+ *   inline start. CSS only: nothing is measured for it, so no swap, refresh or resize can leave it in a stale place.
+ * - Where a control and the chrome's drawing meet anyway (a pad of 0, a dense last line, a large font), the control
+ *   wins; where an item at rest meets the tag (a card's shadow, a small pad), the tag wins. While dressed, the list is
+ *   its own stacking context (isolation), so every order below is settled inside it, ties in tree order (items, then
+ *   the outline, then the Add row):
+ *     z auto (0)  the outline (.cms-list__frame);
+ *     z 1         each item at rest, then the tag (later in the tree, so above them), then the Add row (so Add, its
+ *                 reason and Undo paint above the tag). On touch (hover: none) every chip shows at rest, so every
+ *                 item is at z 2 there;
+ *     z 2         a hovered item and an item with focus inside, so its toolbar paints above its neighbours. One
+ *                 tier for both: with one item focused and another hovered, tree order decides, as before #74 (a
+ *                 focus tier above hover would paint the focused item's band over the hovered one's toolbar);
+ *     z 3         an open item ([data-cms-open]) and the one being dragged, so a drag doesn't depend on an engine
+ *                 keeping :hover under pointer capture.
+ *   The active item wins (ruled on #74): its toolbar stays whole where it covers a neighbour at rest, and its band's
+ *   tint may lie over half of a neighbour's control (bands take no pointer events, so never a tap).
+ *   Each item and the Add row is a stacking context of its own, so its band (z -1), separators and toolbar (z 2) are
+ *   ordered inside it and never against another item's.
+ * - The tag never grows past the outline less the pad on each side; a longer one cuts its label
+ *   (.cms-list__tag-label), never its count. Text it can't cut (a count wider than the list, a host string with no
+ *   {label}) is clipped at the pill's edge, never drawn outside it.
+ * - All of it hangs off classes the chrome adds (cms-list, cms-item) and its own nodes, so Done takes it off. A host
+ *   element positioned inside the list but outside any item can no longer rise above content after the list. */
+
+      :where(.cms-list) {
+        position: relative;
+        isolation: isolate;
+      }
+
+      :where(.cms-root.cms-list__frame) {
+        position: absolute;
+        top: var(--cms-frame-top, 0);
+        right: calc(-1 * var(--cms-list-pad));
+        left: calc(-1 * var(--cms-list-pad));
+        height: var(--cms-frame-height, 100%);
+        margin: 0;
+        padding: 0;
+        border: var(--cms-outline);
+        border-radius: var(--cms-radius);
+        list-style: none;
+        pointer-events: none;
+      }
+
+      /* The list's name and count sit on the outline's bottom edge, at its inline end (see the invariants above). z 1: above
+ * items at rest, under an item showing its toolbar and under the Add row. Flex, so only the label shrinks; the text
+ * around the label is in spans of its own (a flex container drops a text run that is only white space), and `pre`
+ * keeps the spaces at their edges. */
+      :where(.cms-root .cms-list__tag) {
+        position: absolute;
+        top: 100%;
+        inset-inline-start: auto;
+        inset-inline-end: var(--cms-list-pad);
+        display: flex;
+        max-width: calc(100% - 2 * var(--cms-list-pad));
+        transform: translateY(-50%);
+        padding: var(--cms-space-1) var(--cms-space-2);
+        border-radius: var(--cms-radius);
+        background: var(--cms-accent);
+        color: var(--cms-accent-fg);
+        font-size: var(--cms-size-sm);
+        white-space: pre;
+        overflow: hidden;
+        z-index: 1;
+      }
+
+      :where(.cms-root .cms-list__tag-label) {
+        overflow: hidden;
+        min-width: 0;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      :where(.cms-item) {
+        position: relative;
+        isolation: isolate;
+        z-index: 1;
+      }
+
+      :where(.cms-item:hover, .cms-item:focus-within) {
+        z-index: 2;
+      }
+
+      /* Without hover (touch) every chip shows at rest, so every item sits above the tag (see the stacking invariants). Before
+ * the open and dragging tier: the rules have the same (zero) specificity, so the later one wins. */
+      :where(.touch) {
+        :where(.cms-item) {
+          z-index: 2;
+        }
+      }
+
+      :where(.cms-item[data-cms-open], .cms-item--dragging) {
+        z-index: 3;
+      }
+
+      /* The item's cell. In a keyed list: from the line above it to the line below, and from the line on its left to the one
+ * on its right (the outline's edge at the ends); a column's cells are the full width of the outline. In a value list:
+ * the item's own border box plus the pad. */
+      :where(.cms-root.cms-item__band) {
+        box-sizing: border-box;
+        position: absolute;
+        top: var(--cms-band-top, 0);
+        bottom: var(--cms-band-bottom, 0);
+        left: var(--cms-band-left, 0);
+        z-index: -1;
+        width: var(--cms-band-width, 100%);
+        pointer-events: none;
+      }
+
+      /* Keyed lists only. The chrome sets these from the boxes: --top on every cell below the first line, --left on every
+ * cell but the first of its line. A cell's two borders meet at its corner and cells tile, so no line doubles or crosses
+ * another. A value list's bands never get them. */
+      :where(.cms-root.cms-item__band--top) {
+        border-top: var(--cms-list-line);
+      }
+
+      :where(.cms-root.cms-item__band--left) {
+        border-left: var(--cms-list-line);
+      }
+
+      :where(.cms-item:hover, .cms-item:focus-within, .cms-item[data-cms-open]) > :where(.cms-root).cms-item__band {
+        background: var(--cms-list-tint);
+      }
+
+      :where(.cms-root.cms-item__sep) {
+        position: absolute;
+        top: var(--cms-sep-top);
+        left: var(--cms-sep-x);
+        pointer-events: none;
+      }
+
+      :where(.cms-root.cms-item__sep--v) {
+        height: var(--cms-sep-length);
+        border-left: var(--cms-list-line);
+      }
+
+      :where(.cms-root.cms-item__sep--h) {
+        width: var(--cms-sep-length);
+        border-top: var(--cms-list-line);
+      }
+
+      :where(.cms-item:not(.cms-item--stacked) .cms-field) {
+        outline: none;
+      }
+
+      :where(.cms-item:not(.cms-item--stacked) .cms-field:hover) {
+        outline: thin solid var(--cms-fg);
+        outline-offset: calc(-1 * var(--cms-space-1) / 4);
+      }
+
+      :where(
+        .cms-item:not(.cms-item--stacked) .cms-field--editing,
+        .cms-item:not(.cms-item--stacked) .cms-field--saving,
+        .cms-item:not(.cms-item--stacked) .cms-field--failed
+      ) {
+        outline: medium solid var(--cms-accent);
+        outline-offset: calc(-1 * var(--cms-space-1) / 2);
+      }
+
+      :where(.cms-item:not(.cms-item--stacked) .cms-field--saving) {
+        outline-color: var(--cms-warning);
+      }
+
+      :where(.cms-item:not(.cms-item--stacked) .cms-field--failed) {
+        outline-color: var(--cms-danger);
+      }
+
+      :where(.cms-item:not(.cms-item--stacked) .cms-field:focus-visible) {
+        outline: medium solid var(--cms-accent);
+        outline-offset: calc(-3 * var(--cms-space-1) / 4);
+      }
+
+      :where(.cms-item:not(.cms-item--stacked) .cms-field--saving:focus-visible) {
+        outline-color: var(--cms-warning);
+      }
+
+      :where(.cms-item:not(.cms-item--stacked) .cms-field--failed:focus-visible) {
+        outline-color: var(--cms-danger);
+      }
+
+      :where(
+        .cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="ready"],
+        .cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="ready"]:focus-visible
+      ) {
+        outline: medium solid var(--cms-success);
+        outline-offset: calc(-1 * var(--cms-space-1) / 2);
+      }
+
+      /* A group (#44): the list frame's look for plain fields inside a [data-edit-group] wrapper. One dashed outline, the
+ * wrapper's box plus --cms-list-pad; thin dashed lines between the fields, set by the chrome from the fields' boxes. Its
+ * members ([data-cms-member], set by the chrome while the group is drawn) lose their own outline; their states are solid
+ * and inset, as in a list item. A field inside that isn't a member keeps its own. No tint, tag or Tab stop. */
+      :where(.cms-group) {
+        position: relative;
+      }
+
+      :where(.cms-group__frame) {
+        position: absolute;
+        inset: calc(-1 * var(--cms-list-pad));
+        margin: 0;
+        padding: 0;
+        border: var(--cms-outline);
+        border-radius: var(--cms-radius);
+        list-style: none;
+        pointer-events: none;
+      }
+
+      :where(.cms-group--locked) > .cms-group__frame {
+        border-color: var(--cms-muted);
+      }
+
+      :where(.cms-group__sep) {
+        position: absolute;
+        top: var(--cms-sep-top);
+        left: var(--cms-sep-x);
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        pointer-events: none;
+      }
+
+      :where(.cms-group__sep--v) {
+        height: var(--cms-sep-length);
+        border-left: var(--cms-list-line);
+      }
+
+      :where(.cms-group__sep--h) {
+        width: var(--cms-sep-length);
+        border-top: var(--cms-list-line);
+      }
+
+      :where(.cms-field[data-cms-member]) {
+        outline: none;
+      }
+
+      :where(.cms-field[data-cms-member]:hover) {
+        outline: thin solid var(--cms-fg);
+        outline-offset: calc(-1 * var(--cms-space-1) / 4);
+      }
+
+      :where(
+        .cms-field--editing[data-cms-member],
+        .cms-field--saving[data-cms-member],
+        .cms-field--failed[data-cms-member]
+      ) {
+        outline: medium solid var(--cms-accent);
+        outline-offset: calc(-1 * var(--cms-space-1) / 2);
+      }
+
+      :where(.cms-field--saving[data-cms-member]) {
+        outline-color: var(--cms-warning);
+      }
+
+      :where(.cms-field--failed[data-cms-member]) {
+        outline-color: var(--cms-danger);
+      }
+
+      :where(.cms-field--locked[data-cms-member]) {
+        cursor: not-allowed;
+      }
+
+      :where(.cms-field--locked[data-cms-member]:hover) {
+        outline: thin dashed var(--cms-muted);
+      }
+
+      :where(.cms-field[data-cms-member]:focus-visible) {
+        outline: medium solid var(--cms-accent);
+        outline-offset: calc(-3 * var(--cms-space-1) / 4);
+      }
+
+      :where(.cms-field--saving[data-cms-member]:focus-visible) {
+        outline-color: var(--cms-warning);
+      }
+
+      :where(.cms-field--failed[data-cms-member]:focus-visible) {
+        outline-color: var(--cms-danger);
+      }
+
+      :where(
+        .cms-field[data-cms-state="ready"][data-cms-member],
+        .cms-field[data-cms-state="ready"][data-cms-member]:focus-visible
+      ) {
+        outline: medium solid var(--cms-success);
+        outline-offset: calc(-1 * var(--cms-space-1) / 2);
+      }
+
+      /* An item's toolbar sits on its top line, centred on it. A keyed list puts it at the right of the outline in a column,
+ * and at the item's top left in a row or grid. A value list (option B) puts it on its band's top edge at the item's
+ * left, whatever the layout. At the left the chrome sets `left`, and `right: auto`. */
+      :where(.cms-root.cms-item__tools) {
+        position: absolute;
+        right: var(--cms-tools-right, 0);
+        left: var(--cms-tools-left, auto);
+        bottom: calc(100% + var(--cms-tools-above, 0) - var(--cms-control-h) / 2);
+        z-index: 2;
+        display: flex;
+        gap: var(--cms-space-1);
+        border-radius: var(--cms-radius);
+        background: var(--cms-bg);
+        box-shadow: var(--cms-shadow);
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      :where(.cms-item:hover, .cms-item:focus-within, .cms-item[data-cms-open]) > :where(.cms-root).cms-item__tools {
+        opacity: 1;
+        pointer-events: auto;
+      }
+
+      :where(.cms-root.cms-item__tools .cms-btn) {
+        padding: 0;
+        border: 0;
+      }
+
+      :where(.cms-root .cms-item__remove) {
+        color: var(--cms-danger);
+      }
+
+      :where(.cms-root .cms-item__grip) {
+        cursor: grab;
+        touch-action: none;
+      }
+
+      :where(.cms-item--dragging) {
+        opacity: 0.6;
+      }
+
+      :where(.cms-item--dragging) > :where(.cms-root).cms-item__band {
+        background: color-mix(in srgb, var(--cms-accent) 16%, transparent);
+      }
+
+      :where(.cms-btn[aria-disabled="true"]) {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      :where(.cms-root .cms-item__chip) {
+        display: none;
+        padding: 0 var(--cms-space-3);
+        border: thin solid var(--cms-border);
+        font-size: var(--cms-size-sm);
+      }
+
+      :where(.cms-root .cms-item__chip-open) {
+        display: none;
+      }
+
+      :where(.cms-item[data-cms-open] .cms-root .cms-item__chip-closed) {
+        display: none;
+      }
+
+      :where(.cms-item[data-cms-open] .cms-root .cms-item__chip-open) {
+        display: inline;
+      }
+
+      /* Without hover (touch), each item shows a chip on its line; tapping it opens the toolbar. */
+      :where(.touch) {
+        :where(.cms-root.cms-item__tools) {
+          opacity: 1;
+          pointer-events: auto;
+          background: transparent;
+          box-shadow: none;
+        }
+
+        :where(.cms-root .cms-item__chip) {
+          display: inline-flex;
+          background: var(--cms-bg);
+        }
+
+        :where(.cms-root.cms-item__tools > .cms-btn:not(.cms-item__chip)) {
+          display: none;
+        }
+
+        :where(.cms-item[data-cms-open]) > :where(.cms-root).cms-item__tools {
+          background: var(--cms-bg);
+          box-shadow: var(--cms-shadow);
+        }
+
+        :where(.cms-item[data-cms-open] > .cms-root.cms-item__tools > .cms-btn) {
+          display: inline-flex;
+        }
+
+        :where(.cms-item:hover:not([data-cms-open], :focus-within)) > :where(.cms-root).cms-item__band {
+          background: none;
+        }
+      }
+
+      /* The Add row: the list's last row, under the last line. A solid button: a dashed one would be a box in the outline.
+ * Above the outline and its tag (z 1, after the outline in tree order), and a stacking context, so its band (z -1)
+ * stays inside it. */
+      :where(.cms-root.cms-list__add) {
+        position: relative;
+        z-index: 1;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      :where(.cms-root .cms-list__add-line) {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--cms-space-2) var(--cms-space-3);
+      }
+
+      :where(.cms-root .cms-list__add-button) {
+        color: var(--cms-accent);
+      }
+
+      :where(.cms-root .cms-list__empty) {
+        margin: 0 0 var(--cms-space-3);
+        color: var(--cms-muted);
+      }
+
+      :where(.cms-root .cms-list__reason) {
+        color: var(--cms-muted);
+        font-size: var(--cms-size-sm);
+      }
+
+      /* ---------- Stacked lists (#83: docs/specs/2026-12-83-stacked-lists-policy.md, board option A1, D7) ----------
+ * A list declared `data-edit-list-layout="stack"` has its items stacked in one box: one frame in the list, and its
+ * index (chips, Add, Undo, the current item's tools) as a row in the editing bar (D7), never a node of the host list.
+ * Invariants:
+ * - Every rule here reaches the stack's own nodes only (review round 8 finding 1): its items by `cms-item--stacked`,
+ *   which the stack shell puts on the items it dresses, its frame, tag and skip button as children of the list
+ *   (`.cms-list--stack > .cms-root`). Never a descendant combinator from `.cms-list--stack` to a class another list
+ *   also carries, so a list nested in a slide keeps its own look. A stack nested in a plain list's item is undressed
+ *   (F6), so nothing here provides for it.
+ * - The chrome hides the items that aren't current (R3), with zero specificity so a host's own rule wins; the host's
+ *   contract (docs/chrome.md) is to render every item paintable while editing. The current item keeps its fields' own
+ *   outlines (F2): the per-item field rules above select fields under `.cms-item:not(.cms-item--stacked)`, at zero
+ *   specificity like every field rule, so the cascade among field rules is their order alone. No @scope (review round
+ *   9 finding 1): scope proximity would let those rules beat later unscoped ones of equal specificity (a locked group
+ *   member's hover, the drop outline).
+ * - The frame is the list's own padding box inset by max(--cms-list-pad, --cms-stack-round), the chrome writing only
+ *   the second (0.3 of the list's own radius, B10, P13), its border drawn inside that area (border-box). It is
+ *   positioned in the list, so it scrolls with the page: no window, safe area or bar clamp. The ring (B2,
+ *   [data-chosen]) makes it solid while the bar's row shows the list. The skip button (B21, [data-skip]) sits
+ *   absolutely at the frame's top inline start, from the same inset, never in flow, visually hidden until focused. A
+ *   frame with no area hides both ([data-undrawn]).
+ * - The row (.cms-list__index, first in the bar) is one line the bar's whole width, ruled off from the bar's text
+ *   under it. Wide: the list's label, the chips, Add, then the tools (no Undo: D8). Compact (the bar's breakpoint,
+ *   [data-compact]): the label, the chips and Add; the current chip's more button swaps the chips for a close control
+ *   at the start and the tools ([data-tools-open]), so the row keeps its height (T1). A row that doesn't fit scrolls
+ *   in itself (the chips, the phone's tools), with a fade at each scrolled edge (Q7, D3) set from [data-cue-left] and
+ *   [data-cue-right].
+ * - The halo is a hairline outside the dashed frame, on stacked lists only: `--cms-list-halo`, the page's background
+ *   by default, so a mark over a photograph stays legible.
+ * - Stacking (inside the list's own context, see the list invariants above): the frame, its halo and its tag paint
+ *   above every item, at --cms-z less 1, whatever z-index the host gives its slides; the skip button above them. The
+ *   frame takes no pointer. */
+
+      :where(.cms-root[data-undrawn]) {
+        visibility: hidden;
+      }
+
+      :where(.cms-item--stacked:not(.cms-item--current)) {
+        visibility: hidden;
+      }
+
+      :where(.cms-list--stack > .cms-root.cms-list__frame) {
+        z-index: calc(var(--cms-z) - 1);
+        box-sizing: border-box;
+        inset: max(var(--cms-list-pad), var(--cms-stack-round, 0rem));
+        width: auto;
+        height: auto;
+        outline: thin solid var(--cms-list-halo, color-mix(in srgb, var(--cms-bg) 85%, transparent));
+        outline-offset: 0;
+      }
+
+      /* B2: the frame of the list the bar's row shows. */
+      :where(.cms-list--stack > .cms-root.cms-list__frame[data-chosen]) {
+        border-style: solid;
+        border-width: medium;
+      }
+
+      :where(.cms-list--stack > .cms-root.cms-list__frame .cms-list__tag) {
+        top: var(--cms-space-2);
+        inset-inline-end: var(--cms-space-2);
+        max-width: calc(100% - 2 * var(--cms-space-2));
+        transform: none;
+      }
+
+      /* B4, B21: the skip button, a plain item of the host list, absolute inside the frame's box. */
+      :where(.cms-list--stack > .cms-root[data-skip]) {
+        position: absolute;
+        top: calc(max(var(--cms-list-pad), var(--cms-stack-round, 0rem)) + var(--cms-space-2));
+        inset-inline-start: calc(max(var(--cms-list-pad), var(--cms-stack-round, 0rem)) + var(--cms-space-2));
+        z-index: var(--cms-z);
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      :where(.cms-list--stack > .cms-root[data-skip] > .cms-btn:not(:focus)) {
+        position: absolute;
+        inline-size: 1em;
+        block-size: 1em;
+        min-height: 0;
+        padding: 0;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+
+      /* The row: first in the bar, its whole width, ruled off from the bar's text. */
+      :where(.cms-root .cms-list__index) {
+        flex: 1 0 100%;
+        min-width: 0;
+        padding-bottom: var(--cms-space-2);
+        border-bottom: thin solid var(--cms-border);
+        font-size: var(--cms-size-sm);
+      }
+
+      :where(.cms-root .cms-list__index > [role="toolbar"]) {
+        display: flex;
+        align-items: center;
+        gap: var(--cms-space-2);
+        min-width: 0;
+      }
+
+      :where(.cms-root .cms-list__index [data-list-label]) {
+        flex: none;
+        max-width: 8rem;
+        overflow: hidden;
+        font-weight: 600;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      :where(.cms-root .cms-list__chips) {
+        display: flex;
+        flex: 1 1 auto;
+        gap: var(--cms-space-1);
+        min-width: 0;
+        overflow-x: auto;
+        overscroll-behavior-x: contain;
+        scrollbar-width: none;
+      }
+
+      /* The fade at a scrolled edge (Q7): the chips, and the phone's open tools when they scroll (D3). */
+      :where(.cms-root .cms-list__chips, .cms-root .cms-list__index[data-compact] .cms-list__tools) {
+        --cms-cue-left: 0%;
+        --cms-cue-right: 0%;
+        mask-image: linear-gradient(
+          to right,
+          transparent 0%,
+          black var(--cms-cue-left),
+          black calc(100% - var(--cms-cue-right)),
+          transparent 100%
+        );
+      }
+
+      :where(
+        .cms-root .cms-list__chips[data-cue-left],
+        .cms-root .cms-list__index[data-compact] .cms-list__tools[data-cue-left]
+      ) {
+        --cms-cue-left: calc(var(--cms-space-4) + var(--cms-space-1));
+      }
+
+      :where(
+        .cms-root .cms-list__chips[data-cue-right],
+        .cms-root .cms-list__index[data-compact] .cms-list__tools[data-cue-right]
+      ) {
+        --cms-cue-right: calc(var(--cms-space-4) + var(--cms-space-1));
+      }
+
+      :where(.cms-root .cms-list__chipset) {
+        display: inline-flex;
+        flex: none;
+        align-items: center;
+        gap: var(--cms-space-1);
+      }
+
+      :where(.cms-root .cms-list__chipset[data-dragging]) {
+        opacity: 0.6;
+      }
+
+      :where(.cms-root .cms-list__chip) {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--cms-space-2);
+        min-height: var(--cms-control-h);
+        max-width: 14rem;
+        padding: 0 var(--cms-space-3);
+        border: thin solid var(--cms-border);
+        font-size: var(--cms-size-sm);
+      }
+
+      :where(.cms-root .cms-list__chip[aria-current="true"]) {
+        border-color: var(--cms-accent);
+        background: var(--cms-accent);
+        color: var(--cms-accent-fg);
+      }
+
+      :where(.cms-root .cms-list__chip-n) {
+        font-variant-numeric: tabular-nums;
+        font-weight: 600;
+      }
+
+      :where(.cms-root .cms-list__chip-name) {
+        overflow: hidden;
+        min-width: 0;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      :where(.cms-root .cms-list__more, .cms-root .cms-list__close, .cms-root .cms-list__tool-word) {
+        display: none;
+      }
+
+      :where(.cms-root .cms-list__index .cms-list__tools) {
+        display: flex;
+        flex: none;
+        gap: var(--cms-space-1);
+        padding-inline-start: var(--cms-space-2);
+        border-inline-start: thin solid var(--cms-border);
+      }
+
+      :where(.cms-root .cms-list__tool[data-action="remove"]) {
+        color: var(--cms-danger);
+      }
+
+      :where(.cms-root .cms-list__index .cms-list__add-button) {
+        flex: none;
+      }
+
+      :where(.cms-root .cms-list__index[data-compact] .cms-list__more) {
+        display: inline-flex;
+      }
+
+      :where(.cms-root .cms-list__index[data-compact] .cms-list__tool-word) {
+        display: inline;
+      }
+
+      :where(.cms-root .cms-list__index[data-compact]:not([data-tools-open]) .cms-list__tools) {
+        display: none;
+      }
+
+      /* T1 as approved (docs/specs/artefacts/2026-12-stacked-lists-addendum.html): Close actions at the start, then the four
+ * tools sharing the row, each its icon over its word. A row too narrow even for that scrolls the tools inside their
+ * own row, like the chips. */
+      :where(.cms-root .cms-list__index[data-compact] .cms-list__tools) {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow-x: auto;
+        overscroll-behavior-x: contain;
+        scrollbar-width: none;
+        padding-inline-start: 0;
+        border-inline-start: 0;
+      }
+
+      :where(.cms-root .cms-list__index[data-compact] .cms-list__tool) {
+        flex: 1 0 auto;
+        flex-direction: column;
+        gap: 0;
+        padding: 0 var(--cms-space-1);
+        font-size: 0.6875rem;
+      }
+
+      :where(.cms-root .cms-list__index[data-compact][data-tools-open] .cms-list__close) {
+        display: inline-flex;
+        flex: none;
+      }
+
+      :where(
+        .cms-root .cms-list__index[data-compact][data-tools-open] .cms-list__chips,
+        .cms-root .cms-list__index[data-compact][data-tools-open] .cms-list__add-button
+      ) {
+        display: none;
+      }
+
+      /* ---------- The media widget (docs/specs/artefacts/2026-11-media-widget.html, "proposed") ---------- */
+
+      /* Wider than a form popover: it holds a preview. Under 40em the bottom-sheet rule below wins. */
+      :where(.cms-root.cms-media) {
+        width: min(
+          26em,
+          100vw - max(var(--cms-space-4), env(safe-area-inset-left)) -
+            max(var(--cms-space-4), env(safe-area-inset-right)) - 2 * var(--cms-space-3)
+        );
+        overflow-wrap: anywhere;
+      }
+
+      /* Picker: one real button, the drop target around it, and the accepted types. */
+      :where(.cms-root .cms-media__drop) {
+        display: grid;
+        justify-items: center;
+        gap: var(--cms-space-2);
+        padding: var(--cms-space-4) var(--cms-space-3);
+        border: medium dashed var(--cms-border);
+        border-radius: var(--cms-radius);
+        text-align: center;
+      }
+
+      :where(.cms-root .cms-media__drop[data-over]) {
+        border-color: var(--cms-accent);
+        background: var(--cms-list-tint);
+      }
+
+      :where(.cms-root .cms-media__drop p) {
+        margin: 0;
+        font-size: var(--cms-size-sm);
+      }
+
+      /* The file being sent: a thumbnail (or the plain tile), its name, then its size and status. */
+      :where(.cms-root .cms-media__file) {
+        display: grid;
+        grid-template-columns: calc(var(--cms-control-h) * 1.5) 1fr;
+        align-items: center;
+        gap: var(--cms-space-3);
+      }
+
+      :where(.cms-root .cms-media__thumb) {
+        display: block;
+        inline-size: calc(var(--cms-control-h) * 1.5);
+        block-size: var(--cms-control-h);
+        border-radius: var(--cms-radius);
+        object-fit: cover;
+        background: var(--cms-list-tint);
+      }
+
+      :where(.cms-root .cms-media__name) {
+        margin: 0;
+        font-weight: 600;
+        overflow-wrap: anywhere;
+      }
+
+      :where(.cms-root .cms-media__meta) {
+        margin: 0;
+        color: var(--cms-muted);
+        font-size: var(--cms-size-sm);
+      }
+
+      /* The value's preview: contained, never cropped, so the editor sees the whole image. */
+      :where(.cms-root .cms-media__preview) {
+        display: grid;
+        place-items: center;
+        margin: 0;
+        min-block-size: calc(var(--cms-control-h) * 3);
+        max-block-size: calc(var(--cms-control-h) * 5);
+        border-radius: var(--cms-radius);
+        background: var(--cms-list-tint);
+        overflow: hidden;
+      }
+
+      :where(.cms-root .cms-media__preview img) {
+        max-inline-size: 100%;
+        max-block-size: calc(var(--cms-control-h) * 5);
+        object-fit: contain;
+      }
+
+      :where(.cms-root .cms-media__preview p) {
+        margin: 0;
+        font-size: var(--cms-size-sm);
+      }
+
+      /*
+ * A video preview (#90, option A as ruled: the board's §2.5). The muted loop under its poster layer, B's round control
+ * in the corner (Play loop, or Pause loop while it plays), and the hint chip beside it, gone while it plays.
+ */
+      :where(.cms-root .cms-media__preview[data-video]) {
+        position: relative;
+        display: block;
+      }
+
+      :where(.cms-root .cms-media__preview[data-video] > video) {
+        display: block;
+        inline-size: 100%;
+        min-block-size: calc(var(--cms-control-h) * 3);
+        max-block-size: calc(var(--cms-control-h) * 5);
+        object-fit: contain;
+      }
+
+      /* The poster shown at rest and after every stop (M23), over the video. */
+      :where(.cms-root .cms-media__preview[data-video] > [data-cms-poster]) {
+        position: absolute;
+        inset: 0;
+        inline-size: 100%;
+        block-size: 100%;
+        max-block-size: none;
+        background: var(--cms-list-tint);
+      }
+
+      :where(.cms-root .cms-media__preview [data-cms-play]) {
+        position: absolute;
+        inset-block-end: var(--cms-space-2);
+        inset-inline-start: var(--cms-space-2);
+        display: grid;
+        place-items: center;
+        inline-size: var(--cms-control-h);
+        block-size: var(--cms-control-h);
+        padding: 0;
+        border: thin solid color-mix(in srgb, var(--cms-fg) 28%, transparent);
+        border-radius: 50%;
+        background: color-mix(in srgb, var(--cms-bg) 88%, transparent);
+        color: var(--cms-fg);
+        font: inherit;
+        cursor: pointer;
+      }
+
+      :where(.cms-root .cms-media__preview [data-cms-hint]) {
+        position: absolute;
+        inset-inline-start: calc(var(--cms-control-h) + var(--cms-space-2) * 2);
+        inset-block-end: calc(var(--cms-space-2) + (var(--cms-control-h) - 1.9em) / 2);
+        padding: var(--cms-space-1) var(--cms-space-2);
+        border-radius: var(--cms-radius);
+        background: color-mix(in srgb, var(--cms-bg) 88%, transparent);
+        color: var(--cms-fg);
+        font-size: var(--cms-size-sm);
+        font-weight: 600;
+        pointer-events: none;
+      }
+
+      /* A local video's row thumbnail (M35): the play glyph over the tile, the first frame under it once it has loaded. */
+      :where(.cms-root .cms-media__thumb[data-video]) {
+        position: relative;
+        overflow: hidden;
+      }
+
+      :where(.cms-root .cms-media__thumb[data-video] > video) {
+        position: absolute;
+        inset: 0;
+        inline-size: 100%;
+        block-size: 100%;
+        object-fit: cover;
+        visibility: hidden;
+      }
+
+      :where(.cms-root .cms-media__thumb[data-video][data-loaded] > video) {
+        visibility: visible;
+      }
+
+      :where(.cms-root .cms-media__thumb [data-cms-glyph]) {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        color: var(--cms-fg);
+        filter: drop-shadow(0 0 var(--cms-space-1) var(--cms-bg));
+      }
+
+      /* Native <progress>, so assistive technology reads its value; restyled from tokens. */
+      :where(.cms-root .cms-progress) {
+        appearance: none;
+        inline-size: 100%;
+        block-size: var(--cms-space-2);
+        border: none;
+        border-radius: var(--cms-radius);
+        background: var(--cms-border);
+        color: var(--cms-accent);
+        overflow: hidden;
+      }
+
+      /* Pseudo-elements can't sit inside :where(), so they follow it. */
+      :where(.cms-root .cms-progress)::-webkit-progress-bar {
+        background: var(--cms-border);
+      }
+
+      :where(.cms-root .cms-progress)::-webkit-progress-value {
+        background: var(--cms-accent);
+      }
+
+      :where(.cms-root .cms-progress)::-moz-progress-bar {
+        background: var(--cms-accent);
+      }
+
+      /* Indeterminate: a moving stripe; under reduced motion a still, striped bar. */
+      :where(.cms-root .cms-progress:indeterminate) {
+        background: linear-gradient(90deg, transparent 0 30%, var(--cms-accent) 30% 60%, transparent 60% 100%) 0 0 /
+          200% 100% var(--cms-border);
+        animation: cms-progress-slide 1.4s linear infinite;
+      }
+
+      :where(.cms-root .cms-progress:indeterminate)::-webkit-progress-bar {
+        background: transparent;
+      }
+
+      :where(.cms-root .cms-progress:indeterminate)::-moz-progress-bar {
+        background: transparent;
+      }
+
+      @keyframes cms-progress-slide {
+        from {
+          background-position: 100% 0;
+        }
+
+        to {
+          background-position: -100% 0;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        :where(.cms-root .cms-progress:indeterminate) {
+          animation: none;
+          background: repeating-linear-gradient(
+            45deg,
+            var(--cms-accent) 0 var(--cms-space-1),
+            var(--cms-border) var(--cms-space-1) var(--cms-space-2)
+          );
+        }
+      }
+
+      :where(.cms-root .cms-media__status) {
+        margin: 0;
+        font-size: var(--cms-size-sm);
+      }
+
+      :where(.cms-root .cms-media__status--warn) {
+        color: var(--cms-warning);
+      }
+
+      /* An empty media wrapper while editing: the chrome sets data-cms-empty to mediaAdd, and takes it off at Done. */
+      :where(.cms-field[data-cms-empty]) {
+        min-block-size: calc(var(--cms-control-h) * 3);
+        background: var(--cms-list-tint);
+        cursor: pointer;
+      }
+
+      :where(.cms-field[data-cms-empty])::before {
+        content: attr(data-cms-empty);
+        display: block;
+        padding: var(--cms-space-5) var(--cms-space-3);
+        color: var(--cms-accent);
+        font-family: var(--cms-font);
+        font-size: var(--cms-size-md);
+        font-weight: 600;
+        text-align: center;
+      }
+
+      /* The host element while a file is dragged over it: edit mode only, taken off on dragleave, drop and Done. After the
+   field states, list items and group members, so it wins over their outlines while the drag lasts. */
+      :where(.cms-field--drop) {
+        outline-style: solid;
+        outline-color: var(--cms-accent);
+        outline-offset: calc(var(--cms-space-1) * -1);
+      }
+
+      /* Progress over a field while its upload goes on with the popover closed: in the chrome's root, placed from the field's
+   rendered box through --cms-veil-* (style.setProperty). Nothing goes into host markup, and it never takes a press. */
+      :where(.cms-root .cms-media-veil) {
+        position: fixed;
+        top: var(--cms-veil-top, 0);
+        left: var(--cms-veil-left, 0);
+        z-index: var(--cms-z);
+        display: grid;
+        align-content: end;
+        gap: var(--cms-space-1);
+        inline-size: var(--cms-veil-width, 0);
+        block-size: var(--cms-veil-height, 0);
+        overflow: hidden;
+        padding: var(--cms-space-2);
+        border-radius: var(--cms-radius);
+        background: linear-gradient(transparent 40%, color-mix(in srgb, var(--cms-bg) 85%, transparent));
+        color: var(--cms-fg);
+        pointer-events: none;
+      }
+
+      :where(.cms-root .cms-media-veil__text) {
+        overflow: hidden;
+        font-weight: 600;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      /* "No alt text": a second chip after the badge, in the warning colour, placed from the badge's box. */
+      :where(.cms-root .cms-badge--warning) {
+        position: fixed;
+        top: var(--cms-badge-top, 0);
+        left: var(--cms-badge-left, 0);
+        z-index: var(--cms-z);
+        /* Its top is the badge's rendered top: no transform of its own. */
+        margin-left: var(--cms-space-1);
+        padding: var(--cms-space-1) var(--cms-space-2);
+        border-radius: var(--cms-radius);
+        background: var(--cms-warning);
+        color: var(--cms-bg);
+        font-size: var(--cms-size-sm);
+        white-space: nowrap;
+        pointer-events: none;
+      }
+
+      /* Without hover (touch), there is nothing to drop with: the OS file sheet offers the camera and library itself. */
+      :where(.touch) {
+        :where(.cms-root .cms-media__drop-hint) {
+          display: none;
+        }
+      }
+
+      /* ---------- Motion ---------- */
+
+      :where(.cms-root.cms-item__tools) {
+        transition: opacity 120ms linear;
+      }
+
+      :where(.cms-toast, .cms-sheet, .cms-badge) {
+        transition:
+          opacity 160ms ease,
+          transform 200ms ease;
+      }
+
+      /* Not its transform, which holds it inside the window: it would slide when the phone is turned. */
+      :where(.cms-popover) {
+        transition: opacity 160ms ease;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        :where(.cms-toast, .cms-sheet, .cms-popover, .cms-badge) {
+          transition: opacity 120ms linear;
+        }
+      }
+
+      /* ---------- Under 40em the bar and every panel become bottom sheets ---------- */
+
+      @media (max-width: 40em) {
+        :where(.cms-bar, .cms-sheet, .cms-popover) {
+          position: fixed;
+          inset-inline: 0;
+          top: auto;
+          left: 0;
+          right: 0;
+          bottom: 0;
+          width: auto;
+          max-height: var(--cms-sheet-max-h);
+          overflow: auto;
+          border-radius: var(--cms-radius) var(--cms-radius) 0 0;
+          padding-bottom: calc(var(--cms-space-3) + env(safe-area-inset-bottom));
+          transform: none;
+        }
+
+        /* A docked surface fills the insets; its padding keeps its controls out of them. */
+        :where(.cms-bar, .cms-sheet) {
+          padding-right: max(var(--cms-space-4), env(safe-area-inset-right));
+          padding-left: max(var(--cms-space-4), env(safe-area-inset-left));
+        }
+
+        :where(.cms-popover) {
+          padding-right: max(var(--cms-space-3), env(safe-area-inset-right));
+          padding-left: max(var(--cms-space-3), env(safe-area-inset-left));
+        }
+
+        :where(.cms-bar__actions) {
+          width: 100%;
+        }
+
+        :where(.cms-bar__actions .cms-btn) {
+          flex: 1 1 auto;
+        }
+
+        :where(.cms-toolbar) {
+          inset-inline: 0;
+          top: 0;
+          left: 0;
+          max-width: none;
+          padding-top: max(var(--cms-space-1), env(safe-area-inset-top));
+          padding-right: max(var(--cms-space-1), env(safe-area-inset-right));
+          padding-left: max(var(--cms-space-1), env(safe-area-inset-left));
+          transform: none;
+          border-radius: 0 0 var(--cms-radius) var(--cms-radius);
+        }
+      }
+    </style>
+    <style>
+      :root {
+        color-scheme: light;
+      }
+      .strip *,
+      .controls,
+      .controls *,
+      .frames,
+      .frames > *,
+      .stage,
+      main,
+      main * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      body {
+        margin: 0;
+        background: #fff;
+        color: #101418;
+        font:
+          16px/1.55 Inter,
+          system-ui,
+          sans-serif;
+        overflow-x: clip;
+      }
+      h1,
+      h2 {
+        font-family: "Space Grotesk", Inter, sans-serif;
+        line-height: 1.1;
+      }
+      h1 {
+        margin: 0;
+        font-size: clamp(28px, 4vw, 40px);
+      }
+      h2 {
+        margin: 44px 0 10px;
+        font-size: 22px;
+      }
+      .strip {
+        padding: 24px max(4vw, 16px);
+        background: #1240e0;
+        color: #fff;
+      }
+      .strip p {
+        max-width: 70ch;
+        margin: 8px 0 0;
+      }
+      code {
+        font-size: 0.92em;
+        overflow-wrap: anywhere;
+      }
+      .controls {
+        position: sticky;
+        top: 0;
+        z-index: 50;
+        display: grid;
+        gap: 10px;
+        padding: 12px max(4vw, 16px);
+        background: #eef2ff;
+        border-bottom: 1px solid #b9c5ee;
+      }
+      fieldset {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin: 0;
+        padding: 0;
+        border: 0;
+      }
+      legend {
+        padding: 0 0 4px;
+        font-weight: 600;
+        font-size: 14px;
+      }
+      .controls label {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 14px;
+        border: 1px solid #7c8bc4;
+        border-radius: 6px;
+        background: #fff;
+        cursor: pointer;
+        font-size: 15px;
+      }
+      .controls input {
+        position: absolute;
+        opacity: 0;
+      }
+      .controls label:has(:checked) {
+        background: #1240e0;
+        border-color: #1240e0;
+        color: #fff;
+      }
+      .controls label:has(:focus-visible),
+      button:focus-visible,
+      a:focus-visible,
+      textarea:focus-visible {
+        outline: 3px solid #101418;
+        outline-offset: 2px;
+      }
+      #says {
+        margin: 0;
+        font-size: 15px;
+        max-width: 100ch;
+      }
+      .watch {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+      }
+      .watch button,
+      #copy {
+        min-height: 44px;
+        padding: 0 16px;
+        border: 0;
+        border-radius: 6px;
+        background: #101418;
+        color: #fff;
+        font:
+          600 15px Inter,
+          sans-serif;
+        cursor: pointer;
+      }
+      output {
+        font-weight: 600;
+      }
+      output.bad {
+        color: #b42318;
+      }
+      output.good {
+        color: #1f6b3d;
+      }
+      .frames {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 422px;
+        gap: 24px;
+        padding: 0 max(4vw, 16px);
+      }
+      .frames h2 {
+        margin-top: 24px;
+        font-size: 17px;
+      }
+      .stage {
+        border: 1px solid #101418;
+        border-radius: 8px;
+        padding: 20px 36px 48px;
+        background: #fff;
+        font-family: Georgia, serif;
+      }
+      #phone {
+        width: 390px;
+        max-width: 100%;
+        padding-inline: 24px;
+      }
+      .stage h3 {
+        margin: 28px 0 0;
+        font:
+          400 24px Georgia,
+          serif;
+      }
+      main {
+        max-width: 1000px;
+        margin: 0;
+        padding: 0 max(4vw, 16px) 80px;
+      }
+      main p,
+      main li {
+        max-width: 72ch;
+      }
+      main li {
+        margin-bottom: 6px;
+      }
+      .note {
+        font-size: 15px;
+        color: #414a5a;
+        max-width: 72ch;
+      }
+      .scroll {
+        overflow-x: auto;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+      }
+      th,
+      td {
+        padding: 10px 12px;
+        border-bottom: 1px solid #b9c5ee;
+        text-align: left;
+      }
+      #picks fieldset {
+        display: block;
+        margin-bottom: 18px;
+      }
+      #picks legend {
+        font-size: 16px;
+      }
+      #picks label {
+        display: flex;
+        gap: 10px;
+        align-items: baseline;
+        padding: 8px 0;
+      }
+      #answer {
+        width: 100%;
+        padding: 10px;
+        font:
+          16px/1.5 Inter,
+          sans-serif;
+        border: 1px solid #7c8bc4;
+        border-radius: 6px;
+      }
+      #cursor {
+        position: fixed;
+        left: 0;
+        top: 0;
+        z-index: 9999;
+        pointer-events: none;
+      }
+      #cursor[hidden] {
+        display: none;
+      }
+      @media (max-width: 1080px) {
+        .frames {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .controls {
+          position: static;
+        }
+        .stage {
+          padding-inline: 24px;
+        }
+        section:has(#desk) {
+          overflow-x: auto;
+        }
+        #desk {
+          width: 100%;
+          min-width: 680px;
+        }
+      }
+
+      /* The host site */
+      .team {
+        display: grid;
+        gap: 3.75rem;
+        margin: 3.5rem 0 2rem;
+        padding: 0;
+        list-style: none;
+      }
+      .team > li:not(.cms-root) {
+        display: grid;
+        grid-template-columns: 8rem 1fr;
+        gap: 1rem;
+      }
+      .crew {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 3.75rem 1.5rem;
+        margin: 3.5rem 0 2rem;
+        padding: 0;
+        list-style: none;
+      }
+      .crew > li:not(.cms-root) {
+        flex: 1 1 8rem;
+      }
+      .crew > .cms-list__add {
+        flex: 0 0 100%;
+      }
+      .crew span[data-edit-field] {
+        display: block;
+      }
+      .crew [data-edit-field]:first-of-type {
+        font-weight: bold;
+      }
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 3.75rem 1.5rem;
+        margin: 3.5rem 0 2rem;
+      }
+      .touch .cards {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .cards > .cms-list__add {
+        grid-column: 1 / -1;
+      }
+      .cards article {
+        padding: 1rem;
+        border: 1px solid #ccc;
+        border-radius: 0.5rem;
+      }
+      .cards p {
+        margin: 0;
+      }
+      .cards p + p {
+        color: #555;
+        font-size: 0.95rem;
+        margin-top: 0.75rem;
+      }
+
+      /* What the options change: which item shows its toolbar and tint (.is-active), nothing else. */
+      #desk .cms-item > .cms-item__tools {
+        opacity: 0;
+        pointer-events: none;
+      }
+      #desk .cms-item > .cms-item__band {
+        background: none;
+      }
+      #desk .cms-item {
+        z-index: 1;
+      }
+      #desk .cms-item.is-active {
+        z-index: 2;
+      }
+      #desk .cms-item.is-active > .cms-item__tools {
+        opacity: 1;
+        pointer-events: auto;
+      }
+      #desk .cms-item.is-active > .cms-item__band {
+        background: var(--cms-list-tint);
+      }
+      /* Option A: the toolbar sits on its item (a value list's already does). */
+      #desk[data-path="a"] .cms-list:not([data-edit-list-key-by]) > .cms-item > .cms-item__tools {
+        bottom: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="strip">
+      <h1>Reaching an item's toolbar</h1>
+      <p>
+        #105 (an item's toolbar can be reached by pointer, one at a time). The lists below run the real list code and
+        <code>chrome.css</code> from <code>main</code>. Only the show and hide rule changes.
+      </p>
+    </header>
+
+    <div class="controls" id="controls">
+      <fieldset id="path"><legend>1. The way to the toolbar</legend></fieldset>
+      <fieldset id="win"><legend>2. When one item has focus and you hover another</legend></fieldset>
+      <p id="says" aria-live="polite"></p>
+      <div class="watch">
+        <button type="button" data-watch="up">Watch: up to the toolbar</button>
+        <button type="button" data-watch="across">Watch: across a neighbour</button>
+        <button type="button" data-watch="two">Watch: click one, hover another</button>
+        <output id="result">Press a Watch button, or use your own mouse on the lists.</output>
+      </div>
+    </div>
+
+    <div class="frames">
+      <section aria-label="Desktop">
+        <h2>Desktop, with a mouse</h2>
+        <div class="stage" id="desk"></div>
+      </section>
+      <section aria-label="Phone">
+        <h2>Phone, 390 wide, touch</h2>
+        <div class="stage touch" id="phone"></div>
+        <p class="note">
+          Touch keeps its chips. One change in every option except Today: opening a chip closes any other open one on
+          the page. Today that only works within one list, so two lists can each have one open.
+        </p>
+      </section>
+    </div>
+
+    <main>
+      <h2>What I measured</h2>
+      <p>
+        4,000 drawn pointer paths per option, from a random spot in an item to a random button in its toolbar, taking
+        0.25 to 0.9 seconds. "Reached" means the toolbar was still there on arrival.
+      </p>
+      <div class="scroll"><table id="numbers"></table></div>
+      <p>
+        Why it fails today: our own docs tell sites to leave a <code>3.75rem</code> gap between items. With that gap the
+        toolbar floats 8px above its item, and those 8px belong to nobody. Value lists don't have the strip, because
+        their toolbar overlaps the card.
+      </p>
+
+      <h2>Rules that come with either pick</h2>
+      <ul id="rules">
+        <li><b>One toolbar on the page</b>, not one per list. The tint always follows the toolbar.</li>
+        <li>
+          <b>The keyboard is never left without its toolbar.</b> Any key pressed inside an item brings the toolbar back
+          to that item, even if the mouse is resting on another.
+        </li>
+        <li><b>A mouse that isn't moving changes nothing.</b> Scrolling the page under it doesn't switch toolbars.</li>
+        <li><b>A dragged item keeps its toolbar</b> until the drop, whatever the pointer passes.</li>
+        <li><b>The gap stays the site's.</b> The chrome reads where the pointer is and never takes a click there.</li>
+        <li>
+          <b>The wait has a limit.</b> Where an option holds the toolbar, it is one timer for the page. It ends 300ms
+          after the pointer last got closer to the toolbar, and is dropped on Done, on a list swap and on
+          <code>destroy()</code>.
+        </li>
+        <li>
+          <b>Host markup:</b> one more attribute on the active item, taken off by Done and <code>destroy()</code>.
+        </li>
+        <li><b>Stacked lists</b> are untouched: their tools live in the editing bar.</li>
+      </ul>
+      <p class="note">
+        Known limits: a list that its page clips can still cut the toolbar off, as today. In a list with a smaller gap
+        than the docs ask for, the toolbar still covers part of the item above.
+      </p>
+
+      <h2>Your picks</h2>
+      <form id="picks"></form>
+      <p><button type="button" id="copy">Copy my picks</button> <span id="copied" role="status"></span></p>
+      <textarea id="answer" readonly rows="6" aria-label="Your picks as text"></textarea>
+
+      <h2>No work needed: the overlap warning</h2>
+      <p>
+        The ticket also asks for a console warning when two group frames overlap. It has shipped since v0.6.0 and covers
+        group with group, group with list, and group with a plain field. The portfolio's prototype loaded only the
+        stylesheet, so the script that warns never ran.
+      </p>
+
+      <h2>What this leans on</h2>
+      <ul>
+        <li>
+          <a href="https://www.w3.org/WAI/WCAG22/Understanding/content-on-hover-or-focus.html"
+            >WCAG 1.4.13, Content on Hover or Focus</a
+          >
+          (level AA): the pointer must be able to move onto content that hover showed, without it disappearing. Today's
+          toolbar fails this. It also asks for a way to dismiss it, which is question 3.
+        </li>
+        <li>
+          <a href="https://bjk5.com/post/44698559168/breaking-down-amazons-mega-dropdown">Ben Kamens on Amazon's menu</a
+          >: keep the menu while the pointer moves inside the triangle towards it, switch at once otherwise. Option D
+          uses this.
+        </li>
+        <li>
+          <a href="https://floating-ui.com/docs/useHover">Floating UI, safePolygon</a>: the same idea as a common
+          library feature.
+        </li>
+        <li>
+          <a href="https://www.nngroup.com/articles/timing-exposing-content/">Nielsen Norman Group on timing</a>: a
+          short delay before hiding. Option C uses this.
+        </li>
+        <li>
+          <a href="https://developer.apple.com/design/human-interface-guidelines/pointing-devices"
+            >Apple HIG, Pointing devices</a
+          >: make neighbouring hit regions touch, with no dead space. Option B uses this.
+        </li>
+      </ul>
+    </main>
+    <svg id="cursor" hidden viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
+      <path d="M5 2l14 11-6.5.8L16 21l-3 1.4-3.4-7.3L5 19z" fill="#101418" stroke="#fff" stroke-width="1.5" />
+    </svg>
+    <script>
+      var YL = (function (exports) {
+        Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+        // ../../../../../../../Users/yeerus/Repos/yl-editor/src/chrome/dom.ts
+        const classAttributeIsOurs = /* @__PURE__ */ new WeakSet();
+        /** Adds chrome classes to a host element, remembering whether its class attribute was the host's. */
+        function addHostClass(node, ...names) {
+          if (!node.hasAttribute("class")) classAttributeIsOurs.add(node);
+          else if (node.classList.length === 0) classAttributeIsOurs.delete(node);
+          node.classList.add(...names);
+        }
+        /** Takes chrome classes back off a host element; the class attribute goes too if the chrome made it and it is empty. */
+        function removeHostClass(node, ...names) {
+          node.classList.remove(...names);
+          if (node.classList.length > 0 || !classAttributeIsOurs.has(node)) return;
+          node.removeAttribute("class");
+          classAttributeIsOurs.delete(node);
+        }
+        function element(tag, attributes = {}, children = []) {
+          const node = document.createElement(tag);
+          for (const [name, value] of Object.entries(attributes)) {
+            if (value === void 0 || value === false) continue;
+            node.setAttribute(name, value === true ? "" : value);
+          }
+          for (const child of children) {
+            if (child === null || child === void 0 || child === false) continue;
+            node.append(typeof child === "string" ? document.createTextNode(child) : child);
+          }
+          return node;
+        }
+        let idCounter = 0;
+        function uniqueId(prefix) {
+          idCounter += 1;
+          return `${prefix}-${idCounter}`;
+        }
+        /** A `_key` id, as docs/paths.md defines it: the one copy the browser bundle uses. */
+        const KEY_ID = "[A-Za-z0-9_-]+";
+        const KEY_PATTERN = new RegExp(`^${KEY_ID}$`);
+        const FORBIDDEN_KEYS = /* @__PURE__ */ new Set(["__proto__", "prototype", "constructor"]);
+        /** Whether `value` is a `_key` the paths accept: a string of the id alphabet, and not a name they refuse. */
+        function isItemKey(value) {
+          return typeof value === "string" && KEY_PATTERN.test(value) && !FORBIDDEN_KEYS.has(value);
+        }
+        new RegExp(`^(.+)\\[_key=(${KEY_ID})\\]$`);
+        // ../../../../../../../Users/yeerus/Repos/yl-editor/src/chrome/fields.ts
+        /** `<docKey>:<path>`, split on the last colon: the grammar of `data-edit-field`, `data-edit-list` and `data-edit-item`. */
+        function splitAddress(address) {
+          const separator = address.lastIndexOf(":");
+          if (separator <= 0 || separator === address.length - 1) return null;
+          return {
+            key: address.slice(0, separator),
+            path: address.slice(separator + 1),
+          };
+        }
+        /**
+         * Every word the chrome shows. Hosts translate or reword by passing `strings` to `mountEditor`; placeholders in
+         * braces are filled by `format`.
+         */
+        const defaultStrings = Object.freeze({
+          editThisPage: "Edit this page",
+          editingRegion: "Editing",
+          draftsSaveAsYouGo: "drafts save as you go",
+          noChanges: "No changes yet · published version unchanged until you press Publish",
+          oneChange: "1 change on this page · published version unchanged until you press Publish",
+          changes: "{fields} changes on this page · published version unchanged until you press Publish",
+          changesAcross:
+            "{fields} changes across {documents} documents · published version unchanged until you press Publish",
+          othersNeedPublisher: "{count} other changed documents need someone with publish access.",
+          othersNeedEditor: "{count} other changed documents need someone with edit access.",
+          actionFailed: "{action} failed for {key}: {message}",
+          actionConflict:
+            "{action} did nothing: {key} has changed since this page loaded. The page now shows the latest version.",
+          publishConflict:
+            "{key} changed since you reviewed it, so it was not published. Review the changes and confirm again.",
+          reviewChanges: "Review changes",
+          bulkDone: "{action}: all {total} documents done.",
+          bulkPartial: "{action}: {done} of {total} done. Not done: {keys}.",
+          bulkStopped: "{action} stopped: {done} of {total} done. Not done: {keys}.",
+          bulkLeftOut: "Left out, with no saved change from this session: {keys}.",
+          done: "Done",
+          discard: "Discard",
+          publish: "Publish",
+          revisions: "Revisions",
+          close: "Close",
+          cancel: "Cancel",
+          confirm: "Confirm",
+          retry: "Retry",
+          saving: "Saving…",
+          saved: "Draft saved",
+          saveFailed: "Not saved: {message}",
+          networkError: "Couldn’t reach the server",
+          loadFailed: "Couldn’t load the documents on this page",
+          notEditable: "Not editable: you don’t have edit access to this document",
+          unknownDocument: "Not editable: the server doesn’t know this document",
+          pressEnterToEdit: "Press Enter to edit",
+          noWidget: "No editor registered for {type}",
+          richtextFallback: "Plain text only. Register a rich text widget for formatting.",
+          formatting: "Formatting for {label}",
+          bold: "Bold",
+          italic: "Italic",
+          link: "Link",
+          bulletList: "Bulleted list",
+          orderedList: "Numbered list",
+          heading: "Heading",
+          subheading: "Subheading",
+          linkAddress: "Link address",
+          applyLink: "Apply",
+          removeLink: "Remove link",
+          linkRefused: "Use an address that starts with https://, http://, mailto:, tel: or /.",
+          pasteOptions: "Paste options",
+          pastedFormatted: "Pasted with formatting.",
+          pastedPlain: "Pasted as plain text.",
+          keepFormatting: "Keep formatting",
+          plainText: "Plain text",
+          pasteAnnounce: "Pasted with formatting. Press {shortcut} for paste options.",
+          headingGlyph: "H{level}",
+          linkPlaceholder: "https://",
+          keyControl: "Ctrl",
+          keyShift: "Shift",
+          keyAlt: "Alt",
+          keyEnter: "Enter",
+          keyEscape: "Esc",
+          conflict: "Someone else changed this field since you opened the page.",
+          keepMine: "Keep mine (overwrite)",
+          takeTheirs: "Take theirs (reload field)",
+          publishTitle: "Publish these documents?",
+          discardTitle: "Discard drafts for these documents?",
+          nothingToPublish: "Nothing you can publish has changed this session.",
+          nothingToDiscard: "Nothing you can discard has changed this session.",
+          published: "Published {key}",
+          discarded: "Discarded draft of {key}",
+          discardedNeverPublished: "Discarded {key}. Nothing was live, so the document is gone.",
+          discardDeletes:
+            "Nothing is published, so discarding deletes {key} and all its revision history. This can’t be undone.",
+          noRevisions: "No revisions yet.",
+          revisionLine: "{action} by {actor}",
+          unknownActor: "someone",
+          chooseDocument: "Document",
+          invalidValue: "{label} isn’t complete or valid. Finish it, or press Esc to keep the saved value.",
+          invalidValueKept: "{label} wasn’t complete or valid, so it keeps the saved value.",
+          addTag: "Add tag",
+          removeTag: "Remove {tag}",
+          tagRemoved: "Removed {tag}.",
+          removeTagHint: "Press Delete to remove.",
+          loadFieldFailed: "Couldn’t load this field: {message}",
+          loadFieldFallback: "Couldn’t load this field, so it starts from the page’s value: {message}",
+          restore: "Restore",
+          restoreRevisionLabel: "Restore revision {id} into the draft",
+          restoreConfirm: "Restore the {action} revision from {time}? The current draft of {key} will be replaced.",
+          restored: "Restored a revision of {key} into the draft. Publish to make it live.",
+          unpublish: "Unpublish",
+          unpublishConfirm: "Take {key} off the live site? Its content stays as a draft.",
+          unpublished: "Unpublished {key}. Its content stays as a draft.",
+          schedule: "Schedule",
+          publishAt: "Publish at (optional)",
+          scheduleInPast:
+            "That time is in the past, so it would never be scheduled. Pick a later time, or clear it to publish now.",
+          scheduleIncomplete:
+            "That date and time isn’t complete, so it can’t be scheduled. Finish it, or clear it to publish now.",
+          scheduled: "Scheduled {key} for {time}",
+          scheduledFor: "{key} scheduled for {time}",
+          publishNow: "Publish now",
+          readinessChecking: "Checking if {key} is ready…",
+          readinessOne: "1 thing to fix before this can go live",
+          readinessMany: "{count} things to fix before this can go live",
+          readinessGoTo: "Go to field",
+          readinessGoToFor: "Go to field: {message}",
+          readinessOffPage: "Not on this page",
+          readinessLocked: "Needs someone with edit access",
+          readinessFailed: "Couldn’t check whether {key} is ready. Publish checks it again.",
+          readinessStale: "Checking again…",
+          readinessSkipNote: "{held} of {total} won’t be published until fixed. It stays a draft.",
+          readinessAllHeld: "Nothing here is ready to publish yet. Fix the items above first.",
+          readinessSkipped: "Published {done} of {total}. {keys} stayed a draft: not ready.",
+          readinessScheduledSkipped: "Scheduled {done} of {total}. {keys} stayed a draft: not ready.",
+          readinessHeldAlso: "{keys} stayed a draft: not ready.",
+          readinessShow: "Show what’s missing",
+          publishSome: "Publish {ready} of {total}",
+          scheduleSome: "Schedule {ready} of {total}",
+          loadingChanges: "Loading changes…",
+          changesFailed: "Couldn’t load the changes: {message}",
+          changesKeptMoving: "it kept changing while loading. Close this and open it again.",
+          changesUnreadable: "the published version couldn’t be read",
+          firstPublish: "Nothing is live: publishing puts this version on the site.",
+          noDifferences: "No differences from the published version.",
+          diffRoot: "(whole document)",
+          diffAdded: "added {value}",
+          diffRemoved: "removed {value}",
+          diffChanged: "{before} → {after}",
+          listTag: "{label} · {count} of {max}",
+          listTagNoMax: "{label} · {count}",
+          listAdd: "Add {noun}",
+          listEmpty: "No {plural} yet.",
+          listFull: "Maximum of {max} {plural}. Remove one to add another.",
+          listAtMin: "At least {min} {noun} needed.",
+          itemFallback: "{noun} {position}",
+          itemChip: "⋯ {position} of {count}",
+          itemChipOpen: "✕",
+          itemToolbar: "{item}, {position} of {count}: actions",
+          itemActions: "Actions for {item}, {position} of {count}",
+          itemDrag: "Drag to reorder {item}, or use the move buttons",
+          itemMoveUp: "Move {item} up",
+          itemMoveDown: "Move {item} down",
+          itemDuplicate: "Duplicate {item}",
+          itemRemove: "Remove {item}",
+          itemIsFirst: "{item} is already first.",
+          itemIsLast: "{item} is already last.",
+          itemMoved: "{item} moved to position {position} of {count}.",
+          itemMoveGone: "{item} couldn't move: the saved order has changed. The page now shows the latest version.",
+          itemSorted: "{item} is now at position {position} of {count}.",
+          itemAdded: "{item} added at position {position} of {count}.",
+          itemDuplicated: "{item} duplicated. The copy is at position {position} of {count}.",
+          itemRemoved: "{item} removed. {count} left. Undo: press {shortcut}, or find the Undo button after the list.",
+          itemRestored: "{item} restored at position {position} of {count}.",
+          itemRemovedStack: "{item} removed. {count} left. Undo: press {shortcut}, or use Undo in the notice.",
+          stackStrip: "{label}",
+          stackEarlier: "Earlier",
+          stackLater: "Later",
+          stackMoveEarlier: "Move earlier",
+          stackMoveLater: "Move later",
+          stackDuplicate: "Duplicate",
+          stackRemove: "Remove",
+          stackCloseActions: "Close actions",
+          stackSwitched: "{item}, {position} of {count}",
+          stackSkip: "Go to {noun} index",
+          removedToast: "Removed {item}.",
+          removedDroppedToast: "Removed {item}. Its unsaved change was dropped.",
+          listBusy: "Updating the list…",
+          undoConflict:
+            "Undo did nothing: {key} has changed since this page loaded. The page now shows the latest version, so {item} can no longer be put back.",
+          undo: "Undo",
+          listReload: "The list changed, but this page couldn’t show it. Reload to see it.",
+          reload: "Reload",
+          mediaAdd: "Add image",
+          mediaEmpty: "No image yet. Press Enter to add one.",
+          mediaAddVideo: "Add video",
+          mediaEmptyVideo: "No video yet. Press Enter to add one.",
+          mediaChoose: "Choose file",
+          mediaDropHint: "or drop an image here, or paste one",
+          mediaDropTarget: "Drop to upload",
+          mediaDropHere: "Drop to upload to {label}",
+          mediaAccepts: "{types} · up to {limit}",
+          mediaReplace: "Replace",
+          mediaRemove: "Remove image",
+          mediaUploading: "{percent}%",
+          mediaUploadingUnknown: "Uploading…",
+          mediaFinishing: "Finishing…",
+          mediaProcessing: "Processing…",
+          mediaFileStatus: "{size} · {status}",
+          mediaVeilStatus: "{name} · {status}",
+          mediaProgressLabel: "Uploading {name}",
+          mediaProcessingLabel: "Processing {name}",
+          mediaFieldMessage: "{label}: {message}",
+          mediaBadgeUploading: "{label} · uploading",
+          mediaBadgeFailed: "{label} · upload failed",
+          mediaCancelUpload: "Cancel upload",
+          mediaCancelled: "Upload cancelled. Nothing was saved.",
+          mediaAlt: "Alt text",
+          mediaAltHelp: "Say what the image shows, for people who can’t see it.",
+          mediaDecorative: "Decorative: screen readers skip it",
+          mediaAltMissing: "No alt text",
+          mediaAltCheck: "This alt text was written for the previous image. Is it still right?",
+          mediaFileMeta: "{name} · {width} × {height}",
+          mediaNoPreview: "no preview in this browser",
+          mediaTooLarge: "{name} is {size}. The limit here is {limit}.",
+          mediaWrongType: "{ext} isn’t supported. Use {types}.",
+          mediaNetwork: "The upload stopped: couldn’t reach the server.",
+          mediaBusy: "The server is busy. Trying again in {seconds} s…",
+          mediaJobFailed: "The server couldn’t process {name}: {reason}",
+          mediaJobFailedGeneric: "The server couldn’t process {name}.",
+          mediaJobGone: "The server lost track of {name}. Upload it again.",
+          mediaJobSlow: "{name} is still processing after {minutes} minutes. It may still finish.",
+          mediaKeepWaiting: "Keep waiting",
+          mediaChooseAnother: "Choose another file",
+          mediaManyFiles: "Only the first file was used: this field takes one.",
+          mediaUploadingAnnounce: "{label}: uploading {name}",
+          mediaProgressAnnounce: "{label}: {percent}% uploaded",
+          mediaProcessingAnnounce: "{label}: uploaded, processing on the server",
+          mediaReadyAnnounce: "{label}: ready. Add alt text, then Done.",
+          mediaReadyBadge: "{label} · ready to save",
+          mediaReadyToast: "{label} is ready.",
+          mediaSave: "Save",
+          mediaOpen: "Open",
+          mediaListChanged: "{label}: the list changed, so the upload wasn’t saved.",
+          mediaCantSave: "{label}: this document can’t be edited any more, so the upload wasn’t saved.",
+          mediaFinishTitle: "Finish editing?",
+          mediaUploadsPending:
+            "{count} uploads are still going: {labels}. If you finish now they stop and nothing from them is saved.",
+          mediaUploadPendingOne:
+            "1 upload is still going: {label} ({percent}%). If you finish now it stops and nothing from it is saved.",
+          mediaUploadPendingOneUnknown:
+            "1 upload is still going: {label}. If you finish now it stops and nothing from it is saved.",
+          mediaKeepUploading: "Keep uploading",
+          mediaStopAndFinish: "Stop and finish",
+          mediaReadyPendingOne: "{label} is ready but not saved.",
+          mediaReadyPending: "{count} uploads are ready but not saved: {labels}.",
+          mediaSaveAndFinish: "Save and finish",
+          mediaDiscardUpload: "Discard upload",
+          mediaDiscardStops: "The upload for {label} will stop.",
+          mediaDiscardDropsReady: "The ready upload for {label} will be dropped.",
+          mediaDiscardDropsFailed: "The failed upload for {label} will be dropped.",
+          mediaStoppedBy: "{action} dropped the upload for {label}.",
+          mediaPublishPending: "{label} is still uploading and won’t be in this publish.",
+          mediaReadyNotPublished: "{label} is ready but not saved, so it won’t be in this publish.",
+          mediaPublishNoAlt: "{label} has no alt text.",
+          mediaItemGone: "{label}: the item this image was for was removed, so it wasn’t saved.",
+          mediaDiffValue: "{name} (was {previous})",
+          mediaMissing: "The image saved here can’t be found. Choose a new one.",
+          mediaRefused: "The server refused {name}: {reason}",
+          mediaServerError: "The upload failed on the server. Try again.",
+          mediaUnreadable: "{name} can’t be read. Choose it again.",
+          mediaTooLargeNoLimit: "{name} is {size}, too large for this site.",
+          mediaWrongTypeNoTypes: "{ext} isn’t supported.",
+          mediaAcceptsTypes: "{types}",
+          mediaAcceptsSize: "Up to {limit}",
+          mediaAnyImage: "Any image",
+          mediaUrlDrop: "Drop a file from your computer. Links to images can’t be uploaded.",
+          mediaThisFile: "This file",
+          mediaChooseVideo: "Choose video",
+          mediaDropHintVideo: "or drop a video here",
+          mediaRemoveVideo: "Remove video",
+          mediaPlayVideo: "Play loop",
+          mediaPauseVideo: "Pause loop",
+          mediaVideoProcessing: "Making a web version and a poster. You can close this and keep editing.",
+          mediaPlayHint: "Hover to play",
+          mediaTapHint: "Tap to play",
+          mediaReadyAnnounceVideo: "{label}: ready. Press Done to use it.",
+          mediaMissingVideo: "The video saved here can’t be found. Choose a new one.",
+          mediaAnyVideo: "Any video",
+        });
+        function format(template, values) {
+          return template.replace(/\{(\w+)\}/g, (match, name) => (name in values ? String(values[name]) : match));
+        }
+        // ../../../../../../../Users/yeerus/Repos/yl-editor/src/chrome/value-bands.ts
+        /**
+         * The rule. Each band is its own item's border box grown by the pad on every side, so it depends on nothing else: no
+         * neighbour, no line, no axis, no card the chrome doesn't order. Its toolbar is centred on the band's top edge and starts
+         * where the band does, plus the pad: at the item's own left. The outline is the list's padding box grown by the pad
+         * above and below (its sides are the CSS's), so it holds every child of the list. A gap under twice the pad lets two
+         * bands overlap: documented, not guarded.
+         */
+        function valueBands(listBox, itemBoxes, pad) {
+          return {
+            frame: {
+              top: 0 - pad,
+              height: listBox.height + 2 * pad,
+            },
+            bands: itemBoxes.map(({ border, padding }) => {
+              const top = border.t - pad;
+              const left = border.l - pad;
+              return {
+                top: top - padding.t,
+                bottom: padding.b - (border.b + pad),
+                left: left - padding.l,
+                width: border.r - border.l + 2 * pad,
+                toolsAbove: padding.t - top,
+                toolsLeft: left + pad - padding.l,
+              };
+            }),
+          };
+        }
+        /**
+         * The box an element's absolutely positioned children are placed in: its padding box, in `rect`'s coordinates. A block
+         * box's is its client box (`clientLeft`, `clientTop`, `clientWidth`, `clientHeight`) moved in from its border box
+         * (`rect`). An inline box has a client box of 0 × 0 (CSSOM), which would place its band from a padding box with no
+         * height: there, and only there, it is the border box less the computed borders, which `borders` reads. A box with no
+         * size (`display: none`) stays empty. Shared by every painter through `paddingBox` in lists.ts.
+         */
+        function paddingBoxOf(rect, client, borders) {
+          if (!(client.width === 0 && client.height === 0 && (rect.width > 0 || rect.height > 0)))
+            return {
+              left: rect.left + client.left,
+              top: rect.top + client.top,
+              width: client.width,
+              height: client.height,
+            };
+          const side = borders();
+          return {
+            left: rect.left + side.left,
+            top: rect.top + side.top,
+            width: Math.max(rect.width - side.left - side.right, 0),
+            height: Math.max(rect.height - side.top - side.bottom, 0),
+          };
+        }
+        // ../../../../../../../Users/yeerus/Repos/yl-editor/src/chrome/lists.ts
+        /** What follows the list's path in an item's path: a key, or an index (which leaves the list without list chrome). */
+        const ITEM_REST = new RegExp(`^(\\[_key=${KEY_ID}\\]|\\.\\d+)$`);
+        const KEYED_ITEM = new RegExp(`\\[_key=(${KEY_ID})\\]$`);
+        function count(value, fallback) {
+          const parsed = value === void 0 ? NaN : Number(value);
+          return Number.isInteger(parsed) && parsed >= 0 ? parsed : fallback;
+        }
+        function parseList(target) {
+          const address = splitAddress(target.dataset.editList ?? "");
+          if (!address) return null;
+          const set = target.dataset;
+          const last = address.path.split(".").at(-1) ?? address.path;
+          const noun = set.editListNoun ?? "item";
+          const max = count(set.editListMax, -1);
+          return {
+            ...address,
+            label: set.editListLabel ?? last,
+            noun,
+            plural: set.editListPlural ?? `${noun}s`,
+            min: count(set.editListMin, 0),
+            max: max < 0 ? void 0 : max,
+            order: set.editListOrder === "data" ? "data" : "manual",
+            duplicate: set.editListDuplicate !== void 0,
+            itemLabel: set.editListItemLabel,
+            keyBy: set.editListKeyBy === "value" ? "value" : void 0,
+            layout: set.editListLayout === "stack" ? "stack" : void 0,
+            badLayout: set.editListLayout !== void 0 && set.editListLayout !== "stack" ? set.editListLayout : void 0,
+            ignored: [
+              ...(set.editListMin !== void 0 ? ["min"] : []),
+              ...(set.editListMax !== void 0 ? ["max"] : []),
+              ...(set.editListDuplicate !== void 0 ? ["duplicate"] : []),
+              ...(set.editListLayout !== void 0 ? ["layout"] : []),
+            ],
+          };
+        }
+        /** What names an item in its list: its value in a value list, else its `_key`. */
+        function itemId(info, item) {
+          return info.keyBy === "value" ? item.value : item.itemKey;
+        }
+        /** The list's items: elements whose `data-edit-item` names an element of this list, in page order. */
+        function scanItems(list, info) {
+          const items = [];
+          for (const target of list.querySelectorAll("[data-edit-item]")) {
+            if (target.closest(".cms-root") || target.parentElement?.closest("[data-edit-list]") !== list) continue;
+            const address = splitAddress(target.dataset.editItem ?? "");
+            if (!address || address.key !== info.key) continue;
+            const rest = address.path.slice(info.path.length);
+            if (!address.path.startsWith(info.path) || !ITEM_REST.test(rest)) continue;
+            const itemKey = KEYED_ITEM.exec(address.path)?.[1];
+            items.push({
+              element: target,
+              path: address.path,
+              itemKey: isItemKey(itemKey) ? itemKey : void 0,
+              value: target.dataset.editItemValue,
+              label: target.dataset.editItemLabel,
+            });
+          }
+          return items;
+        }
+        /** Every `[data-edit-list]` under `root`, outside the chrome's own surfaces. */
+        function scanLists(root) {
+          const records = [];
+          const candidates = [
+            ...(root.matches("[data-edit-list]") ? [root] : []),
+            ...root.querySelectorAll("[data-edit-list]"),
+          ];
+          for (const target of candidates) {
+            if (target.closest(".cms-root")) continue;
+            const info = parseList(target);
+            if (!info) continue;
+            records.push({
+              element: target,
+              info,
+              id: `${info.key}:${info.path}`,
+              items: scanItems(target, info),
+              insideItem: target.parentElement?.closest("[data-edit-item]")?.closest("[data-edit-list]") != null,
+              nested: false,
+              paint: () => void 0,
+              dragging: () => false,
+            });
+          }
+          return records;
+        }
+        /**
+         * The item's name in messages: its label field's text (in a value list, its `data-edit-item-label`), else
+         * "{noun} {position}", counted among the items a value list orders.
+         */
+        function itemName(list, item, strings) {
+          if (list.info.keyBy === "value") {
+            if (item.label) return item.label;
+            const position = (list.orderable ?? list.items).indexOf(item) + 1;
+            return format(strings.itemFallback, {
+              noun: list.info.noun,
+              position,
+            });
+          }
+          const position = list.items.indexOf(item) + 1;
+          const name = list.info.itemLabel;
+          if (name !== void 0) {
+            const suffix = `${item.path}.${name}`;
+            for (const node of item.element.querySelectorAll("[data-edit-field]")) {
+              const address = splitAddress(node.dataset.editField ?? "");
+              if (address?.key === list.info.key && address.path === suffix) {
+                const text = (node.textContent ?? "").trim();
+                if (text) return text;
+              }
+            }
+          }
+          return format(strings.itemFallback, {
+            noun: list.info.noun,
+            position,
+          });
+        }
+        const SVG = "http://www.w3.org/2000/svg";
+        const ICONS = {
+          grip: ["M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"],
+          up: ["m6 15 6-6 6 6"],
+          down: ["m6 9 6 6 6-6"],
+          duplicate: ["M9 9h11v11H9z", "M5 15V6a2 2 0 0 1 2-2h9"],
+          remove: ["M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"],
+          add: ["M12 5v14M5 12h14"],
+          earlier: ["m15 6-6 6 6 6"],
+          later: ["m9 6 6 6-6 6"],
+          more: ["M5 12h.01M12 12h.01M19 12h.01"],
+          close: ["M6 6l12 12M18 6 6 18"],
+        };
+        function icon(name) {
+          const svg = document.createElementNS(SVG, "svg");
+          for (const [attribute, value] of Object.entries({
+            viewBox: "0 0 24 24",
+            width: "20",
+            height: "20",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "2",
+            "stroke-linecap": "round",
+            "stroke-linejoin": "round",
+            "aria-hidden": "true",
+            focusable: "false",
+          }))
+            svg.setAttribute(attribute, value);
+          for (const d of ICONS[name]) {
+            const path = document.createElementNS(SVG, "path");
+            path.setAttribute("d", d);
+            svg.append(path);
+          }
+          return svg;
+        }
+        const px = (value) => `${Math.round(value * 100) / 100}px`;
+        /** The viewport as an origin: boxes in client coordinates, as a pointer event's are. */
+        const VIEWPORT = {
+          left: 0,
+          top: 0,
+        };
+        function boxOf(node, origin) {
+          const rect = node.getBoundingClientRect();
+          return {
+            l: rect.left - origin.left,
+            r: rect.right - origin.left,
+            t: rect.top - origin.top,
+            b: rect.bottom - origin.top,
+          };
+        }
+        /**
+         * The box an absolutely positioned child is placed in: the padding box, in client coordinates. A host border moves it
+         * in from the border box `getBoundingClientRect` gives. The rule, an inline element's included, is `paddingBoxOf`'s.
+         */
+        function paddingBox(node) {
+          const client = {
+            left: node.clientLeft,
+            top: node.clientTop,
+            width: node.clientWidth,
+            height: node.clientHeight,
+          };
+          return paddingBoxOf(node.getBoundingClientRect(), client, () => {
+            const style = getComputedStyle(node);
+            const side = (name) => computedPixels(style, `border-${name}-width`, 0);
+            return {
+              left: side("left"),
+              right: side("right"),
+              top: side("top"),
+              bottom: side("bottom"),
+            };
+          });
+        }
+        /**
+         * A real property's computed length (`border-left-width`, `outline-offset`), which a browser gives in px. Never a custom
+         * property: that computes to its unresolved token (`1rem`, `calc()`). 0 is a value; anything not in px (an empty value
+         * from an engine without the style) falls back.
+         */
+        function computedPixels(style, property, fallback) {
+          const value = style.getPropertyValue(property).trim();
+          const parsed = value.endsWith("px") ? Number(value.slice(0, -2)) : NaN;
+          return Number.isFinite(parsed) ? parsed : fallback;
+        }
+        /**
+         * How far `frame` is drawn outside `origin`, its host's padding box: the chrome's CSS sets its left edge at
+         * `calc(-1 * var(--cms-list-pad))`, so this is the pad as the browser resolved it. A frame with no box (an engine
+         * without layout) gives the fallback.
+         */
+        function framePad(frame, origin) {
+          const rect = frame.getBoundingClientRect();
+          return rect.width > 0 || rect.height > 0 ? origin.left - rect.left : 12;
+        }
+        /** The frame's border width on each side, from its computed style: a host may thicken one side only. */
+        function frameBorder(frame) {
+          const style = getComputedStyle(frame);
+          const side = (name) => computedPixels(style, `border-${name}-width`, 2);
+          return {
+            left: side("left"),
+            right: side("right"),
+            top: side("top"),
+            bottom: side("bottom"),
+          };
+        }
+        /**
+         * Lines between an item's fields, from the fields' boxes. A vertical line goes midway between two fields side by side
+         * and runs the item's band, from the line above to the line below. A horizontal one goes midway between two stacked
+         * fields and runs to the nearest vertical line, or the outline, on each side. Neighbours only: a pair with another
+         * field between them gets no line.
+         */
+        function cellLines(fields, edge) {
+          const overlapY = (a, b) => Math.min(a.b, b.b) - Math.max(a.t, b.t) > 1;
+          const overlapX = (a, b) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > 1;
+          const xs = [];
+          const rows = [];
+          for (const a of fields)
+            for (const b of fields) {
+              if (a === b) continue;
+              if (a.r <= b.l && overlapY(a, b)) {
+                const between = fields.some((c) => c !== a && c !== b && c.l >= a.r && c.r <= b.l && overlapY(c, a));
+                const x = (a.r + b.l) / 2;
+                if (!between && !xs.some((other) => Math.abs(other - x) < 2)) xs.push(x);
+              }
+              if (a.b <= b.t && overlapX(a, b)) {
+                if (!fields.some((c) => c !== a && c !== b && c.t >= a.b && c.b <= b.t && overlapX(c, a)))
+                  rows.push({
+                    y: (a.b + b.t) / 2,
+                    l: Math.min(a.l, b.l),
+                    r: Math.max(a.r, b.r),
+                  });
+              }
+            }
+          const horizontal = [];
+          for (const row of rows) {
+            const left = Math.max(edge.left, ...xs.filter((x) => x <= row.l + 1));
+            const right = Math.min(edge.right, ...xs.filter((x) => x >= row.r - 1));
+            if (horizontal.some((line) => Math.abs(line.y - row.y) < 2 && Math.abs(line.x - left) < 2)) continue;
+            const start = xs.some((x) => Math.abs(x - left) < 2) ? left + 1 : left;
+            horizontal.push({
+              x: start,
+              y: row.y,
+              w: right - start,
+            });
+          }
+          return {
+            vertical: xs,
+            horizontal,
+          };
+        }
+        /**
+         * Cells grouped into lines, and the list's axis from its items' boxes (ruling D10 on #28). A cell joins a line when
+         * it shares more than a pixel of height with it; lines run top to bottom, cells left to right, whatever the order of
+         * the DOM (a drag moves an item's element before anything is written). A column has one item per line, a row has
+         * every item on one line, a grid wraps. Fewer than two items is a column.
+         */
+        function group(all) {
+          const lines = [];
+          for (const cell of [...all].sort((a, b) => a.box.t - b.box.t || a.box.l - b.box.l)) {
+            const last = lines.at(-1);
+            if (last && cell.box.t < last.bottom - 1) {
+              last.cells.push(cell);
+              last.bottom = Math.max(last.bottom, cell.box.b);
+            } else
+              lines.push({
+                top: cell.box.t,
+                bottom: cell.box.b,
+                cells: [cell],
+              });
+          }
+          for (const line of lines) line.cells.sort((a, b) => a.box.l - b.box.l);
+          return lines;
+        }
+        function layOut(itemBoxes, cells) {
+          const across = group(itemBoxes.map((box) => ({ box })));
+          const axis = !across.some((line) => line.cells.length > 1) ? "column" : across.length === 1 ? "row" : "grid";
+          return {
+            lines: group(cells),
+            axis,
+          };
+        }
+        /** One of the chrome's own nodes: they come and go with each dressing. */
+        function isChrome(node) {
+          return node instanceof Element && node.classList.contains("cms-root");
+        }
+        /** The first sibling after `node` that is the host's (an item or the host's own markup), or null at the end. */
+        function hostSibling(node) {
+          let next = node.nextSibling;
+          while (isChrome(next)) next = next.nextSibling;
+          return next;
+        }
+        /** The host's element next to `node` on that side, chrome `.cms-root` nodes and text skipped, or null. */
+        function hostElementBeside(node, side) {
+          const step = (from) => (side === "next" ? from.nextElementSibling : from.previousElementSibling);
+          let beside = step(node);
+          while (isChrome(beside)) beside = step(beside);
+          return beside;
+        }
+        /**
+         * The list's tag: its label and count in one pill. The label sits in a span of its own, so a tag wider than its list
+         * cuts the label and never the count (#74).
+         */
+        function buildListTag(info, strings, total, byValue) {
+          const [tagTemplate, tagValues] =
+            info.max === void 0 || byValue
+              ? [
+                  strings.listTagNoMax,
+                  {
+                    label: info.label,
+                    count: total,
+                  },
+                ]
+              : [
+                  strings.listTag,
+                  {
+                    label: info.label,
+                    count: total,
+                    max: info.max,
+                  },
+                ];
+          const [beforeLabel = "", ...afterLabel] = tagTemplate
+            .replace(/[\t\n\r\f\v\u0085\u2028\u2029]/g, " ")
+            .replace(/ {2,}/g, " ")
+            .split("{label}");
+          return element(
+            "span",
+            { class: "cms-list__tag" },
+            afterLabel.length === 0
+              ? [element("span", {}, [format(beforeLabel, tagValues)])]
+              : [
+                  beforeLabel ? element("span", {}, [format(beforeLabel, tagValues)]) : null,
+                  element("span", { class: "cms-list__tag-label" }, [info.label]),
+                  afterLabel.join("{label}")
+                    ? element("span", {}, [format(afterLabel.join("{label}"), tagValues)])
+                    : null,
+                ],
+          );
+        }
+        /** Adds the outline, the tag, each item's toolbar and band, and the Add row. */
+        function attachList(record, strings, handlers) {
+          record.detach?.();
+          const host = record.element;
+          const { info, items } = record;
+          const childTag = host.tagName === "UL" || host.tagName === "OL" ? "li" : "div";
+          const added = [];
+          /** The items this attach put `cms-item` on. */
+          const dressedItems = [];
+          const byValue = handlers.orderable !== void 0;
+          const ordered = handlers.orderable ?? items;
+          record.orderable = handlers.orderable;
+          const total = ordered.length;
+          const full = info.max !== void 0 && total >= info.max;
+          const atMin = total <= info.min;
+          const fullReason = format(strings.listFull, {
+            max: info.max ?? 0,
+            plural: info.plural,
+          });
+          const minReason = format(strings.listAtMin, {
+            min: info.min,
+            noun: info.noun,
+          });
+          addHostClass(host, "cms-list");
+          const tag = buildListTag(info, strings, total, byValue);
+          const frame = element(
+            childTag,
+            {
+              class: "cms-root cms-list__frame",
+              "aria-hidden": "true",
+            },
+            [tag],
+          );
+          host.append(frame);
+          added.push(frame);
+          const toolbars = [];
+          /** Per item, in `items` order: undefined for an item a value list doesn't order, which stays undressed. */
+          const bands = [];
+          let endDrag;
+          const startDrag = (event, item) => {
+            if (event.button !== 0 || endDrag || !handlers.dragStart()) return;
+            event.preventDefault();
+            const pointer = event.pointerId;
+            const node = item.element;
+            const parent = node.parentNode;
+            const next = hostSibling(node);
+            const from = ordered.indexOf(item);
+            const valueAxis = byValue
+              ? layOut(
+                  ordered.map((other) => boxOf(other.element, VIEWPORT)),
+                  [],
+                ).axis
+              : void 0;
+            node.classList.add("cms-item--dragging");
+            try {
+              host.setPointerCapture(pointer);
+            } catch {}
+            const ours = (other) => other.pointerId === pointer;
+            const onMove = (move) => {
+              if (!ours(move)) return;
+              const others = ordered.filter((other) => other !== item).map((other) => other.element);
+              const along = valueAxis ?? axis;
+              let before;
+              if (along === "column")
+                before = others.find((other) => {
+                  const box = other.getBoundingClientRect();
+                  return move.clientY < box.top + box.height / 2;
+                });
+              else {
+                const lines = group(
+                  others.map((other) => ({
+                    element: other,
+                    box: boxOf(other, VIEWPORT),
+                  })),
+                );
+                for (const line of lines) {
+                  const cell = line.cells.find(
+                    ({ box }) =>
+                      move.clientY < line.top || (move.clientY < line.bottom && move.clientX < (box.l + box.r) / 2),
+                  );
+                  if (cell) {
+                    before = cell.element;
+                    break;
+                  }
+                }
+              }
+              if (before) {
+                if (hostElementBeside(before, "previous") !== node) before.before(node);
+              } else {
+                const last = others.at(-1);
+                if (last && hostElementBeside(last, "next") !== node) last.after(node);
+              }
+              record.paint();
+            };
+            const onUp = (up) => {
+              if (ours(up)) endDrag?.("drop");
+            };
+            const onCancel = (cancel) => {
+              if (ours(cancel)) endDrag?.("cancel");
+            };
+            const onLost = (lost) => {
+              if (lost.target === host) onCancel(lost);
+            };
+            const onKey = (key) => {
+              if (key.key !== "Escape") return;
+              key.stopPropagation();
+              endDrag?.("cancel");
+            };
+            /** True when the element is back where it was at pointerdown; false when the markup there has been replaced. */
+            const putBack = () => {
+              if (!parent || !parent.isConnected || !host.contains(parent)) return false;
+              if (next !== null && next.parentNode !== parent) return false;
+              if (node.parentNode === parent && hostSibling(node) === next) return true;
+              let anchor = next;
+              if (anchor === null)
+                for (let last = parent.lastChild; isChrome(last); last = last.previousSibling) anchor = last;
+              parent.insertBefore(node, anchor);
+              return true;
+            };
+            /** What the drag comes to once its listeners are gone: a put-back, or one drop write. */
+            const settleDrop = (outcome) => {
+              const order = [...ordered].sort((a, b) =>
+                a.element.compareDocumentPosition(b.element) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+              );
+              const to = order.indexOf(item);
+              const neighbour = to > 0 ? order[to - 1] : order[1];
+              const id = neighbour === void 0 ? void 0 : itemId(info, neighbour);
+              const place = id === void 0 ? void 0 : to > 0 ? { after: id } : { before: id };
+              if (outcome === "cancel" || to === from || !place || !host.isConnected) {
+                putBack();
+                record.paint();
+                return;
+              }
+              const restore = () => {
+                if (!host.isConnected) return;
+                putBack();
+                record.paint();
+              };
+              handlers.drop(item, place, putBack).then((written) => {
+                if (!written) restore();
+              }, restore);
+            };
+            host.addEventListener("pointermove", onMove);
+            host.addEventListener("lostpointercapture", onLost);
+            document.addEventListener("pointerup", onUp, true);
+            document.addEventListener("pointercancel", onCancel, true);
+            document.addEventListener("keydown", onKey, true);
+            endDrag = (outcome) => {
+              endDrag = void 0;
+              host.removeEventListener("pointermove", onMove);
+              host.removeEventListener("lostpointercapture", onLost);
+              document.removeEventListener("pointerup", onUp, true);
+              document.removeEventListener("pointercancel", onCancel, true);
+              document.removeEventListener("keydown", onKey, true);
+              try {
+                host.releasePointerCapture(pointer);
+              } catch {}
+              node.classList.remove("cms-item--dragging");
+              settleDrop(outcome);
+            };
+          };
+          items.forEach((item) => {
+            const index = ordered.indexOf(item);
+            if (index < 0) {
+              toolbars.push(void 0);
+              bands.push(void 0);
+              return;
+            }
+            if (!handlers.actions) {
+              const band = element("span", {
+                class: "cms-root cms-item__band",
+                "aria-hidden": "true",
+              });
+              dressedItems.push(item.element);
+              addHostClass(item.element, "cms-item");
+              item.element.append(band);
+              added.push(band);
+              bands.push(band);
+              toolbars.push(void 0);
+              return;
+            }
+            const placement = {
+              item: itemName(record, item, strings),
+              position: index + 1,
+              count: total,
+            };
+            const toolButton = (action, label, inert, reason) => {
+              const node = element("button", {
+                type: "button",
+                class: `cms-btn cms-btn--ghost cms-item__${action}`,
+                "aria-label": label,
+                "aria-disabled": inert ? "true" : void 0,
+                "data-action": action,
+                "data-reason": inert ? reason : void 0,
+                tabindex: "-1",
+              });
+              node.append(icon(action));
+              if (action !== "grip") node.addEventListener("click", () => handlers.act(item, action, node));
+              return node;
+            };
+            const buttons = [];
+            if (info.order === "manual") {
+              const grip = toolButton("grip", format(strings.itemDrag, placement), false);
+              grip.setAttribute("aria-keyshortcuts", "ArrowUp ArrowDown");
+              grip.addEventListener("pointerdown", (event) => startDrag(event, item));
+              buttons.push(
+                grip,
+                toolButton(
+                  "up",
+                  format(strings.itemMoveUp, placement),
+                  index === 0,
+                  format(strings.itemIsFirst, placement),
+                ),
+                toolButton(
+                  "down",
+                  format(strings.itemMoveDown, placement),
+                  index === total - 1,
+                  format(strings.itemIsLast, placement),
+                ),
+              );
+            }
+            if (info.duplicate && !byValue)
+              buttons.push(toolButton("duplicate", format(strings.itemDuplicate, placement), full, fullReason));
+            if (!byValue) buttons.push(toolButton("remove", format(strings.itemRemove, placement), atMin, minReason));
+            const first = buttons.find((button) => button.dataset.action !== "grip") ?? buttons[0];
+            if (first) first.tabIndex = 0;
+            const chip = element(
+              "button",
+              {
+                type: "button",
+                class: "cms-btn cms-item__chip",
+                "aria-expanded": "false",
+                "aria-label": format(strings.itemActions, placement),
+              },
+              [
+                element(
+                  "span",
+                  {
+                    class: "cms-item__chip-closed",
+                    "aria-hidden": "true",
+                  },
+                  [format(strings.itemChip, placement)],
+                ),
+                element(
+                  "span",
+                  {
+                    class: "cms-item__chip-open",
+                    "aria-hidden": "true",
+                  },
+                  [strings.itemChipOpen],
+                ),
+              ],
+            );
+            chip.addEventListener("click", () => {
+              const opening = !item.element.hasAttribute("data-cms-open");
+              for (const other of items) other.element.removeAttribute("data-cms-open");
+              for (const other of toolbars)
+                other?.querySelector(".cms-item__chip")?.setAttribute("aria-expanded", "false");
+              if (opening) item.element.setAttribute("data-cms-open", "");
+              chip.setAttribute("aria-expanded", String(opening));
+            });
+            const tools = element(
+              "div",
+              {
+                class: "cms-root cms-item__tools",
+                role: "toolbar",
+                "aria-label": format(strings.itemToolbar, placement),
+              },
+              [chip, ...buttons],
+            );
+            tools.addEventListener("keydown", (event) => {
+              const target = event.target;
+              if (!(target instanceof HTMLButtonElement) || target === chip) {
+                if (event.key === "Escape" && item.element.hasAttribute("data-cms-open")) chip.click();
+                return;
+              }
+              const at = buttons.indexOf(target);
+              if (target.dataset.action === "grip" && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+                event.preventDefault();
+                const step = event.key === "ArrowUp" ? "up" : "down";
+                const mover = buttons.find((node) => node.dataset.action === step);
+                if (mover) handlers.act(item, step, mover, "grip");
+                return;
+              }
+              const to =
+                event.key === "ArrowRight"
+                  ? (at + 1) % buttons.length
+                  : event.key === "ArrowLeft"
+                    ? (at - 1 + buttons.length) % buttons.length
+                    : event.key === "Home"
+                      ? 0
+                      : event.key === "End"
+                        ? buttons.length - 1
+                        : -1;
+              if (to >= 0) {
+                event.preventDefault();
+                buttons[to]?.focus();
+              } else if (event.key === "Escape" && item.element.hasAttribute("data-cms-open")) {
+                chip.click();
+                chip.focus();
+              }
+            });
+            tools.addEventListener("focusin", (event) => {
+              if (!(event.target instanceof HTMLButtonElement) || !buttons.includes(event.target)) return;
+              for (const node of buttons) node.tabIndex = node === event.target ? 0 : -1;
+            });
+            const band = element("span", {
+              class: "cms-root cms-item__band",
+              "aria-hidden": "true",
+            });
+            dressedItems.push(item.element);
+            addHostClass(item.element, "cms-item");
+            item.element.prepend(tools);
+            item.element.append(band);
+            added.push(tools, band);
+            toolbars.push(tools);
+            bands.push(band);
+          });
+          const tagCopy = element(
+            "span",
+            {
+              class: "cms-visually-hidden",
+              id: uniqueId("cms-list-tag"),
+            },
+            [tag.textContent ?? ""],
+          );
+          const reasonId = uniqueId("cms-list-reason");
+          const reason = element(
+            "span",
+            {
+              class: "cms-list__reason",
+              id: reasonId,
+            },
+            [full && handlers.canAdd ? fullReason : ""],
+          );
+          record.addButton = void 0;
+          record.undoButton = void 0;
+          const addChildren = [];
+          if (total === 0 && !byValue)
+            addChildren.push(
+              element("p", { class: "cms-list__empty" }, [format(strings.listEmpty, { plural: info.plural })]),
+            );
+          if (handlers.actions && handlers.canAdd && !byValue) {
+            const add = element("button", {
+              type: "button",
+              class: "cms-btn cms-list__add-button",
+              "aria-disabled": full ? "true" : void 0,
+              "aria-describedby": full ? `${tagCopy.id} ${reasonId}` : tagCopy.id,
+              "data-reason": full ? fullReason : void 0,
+            });
+            add.append(icon("add"), format(strings.listAdd, { noun: info.noun }));
+            add.addEventListener("click", () => handlers.add());
+            record.addButton = add;
+            addChildren.push(element("div", { class: "cms-list__add-line" }, [add, reason, tagCopy]));
+          }
+          if (handlers.actions && !byValue) {
+            const undo = element(
+              "button",
+              {
+                type: "button",
+                class: "cms-btn cms-list__undo",
+                hidden: !handlers.canUndo,
+              },
+              [strings.undo],
+            );
+            undo.addEventListener("click", () => handlers.undo());
+            record.undoButton = undo;
+            addChildren.push(undo);
+          }
+          const addBand = element("span", {
+            class: "cms-root cms-item__band",
+            "aria-hidden": "true",
+          });
+          const addRow =
+            handlers.actions && !byValue
+              ? element(childTag, { class: "cms-root cms-list__add" }, [...addChildren, addBand])
+              : void 0;
+          if (addRow) {
+            host.append(addRow);
+            added.push(addRow);
+          }
+          const separators = [];
+          let axis = "column";
+          const paintKeyed = () => {
+            for (const node of separators.splice(0)) node.remove();
+            const origin = paddingBox(host);
+            const pad = framePad(frame, origin);
+            const border = frameBorder(frame);
+            const cells = [
+              ...items.map((item, index) => ({
+                row: item.element,
+                band: bands[index],
+                tools: toolbars[index],
+                item: true,
+              })),
+              ...(addRow
+                ? [
+                    {
+                      row: addRow,
+                      band: addBand,
+                      tools: void 0,
+                      item: false,
+                    },
+                  ]
+                : []),
+            ].flatMap((cell) =>
+              cell.band
+                ? [
+                    {
+                      ...cell,
+                      band: cell.band,
+                      box: boxOf(cell.row, origin),
+                    },
+                  ]
+                : [],
+            );
+            const { lines, axis: found } = layOut(
+              cells.filter((cell) => cell.item).map((cell) => cell.box),
+              cells,
+            );
+            axis = found;
+            host.classList.toggle("cms-list--row", axis === "row");
+            host.classList.toggle("cms-list--grid", axis === "grid");
+            const halves = lines.map((line, index) => {
+              const next = lines[index + 1];
+              return next ? Math.max((next.top - line.bottom) / 2, 0) : pad;
+            });
+            const lead = Math.max(halves[0] ?? pad, pad);
+            const firstTop = (lines[0]?.top ?? 0) - lead;
+            frame.style.setProperty("--cms-frame-top", px(firstTop));
+            frame.style.setProperty("--cms-frame-height", px((lines.at(-1)?.bottom ?? 0) + pad - firstTop));
+            const innerLeft = -pad + border.left;
+            const innerRight = origin.width + pad - border.right;
+            lines.forEach((line, lineIndex) => {
+              const above = lineIndex === 0 ? lead : (halves[lineIndex - 1] ?? 0);
+              const below = halves[lineIndex] ?? pad;
+              const top = line.top - above;
+              const bottom = line.bottom + below;
+              line.cells.forEach((cell, at) => {
+                const { box, band, row, tools } = cell;
+                const previous = line.cells[at - 1];
+                const next = line.cells[at + 1];
+                const left = previous ? (previous.box.r + box.l) / 2 : innerLeft;
+                const right = next ? (box.r + next.box.l) / 2 : innerRight;
+                const hasTop = lineIndex > 0;
+                const hasLeft = at > 0;
+                const own = paddingBox(row);
+                const inner = {
+                  l: own.left - origin.left,
+                  t: own.top - origin.top,
+                  r: own.left - origin.left + own.width,
+                  b: own.top - origin.top + own.height,
+                };
+                band.classList.toggle("cms-item__band--top", hasTop);
+                band.classList.toggle("cms-item__band--left", hasLeft);
+                band.style.setProperty("--cms-band-top", px(top - inner.t));
+                band.style.setProperty("--cms-band-bottom", px(inner.b - bottom));
+                band.style.setProperty("--cms-band-left", px(left - inner.l));
+                band.style.setProperty("--cms-band-width", px(right - left));
+                if (tools) {
+                  tools.style.setProperty("--cms-tools-above", px(inner.t - top));
+                  tools.style.setProperty("--cms-tools-right", axis === "column" ? px(inner.r - origin.width) : "auto");
+                  tools.style.setProperty("--cms-tools-left", axis === "column" ? "auto" : px(left + pad - inner.l));
+                }
+                if (!cell.item) return;
+                const itemOrigin = {
+                  left: own.left,
+                  top: own.top,
+                };
+                const fields = [...row.querySelectorAll("[data-edit-field]")]
+                  .filter((node) => node.closest(".cms-item") === row)
+                  .map((node) => boxOf(node, itemOrigin));
+                const lineTop = top - inner.t + (hasTop ? 1 : 0);
+                const inside = cellLines(fields, {
+                  left: left - inner.l + (hasLeft ? 1 : 0),
+                  right: right - inner.l,
+                });
+                for (const x of inside.vertical) {
+                  const sep = element("span", {
+                    class: "cms-root cms-item__sep cms-item__sep--v",
+                    "aria-hidden": "true",
+                  });
+                  sep.style.setProperty("--cms-sep-x", px(x));
+                  sep.style.setProperty("--cms-sep-top", px(lineTop));
+                  sep.style.setProperty("--cms-sep-length", px(bottom - top - (hasTop ? 1 : 0)));
+                  row.append(sep);
+                  separators.push(sep);
+                }
+                for (const { x, y, w } of inside.horizontal) {
+                  const sep = element("span", {
+                    class: "cms-root cms-item__sep cms-item__sep--h",
+                    "aria-hidden": "true",
+                  });
+                  sep.style.setProperty("--cms-sep-x", px(x));
+                  sep.style.setProperty("--cms-sep-top", px(y));
+                  sep.style.setProperty("--cms-sep-length", px(w));
+                  row.append(sep);
+                  separators.push(sep);
+                }
+              });
+            });
+          };
+          /** The items a value list dresses (its orderable ones), with their band and toolbar. */
+          const drawn = items.flatMap((item, index) => {
+            const band = bands[index];
+            return band
+              ? [
+                  {
+                    row: item.element,
+                    band,
+                    tools: toolbars[index],
+                  },
+                ]
+              : [];
+          });
+          const paintValues = () => {
+            const origin = paddingBox(host);
+            const geometry = valueBands(
+              { height: origin.height },
+              drawn.map(({ row }) => {
+                const own = paddingBox(row);
+                return {
+                  border: boxOf(row, VIEWPORT),
+                  padding: {
+                    l: own.left,
+                    t: own.top,
+                    r: own.left + own.width,
+                    b: own.top + own.height,
+                  },
+                };
+              }),
+              framePad(frame, origin),
+            );
+            frame.style.setProperty("--cms-frame-top", px(geometry.frame.top));
+            frame.style.setProperty("--cms-frame-height", px(geometry.frame.height));
+            drawn.forEach(({ band, tools }, index) => {
+              const placed = geometry.bands[index];
+              if (!placed) return;
+              band.style.setProperty("--cms-band-top", px(placed.top));
+              band.style.setProperty("--cms-band-bottom", px(placed.bottom));
+              band.style.setProperty("--cms-band-left", px(placed.left));
+              band.style.setProperty("--cms-band-width", px(placed.width));
+              if (!tools) return;
+              tools.style.setProperty("--cms-tools-above", px(placed.toolsAbove));
+              tools.style.setProperty("--cms-tools-left", px(placed.toolsLeft));
+              tools.style.setProperty("--cms-tools-right", "auto");
+            });
+          };
+          const paint = byValue ? paintValues : paintKeyed;
+          let frameRequest;
+          const schedule = () => {
+            if (frameRequest !== void 0) return;
+            frameRequest = requestAnimationFrame(() => {
+              frameRequest = void 0;
+              paint();
+            });
+          };
+          const observer = typeof ResizeObserver === "undefined" ? void 0 : new ResizeObserver(schedule);
+          if (observer) {
+            observer.observe(host);
+            if (byValue) for (const { row } of drawn) observer.observe(row);
+            else
+              for (const item of items) {
+                observer.observe(item.element);
+                for (const node of item.element.querySelectorAll("[data-edit-field]")) observer.observe(node);
+              }
+          }
+          window.addEventListener("resize", schedule);
+          record.paint = paint;
+          record.dragging = () => endDrag !== void 0;
+          paint();
+          record.detach = () => {
+            endDrag?.("cancel");
+            observer?.disconnect();
+            window.removeEventListener("resize", schedule);
+            if (frameRequest !== void 0) cancelAnimationFrame(frameRequest);
+            for (const node of separators.splice(0)) node.remove();
+            for (const node of added) node.remove();
+            for (const node of dressedItems) {
+              removeHostClass(node, "cms-item", "cms-item--dragging");
+              node.removeAttribute("data-cms-open");
+            }
+            removeHostClass(host, "cms-list", "cms-list--row", "cms-list--grid");
+            record.detach = void 0;
+            record.addButton = void 0;
+            record.undoButton = void 0;
+            record.paint = () => void 0;
+            record.dragging = () => false;
+          };
+        }
+        exports.attachList = attachList;
+        exports.defaultStrings = defaultStrings;
+        exports.scanLists = scanLists;
+        return exports;
+      })({});
+    </script>
+    <script>
+      {
+        const $ = (id) => document.getElementById(id);
+        const PATHS = {
+          today: [
+            "Today",
+            "The toolbar shows only while the pointer is on the item itself. The strip between them belongs to nobody.",
+          ],
+          a: [
+            "A. Toolbar sits on the item",
+            "The toolbar moves down 8px so it touches its item. No strip to cross going straight up. It no longer sits centred on the dashed line, and a slanted path can still slip out beside it.",
+          ],
+          b: [
+            "B. The whole cell counts",
+            "The item's cell (the area that gets tinted) keeps the toolbar, so there is no strip. A path that cuts a neighbour's corner switches to the neighbour.",
+          ],
+          c: [
+            "C. A short wait",
+            "The toolbar waits 300ms before it hides or moves on. Forgiving on any quick path, but every move to another item lags by 300ms.",
+          ],
+          d: [
+            "D. Whole cell, and it knows where you're heading",
+            "B, plus: if you cut across a neighbour while moving towards the toolbar, it stays. Stop for 300ms, or move anywhere else, and the neighbour's shows.",
+          ],
+        };
+        const WINS = {
+          both: ["Today: both show", "Two toolbars at once."],
+          hover: [
+            "The hovered item wins",
+            "The toolbar goes where you point, and returns to the focused item when you point at nothing. Pressing a key brings it back to the item you're typing in.",
+          ],
+          focus: [
+            "The focused item keeps it",
+            "While an item has focus, pointing at others shows nothing. You click another item first.",
+          ],
+        };
+        const HOLD = 300;
+
+        // ---------- The rule. One controller per stage; time is passed in, so the measurements run the same code. ----------
+        const makeRule = (stage) => {
+          const s = {
+            path: "today",
+            win: "both",
+            over: null,
+            focus: null,
+            key: false,
+            last: null,
+            left: null,
+            drag: null,
+          };
+          const items = () => [...stage.querySelectorAll(".cms-item")];
+          const inRect = (r, x, y) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+          /** The item the pointer is on: its toolbar, itself, or (B, D) its cell. */
+          const hit = (x, y) => {
+            const el = document.elementFromPoint(x, y);
+            const item = stage.contains(el) ? el.closest(".cms-item") : null;
+            if (item) return item;
+            if (s.path !== "b" && s.path !== "d") return null;
+            return (
+              items().find((i) => inRect(i.querySelector(":scope > .cms-item__band").getBoundingClientRect(), x, y)) ??
+              null
+            );
+          };
+          const side = (a, b, p) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+          const heading = (from, p, item) => {
+            const t = item.querySelector(":scope > .cms-item__tools")?.getBoundingClientRect();
+            if (!t) return false;
+            // From where the pointer left the cell to the toolbar's far corners: the hull seen from below or from the side.
+            const box = { l: t.left - 16, r: t.right + 16, t: t.top - 16, b: t.bottom + 16 };
+            const pts = [
+              [box.l, box.t],
+              [box.r, box.t],
+              [box.r, box.b],
+              [box.l, box.b],
+            ].map(([x, y]) => ({ x, y }));
+            if (inRect({ left: box.l, right: box.r, top: box.t, bottom: box.b }, p.x, p.y)) return true;
+            let lo = pts[0],
+              hi = pts[0];
+            for (const q of pts) {
+              if (side(from, lo, q) < 0) lo = q;
+              if (side(from, hi, q) > 0) hi = q;
+            }
+            return side(from, lo, p) >= -40 && side(from, hi, p) <= 40 && Math.hypot(p.x - from.x, p.y - from.y) > 0;
+          };
+          const point = (x, y, now) => {
+            if (s.last && s.last.x === x && s.last.y === y && !s.left) return;
+            const prev = s.last;
+            if (!prev || prev.x !== x || prev.y !== y) s.key = false;
+            s.last = { x, y };
+            const found = hit(x, y);
+            if (found === s.over || !s.over || !s.over.isConnected) {
+              s.over = found;
+              s.left = null;
+              return;
+            }
+            if (s.path === "c" || s.path === "d") {
+              s.left ??= { at: now, from: prev ?? s.last, near: Infinity };
+              if (s.path === "d") {
+                // The limit runs from the last move that got closer to the toolbar.
+                const t = s.over.querySelector(":scope > .cms-item__tools")?.getBoundingClientRect();
+                const near = t
+                  ? Math.hypot(Math.max(t.left - x, 0, x - t.right), Math.max(t.top - y, 0, y - t.bottom))
+                  : Infinity;
+                if (near < s.left.near - 0.5) {
+                  s.left.near = near;
+                  s.left.at = now;
+                }
+              }
+              const waiting = now - s.left.at < HOLD;
+              if (waiting && (s.path === "c" || heading(s.left.from, s.last, s.over))) return;
+            }
+            s.over = found;
+            s.left = null;
+          };
+          const active = () => {
+            if (s.drag) return [s.drag];
+            const over = s.over?.isConnected ? s.over : null,
+              focus = s.focus?.isConnected ? s.focus : null;
+            if (s.win === "both") return [...new Set([over, focus].filter(Boolean))];
+            const one = s.win === "focus" ? (focus ?? over) : s.key ? (focus ?? over) : (over ?? focus);
+            return one ? [one] : [];
+          };
+          const render = () => {
+            const on = active();
+            for (const i of items()) i.classList.toggle("is-active", on.includes(i));
+            return on;
+          };
+          const reset = () =>
+            Object.assign(s, { over: null, focus: null, key: false, last: null, left: null, drag: null });
+          return { s, point, active, render, reset, items };
+        };
+
+        // ---------- The host page: the real list code dresses it ----------
+        const item = (list, key, fields, tag = "li") =>
+          `<${tag} data-edit-item="p:${list}[_key=${key}]">${fields.map(([n, v]) => `<${tag === "li" ? "span" : "p"} class="cms-field" tabindex="0" data-edit-field="p:${list}[_key=${key}].${n}" data-edit-type="text">${v}</${tag === "li" ? "span" : "p"}>`).join("")}</${tag}>`;
+        const attrs = (path, label, noun) =>
+          `data-edit-list="p:${path}" data-edit-list-label="${label}" data-edit-list-noun="${noun}" data-edit-list-item-label="name" data-edit-list-duplicate`;
+        const PEOPLE = [
+          ["ana", "Ana Ruiz", "Runs the workshop"],
+          ["ben", "Ben Okafor", "Fits the frames"],
+          ["cleo", "Cleo Marsh", "Answers the phone"],
+        ];
+        const CREW = [
+          ["a", "Ana", "Sound"],
+          ["b", "Ben", "Lights"],
+          ["c", "Cleo", "Stage"],
+          ["d", "Dee", "Doors"],
+        ];
+        const WORK = [
+          ["w1", "Lantern", "Night market"],
+          ["w2", "Scout", "Trail maps"],
+          ["w3", "Atlas", "City guide"],
+          ["w4", "Harbor", "Ferry times"],
+          ["w5", "Kiln", "Pottery shop"],
+          ["w6", "Moss", "Garden notes"],
+        ];
+        const html = (touch) => `
+    <h3>The team</h3><ul class="team" ${attrs("team", "Team", "member")}>${PEOPLE.map(([k, n, r]) =>
+      item("team", k, [
+        ["name", n],
+        ["role", r],
+      ]),
+    ).join("")}</ul>
+    <h3>On the night</h3><ul class="crew" ${attrs("crew", "Crew", "person")}>${CREW.map(([k, n, r]) =>
+      item("crew", k, [
+        ["name", n],
+        ["role", r],
+      ]),
+    ).join("")}</ul>
+    ${
+      touch
+        ? ""
+        : `<h3>Work</h3><div class="cards" ${attrs("work", "Work", "project")}>${WORK.map(([k, n, r]) =>
+            item(
+              "work",
+              k,
+              [
+                ["name", n],
+                ["role", r],
+              ],
+              "article",
+            ),
+          ).join("")}</div>
+    <h3>Projects, a value list</h3><div class="cards" data-edit-list="p:order" data-edit-list-label="Projects" data-edit-list-noun="project" data-edit-list-key-by="value">${WORK.slice(
+      0,
+      3,
+    )
+      .map(
+        ([k, n, r], i) =>
+          `<article data-edit-item="p:order.${i}" data-edit-item-value="${k}" data-edit-item-label="${n}"><p>${n}</p><p>${r}</p></article>`,
+      )
+      .join("")}</div>`
+    }`;
+        let made = 0;
+        const dress = (root, id, focus) => {
+          const list = YL.scanLists(root).find((l) => l.id === id);
+          const value = list.info.keyBy === "value";
+          const again = (key, action) => {
+            dress(root, id);
+            const to = [...root.querySelectorAll("[data-edit-item]")].find((n) => n.dataset.editItem === key);
+            (to?.querySelector(`[data-action="${action}"][aria-disabled="true"]`)
+              ? to.querySelector(`[data-action="${action === "up" ? "down" : "up"}"]`)
+              : to?.querySelector(`[data-action="${action}"]`)
+            )?.focus();
+          };
+          list.detach = root.undress?.[id];
+          list.detach?.();
+          YL.attachList(list, YL.defaultStrings, {
+            actions: true,
+            canAdd: !value,
+            canUndo: false,
+            undo() {},
+            dragStart: () => true,
+            drop: async () => {
+              queueMicrotask(() => dress(root, id));
+              return true;
+            },
+            ...(value ? { orderable: list.items } : {}),
+            add() {
+              const l = list.items.at(-1).element,
+                n = l.cloneNode(true);
+              n.querySelectorAll(".cms-root").forEach((x) => x.remove());
+              rekey(n);
+              l.after(n);
+              dress(root, id);
+              n.querySelector("[data-edit-field]").focus();
+            },
+            act(it, action) {
+              const el = it.element,
+                key = el.dataset.editItem,
+                at = list.items.indexOf(it);
+              const button = el.querySelector(`[data-action="${action}"]`);
+              if (button?.getAttribute("aria-disabled") === "true") return;
+              if (action === "up") list.items[at - 1].element.before(el);
+              if (action === "down") list.items[at + 1].element.after(el);
+              if (action === "remove") {
+                el.remove();
+                dress(root, id);
+                return;
+              }
+              if (action === "duplicate") {
+                const n = el.cloneNode(true);
+                n.querySelectorAll(".cms-root").forEach((x) => x.remove());
+                rekey(n);
+                el.after(n);
+                dress(root, id);
+                return;
+              }
+              again(key, action);
+            },
+          });
+          (root.undress ??= {})[id] = list.detach;
+        };
+        const rekey = (n) => {
+          const key = `n${(made += 1)}`;
+          n.classList.remove("cms-item", "is-active");
+          for (const x of [n, ...n.querySelectorAll("[data-edit-field]")])
+            for (const a of ["data-edit-item", "data-edit-field"])
+              if (x.hasAttribute(a)) x.setAttribute(a, x.getAttribute(a).replace(/_key=\w+/, `_key=${key}`));
+        };
+        const desk = $("desk"),
+          phone = $("phone");
+        const build = () => {
+          for (const root of [desk, phone]) {
+            root.undress = {};
+            root.innerHTML = html(root === phone);
+            for (const l of YL.scanLists(root)) dress(root, l.id);
+          }
+        };
+        build();
+        const rule = makeRule(desk);
+
+        // ---------- Real input on the desktop frame ----------
+        let playing = false,
+          timer;
+        const tick = () => {
+          rule.render();
+          clearTimeout(timer);
+          if (rule.s.left)
+            timer = setTimeout(() => {
+              if (rule.s.last && !playing) {
+                rule.point(rule.s.last.x, rule.s.last.y, performance.now() + 1);
+                tick();
+              }
+            }, HOLD);
+        };
+        document.addEventListener("pointermove", (e) => {
+          if (playing || e.pointerType === "touch") return;
+          rule.point(e.clientX, e.clientY, performance.now());
+          tick();
+        });
+        desk.addEventListener("focusin", (e) => {
+          rule.s.focus = e.target.closest(".cms-item");
+          tick();
+        });
+        desk.addEventListener("focusout", (e) => {
+          if (!desk.contains(e.relatedTarget)) {
+            rule.s.focus = null;
+            tick();
+          }
+        });
+        document.addEventListener("keydown", () => {
+          rule.s.key = true;
+          setTimeout(tick);
+        });
+        desk.addEventListener("pointerdown", (e) => {
+          const grip = e.target.closest(".cms-item__grip");
+          if (grip) {
+            rule.s.drag = grip.closest(".cms-item");
+            tick();
+          }
+        });
+        for (const kind of ["pointerup", "pointercancel"])
+          document.addEventListener(kind, () => {
+            if (rule.s.drag) {
+              rule.s.drag = null;
+              tick();
+            }
+          });
+        // Touch: one chip open on the page, not one per list.
+        phone.addEventListener("click", (e) => {
+          const chip = e.target.closest(".cms-item__chip");
+          if (!chip || rule.s.path === "today") return;
+          const mine = chip.closest(".cms-item");
+          for (const o of phone.querySelectorAll("[data-cms-open]"))
+            if (o !== mine) {
+              o.removeAttribute("data-cms-open");
+              o.querySelector(".cms-item__chip")?.setAttribute("aria-expanded", "false");
+            }
+        });
+
+        // ---------- Controls ----------
+        const choose = () => {
+          const path = document.querySelector("[name=path]:checked").value,
+            win = document.querySelector("[name=win]:checked").value;
+          rule.reset();
+          Object.assign(rule.s, { path, win });
+          desk.dataset.path = path;
+          rule.render();
+          $("says").textContent = `${PATHS[path][1]} ${WINS[win][1]}`;
+          $("result").textContent = "Press a Watch button, or use your own mouse on the lists.";
+          $("result").className = "";
+        };
+        const radios = (name, set, on) =>
+          Object.entries(set)
+            .map(
+              ([k, [label]]) =>
+                `<label><input type="radio" name="${name}" value="${k}" id="${name}-${k}" ${k === on ? "checked" : ""}>${label}</label>`,
+            )
+            .join("");
+        $("path").insertAdjacentHTML("beforeend", radios("path", PATHS, "today"));
+        $("win").insertAdjacentHTML("beforeend", radios("win", WINS, "both"));
+        $("controls").addEventListener("change", choose);
+
+        // ---------- Watch ----------
+        const centre = (el, fx = 0.5, fy = 0.5) => {
+          const r = el.getBoundingClientRect();
+          return { x: r.left + r.width * fx, y: r.top + r.height * fy };
+        };
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        const glide = (a, b, ms) =>
+          new Promise((done) => {
+            const start = performance.now();
+            const step = (now) => {
+              const k = Math.min(Math.max(now - start, 0) / ms, 1);
+              const x = a.x + (b.x - a.x) * k,
+                y = a.y + (b.y - a.y) * k;
+              $("cursor").style.transform = `translate(${x - 5}px, ${y - 2}px)`;
+              rule.point(x, y, now);
+              rule.render();
+              if (k < 1) requestAnimationFrame(step);
+              else done();
+            };
+            requestAnimationFrame(step);
+          });
+        const watch = async (kind) => {
+          if (playing) return;
+          playing = true;
+          build();
+          choose();
+          document.activeElement?.blur();
+          const list = desk.querySelector(".team"),
+            its = [...list.querySelectorAll(":scope > .cms-item")];
+          const say = (ok, text) => {
+            $("result").textContent = text;
+            $("result").className = ok ? "good" : "bad";
+          };
+          window.scrollTo({
+            top: scrollY + list.getBoundingClientRect().top - $("controls").offsetHeight - 110,
+            behavior: "instant",
+          });
+          $("cursor").toggleAttribute("hidden", false);
+          const it = its[1],
+            tools = it.querySelector(".cms-item__tools");
+          if (kind !== "two") {
+            const from = kind === "across" ? centre(it, 0.12, 0.1) : centre(it, 0.8, 0.6),
+              to =
+                kind === "across"
+                  ? centre(tools.querySelector(".cms-item__grip"), 0.5, 0.2)
+                  : centre(tools.querySelector(".cms-item__remove"));
+            await glide({ x: from.x - 60, y: from.y + 6 }, from, 400);
+            await sleep(350);
+            await glide(from, to, 700);
+            await sleep(350);
+            rule.point(to.x, to.y, performance.now());
+            const on = rule.render();
+            say(
+              on.includes(it),
+              on.includes(it)
+                ? "Reached it."
+                : on[0]
+                  ? "Lost it: the neighbour's toolbar took over."
+                  : "Lost it: the toolbar hid on the way.",
+            );
+          } else {
+            const a = centre(its[0], 0.1, 0.5),
+              b = centre(its[1], 0.5, 0.5);
+            await glide({ x: a.x + 80, y: a.y }, a, 400);
+            its[0].querySelector("[data-edit-field]").focus({ preventScroll: true });
+            await sleep(700);
+            await glide(a, b, 700);
+            await sleep(450);
+            rule.point(b.x, b.y, performance.now());
+            const on = rule.render();
+            say(
+              on.length === 1,
+              on.length === 2
+                ? "Two toolbars at once."
+                : on[0] === its[1]
+                  ? "One toolbar, on the item you point at."
+                  : "One toolbar, still on the item with focus.",
+            );
+          }
+          await sleep(1400);
+          $("cursor").setAttribute("hidden", "");
+          playing = false;
+        };
+        document.querySelector(".watch").addEventListener("click", (e) => {
+          const b = e.target.closest("[data-watch]");
+          if (b) watch(b.dataset.watch);
+        });
+
+        // ---------- Picks ----------
+        const QS = [
+          [
+            "way",
+            "1. The way to the toolbar",
+            [
+              ["D", "D. Whole cell, and it knows where you're heading (recommended)"],
+              ["B", "B. The whole cell counts"],
+              ["C", "C. A short wait"],
+              ["A", "A. Toolbar sits on the item"],
+            ],
+          ],
+          [
+            "who",
+            "2. One item has focus, you hover another",
+            [
+              ["hovered item wins", "The hovered item wins (recommended)"],
+              ["focused item keeps it", "The focused item keeps it"],
+            ],
+          ],
+          [
+            "esc",
+            "3. Escape hides a toolbar that hover brought up, until the pointer leaves that item. WCAG 1.4.13 asks for this where the toolbar covers other content. It applies only when nothing else is using Escape (an open field, a popover, a drag). Not built into this prototype.",
+            [
+              ["yes, in this ticket", "Yes, in this ticket (recommended)"],
+              ["no, leave it out", "No, leave it out"],
+            ],
+          ],
+          [
+            "rules",
+            "4. The rules listed above",
+            [
+              ["agreed as written", "Agreed as written"],
+              ["changes needed", "I want changes (write them in your reply)"],
+            ],
+          ],
+        ];
+        $("picks").innerHTML = QS.map(
+          ([n, q, os]) =>
+            `<fieldset><legend>${q}</legend>${os.map(([v, l], i) => `<label><input type="radio" name="${n}" id="${n}-${i}" value="${v}">${l}</label>`).join("")}</fieldset>`,
+        ).join("");
+        const text = () =>
+          `#105 (item toolbar) picks\n${QS.map(([n, ,], i) => `${i + 1}. ${["Way to the toolbar", "Focus against hover", "Escape hides it", "Rules"][i]}: ${document.querySelector(`#picks [name=${n}]:checked`)?.value ?? "not answered"}`).join("\n")}`;
+        const show = () => {
+          $("answer").value = text();
+        };
+        $("picks").addEventListener("change", show);
+        show();
+        $("copy").addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(text());
+            $("copied").textContent = "Copied.";
+          } catch {
+            $("answer").select();
+            $("copied").textContent = "Copy was blocked. The text is selected below.";
+          }
+        });
+
+        // ---------- Measured results, written in by the build ----------
+        const NUMBERS = [
+          ["Today", "0.4%", "0.2%", "0.5%", "92.6%", "none"],
+          ["A. Toolbar sits on the item", "48.9%", "97.6%", "99.6%", "93.3%", "none"],
+          ["B. The whole cell counts", "85.7%", "99.4%", "100%", "98.1%", "none"],
+          ["C. A short wait", "91.5%", "100%", "100%", "99.7%", "about 220ms, up to 290ms"],
+          [
+            "D. Whole cell, and it knows where you're heading",
+            "96.3%",
+            "100%",
+            "100%",
+            "100%",
+            "about 0ms, up to 20ms",
+          ],
+        ];
+        $("numbers").innerHTML =
+          `<thead><tr><th>Option</th><th>Column</th><th>Row</th><th>Grid</th><th>Value list</th><th>Wait when you move to another item</th></tr></thead><tbody>${NUMBERS.map((r) => `<tr>${r.map((c, i) => (i ? `<td>${c}</td>` : `<th scope="row">${c}</th>`)).join("")}</tr>`).join("")}</tbody>`;
+        window.proto = { rule, choose, build, watch, PATHS };
+        choose();
+      }
+    </script>
+  </body>
+</html>
