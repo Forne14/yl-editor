@@ -1,0 +1,72 @@
+name: release
+
+# Tags a release from main, by hand only: `gh workflow run release --ref main -f tag=vX.Y.Z -f dry_run=false`.
+# A dry run (the default) does everything except tag and push.
+#
+# When it goes red: nothing is pushed until the last step, and that step pushes one new tag without force, so a red run
+# leaves no tag behind and can be started again. It never retries. To stop a run, cancel it before the last step.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The tag, vX.Y.Z: it must match package.json and a dated changelog section"
+        required: true
+        type: string
+      dry_run:
+        description: "Rehearse: everything except the tag and the push"
+        type: boolean
+        default: true
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Only from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::start this from main, not $GITHUB_REF"
+          exit 1
+      # scripts/release.mjs runs no browser tests, so this commit needs its own green `verify` run. That run includes
+      # e2e unless scripts/ci-scope.ts found that nothing in the push can reach it.
+      - name: This commit's checks are green
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          green="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow verify.yml --branch main --commit "$GITHUB_SHA" \
+            --status success --json databaseId --jq length)"
+          [ "$green" -gt 0 ] || { echo "::error::no green verify run for $GITHUB_SHA"; exit 1; }
+      # No credentials stay in the checkout: install scripts and tests run before the push and never see the token.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Verify, build and tag
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ "$DRY_RUN" = "false" ]; then npm run release -- "$TAG"; else npm run release -- "$TAG" --dry-run; fi
+      - name: Push the tag
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git -c credential.helper='!gh auth git-credential' push origin "refs/tags/$TAG:refs/tags/$TAG"
+          echo "Released $TAG from $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"
