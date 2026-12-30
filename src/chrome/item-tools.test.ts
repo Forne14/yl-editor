@@ -451,7 +451,7 @@ describe("a refresh whose last target it removed: a toolbar button (P6)", () => 
     release();
     const fresh = old.cloneNode(true) as HTMLElement;
     old.replaceWith(fresh);
-    const hit = vi.fn((_x: number, _y: number): Element | null => fresh.lastElementChild);
+    const hit = vi.fn<(x: number, y: number) => Element | null>(() => fresh.lastElementChild);
     document.elementFromPoint = hit;
     tools.register({ ...list, cells: list.cells.map((cell, at) => (at === 1 ? { ...cell, tools: fresh } : cell)) });
     tools.dressed();
