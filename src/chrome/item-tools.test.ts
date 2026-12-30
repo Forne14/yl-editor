@@ -315,6 +315,23 @@ test("a click on a toolbar button is refused when its press only brought the too
   expect(answers).toEqual([false, true]);
 });
 
+test.each([
+  ["its cancel", {}, (list: ItemToolsList) => pointer("pointercancel", list.element, 5, 5)],
+  ["a key", {}, () => key("Shift")],
+  ["nothing, when another button pressed", { button: 2 }, () => undefined],
+])("a press elsewhere is forgotten by %s, so a later click acts (T11's wiring)", (_name, init, forget) => {
+  const list = build(1);
+  tools.register(list);
+  const button = item(list, 0).querySelector("[tabindex='0']") as HTMLElement;
+  const answers: boolean[] = [];
+  button.addEventListener("click", (event) => answers.push(tools.mayPress(event, item(list, 0))));
+  pointer("pointerdown", list.element, 5, 5, init);
+  forget(list);
+  // No pointer id: judged by the last press still kept.
+  button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+  expect(answers).toEqual([true]);
+});
+
 test("hover starting to match moves focus from a chip to its toolbar's Tab stop (P13)", () => {
   hover.matches = false;
   const list = build(1);
