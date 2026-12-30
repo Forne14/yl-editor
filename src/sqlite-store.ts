@@ -127,7 +127,7 @@ const warnPublishFailure = (key: string, error: unknown): void => {
 
 /**
  * The shipped ContentStore on better-sqlite3. The interface is async; the SQLite calls stay synchronous underneath
- * and each method simply resolves. Every mutation reads, checks and writes inside one transaction.
+ * and each method simply resolves. Every mutation reads, checks and writes inside one transaction, begun `IMMEDIATE`.
  *
  * You need to apply the SQL files in `migrations/` yourself and set `foreign_keys = ON` first. The package never runs
  * migrations.
@@ -334,16 +334,23 @@ export function createSqliteContentStore(
   };
 
   /**
+   * Every transaction of this store starts here, as `IMMEDIATE`: it takes the write lock before its first read, so
+   * `busy_timeout` applies. A deferred one that reads first is refused at once (`SQLITE_BUSY_SNAPSHOT`) when another
+   * connection has committed in between (#109).
+   */
+  const writeTransaction = <Result>(work: () => Result): Result => db.transaction(work).immediate();
+
+  /**
    * Runs one mutation inside a transaction: loads the row, refuses a stale `expectedVersion` before anything is
    * written, then hands the row to the work. Every UPDATE the work issues bumps `version` itself.
    */
   const mutate = <Result>(key: string, context: WriteContext, work: (row: Row) => Result): Result =>
-    db.transaction(() => {
+    writeTransaction(() => {
       const row = requireRow(key);
       if (context.expectedVersion !== undefined && context.expectedVersion !== row.version)
         throw new ConflictError(key, context.expectedVersion, row.version);
       return work(row);
-    })();
+    });
 
   /** The published column at the entry's current version; undefined when there is none or it cannot be brought there. */
   const migratedPublished = (row: Row): string | undefined => {
@@ -473,7 +480,7 @@ export function createSqliteContentStore(
       const { collection } = entryFor(type);
       requireSlug(slug);
       const key = `${collection}/${slug}`;
-      return db.transaction(() => {
+      return writeTransaction(() => {
         if (rowByKey(key)) throw new DocumentStateError(`Document ${key} already exists`);
         const valid = validate(key, type, payload);
         const createdAt = now();
@@ -481,7 +488,7 @@ export function createSqliteContentStore(
           "INSERT INTO documents (key, type, slug, draft_payload, draft_updated_at, created_at, version, payload_version) VALUES (?, ?, ?, ?, ?, ?, 1, ?)",
         ).run(key, type, slug, JSON.stringify(valid), createdAt, createdAt, entryFor(type).version ?? 1);
         return mustDoc(key);
-      })();
+      });
     },
 
     async get(key, opts: ReadOptions = {}) {
@@ -624,7 +631,7 @@ export function createSqliteContentStore(
       const published: StoredDocument[] = [];
       for (const [index, { id, key }] of due.entries()) {
         try {
-          const document = db.transaction(() => {
+          const document = writeTransaction(() => {
             // Re-checked: anything could have changed the row since the query above, or since an earlier promotion.
             const row = db
               .prepare<[number, string], Row>(`SELECT * FROM documents WHERE id = ? AND ${DUE}`)
@@ -639,7 +646,7 @@ export function createSqliteContentStore(
               db.prepare("UPDATE documents SET scheduled_at = NULL, version = version + 1 WHERE id = ?").run(id);
               return error;
             }
-          })();
+          });
           if (document instanceof PublishRuleError) report(key, document);
           else if (document) published.push(document);
         } catch (error) {

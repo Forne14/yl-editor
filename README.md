@@ -75,7 +75,7 @@ Releases are git tags, and nothing is on the npm registry. Pin a tag, never a br
 installing needs no build step and runs no install scripts.
 
 ```json
-"@yl/editor": "github:Forne14/yl-editor#v2.0.0"
+"@yl/editor": "github:Forne14/yl-editor#v2.1.0"
 ```
 
 You need Node 24 or later. `zod` is a required peer. The others are optional: `better-sqlite3` (for
@@ -113,19 +113,32 @@ same steps running.
 
 ## Releasing
 
-Tag, never publish. Bump `version` in `package.json`, move the `Unreleased` entries in [`CHANGELOG.md`](CHANGELOG.md)
-under a `## [X.Y.Z]` heading, commit, then:
+Tag, never publish. The `release` workflow makes the tag on GitHub, so nobody runs the suite or the build on a laptop.
+
+1. In one `chore: release X.Y.Z` commit on `main`: bump `version` in `package.json` and `package-lock.json`, put the
+   `Unreleased` entries of [`CHANGELOG.md`](CHANGELOG.md) under a `## [X.Y.Z] - YYYY-MM-DD` heading, and update the
+   pinned version here and in [`docs/adopting.md`](docs/adopting.md).
+2. Wait until that commit's `verify` run is green, e2e included. Merge nothing else until the tag is pushed: the
+   workflow only releases the tip of `main`.
+3. Rehearse. This does everything except the push, and its summary lists the commits that will ship:
 
 ```sh
-npm run release -- vX.Y.Z
-git push origin vX.Y.Z
-git push
+sha="$(gh api repos/Forne14/yl-editor/commits/main --jq .sha)"
+gh workflow run release --ref main -f tag=vX.Y.Z -f sha="$sha"
 ```
 
-`npm run release` refuses unless the tree is clean, the tag matches `package.json`, the tag is new and the changelog
+4. When the rehearsal is green and its list is right, release the same commit, in the same shell:
+
+```sh
+gh workflow run release --ref main -f tag=vX.Y.Z -f sha="$sha" -f dry_run=false
+```
+
+5. Watch each run with `gh run watch`, then check the tag: `git ls-remote --tags origin vX.Y.Z`.
+
+The workflow runs `npm run release`. It refuses unless the tree is clean, the tag matches `package.json`, the tag is new and the changelog
 has the version's section. It runs `verify` and a clean `build`, then adds a release commit with `dist/` on top of
 `HEAD` and tags it. The branch doesn't move, and `dist/` stays untracked on branches. `--dry-run` does everything
-except create the tag. It never pushes.
+except create the tag. The script itself never pushes.
 
 Keep `version` in `package.json` equal to the latest tag. A change that breaks a consumer is a minor tag while below
 1.0, and the tag message says so. Consumers upgrade by bumping the tag in their own `package.json`.

@@ -7,6 +7,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- An item's toolbar can be reached with the pointer, and only one shows at a time (#105). An item in a list now counts
+  as pointed at anywhere in its cell, the area that gets the tint, so the gap between an item and its toolbar no longer
+  hides the toolbar, and it stays while the pointer heads for it across a neighbour's corner. With one item focused and
+  another hovered, only the hovered one shows its toolbar; a key press brings it back to the focused one. Escape hides a
+  toolbar that hovering brought up. A tap that brings a toolbar up doesn't also press the button that appears under it.
+  On a touch screen, opening an item's actions closes the open ones of any other list.
+  No new exports, attributes or strings for hosts. See `docs/chrome.md` → Lists.
+
+## [2.1.0] - 2026-12-30
+
 ### Added
 
 - Stacked lists (#83, keyed lists on stacked, clipped or full-bleed hosts). `edit.list(path, { layout: "stack" })`
@@ -82,6 +94,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A save no longer fails at once with "database is locked" when another connection writes to the same SQLite file (#109):
+  the SQLite store takes the write lock before it reads, so `busy_timeout` applies. If you call the store inside your
+  own transaction, begin that one as immediate (`docs/store.md` → Transactions).
 - Stacked lists (#106, stacked lists, rare-data and edge follow-ups from #83 review round 12): an undo from the
   notice now makes the restored item current on the stack when a plain copy of the list comes first in markup, and
   its announcement and focus follow the stack, never moving focus into the plain copy (an undo pressed in the plain
@@ -803,7 +818,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - First release: `ContentStore` seam, `SchemaRegistry`, path operations, `editable()` addressing, `Access` seam and the
   SQLite store.
 
-[Unreleased]: https://github.com/Forne14/yl-editor/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/Forne14/yl-editor/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/Forne14/yl-editor/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/Forne14/yl-editor/compare/v1.0.0...v2.0.0
 [1.0.0]: https://github.com/Forne14/yl-editor/compare/v0.6.0...v1.0.0
 [0.6.0]: https://github.com/Forne14/yl-editor/compare/v0.5.0...v0.6.0

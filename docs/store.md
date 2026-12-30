@@ -355,6 +355,28 @@ createSqliteContentStore(db, registry, { clock?, onReadIssue? });
 - `onReadIssue(key, issues)` is called when a public read finds a payload that fails the current schema (see
   [Schema evolution](#schema-evolution)). Defaults to one `console.warn` per key per process.
 
+### Transactions
+
+The SQLite store runs every write in its own `IMMEDIATE` transaction: it takes the write lock before it reads, and waits
+for another writer for up to the connection's busy timeout (better-sqlite3's `timeout` option, 5 seconds by default).
+
+Inside your own `db.transaction()` the store's transaction becomes a savepoint, and yours decides the locking. **Start
+yours as immediate**: a deferred one can fail at once with `database is locked`, whatever the timeout.
+
+```ts
+let saved: Promise<unknown> | undefined;
+db.transaction(() => {
+  recordAudit(db); // your own writes
+  saved = store.writeField("pages/about", "title", "About us");
+}).immediate();
+await saved;
+```
+
+The function stays synchronous, so await the store's promise after it. A call the store refuses (a conflict, a payload
+that fails its schema) rejects that promise and undoes only its own writes, so your transaction still commits. After a
+failure of the database itself, such as a full disk, SQLite may have rolled back the whole transaction: check
+`db.inTransaction` before you write more.
+
 ## Schema evolution
 
 A registry entry may declare `version` (default 1) and `migrate(fromVersion, payload)`. Bump `version` when the schema
