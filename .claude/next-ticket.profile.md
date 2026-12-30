@@ -38,7 +38,7 @@ are explained in `CLAUDE.md`.
 | `design` | anything that changes what the chrome looks like or says on screen, new text included | stop: prototype, Yassine's approval, then `chrome` |
 | `decision` | a ruling between options | Yassine's ruling, recorded on the issue; any build is this ticket's next step or a new ticket |
 | `docs` | doc edits only | `npm run lint` |
-| `release` | version bump, changelog date, tag | `verify`, `build` and CI e2e green on `main`, then ask Yassine before running `CLAUDE.md` → Git and release. Skip implement and PR |
+| `release` | version bump, changelog date, tag | `verify`, `build` and CI e2e green on `main`, then ask Yassine before `README.md` → Releasing, and again with the rehearsal's list before the real run. Skip implement and PR |
 
 For `release`, the e2e evidence is the last `main` run that ran e2e, with nothing e2e-relevant merged since. A `design`
 ticket whose prototype is already approved is `chrome`. Text, copy and visual choices the ticket doesn't settle are
@@ -177,8 +177,8 @@ yes, do all of this before Yassine approves:
 ## Stop rules for this repo
 
 - One ticket per session. Don't start the next one.
-- No version bump, `npm run release` or tag push without Yassine's explicit go-ahead in this session, and only on a
-  `class:release` ticket.
+- No version bump, tag push or real run of the `release` workflow (`dry_run` off) without Yassine's explicit go-ahead in
+  this session, and only on a `class:release` ticket. Never `npm run release` on a laptop.
 - Don't change the consumer repos. Read them only as reference.
 - Visual and copy decisions come from a rendered prototype Yassine approved, never from your judgement.
 - Never edit a shipped migration.
