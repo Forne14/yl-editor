@@ -1479,6 +1479,11 @@ interface Panel {
 }
 interface EditorApi {
   documents(): ReadonlyMap<string, DocumentState>;
+  // A copy of the draft as the editor has it, after the writes already queued.
+  document(key: string): Promise<WireDocument>;
+  // One draft write each, counted in Publish, Discard and the change counter.
+  writeField(key: string, path: string, value: unknown, options?: { basedOn?: number }): Promise<void>;
+  writeFields(key: string, entries: { path: string; value: unknown }[], options?: { basedOn?: number }): Promise<void>;
   // `at` schedules, ISO with Z or an offset, whatever `scheduling` says. Rejects with a `conflict` if the document moved.
   publish(key: string, options?: { at?: string }): Promise<void>;
   discard(key: string): Promise<void>;
@@ -1488,6 +1493,46 @@ interface EditorApi {
   status(message: string, kind?: "info" | "saving" | "saved" | "error"): void;
 }
 ```
+
+### Saving fields from a panel
+
+Use `writeField` for a field the page doesn't show, such as an SEO title, and `writeFields` for several that must change
+together. Don't call the content API yourself: the editor wouldn't count the change, and its next save would conflict.
+
+```ts
+import type { EditorApi } from "@yl/editor/chrome";
+
+async function editSeoTitle(api: EditorApi, key: string, input: HTMLInputElement, save: HTMLButtonElement) {
+  const { version } = await api.document(key);
+  save.addEventListener("click", async () => {
+    save.disabled = true;
+    try {
+      await api.writeField(key, "seo.title", input.value, { basedOn: version });
+    } catch {
+      // The bar has said why. The input still holds the text.
+    } finally {
+      save.disabled = false;
+    }
+  });
+}
+```
+
+- **The promise is the state.** It resolves once the value is in the draft and the page shows it, and rejects with a
+  `ContentRequestError` (or what `fetch` threw) otherwise. The bar says "Saving…", then "Draft saved" or why it failed.
+- **A failed save keeps nothing.** There is no Retry: your panel still holds the text, so keep it there until the
+  promise resolves. If the panel closes first, the save goes on, but a refused text is gone.
+- **`basedOn`** is the `version` your values came from. If the editor has taken someone else's change since, the save is
+  refused as a `conflict`. Leave it out and only the editor's own version is checked, so a panel left open can overwrite
+  a change it never showed. The editor's own saves don't make it out of date. After a `conflict`, call `document(key)` again, show what is there, and save with that
+  version; the old one is refused every time.
+- **The same field on the page.** An edit open there is saved first, then the panel's value wins. The field doesn't open
+  until the save is done, then repaints and fires `cms:change`. Focus stays in the panel.
+- **What a panel can write.** Fields of documents the page has loaded, inside a list item too
+  (`artists[_key=a1].bio`). A document the page hasn't loaded rejects with `not_found`. A whole list shown on the page,
+  or one whole item of it, rejects with `bad_request`, because the page couldn't redraw it. Both also `console.warn`.
+- **`writeFields`** saves every entry or none. It needs a store with `writeFields`: without it the call rejects with
+  `route_not_found` and never falls back to several saves.
+- A document deleted and created again while a panel is open restarts at version 1, which `basedOn` can't tell.
 
 ## Theming
 
