@@ -32,13 +32,17 @@ let failFields: boolean;
 const OTHER = "other/list";
 let guests: Artist[] | undefined;
 let otherVersion: number;
+/** A plain field of `other/list`, stored by a field save. */
+let note: string;
 let fieldCalls: string[];
+/** Holds the answer to a field save of `other/list`, once it is stored. */
+let fieldGate: Promise<void> | undefined;
 let version: number;
 let canEdit: boolean;
 let listAttrs: EditableListAttrs;
 let arrayCalls: { op: ArrayOp; expectedVersion: unknown }[];
 let arrayAnswer: (() => Response) | undefined;
-let pageAnswer: (() => Response) | undefined;
+let pageAnswer: (() => Response | Promise<Response>) | undefined;
 let handle: EditorHandle | undefined;
 
 function renderOne(path: string, entries: Artist[], docKey = KEY): string {
@@ -65,7 +69,7 @@ function renderList(): string {
 }
 
 function otherDocument() {
-  return { ...wireDocument(), id: 2, key: OTHER, payload: { guests }, version: otherVersion };
+  return { ...wireDocument(), id: 2, key: OTHER, payload: { guests, note }, version: otherVersion };
 }
 
 function wireDocument() {
@@ -144,7 +148,14 @@ function installFetch(): void {
       if (route === "POST /api/content/field") {
         fieldCalls.push((JSON.parse(String(init.body)) as { path: string }).path);
         if (failFields) return json({ error: { code: "internal", message: "down" } }, 500);
-        const written = JSON.parse(String(init.body)) as { path: string; value: unknown };
+        const written = JSON.parse(String(init.body)) as { key: string; path: string; value: unknown };
+        if (written.key === OTHER) {
+          note = String(written.value);
+          otherVersion += 1;
+          const answer = json({ document: otherDocument() });
+          await fieldGate;
+          return answer;
+        }
         // A whole-list write (the chrome keying an unkeyed list) is stored, as the store would.
         if (written.path === "artists" && Array.isArray(written.value)) artists = written.value as Artist[];
         version += 1;
@@ -196,6 +207,8 @@ beforeEach(() => {
   ];
   version = 4;
   crew = undefined;
+  note = "Old";
+  fieldGate = undefined;
   guests = undefined;
   otherVersion = 2;
   fieldCalls = [];
@@ -799,6 +812,78 @@ describe("rearranging the page's own markup", () => {
     await settle();
     expect(foreign.isConnected).toBe(true);
     expect(foreign.textContent).toBe("Theirs");
+  });
+
+  describe("markup from before a write to another document's field in an item doesn't bring the old value back (#98)", () => {
+    /** The page with `other/list:note` in the first item, as the host renders it now. */
+    const pageWithNote = () => {
+      const page = document.createElement("main");
+      page.id = "page";
+      page.innerHTML = renderOne("artists", artists);
+      const own = document.createElement("p");
+      own.dataset.editField = `${OTHER}:note`;
+      own.dataset.editType = "text";
+      own.textContent = note;
+      page.querySelector("[data-edit-item]")?.append(own);
+      return page.outerHTML;
+    };
+    const shown = () => document.querySelector<HTMLElement>(`[data-edit-field="${OTHER}:note"]`) as HTMLElement;
+    const gate = () => {
+      let open!: () => void;
+      const held = new Promise<void>((resolve) => (open = resolve));
+      return { held, open };
+    };
+    /** Starts a swap of the list whose page is rendered now and arrives once `open` is called. */
+    const swapHeld = async () => {
+      const { held, open } = gate();
+      const rendered = `<!doctype html><html><body>${pageWithNote()}</body></html>`;
+      pageAnswer = () => held.then(() => new Response(rendered));
+      await handle?.api.discard(KEY);
+      await settle();
+      return open;
+    };
+    beforeEach(() => {
+      listAttrs = { ...listAttrs, min: 0 };
+      guests = [];
+      document.body.innerHTML = pageWithNote();
+    });
+
+    test("a panel's write that also takes another editor's version, while a swap waits for its page", async () => {
+      await mount();
+      const open = await swapHeld();
+      const before = shown();
+      otherVersion = 7;
+      await handle?.api.writeField(OTHER, "note", "New", { basedOn: 7 });
+      open();
+      await settle();
+      expect(shown()).not.toBe(before);
+      expect(shown().textContent).toBe("New");
+    });
+
+    test("a field's own save answered while a swap waits for its page", async () => {
+      await mount();
+      const { held, open: answer } = gate();
+      fieldGate = held;
+      shown().click();
+      shown().textContent = "Typed";
+      shown().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      const open = await swapHeld();
+      answer();
+      await settle();
+      open();
+      await settle();
+      expect(shown().textContent).toBe("Typed");
+    });
+
+    test("a panel's write while the item was removed, then Undo", async () => {
+      await mount();
+      toolButton(0, "remove").click();
+      await settle();
+      await handle?.api.writeField(OTHER, "note", "New");
+      list().querySelector<HTMLButtonElement>(".cms-list__undo")?.click();
+      await settle();
+      expect(shown().textContent).toBe("New");
+    });
   });
 
   test("an Undo that fails to write can be tried again", async () => {
