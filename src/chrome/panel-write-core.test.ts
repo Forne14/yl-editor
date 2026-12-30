@@ -6,6 +6,7 @@ import { describe, expect, test } from "vitest";
 import { parsePath, pathsOverlap } from "../path.ts";
 import {
   covers,
+  replaces,
   holds,
   initialPanel,
   itemPathIn,
@@ -99,6 +100,17 @@ describe("containment", () => {
     ["artists.0", "artists[_key=a].name", true],
     ["artists[_key=b]", "artists[_key=a].name", false],
   ])("%s covers %s: %s", (outer, inner, expected) => expect(covers(outer, inner)).toBe(expected));
+
+  test.each([
+    ["hero", "hero", true],
+    ["hero", "hero.title", true],
+    ["hero.title", "hero", false],
+    ["artists[_key=a].bio", "artists[_key=a].bio", true],
+    ["artists.0.bio", "artists[_key=b].bio", false],
+    ["artists[_key=b].bio", "artists.0.bio", false],
+  ])("a landed write to %s drops a failed value at %s: %s", (written, path, expected) =>
+    expect(replaces(written, path)).toBe(expected),
+  );
 
   test.each([
     ["the list itself", "artists", "artists", true],

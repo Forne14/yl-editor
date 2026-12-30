@@ -411,6 +411,19 @@ describe("another editor's change (rules 4 and 6)", () => {
     expect(calls.filter((call) => call.route.startsWith("POST"))).toEqual([]);
   });
 
+  test("a text older than a refresh found is refused with nothing sent, and the page then shows the latest (4)", async () => {
+    const api = await mount();
+    const { version } = await api.document(KEY);
+    server.payload = { ...server.payload, title: "Theirs", seo: { title: "Theirs", description: "" } };
+    server.version += 1;
+    await api.refresh();
+    expect(text("title")).toBe("Hello");
+    expect(await ending(api.writeField(KEY, "seo.title", "Mine", { basedOn: version }))).toMatchObject({
+      code: "conflict",
+    });
+    expect([sent(FIELD).length, text("title"), text("seo.title")]).toEqual([0, "Theirs", "Theirs"]);
+  });
+
   test("this session's own writes since don't make a basedOn old", async () => {
     const api = await mount();
     const { version } = await api.document(KEY);
