@@ -7,6 +7,7 @@ import { ContentRequestError, type ContentClient } from "../http/client.ts";
 import { applyWrites } from "../path.ts";
 import { mountEditor } from "./index.ts";
 import { Session } from "./session.ts";
+import { Toast } from "./ui.ts";
 import type {
   BackgroundTask,
   DocumentSummary,
@@ -298,8 +299,10 @@ describe("a write that lands", () => {
     outside.focus();
     await settle();
     expect(pageFetches).toBe(1);
-    const order = [...document.querySelectorAll("[data-edit-item]")].map((node) => node.textContent?.slice(0, 3));
-    expect(order).toEqual(["Tob", "Zed"]);
+    const order = [...document.querySelectorAll("[data-edit-item]")].map(
+      (node) => node.querySelector("[data-edit-field]")?.textContent,
+    );
+    expect(order).toEqual(["Tobias", "Zed"]);
     expect(document.activeElement).toBe(outside);
   });
 });
@@ -333,13 +336,19 @@ describe("a write that is refused", () => {
 
   test("a document Discard deleted ahead of it is not_found, with nothing sent and a toast", async () => {
     const api = await mount();
+    const shown = vi.spyOn(Toast.prototype, "show");
     const discarded = api.discard(KEY);
     const saving = ending(api.writeField(KEY, "seo.title", "New"));
     await discarded;
     expect(await saving).toMatchObject({ code: "not_found" });
     expect(sent(FIELD)).toEqual([]);
     await settle();
-    expect(document.querySelector(".cms-live")?.textContent).not.toContain("Saving…");
+    // Discard's own toast then replaces it at once: whoever wrote last, as for any two writes.
+    expect(shown.mock.calls.map(([message]) => message)).toEqual([
+      "Saving…",
+      `Not saved: No document ${KEY}`,
+      `Discarded ${KEY}. Nothing was live, so the document is gone.`,
+    ]);
   });
 
   test.each<[string, string, (api: EditorApi) => Promise<unknown>, number]>([
@@ -538,6 +547,32 @@ describe("the same field on the page (rule 5)", () => {
     await settle();
     expect(toastText()).toContain("is ready");
     press("Save");
+    await settle();
+    expect(server.payload["image"]).toEqual({ id: "upload" });
+  });
+});
+
+describe("a ready upload's Save, pressed while a panel's write to its field is on its way", () => {
+  test("writes nothing and says Saving…; pressed again once that write has settled, it saves and wins", async () => {
+    let finish!: (value: unknown) => void;
+    const task: BackgroundTask = { done: new Promise((resolve) => (finish = resolve)), abort() {} };
+    const api = await mount({
+      widgets: { media: { mount: (ctx) => (queueMicrotask(() => ctx.continueInBackground(task)), { destroy() {} }) } },
+    });
+    field("image").click();
+    await settle();
+    finish({ id: "upload" });
+    await settle();
+    const save = [...toastNode().querySelectorAll("button")].find((node) => node.textContent === "Save");
+    const saving = api.writeField(KEY, "image", { id: "panel" });
+    await Promise.resolve();
+    api.status("Something else");
+    await Promise.resolve();
+    save?.click();
+    expect(document.querySelector(".cms-live")?.textContent).toBe("Saving…");
+    await saving;
+    expect(sent(FIELD)).toHaveLength(1);
+    save?.click();
     await settle();
     expect(server.payload["image"]).toEqual({ id: "upload" });
   });

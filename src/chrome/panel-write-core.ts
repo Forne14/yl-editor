@@ -38,7 +38,18 @@ const FORBIDDEN = new Set(["__proto__", "prototype", "constructor"]);
 
 /** `parsePath` of path.ts without its zod, and without throwing: undefined for a path it refuses. */
 export function segmentsOf(path: string): Segment[] | undefined {
-  throw new Error("not implemented");
+  const segments: Segment[] = [];
+  for (const part of path.split(".")) {
+    const keyed = part.includes(KEY_MARKER) ? KEYED_PART.exec(part) : undefined;
+    if (keyed === null) return undefined;
+    const name = keyed?.[1] ?? part;
+    if (name === "" || name.includes(KEY_MARKER) || FORBIDDEN.has(name)) return undefined;
+    segments.push(/^\d+$/.test(name) ? Number(name) : name);
+    if (!keyed) continue;
+    if (!isItemKey(keyed[2])) return undefined;
+    segments.push({ key: keyed[2] });
+  }
+  return segments;
 }
 
 function sameStep(left: Segment, right: Segment): boolean {
@@ -55,22 +66,42 @@ function overlap(left: readonly Segment[], right: readonly Segment[]): boolean {
 
 /** Whether two paths are equal or one contains the other. */
 export function overlaps(left: string, right: string): boolean {
-  throw new Error("not implemented");
+  const a = segmentsOf(left);
+  const b = segmentsOf(right);
+  return a !== undefined && b !== undefined && overlap(a, b);
 }
 
 /** Whether `outer` equals `inner` or contains it. */
 export function covers(outer: string, inner: string): boolean {
-  throw new Error("not implemented");
+  const a = segmentsOf(outer);
+  const b = segmentsOf(inner);
+  return a !== undefined && b !== undefined && a.length <= b.length && overlap(a, b);
 }
 
 /** Whether writing `path` replaces the list at `list`: it equals it, contains it, or is one whole item of it (7). */
 export function writesList(path: string, list: string): boolean {
-  throw new Error("not implemented");
+  if (covers(path, list)) return true;
+  const written = segmentsOf(path);
+  return (
+    written !== undefined &&
+    covers(list, path) &&
+    written.length === (segmentsOf(list) as Segment[]).length + 1 &&
+    typeof written.at(-1) !== "string"
+  );
 }
 
 /** The path of the item of `list` that `path` sits in, as `path` writes it; undefined when it sits in none. */
 export function itemPathIn(path: string, list: string): string | undefined {
-  throw new Error("not implemented");
+  const written = segmentsOf(path);
+  const depth = (segmentsOf(list)?.length ?? 0) + 1;
+  if (!written || written.length <= depth || !covers(list, path) || typeof written[depth - 1] === "string")
+    return undefined;
+  const parts = path.split(".");
+  for (let end = 1; end <= parts.length; end += 1) {
+    const candidate = parts.slice(0, end).join(".");
+    if (segmentsOf(candidate)?.length === depth) return candidate;
+  }
+  return undefined;
 }
 
 // ---------- The call ----------
@@ -106,7 +137,21 @@ export function readCall(
   entries: unknown,
   options: unknown,
 ): { call: PanelCall } | { refusal: Refusal } {
-  throw new Error("not implemented");
+  const bad = (message: string) => ({ refusal: { code: "bad_request" as const, message: `${method}: ${message}` } });
+  if (typeof key !== "string") return bad("the document key is not a string");
+  if (typeof options === "number") return bad(`pass { basedOn: ${options} } as the options, not a bare number`);
+  const { basedOn } = (options ?? {}) as { basedOn?: unknown };
+  if (basedOn !== undefined && !Number.isInteger(basedOn)) return bad("basedOn is not a version number");
+  if (!Array.isArray(entries) || entries.length === 0) return bad("there is nothing to write");
+  const read: { path: string; value: unknown }[] = [];
+  for (const entry of entries as unknown[]) {
+    const { path, value } = (entry ?? {}) as { path?: unknown; value?: unknown };
+    if (typeof path !== "string") return bad("a path is not a string");
+    const copy = copied(value);
+    if (!copy) return bad(`the value for ${path} can't be sent as JSON`);
+    read.push({ path, value: copy.value });
+  }
+  return { call: { key, entries: read, ...(basedOn === undefined ? {} : { basedOn: basedOn as number }) } };
 }
 
 // ---------- The step ----------
@@ -191,9 +236,122 @@ export interface PanelStep {
 
 /** Whether a panel write to `key` is on its way: with `path`, one that overlaps it. */
 export function holds(state: PanelState, key: string, path?: string): boolean {
-  throw new Error("not implemented");
+  return state.calls.some(
+    (call) => call.key === key && (path === undefined || call.paths.some((held) => overlaps(held, path))),
+  );
 }
 
+const without = (state: PanelState, id: number): PanelState => ({
+  ...state,
+  calls: state.calls.filter((call) => call.id !== id),
+});
+
+const reject = (code: Refusal["code"], message: string, warn = false): PanelEffect => ({
+  kind: "reject",
+  refusal: { code, message },
+  warn,
+});
+
+const DESTROYED = reject("bad_request", "The editor has been destroyed");
+
 export function panelStep(state: PanelState, event: PanelEvent): PanelStep {
-  throw new Error(`not implemented: ${event.type}, ${state.nextId}`);
+  switch (event.type) {
+    case "call":
+      return { state, effects: atCall(state, event) };
+    case "join": {
+      if (state.destroyed) return { state, effects: [DESTROYED] };
+      const { key, paths, basedOn } = event;
+      const id = state.nextId;
+      const call = { id, key, paths, ...(basedOn === undefined ? {} : { basedOn }) };
+      return {
+        state: { ...state, nextId: id + 1, calls: [...state.calls, call] },
+        effects: [{ kind: "saving" }, { kind: "enqueue", id }],
+      };
+    }
+    case "destroy":
+      return { state: { ...state, destroyed: true }, effects: [] };
+  }
+  const call = state.calls.find((candidate) => candidate.id === event.id);
+  if (!call) return { state, effects: [] };
+  switch (event.type) {
+    case "turn":
+      return call.sent ? { state, effects: [] } : atTurn(state, call, event.document);
+    case "landed":
+      return { state: without(state, call.id), effects: landed(state, call.sent?.as ?? "own") };
+    case "failed":
+      return { state: without(state, call.id), effects: failed(state, event.conflict) };
+  }
+}
+
+function atCall(state: PanelState, { key, paths, page }: Extract<PanelEvent, { type: "call" }>): PanelEffect[] {
+  if (state.destroyed) return [DESTROYED];
+  if (!page.loaded) return [reject("not_found", `The page has not loaded a document ${key}`, true)];
+  for (const path of paths) {
+    const list = page.lists.find((candidate) => writesList(path, candidate));
+    if (list === undefined) continue;
+    const message = `${path} would write the list ${list} on the page, or a whole item of it. Write a field inside an item`;
+    return [reject("bad_request", message, true)];
+  }
+  const touches = (field: Address | undefined) =>
+    field !== undefined && field.key === key && paths.some((path) => overlaps(path, field.path));
+  return [
+    ...(touches(page.open) ? [{ kind: "commitOpen" } as const] : []),
+    ...(touches(page.opening) ? [{ kind: "giveUpOpening" } as const] : []),
+    { kind: "join" },
+  ];
+}
+
+function atTurn(
+  state: PanelState,
+  call: QueuedCall,
+  document: Extract<PanelEvent, { type: "turn" }>["document"],
+): PanelStep {
+  const refused = (code: Refusal["code"], message: string, told: PanelEffect[]): PanelStep => ({
+    state: without(state, call.id),
+    effects: [reject(code, message), ...(state.destroyed ? [] : told)],
+  });
+  // The words are the server's own, for the same two refusals.
+  if (!document)
+    return refused("not_found", `No document ${call.key}`, [{ kind: "toast", what: "failed" }, { kind: "recheck" }]);
+  const { version, foreign } = document;
+  const { basedOn } = call;
+  if (basedOn !== undefined && foreign !== undefined && basedOn < foreign)
+    return refused("conflict", `Document ${call.key} is at version ${version}, not the expected ${basedOn}`, [
+      { kind: "showHeld" },
+      ...failed(state, true),
+    ]);
+  const as: AnswerAs = basedOn !== undefined && basedOn > version ? "foreign" : "own";
+  const expected = as === "foreign" ? (basedOn as number) : version;
+  return {
+    state: { ...state, calls: state.calls.map((other) => (other === call ? { ...call, sent: { as } } : other)) },
+    effects: [{ kind: "send", expected, as }],
+  };
+}
+
+/** The write is in the draft (8). Another editor's document is asked about and its lists redrawn by its own path. */
+function landed({ destroyed }: PanelState, as: AnswerAs): PanelEffect[] {
+  const content: PanelEffect[] = [
+    { kind: "take", as },
+    { kind: "count" },
+    { kind: "dropFailed" },
+    { kind: "repaint", what: as === "foreign" ? "document" : "paths" },
+  ];
+  if (destroyed) return content;
+  return [
+    ...content,
+    { kind: "listsLanded" },
+    ...(as === "own" ? [{ kind: "askAgain" } as const, { kind: "dataOrder" } as const] : []),
+    { kind: "saved" },
+    { kind: "recheck" },
+  ];
+}
+
+/** Nothing was written (3, 4): only said. A conflict's catch-up and repaint are `guarded`'s, in mount.ts. */
+function failed({ destroyed }: PanelState, conflict: boolean): PanelEffect[] {
+  if (destroyed) return [];
+  return [
+    ...(conflict ? [{ kind: "forgetUndo" } as const] : []),
+    { kind: "toast", what: conflict ? "conflict" : "failed" },
+    { kind: "recheck" },
+  ];
 }

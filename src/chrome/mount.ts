@@ -117,6 +117,8 @@ import {
   readMediaValue,
   sameMediaValue,
 } from "./media-value.ts";
+import { createPanelWrites } from "./panel-write.ts";
+import { covers, itemPathIn, overlaps } from "./panel-write-core.ts";
 import { confirmPlan, rowView, type Issue } from "./readiness-core.ts";
 import { createReadiness, focusTarget, type ResolvedIssue } from "./readiness.ts";
 import { ChangesUnavailableError, Session, type Review, type SaveSlot, type SaveState } from "./session.ts";
@@ -541,6 +543,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       },
     },
     base,
+    (key) => panelWrites.holds(key),
   );
 
   const readiness = createReadiness({
@@ -617,13 +620,17 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const popovers: string[] = [];
     if (active && !active.closed) popovers.push(active.slot.id);
     if (opening !== undefined && opening.ticket === openTicket) popovers.push(opening.record.id);
+    // A panel write on its way keeps an overlapping task's outcome untold, as a popover on its field does: it is told
+    // once the write settles (`offerPending`). And its ready value isn't saved over that write (`busy`).
+    const heldByPanel = (entry: { key: string; path: string }) => panelWrites.holds(entry.key, entry.path);
+    popovers.push(...entries.filter(heldByPanel).map((entry) => entry.slotId));
     return {
       destroyed,
       editing,
       popovers,
       sheetOpen: sheet.isOpen,
       errorShowing: toast.showingError,
-      busy: slots.filter(listWriteOnWay).map((entry) => entry.slotId),
+      busy: slots.filter((entry) => listWriteOnWay(entry) || heldByPanel(entry)).map((entry) => entry.slotId),
       gone: slots.filter(addressGone).map((entry) => entry.slotId),
     };
   }
@@ -703,7 +710,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         }
         return;
       case "announce":
-        toast.announce(strings.listBusy);
+        // The core says a ready value waits for a write on its way: a list's, or else a panel's.
+        toast.announce(tasks.holding().some(listWriteOnWay) ? strings.listBusy : strings.saving);
         return;
       case "expireLeaving": {
         const { id } = effect;
@@ -1132,6 +1140,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     if (refuseBusy(record.element)) return;
     if (!record.editable) {
       toast.show(record.reason ?? strings.notEditable, "info");
+      return;
+    }
+    // A panel's write to it is on its way (#98): an edit begun now would start from a value about to change.
+    if (panelWrites.holds(record.info.key, record.info.path)) {
+      if (toast.showingError) toast.announce(strings.saving);
+      else toast.show(strings.saving, "saving");
       return;
     }
     revealStacked(record.element);
@@ -2846,6 +2860,29 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       dataRefreshes.set(slot.key, { slotId: slot.id, listId: list.id, itemKey: item.itemKey, element: node });
       queueRecheck();
       return;
+    }
+  }
+
+  /**
+   * As `settleDataOrder`, for a panel's write inside an item of an `order="data"` list, whether or not the field is on
+   * the page. `payload` names the item when the path counts it by index.
+   */
+  function settlePanelOrder(key: string, paths: readonly string[], payload: unknown): void {
+    if (!editing || destroyed) return;
+    for (const path of paths) {
+      for (const list of lists) {
+        const { info } = list;
+        if (info.order !== "data" || info.key !== key || list.nested || list.detach === undefined) continue;
+        const itemPath = itemPathIn(path, info.path);
+        const itemKey = itemPath === undefined ? undefined : itemKeyOf(valueAtPath(payload, itemPath));
+        if (itemKey === undefined) continue;
+        const item = itemByKey(list, itemKey)?.element;
+        const slotId = `${key}:${path}`;
+        const field = fields.find((record) => record.id === slotId && item?.contains(record.element))?.element;
+        dataRefreshes.set(key, { slotId, listId: list.id, itemKey, element: field ?? item ?? list.element });
+        queueRecheck();
+        return;
+      }
     }
   }
 
@@ -4841,6 +4878,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         // Scheduled, not published: the draft is still this session's change until it goes live.
         if (at !== undefined) session.applyWrite(expectedVersion, written);
         else session.settle(key, written);
+        // The sheet reviewed another editor's version: a panel's text read before it is behind (`basedOn`).
+        if (expectedVersion !== undefined && expectedVersion !== known) session.tookForeign(key, expectedVersion);
         // The sheet showed a change this page hasn't: the session is at that version now, so the page must be too.
         if (expectedVersion !== known) repaint(key, written.payload, false);
         updateBar();
@@ -5016,11 +5055,78 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     if (editing) attachRecord(record);
   }
 
+  // The page's side of a panel write (#98). The rules, and what may run after `destroy()`, are panel-write-core.ts's:
+  // it asks for nothing here but `repaint` and `dropFailed` then, and `repaint` writes only content.
+  const panelWrites = createPanelWrites({
+    client,
+    session,
+    page: (key) => ({
+      loaded: session.documents.has(key),
+      lists: lists.filter((list) => list.info.key === key).map((list) => list.info.path),
+      ...(active && !active.closed ? { open: active.record.info } : {}),
+      ...(opening?.ticket === openTicket ? { opening: opening.record.info } : {}),
+    }),
+    commitOpen() {
+      const focused = document.activeElement;
+      closeActive(false, true);
+      // A widget that commits hands focus to its field: it stays in the panel instead (it had left the widget).
+      if (focused instanceof HTMLElement && focused !== document.body && focused.isConnected) {
+        if (document.activeElement !== focused) focused.focus({ preventScroll: true });
+      }
+    },
+    giveUpOpening() {
+      openTicket += 1;
+    },
+    saving: () => void toast.show(strings.saving, "saving"),
+    guarded,
+    dropFailed(key, paths) {
+      // The landing's own toast replaces a Retry; a conflict's toast is known by its token, and goes with it.
+      for (const id of session.clearFailed(key, (path) => paths.some((written) => covers(written, path)))) {
+        const shown = conflictToasts.get(id);
+        conflictToasts.delete(id);
+        if (shown !== undefined && !destroyed) toast.hideIf(shown);
+      }
+    },
+    repaint(what, key, paths, payload) {
+      if (what === "document") {
+        repaint(key, payload, false);
+        return;
+      }
+      for (const record of fields) {
+        const { info } = record;
+        if (info.key !== key || !paths.some((path) => overlaps(path, info.path))) continue;
+        // A Retry or Keep mine queued behind it shows its own value, and wins.
+        if (active?.record === record || session.committedValue(key, info.path)) continue;
+        render(record, valueAtPath(payload, info.path), true);
+        showField(record, session.slot(key, info.path).state);
+      }
+    },
+    listsLanded(key, paths) {
+      for (const path of paths) listLanded(key, path);
+    },
+    askAgain: (key) => readiness.dispatch({ type: "save", key }),
+    dataOrder: settlePanelOrder,
+    saved: () => void toast.show(strings.saved, "saved"),
+    forgetUndo: forgetRemovals,
+    toast(what, key, error) {
+      const message =
+        what === "conflict"
+          ? format(strings.panelConflict, { key })
+          : format(strings.saveFailed, { message: errorMessage(error, strings) });
+      toast.show(message, "error");
+    },
+    recheck() {
+      queueRecheck();
+      queueMicrotask(offerPending);
+      updateBar();
+    },
+  });
+
   const api: EditorApi = {
     documents: () => session.documents,
-    document: () => Promise.reject(new Error("not implemented")),
-    writeField: () => Promise.reject(new Error("not implemented")),
-    writeFields: () => Promise.reject(new Error("not implemented")),
+    document: panelWrites.document,
+    writeField: panelWrites.writeField,
+    writeFields: panelWrites.writeFields,
     async publish(key, publishOptions) {
       try {
         await publish(key, publishOptions?.at);
@@ -5106,6 +5212,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       // An open widget's own commit is kept (the rule for open widgets); then every running task is aborted and every
       // ready value dropped, writing nothing (rule 7).
       closeActive(false, true);
+      // Panel writes already called go on; from here a new one is refused.
+      panelWrites.destroy();
       lifecycleStep({ type: "destroy" });
       readiness.destroy();
       renderer?.destroy();

@@ -660,14 +660,14 @@ describe("every state against every event (the policy's table)", () => {
         expect(model.outcomes[0]).toEqual(["resolved"]);
         expect(model.sends[0]?.expected).toBe(state === "queued" ? 5 : 4);
         expect(kinds(model.told[0] ?? [])).toEqual(["take", "count", "dropFailed", "repaint"]);
-        const refused = given(state);
+        const refused = new Model();
+        refused.refuseNext = true;
+        refused.call({ "seo.title": "Panel" });
+        if (state === "on the wire") refused.tick();
         refused.destroy();
-        refused.another({});
-        if (state === "on the wire") refused.call({ "seo.title": "Late" });
+        refused.call({ "seo.title": "Late" });
         refused.drain();
-        // A queued one meets the other editor's version: rejected, and nothing said.
-        if (state === "queued") expect([refused.outcomes[0], refused.told[0]]).toEqual([["conflict"], []]);
-        else expect(refused.outcomes[1]).toEqual(["bad_request"]);
+        expect([refused.outcomes, refused.told[0]]).toEqual([[["refused"], ["bad_request"]], []]);
       },
     ]),
     [
@@ -1024,14 +1024,15 @@ describe("invariants over random sequences", () => {
 
         // CLAIM: a path is on its way exactly while its task is on the chain.
         const onChain = model.chain.filter((task) => task.name.startsWith("panel")).length;
-        expect(model.panel.calls.length, label).toBe(onChain);
+        if (model.panel.calls.length !== onChain) expect.fail(label);
         // No field a panel write holds is open, so no page edit can go out ahead of it.
-        if (model.open !== undefined) expect(holds(model.panel, KEY, model.open), label).toBe(false);
-        for (const outcome of model.outcomes) expect(outcome.length, label).toBeLessThanOrEqual(1);
+        if (model.open !== undefined && holds(model.panel, KEY, model.open)) expect.fail(label);
+        // ONCE: no promise settles twice.
+        if (model.outcomes.some((outcome) => outcome.length > 1)) expect.fail(label);
       }
       if (model.open !== undefined) model.commit(value());
       model.drain();
-      // ONCE: every promise settled exactly once, with at most one request, in call order.
+      // Every promise settled exactly once, with at most one request, in call order.
       expect(model.outcomes.length).toBeGreaterThan(20);
       expect(model.outcomes.every((outcome) => outcome.length === 1)).toBe(true);
       const order = model.sends.map((send) => send.call);
