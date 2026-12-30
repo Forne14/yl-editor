@@ -23,7 +23,12 @@
 //   started again only when the pointer got CLOSER (0.5 px) or more to the toolbar than ever in this hold, so a hold
 //   can't be renewed without end. Each start has a token of its own: a callback with another token does nothing.
 // - Without hover the hovered item is tracked but never active (T12), so hover starting to match only re-evaluates.
-// - A press (T11) is judged by `clickActs` alone. The shell keeps the last one until its click has come: at most one.
+// - The presses (T11) are a state of their own (`pressStep`), as a click's answer changes nothing else here. Claim: a
+//   main button's `press` (another button's click is an `auxclick` or a menu). Release: its click, its cancel, any key (a
+//   press whose click never came can't judge a later one), a newer press of the same pointer, a primary press of the
+//   same pointer type (no other contact of that type is down then), or Done. A click that is no pointer's (a key,
+//   assistive technology, `click()`) always acts and releases nothing. Bound: one press per pointer id, and per pointer
+//   type only those since its last primary press.
 // - The open item is held here so that opening one closes another list's, but counts only without hover (T9). It goes
 //   with its cell: a list that is undressed takes `data-cms-open` off.
 
@@ -240,12 +245,57 @@ export function measures(state: ToolsState, found: ItemId | undefined): ItemId[]
 
 /** A pointer's press, until its click has come. */
 export interface Press {
+  pointer: number;
+  /** The pointer type: `mouse`, `touch`, `pen`. */
+  kind: string;
   /** The item whose toolbar it landed in, if any. */
   tools: ItemId | undefined;
 }
 
-/** T11: whether a click on a button in `item`'s toolbar acts. */
-export function clickActs(byPointer: boolean, press: Press | undefined, item: ItemId): boolean {
+/** The presses whose click hasn't come, the latest last. */
+export type Presses = readonly Press[];
+
+export type PressEvent =
+  | (Press & { type: "press"; button: number; primary: boolean })
+  /** `byPointer`: not a key's or `click()`'s. `pointer`: the id it carries, if any. */
+  | { type: "click"; byPointer: boolean; pointer: number | undefined }
+  | { type: "cancel"; pointer: number }
+  | { type: "key" }
+  | { type: "done" };
+
+/**
+ * The press a click came from: its own pointer's, or the last one where it carries no usable id (a plain MouseEvent, or
+ * an event's default 0; 0 is also Firefox's mouse, whose press is then there under it).
+ */
+function pressBehind(presses: Presses, pointer: number | undefined): Press | undefined {
+  const own = presses.find((press) => press.pointer === pointer);
+  return own ?? (pointer !== undefined && pointer > 0 ? undefined : presses.at(-1));
+}
+
+/** T11: what each event does to the presses. `judge`: the press a click is judged by, for `clickActs`. */
+export function pressStep(presses: Presses, event: PressEvent): { presses: Presses; judge: Press | undefined } {
+  const without = (gone: (press: Press) => boolean) => presses.filter((press) => !gone(press));
+  switch (event.type) {
+    case "press": {
+      const { pointer, kind, tools, button, primary } = event;
+      if (button !== 0) return { presses, judge: undefined };
+      const kept = without((press) => press.pointer === pointer || (primary && press.kind === kind));
+      return { presses: [...kept, { pointer, kind, tools }], judge: undefined };
+    }
+    case "click": {
+      const judge = event.byPointer ? pressBehind(presses, event.pointer) : undefined;
+      return { presses: without((press) => press === judge), judge };
+    }
+    case "cancel":
+      return { presses: without((press) => press.pointer === event.pointer), judge: undefined };
+    case "key":
+    case "done":
+      return { presses: [], judge: undefined };
+  }
+}
+
+/** T11: whether a click on a button in `item`'s toolbar acts, from the press it is judged by. */
+export function clickActs(byPointer: boolean, press: Pick<Press, "tools"> | undefined, item: ItemId): boolean {
   return !byPointer || press === undefined || press.tools === item;
 }
 

@@ -18,13 +18,10 @@
 //   is all a scroll can end.
 // - Focus is read from `document.activeElement` at each step. `focusin`, a `focusout` to nowhere and a dressing queue
 //   one read per microtask.
-// - The presses (T11), by pointer id. Claim: a `pointerdown` of the main button while editing (another button's click is
-//   an `auxclick` or a menu). Release: its click (forgotten in capture, before any handler, with the press kept for that
-//   event in a `WeakMap`), its `pointercancel`, any key (a press whose click never came can't judge a later one), a
-//   newer press of the same id, a primary press of the same pointer type (no other contact of that type is down then),
-//   or Done. A click with `detail` 0 (a key, assistive technology, `click()`) is no pointer's: it always acts and
-//   releases nothing. A press names its item by id, so it holds no element. Bound: one press per contact of each
-//   pointer type since that type's last primary press.
+// - The presses (T11). The core decides (`pressStep`: which are kept, and which one judges a click); this file reads the
+//   events and whose toolbar a press landed in. A click is stepped in capture, before any handler, and the press that
+//   judges it kept for that event in a `WeakMap`, for the button's own handler to ask (`mayPress`). A press names its
+//   item by id, so it holds no element.
 // - What a refresh removed (P6). The last target can be a node the refresh took away (a toolbar button), or that is
 //   collected since: `dressed` then asks the document what is at the last point. Bound: one hit test per refresh, and
 //   none once a mouse has left the document (`lastTarget` is cleared) or with no cell registered.
@@ -37,12 +34,15 @@ import {
   initialTools,
   measures,
   needsItem,
+  pressStep,
   toolsStep,
   type ItemBoxes,
   type ItemId,
   type Now,
   type Point,
   type Press,
+  type PressEvent,
+  type Presses,
   type Rect,
   type ToolsEffect,
   type ToolsEvent,
@@ -92,6 +92,9 @@ export interface ItemToolsHost {
 
 const ACTIVE = "data-cms-active";
 
+/** A pointer's click counts its presses; a key's, assistive technology's and `click()`'s is 0. */
+const byPointer = (click: MouseEvent): boolean => click.detail !== 0;
+
 const rectOf = (node: Element): Rect => {
   const { left, right, top, bottom } = node.getBoundingClientRect();
   return { l: left, r: right, t: top, b: bottom };
@@ -109,9 +112,8 @@ export function createItemTools(host: ItemToolsHost): ItemTools {
   /** What the last pointer event that moved `state.last` was on: a refresh resolves the hovered item from the two. */
   let lastTarget: WeakRef<Node> | undefined;
 
-  /** Each pointer's press whose click hasn't come, the latest last. */
-  const presses = new Map<number, Press & { type: string }>();
-  /** The press each pointer's click came from, for the button's own handler to ask about. */
+  let presses: Presses = [];
+  /** The press each click is judged by, for the button's own handler to ask about. */
   const pressOf = new WeakMap<Event, Press>();
 
   const ids = new WeakMap<Element, ItemId>();
@@ -219,21 +221,15 @@ export function createItemTools(host: ItemToolsHost): ItemTools {
     });
   };
 
-  const recordPress = ({ pointerId, pointerType: type, isPrimary }: PointerEvent, target: Node) => {
-    if (isPrimary) for (const [id, press] of presses) if (press.type === type) presses.delete(id);
-    const item = itemOf(target);
-    const own = item !== undefined && cells.get(item)?.tools?.contains(target) === true;
-    // Deleted first, so that the latest press is the last entry.
-    presses.delete(pointerId);
-    presses.set(pointerId, { type, tools: own ? item : undefined });
+  /** The item whose toolbar `node` is in. */
+  const toolbarOf = (node: Node): ItemId | undefined => {
+    const item = itemOf(node);
+    return item !== undefined && cells.get(item)?.tools?.contains(node) ? item : undefined;
   };
-  /**
-   * The pointer whose press a click came from: its own, or the last to press where the click carries no usable id (a
-   * plain MouseEvent, or an event's default 0; 0 is also Firefox's mouse, whose press is then there under it).
-   */
-  const presserOf = (event: MouseEvent): number | undefined => {
-    const id = (event as Partial<PointerEvent>).pointerId;
-    return id !== undefined && (id > 0 || presses.has(id)) ? id : [...presses.keys()].at(-1);
+  const stepPresses = (event: PressEvent): Press | undefined => {
+    const next = pressStep(presses, event);
+    presses = next.presses;
+    return next.judge;
   };
 
   const onPointer = (event: PointerEvent) => {
@@ -241,7 +237,10 @@ export function createItemTools(host: ItemToolsHost): ItemTools {
     const { target } = event;
     const point: Point = { x: event.clientX, y: event.clientY };
     const input = { press: event.type === "pointerdown", touch: event.pointerType === "touch", point };
-    if (input.press && event.button === 0) recordPress(event, target);
+    if (input.press) {
+      const { pointerId: pointer, pointerType: kind, isPrimary: primary, button } = event;
+      stepPresses({ type: "press", pointer, kind, primary, button, tools: toolbarOf(target) });
+    }
     const at = now();
     const needed = needsItem(state, input, at);
     const found = needed ? itemAt(target, point) : undefined;
@@ -256,14 +255,12 @@ export function createItemTools(host: ItemToolsHost): ItemTools {
     lastTarget = undefined;
     step({ type: "leave" });
   };
-  const onCancel = (event: PointerEvent) => void presses.delete(event.pointerId);
+  const onCancel = (event: PointerEvent) => void stepPresses({ type: "cancel", pointer: event.pointerId });
   const onClick = (event: MouseEvent) => {
-    if (event.detail === 0) return;
-    const pointer = presserOf(event);
-    const press = pointer === undefined ? undefined : presses.get(pointer);
-    if (pointer === undefined || !press) return;
-    pressOf.set(event, press);
-    presses.delete(pointer);
+    // A plain MouseEvent in some engines: then it carries no id.
+    const pointer = (event as Partial<PointerEvent>).pointerId;
+    const judge = stepPresses({ type: "click", byPointer: byPointer(event), pointer });
+    if (judge) pressOf.set(event, judge);
   };
   const onScroll = () => step({ type: "scroll" });
   const onFocusIn = () => {
@@ -277,7 +274,7 @@ export function createItemTools(host: ItemToolsHost): ItemTools {
   };
   const onKey = (event: KeyboardEvent) => {
     if (!state.editing) return;
-    presses.clear();
+    stepPresses({ type: "key" });
     const escape = event.key === "Escape";
     step({ type: "key", escape, taken: escape && host.escapeTaken() });
   };
@@ -321,12 +318,12 @@ export function createItemTools(host: ItemToolsHost): ItemTools {
     dragEnd: (pointerType) => step({ type: "dragEnd", touch: pointerType === "touch" }),
     opened: (item) => step({ type: "open", id: idFor(item) }),
     closed: (item) => step({ type: "close", id: idFor(item) }),
-    mayPress: (click, item) => clickActs(click.detail !== 0, pressOf.get(click), idFor(item)),
+    mayPress: (click, item) => clickActs(byPointer(click), pressOf.get(click), idFor(item)),
     edit: () => step({ type: "edit" }),
     done() {
       step({ type: "done" });
       lastTarget = undefined;
-      presses.clear();
+      stepPresses({ type: "done" });
     },
     undress: () => step({ type: "undress" }),
     dressed() {
@@ -344,7 +341,7 @@ export function createItemTools(host: ItemToolsHost): ItemTools {
       step({ type: "done" });
       destroyed = true;
       lastTarget = undefined;
-      presses.clear();
+      stepPresses({ type: "done" });
       lists.clear();
       cells.clear();
       document.removeEventListener("pointermove", onPointer, true);

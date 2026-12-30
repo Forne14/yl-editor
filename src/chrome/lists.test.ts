@@ -8,6 +8,7 @@ import { applyArrayOp, parsePath } from "../path.ts";
 import type { ArrayOp } from "../types.ts";
 import { addHostClass, element, removeHostClass } from "./dom.ts";
 import { mountEditor } from "./index.ts";
+import type { ItemTools } from "./item-tools.ts";
 import { attachList, scanLists, type ListHandlers } from "./lists.ts";
 import { defaultStrings } from "./strings.ts";
 import type { EditorHandle, EditorOptions } from "./types.ts";
@@ -3077,20 +3078,48 @@ describe("one item's toolbar shows at a time (#105)", () => {
     Reflect.deleteProperty(document, "elementFromPoint");
   });
 
-  test("a drag refused by the list starts nothing; one that runs keeps its item active until the next pointer event", async () => {
-    await mount();
-    const [first, second] = items() as [HTMLElement, HTMLElement];
+  test("a refused drag reports no start to the shell; a real one reports its start and its end", () => {
+    const [record] = scanLists(document.body);
+    if (!record) throw new Error("no list");
+    const told: unknown[][] = [];
+    const shell: ItemTools = {
+      register: () => () => undefined,
+      dragStart: (item) => told.push(["start", item]),
+      dragEnd: (pointerType) => told.push(["end", pointerType]),
+      opened() {},
+      closed() {},
+      mayPress: () => true,
+      edit() {},
+      done() {},
+      undress() {},
+      dressed() {},
+      destroy() {},
+    };
+    let busy = true;
+    const handlers: ListHandlers = {
+      actions: true,
+      canAdd: false,
+      add() {},
+      canUndo: false,
+      undo() {},
+      act() {},
+      dragStart: () => !busy,
+      drop: async () => false,
+    };
+    attachList(record, defaultStrings, handlers, shell);
     const grip = toolButton(0, "grip");
-    point(grip, "pointerdown", { button: 2 });
-    point(second);
-    expect(active()).toEqual([second]);
     point(grip, "pointerdown");
-    point(second);
-    expect(active()).toEqual([first]);
-    escape();
-    expect(active()).toEqual([first]);
-    point(second);
-    expect(active()).toEqual([second]);
+    busy = false;
+    point(grip, "pointerdown", { button: 2 });
+    expect(told).toEqual([]);
+    point(grip, "pointerdown", { pointerType: "touch" });
+    expect(told).toEqual([["start", items()[0]]]);
+    point(grip, "pointerup", { pointerType: "touch" });
+    expect(told).toEqual([
+      ["start", items()[0]],
+      ["end", "touch"],
+    ]);
+    record.detach?.();
   });
 
   test("an Escape that closes a sheet leaves the hovered toolbar; the next one hides it", async () => {

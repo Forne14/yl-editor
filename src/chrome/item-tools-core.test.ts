@@ -1,6 +1,7 @@
-// Which item shows its toolbar (#105): one named row per rule (T1 to T9) and per cell of the lifecycle table in
-// docs/specs/2026-12-105-item-toolbar-policy.md, then a property test over random event sequences. Pure: the clock is the
-// test's, and boxes are numbers.
+// Which item shows its toolbar (#105): one named row per rule (T1 to T9, T11, T12; T10, bands take no press,
+// is chrome.css's) and per cell of the lifecycle table in docs/specs/2026-12-105-item-toolbar-policy.md, then property
+// tests over random event sequences: which item is active and its hold, and the bound on presses (T11). Pure: the clock
+// is the test's, and boxes are numbers.
 import { describe, expect, test } from "vitest";
 import {
   cellAt,
@@ -11,10 +12,13 @@ import {
   initialTools,
   measures,
   needsItem,
+  pressStep,
   toolsStep,
   type ItemBoxes,
   type ItemId,
   type Point,
+  type Presses,
+  type PressEvent,
   type Rect,
   type ToolsEvent,
   type ToolsState,
@@ -589,14 +593,103 @@ describe("T9: touch", () => {
 });
 
 describe("T11: a press must begin in the toolbar", () => {
-  test.each([
-    ["a pointer's click whose press began in this toolbar acts", true, { tools: A }, true],
-    ["one whose press began outside every toolbar doesn't", true, { tools: undefined }, false],
-    ["one whose press began in another item's toolbar doesn't", true, { tools: B }, false],
-    ["a click with no press before it acts", true, undefined, true],
-    ["a key's click acts, whatever was pressed before it", false, { tools: undefined }, true],
-  ] as const)("%s", (_name, byPointer, press, acts) => {
-    expect(clickActs(byPointer, press, A)).toBe(acts);
+  const press = (
+    pointer: number,
+    tools: ItemId | undefined,
+    { kind = "mouse", primary = true, button = 0 } = {},
+  ): PressEvent => ({ type: "press", pointer, kind, tools, primary, button });
+  const click = (pointer?: number): PressEvent => ({ type: "click", byPointer: true, pointer });
+  /** A key's click, or `click()`'s. */
+  const keyClick: PressEvent = { type: "click", byPointer: false, pointer: undefined };
+  const touch = { kind: "touch" };
+
+  // `acts`: for each click in turn, whether it would act on a button in A's toolbar. `left`: the pointers still kept.
+  test.each<{ name: string; events: PressEvent[]; acts: boolean[]; left?: number[] }>([
+    { name: "begun in this toolbar: acts", events: [press(1, A), click(1)], acts: [true], left: [] },
+    { name: "begun outside every toolbar: doesn't", events: [press(1, undefined), click(1)], acts: [false], left: [] },
+    { name: "begun in another item's toolbar: doesn't", events: [press(1, B), click(1)], acts: [false] },
+    { name: "no press before it: acts", events: [click(1)], acts: [true] },
+    {
+      name: "a press goes with its click, so the next click has none",
+      events: [press(1, undefined), click(1), click()],
+      acts: [false, true],
+    },
+    {
+      name: "a key's click acts whatever was pressed, and doesn't use the press up",
+      events: [press(1, undefined), keyClick, click(1)],
+      acts: [true, false],
+    },
+    {
+      name: "the middle button's press isn't kept",
+      events: [press(1, undefined, { button: 1 }), click()],
+      acts: [true],
+    },
+    { name: "nor the right one's", events: [press(1, undefined, { button: 2 }), click()], acts: [true] },
+    {
+      name: "a click is judged by its own pointer's press, whichever pressed last",
+      events: [press(5, A, touch), press(1, undefined), click(5), click(1)],
+      acts: [true, false],
+    },
+    ...[undefined, 0, -1].map((id) => ({
+      name: `a click with no usable id (${id}) is judged by the last press`,
+      events: [press(5, A, touch), press(1, undefined), click(id)],
+      acts: [false],
+      left: [5],
+    })),
+    {
+      name: "0 is usable where a press has it (Firefox's mouse)",
+      events: [press(0, A), press(5, undefined, touch), click(0)],
+      acts: [true],
+      left: [5],
+    },
+    {
+      name: "a click whose own pointer never pressed acts, and uses no other's press up",
+      events: [press(1, undefined), click(9)],
+      acts: [true],
+      left: [1],
+    },
+    {
+      name: "a cancel forgets its own pointer's press only",
+      events: [press(5, A, touch), press(1, undefined), { type: "cancel", pointer: 5 }],
+      acts: [],
+      left: [1],
+    },
+    {
+      name: "any key forgets them all",
+      events: [press(5, A, touch), press(1, A), { type: "key" }],
+      acts: [],
+      left: [],
+    },
+    { name: "Done forgets them all", events: [press(5, A, touch), press(1, A), { type: "done" }], acts: [], left: [] },
+    {
+      name: "a newer press of the same pointer replaces it, and is the last",
+      events: [press(1, undefined), press(5, undefined, touch), press(1, A), click()],
+      acts: [true],
+      left: [5],
+    },
+    {
+      name: "a primary press forgets the older ones of its type, and only those",
+      events: [press(1, A), press(5, A, touch), press(6, A, touch)],
+      acts: [],
+      left: [1, 6],
+    },
+    {
+      name: "a second finger's press forgets none",
+      events: [press(5, A, touch), press(6, A, { ...touch, primary: false })],
+      acts: [],
+      left: [5, 6],
+    },
+  ])("$name", ({ events, acts, left }) => {
+    let presses: Presses = [];
+    const answers: boolean[] = [];
+    for (const event of events) {
+      const next = pressStep(presses, event);
+      presses = next.presses;
+      if (event.type === "click") answers.push(clickActs(event.byPointer, next.judge, A));
+      else expect(next.judge).toBeUndefined();
+    }
+    expect(answers).toEqual(acts);
+    if (left) expect(presses.map(({ pointer }) => pointer)).toEqual(left);
   });
 });
 
@@ -966,4 +1059,52 @@ describe("invariants over random event sequences", () => {
     // Not a vacuous pass: holds started, were renewed and ran out.
     expect(Math.min(holds, renewals, expiries)).toBeGreaterThan(0);
   });
+});
+
+test.each([1, 2, 3, 4, 5])("the bound on presses, over random event sequences (seed %i)", (seed) => {
+  const next = random(seed);
+  const pick = <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)] as T;
+  const KINDS = ["mouse", "touch", "pen"] as const;
+  let presses: Presses = [];
+  /** Per type, the pointers that pressed since its last primary press, that one included: kept apart from the core. */
+  const since = new Map<string, Set<number>>();
+  let most = 0;
+  for (let count = 0; count < 2000; count += 1) {
+    const kind = pick(KINDS);
+    // A pointer id belongs to one type.
+    const pointer = KINDS.indexOf(kind) * 10 + Math.floor(next() * 5);
+    const roll = next();
+    if (roll < 0.7) {
+      const [primary, button] = [next() < 0.3, pick([0, 0, 0, 1, 2])];
+      if (button === 0) since.set(kind, new Set([...(primary ? [] : (since.get(kind) ?? [])), pointer]));
+      presses = pressStep(presses, {
+        type: "press",
+        pointer,
+        kind,
+        primary,
+        button,
+        tools: pick([A, undefined]),
+      }).presses;
+      // The latest is the last.
+      if (button === 0) expect(presses.at(-1)?.pointer).toBe(pointer);
+    } else {
+      const before = presses;
+      const event = pick<PressEvent>([
+        { type: "click", byPointer: true, pointer: pick([pointer, undefined]) },
+        { type: "click", byPointer: false, pointer: undefined },
+        { type: "cancel", pointer },
+        ...(next() < 0.1 ? [{ type: "key" } as const, { type: "done" } as const] : []),
+      ]);
+      const { presses: after, judge } = pressStep(before, event);
+      // Nothing but a press adds one, and a click takes away exactly the press it is judged by.
+      expect(before).toEqual(expect.arrayContaining([...after]));
+      if (event.type === "click") expect(after).toEqual(before.filter((one) => one !== judge));
+      presses = after;
+    }
+    expect(new Set(presses.map((one) => one.pointer)).size).toBe(presses.length);
+    for (const one of presses) expect(since.get(one.kind)?.has(one.pointer)).toBe(true);
+    most = Math.max(most, presses.length);
+  }
+  // Not a vacuous pass: several were kept at once.
+  expect(most).toBeGreaterThan(3);
 });

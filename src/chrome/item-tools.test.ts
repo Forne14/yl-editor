@@ -295,125 +295,24 @@ test("a drag keeps its item active whatever the pointer is over (T8)", () => {
   expect(active()).toEqual([item(list, 1)]);
 });
 
-describe("a press must begin in the toolbar (T11)", () => {
-  let answers: boolean[];
-  /** A list whose last button asks the shell, as the list's own buttons do. */
-  const asking = () => {
-    const list = build(2);
-    tools.register(list);
-    answers = [];
-    const button = item(list, 1).querySelector("[tabindex='0']") as HTMLButtonElement;
-    button.addEventListener("click", (event) => answers.push(tools.mayPress(event, item(list, 1))));
-    return { list, button };
-  };
-  /** A pointer's click: `detail` counts its presses. A key's, and `click()`'s, is 0. */
-  const click = (target: Element, pointerId?: number) => {
-    const init = { bubbles: true, cancelable: true, detail: 1 };
-    // Without an id, an engine whose click is a plain MouseEvent.
-    target.dispatchEvent(
-      pointerId === undefined ? new MouseEvent("click", init) : new PointerEvent("click", { ...init, pointerId }),
-    );
-  };
-
-  test.each([
-    ["a tap", "touch", ["pointerdown"]],
-    ["a hoverless pen", "pen", ["pointerover", "pointerdown"]],
-  ] as const)(
-    "%s in the gap brings the toolbar up and presses nothing in it; the next one does",
-    (_name, type, events) => {
-      const { list, button } = asking();
-      for (const event of events) pointer(event, list.element, 210, 105, { pointerType: type });
-      expect(active()).toEqual([item(list, 1)]);
-      click(button);
-      pointer("pointerdown", button, 210, 105, { pointerType: type });
-      click(button);
-      expect(answers).toEqual([false, true]);
-    },
-  );
-
-  test("the press is forgotten once its click has come, wherever that was", () => {
-    const { list, button } = asking();
-    pointer("pointerdown", list.element, 210, 105);
-    click(list.element);
-    click(button);
-    expect(answers).toEqual([true]);
-  });
-
-  test("a press with no click of its own never stops a key's click or click()", () => {
-    const { list, button } = asking();
-    pointer("pointerdown", list.element, 210, 105);
-    button.click();
-    expect(answers).toEqual([true]);
-    // Nor did that click use the press up: its own still comes.
-    click(button);
-    expect(answers).toEqual([true, false]);
-  });
-
-  test.each([1, 2])("a press of button %i is never recorded: its click is another event", (which) => {
-    const { list, button } = asking();
-    pointer("pointerdown", list.element, 210, 105, { button: which });
-    click(button);
-    expect(answers).toEqual([true]);
-  });
-
-  test("a key forgets a press whose click never came", () => {
-    const { list, button } = asking();
-    pointer("pointerdown", list.element, 210, 105);
-    key("Tab");
-    click(button);
-    expect(answers).toEqual([true]);
-  });
-
-  test("a click is judged by its own pointer's press, whichever pressed last", () => {
-    const { list, button } = asking();
-    pointer("pointerdown", button, 210, 105, { pointerId: 5, pointerType: "touch", isPrimary: true });
-    pointer("pointerdown", list.element, 210, 105, { pointerId: 1, isPrimary: true });
-    click(button, 5);
-    click(button, 1);
-    expect(answers).toEqual([true, false]);
-  });
-
-  test.each([undefined, 0, -1])("a click with no usable id (%s) is judged by the last press", (id) => {
-    const { list, button } = asking();
-    pointer("pointerdown", button, 210, 105, { pointerId: 5, pointerType: "touch", isPrimary: true });
-    pointer("pointerdown", list.element, 210, 105, { pointerId: 1, isPrimary: true });
-    click(button, id);
-    expect(answers).toEqual([false]);
-  });
-
-  test("a click whose own pointer never pressed acts", () => {
-    const { list, button } = asking();
-    pointer("pointerdown", list.element, 210, 105, { pointerId: 1, isPrimary: true });
-    click(button, 9);
-    expect(answers).toEqual([true]);
-  });
-
-  test("bounded: a primary press forgets the older ones of its pointer type, and only those", () => {
-    const { list, button } = asking();
-    const press = (target: Element, pointerId: number, pointerType: string, isPrimary = true) =>
-      pointer("pointerdown", target, 210, 105, { pointerId, pointerType, isPrimary });
-    press(list.element, 1, "mouse");
-    press(list.element, 5, "touch");
-    press(button, 6, "touch");
-    // A second finger, down with the first: both are kept.
-    press(button, 7, "touch", false);
-    for (const id of [5, 6, 7, 1]) click(button, id);
-    expect(answers).toEqual([true, true, true, false]);
-    // And each went with its click: nothing is left to judge by.
-    click(button);
-    expect(answers.at(-1)).toBe(true);
-  });
-
-  test("a cancelled press is forgotten", () => {
-    const { list, button } = asking();
-    pointer("pointerdown", list.element, 210, 105, { pointerId: 7 });
-    pointer("pointercancel", list.element, 210, 105, { pointerId: 8 });
-    click(button);
-    pointer("pointerdown", list.element, 210, 105, { pointerId: 7 });
-    pointer("pointercancel", list.element, 210, 105, { pointerId: 7 });
-    click(button);
-    expect(answers).toEqual([false, true]);
-  });
+test("a click on a toolbar button is refused when its press only brought the toolbar up, and accepted when it began there (T11)", () => {
+  const list = build(2);
+  tools.register(list);
+  const button = item(list, 1).querySelector("[tabindex='0']") as HTMLButtonElement;
+  const answers: boolean[] = [];
+  // Asks the shell, as the list's own buttons do.
+  button.addEventListener("click", (event) => answers.push(tools.mayPress(event, item(list, 1))));
+  const pen = { pointerId: 7, pointerType: "pen", isPrimary: true };
+  const click = () =>
+    button.dispatchEvent(new PointerEvent("click", { bubbles: true, cancelable: true, detail: 1, ...pen }));
+  // A hoverless pen: it comes over the gap and presses there in one go.
+  pointer("pointerover", list.element, 210, 105, pen);
+  pointer("pointerdown", list.element, 210, 105, pen);
+  expect(active()).toEqual([item(list, 1)]);
+  click();
+  pointer("pointerdown", button, 210, 105, pen);
+  click();
+  expect(answers).toEqual([false, true]);
 });
 
 test("hover starting to match moves focus from a chip to its toolbar's Tab stop (P13)", () => {
