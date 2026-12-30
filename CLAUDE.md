@@ -81,4 +81,4 @@ at the lowest layer that can prove it:
 
 - Work is tracked in GitHub issues. Branch from `main` and PR back to `main`. Use `Closes #n` only when the issue is really finished. Commits are `type(scope): summary`.
 - CI `verify` is the automated gate. There is no CodeRabbit here: run the `code-review` skill on any PR that changes code before merging, and again after each round of fixes, until a round finds no severe or major issues and at most a few minor ones. If two or three rounds keep finding the same kind of bug, take the product decision behind it to Yassine as an in-situ artefact instead of patching further. Pre-existing bugs a review finds in code the PR touches are fixed in the same PR, but listed apart: they don't decide whether a round is clean.
-- Release: bump the version and date the changelog in a `chore: release X.Y.Z` commit on `main`, then `npm run release -- vX.Y.Z`, then `git push origin vX.Y.Z`. Branches never track `dist/`; it exists only on the tag.
+- Release: follow `README.md` → Releasing. The `release` workflow does it on GitHub; don't run `npm run release` on a laptop. Branches never track `dist/`; it exists only on the tag.
