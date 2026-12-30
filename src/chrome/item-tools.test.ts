@@ -318,6 +318,7 @@ test("a click on a toolbar button is refused when its press only brought the too
 test.each([
   ["its cancel", {}, (list: ItemToolsList) => pointer("pointercancel", list.element, 5, 5)],
   ["a key", {}, () => key("Shift")],
+  ["Done", {}, () => (tools.done(), tools.edit())],
   ["nothing, when another button pressed", { button: 2 }, () => undefined],
 ])("a press elsewhere is forgotten by %s, so a later click acts (T11's wiring)", (_name, init, forget) => {
   const list = build(1);
@@ -330,6 +331,28 @@ test.each([
   // No pointer id: judged by the last press still kept.
   button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
   expect(answers).toEqual([true]);
+});
+
+test("each pointer's id, type and rank reach the press rule (T11's wiring)", () => {
+  const list = build(1);
+  tools.register(list);
+  const button = item(list, 0).querySelector("[tabindex='0']") as HTMLElement;
+  const answers: boolean[] = [];
+  button.addEventListener("click", (event) => answers.push(tools.mayPress(event, item(list, 0))));
+  const click = (pointerId: number) =>
+    button.dispatchEvent(new PointerEvent("click", { bubbles: true, detail: 1, pointerId }));
+  const press = (target: Element, pointerId: number, pointerType: string, isPrimary: boolean) =>
+    pointer("pointerdown", target, 5, 5, { pointerId, pointerType, isPrimary });
+  // A mouse elsewhere, a finger on the button, a second finger elsewhere: each click is its own pointer's.
+  press(list.element, 1, "mouse", true);
+  press(button, 5, "touch", true);
+  press(list.element, 6, "touch", false);
+  click(5);
+  click(1);
+  // The next primary finger forgets the second one, so its late click is no longer refused.
+  press(button, 7, "touch", true);
+  click(6);
+  expect(answers).toEqual([true, false, true]);
 });
 
 test("hover starting to match moves focus from a chip to its toolbar's Tab stop (P13)", () => {
