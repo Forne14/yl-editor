@@ -7,6 +7,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Panels can save fields through the editor (#98): `EditorApi.writeField(key, path, value, options?)` and
+  `EditorApi.writeFields(key, entries, options?)`. The change counts in Publish, Discard and the change counter, the
+  editor's next save doesn't conflict with it, and fields on the page bound to the same path repaint. The promise
+  rejects when nothing was saved, and the panel keeps its text. The new `EditorApi.document(key)` reads the draft, and
+  the `basedOn` option (`PanelWriteOptions`) refuses a save made from values older than someone else's change. They
+  write fields of documents the page has loaded, not whole lists shown on the page. New `defaultStrings` key:
+  `panelConflict`. A host that builds its own `EditorApi` object, in a test for example, must add the three methods. See
+  `docs/chrome.md` → Panels.
+
 ### Fixed
 
 - An item's toolbar can be reached with the pointer, and only one shows at a time (#105). An item in a list now counts
