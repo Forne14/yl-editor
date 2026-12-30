@@ -63,6 +63,14 @@ Plan review 2026-12-30: 13 items, 0 false positives, folded in below (P1 to P13)
   shell only re-evaluates. Focus on a chip that then hides moves to that toolbar's Tab stop (P13).
 - **T10 Clicks.** The chrome takes no press in a cell or a gap: bands keep `pointer-events: none`.
 
+- **T11 A press must begin in the toolbar** (code review round 1). A toolbar button acts on a pointer's click only when
+  that pointer's `pointerdown` landed in the same toolbar. A tap or a hoverless pen that makes the item active never also
+  presses a button it brought up. A click with no pointer press before it (Enter, Space, assistive technology,
+  `click()`) always acts. The press is forgotten once its click has come. The shell answers; the list's button handler
+  asks. No event is stopped or prevented.
+- **T12 Without hover** (`(hover: none)`) the hovered item is never the active one: a mouse or pen there gives no tint, as
+  before #105 (code review round 1).
+
 ## What it adds to host markup
 
 `data-cms-active` on one item. The shell is its only writer. It comes off when that item's list is undressed, on Done and
