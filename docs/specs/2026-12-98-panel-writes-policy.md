@@ -1,4 +1,4 @@
-# #98 panel writes: build policy (DRAFT, not ruled)
+# #98 panel writes: build policy (ruled 2026-12-30)
 
 Ticket: #98 (Chrome: panels can write fields through the editor's session, so panel edits count in Publish).
 Gate question: does anything finish later, or get shared? **Yes, both.** The write lands after the click, and it shares
@@ -33,7 +33,10 @@ interface EditorApi {
 }
 ```
 
-## Rules (recommended answers; Q1 to Q8 are on `artefacts/2026-12-98-panel-writes.html`)
+## Rules
+
+Ruled by Yassine on 2026-12-30 (`artefacts/2026-12-98-panel-writes.html`): Q1 A, Q2 A, Q3 A, Q4 A, Q5 A, Q6 A, Q7 **B**,
+Q8 A. Code reviews take every line below as settled.
 
 Plan review 2026-12-30: 15 findings, 0 false positives, folded in (P1 to P15).
 
@@ -46,7 +49,8 @@ Plan review 2026-12-30: 15 findings, 0 false positives, folded in (P1 to P15).
 3. **Refused:** the toast "Not saved: {message}", with no Retry (the panel holds the text). Nothing on the page changes.
    Every rejection after "Saving…" replaces it with an error toast (P15).
 4. **Conflict** (Q3, Q7): nothing is written; the session catches up, the page repaints, the document's Undo windows go
-   (P15) and the toast says so. The panel keeps its text. To save again it calls `document(key)`, shows or merges what is
+   (P15) and the toast says so. Its text is the new string `panelConflict`: "Not saved: {key} changed since this page
+   loaded. The page now shows the latest version." The panel keeps its text. To save again it calls `document(key)`, shows or merges what is
    there, and sends that version as `basedOn`; the old one is refused again (P7). `error.current` may be missing.
 5. **Same field on the page** (Q4). Paths overlap when equal or one contains the other. At the call, an overlapping open
    widget is committed first; one still opening is given up, others are not. Until the call settles, an overlapping field
