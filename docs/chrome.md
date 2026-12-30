@@ -1510,11 +1510,15 @@ async function editSeoTitle(
   save: HTMLButtonElement,
   stored: HTMLElement,
 ) {
-  let { version } = await api.document(key);
+  const titleOf = (payload: unknown) => (payload as { seo?: { title?: string } }).seo?.title ?? "";
+  const read = await api.document(key);
+  let { version } = read;
+  input.value = titleOf(read.payload); // from the same read as `version`: what `basedOn` vouches for
   let saving = false;
   save.addEventListener("click", async () => {
     if (saving) return;
     saving = true;
+    stored.textContent = "";
     save.setAttribute("aria-disabled", "true"); // `disabled` would drop the keyboard user's focus
     try {
       await api.writeField(key, "seo.title", input.value, { basedOn: version });
@@ -1529,7 +1533,7 @@ async function editSeoTitle(
         return;
       }
       version = now.version;
-      stored.textContent = `Saved now: ${(now.payload as { seo?: { title?: string } }).seo?.title ?? ""}`;
+      stored.textContent = `Saved now: ${titleOf(now.payload)}`;
     } finally {
       saving = false;
       save.removeAttribute("aria-disabled");
