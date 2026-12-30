@@ -23,7 +23,8 @@ Any change to the visual interface or design needs a hi-fidelity prototype in an
 A chrome prototype also settles the host contract, ruled with the look before anything is built: what decides what the
 chrome dresses (markup, not layout), what it adds to host markup and how Done gives it back, host CSS it can't support,
 interactions with lists, groups and fields, every lifecycle event (Edit, Done, `destroy()`, Discard, Restore, catch-up,
-list swap, refresh, a late save), its console warnings, and the known limits. `/next-ticket` §0 has the checklist.
+list swap, refresh, a late save), its console warnings, and the known limits. `.claude/next-ticket.profile.md` → Host
+contract has the checklist.
 Anything it leaves open is a question for Yassine, never a default picked during the build.
 
 ## Public surface
@@ -36,7 +37,7 @@ Anything it leaves open is a question for Yassine, never a default picked during
   in the Supabase/PostgREST site) and #91 (Adopt in Coxoe Ink), worked in their own repos: `~/Repos/portfolio`,
   `~/Repos/southoftheriver`, `~/Repos/Tego/skinmenu` and `~/Repos/coxoe`. Don't change them from here; read them only
   as reference. Real-browser testing happens in this repo. Who runs which version is on the ticket board
-  (`/next-ticket` §4).
+  (`.claude/next-ticket.profile.md` → Close).
 - Every user-visible change goes in `CHANGELOG.md` under `[Unreleased]`. Mark real breaks as **Breaking**. Update the matching doc in `docs/` in the same PR.
 - Consumers never edit `node_modules/@yl/editor`. Fixes land here and go back as a new tag.
 

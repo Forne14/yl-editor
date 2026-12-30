@@ -2,6 +2,7 @@ node_modules
 dist
 coverage
 .scratch
-.claude/
+**/.claude/*
+!.claude/next-ticket.profile.md
 playwright-report/
 test-results/
