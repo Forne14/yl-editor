@@ -1,9 +1,10 @@
-# #102 field markers: build policy (draft, waits for Yassine's answers to Q1, Q2, Q3)
+# #102 field markers: build policy (ruled 2026-12-31)
 
 Ticket: #102 (Chrome: field markers for publish readiness). The look and lifecycle were ruled on #84 (Store: publish-only
 rules), board C of `artefacts/2026-12-publish-readiness.html`. This file adds what that board didn't cover: lists, tight
-layouts, panels (#98) and stacked lists (#83). Lines marked **Qn** follow the recommended answer in
-`artefacts/2026-12-102-field-markers.html` and change if he picks another.
+layouts, panels (#98) and stacked lists (#83). Ruled by Yassine
+on 2026-12-31 from `artefacts/2026-12-102-field-markers.html`: Q1 **B** (one message, a small ! on the others), Q2 A,
+Q3 A, Q4 A. Code reviews take every line below as settled.
 
 Gate question: does anything finish later, or get shared? **Yes.** Saves, list writes, swaps and refreshes land after Go
 to field, and the field's state, description and badge are shared with saves and uploads.
@@ -59,6 +60,20 @@ Core events that carry this (M4): `goTo { marks }`, `saved { paths }`, `listWrit
 `discard`, `restore`, `editLost`, `gone`, `refreshed { foreign }`, `answered`, `done`, `destroy`. Today's `save`,
 `catchUp` and `refresh` keep asking a listed row again as they do now.
 
+13. **Signs (Q1 B).** Every marked field that shows `unready` and isn't the one whose message shows wears a small round
+    "!" at its top right corner: one `aria-hidden`, `pointer-events: none` node per field in the chrome root, never in
+    host markup. The words are in the field's description. Rules:
+    - The set is worked out in one place, from the marks, the shown state and the badge's field, whenever any of them
+      changes. A field shows its message or its sign, never both. Saving, failed and upload states show no sign.
+    - Signs follow the page as the upload veils do (`Veils` in `media-drop.ts`): measured from the rendered box in one
+      animation frame after a scroll in any container, a resize or a layout change, positioned with custom properties.
+      Reuse that tracking, don't write a second one. Its listeners and observers exist only while a sign does.
+    - Hidden while the field has no box, is in a slide that isn't on show, or its corner is outside the window. Kept
+      wholly inside the window's sides.
+    - Under the bar, sheets, popovers, toasts and the message badge. Never over a showing item toolbar or a phone's item
+      chip: a sign that would overlap one is hidden until it doesn't.
+    - Text and ground meet AA contrast in both schemes and under a host theme. No transition.
+
 ## Every event against a marked document
 
 | Event                                                        | Marks                                       | Field shown                                       |
@@ -105,7 +120,7 @@ Core events that carry this (M4): `goTo { marks }`, `saved { paths }`, `listWrit
 | `data-cms-state`, description text | `attach` (its first value), then `showField` | `detach`          |
 | Floating badge                     | `syncBadge` only                             | Done, `destroy()` |
 
-No new timer, observer, request, node, string or export. The badge's scroll listener hears nested scrollers too, and one
+No new timer, request, string or export. Signs are the only new nodes, one per marked field element. The badge's scroll listener hears nested scrollers too, and one
 resize listener re-places it, both for the mount's lifetime.
 
 ## Tests
@@ -120,6 +135,7 @@ resize listener re-places it, both for the mount's lifetime.
 
 ## Known limits
 
+- A field clipped by a scrolling container of the host keeps its sign at its corner, as an upload veil does.
 - A cross-field rule ("add one of these") clears field by field. The next Publish says what is left.
 - A duplicate of a marked item isn't marked. The next Publish finds it.
 - The index of a stacked list doesn't say which slides are missing something.
