@@ -28,6 +28,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A field's label now hides when any container on the page scrolls, not only the window (#102). It stayed behind when a
   scrolling box of yours moved the field.
 - The badge no longer slides when it moves: only its opacity has a transition (#102).
+- In a list or a group, a field that is saving, failed or ready to save now has a thin outline, and a thicker one with
+  focus or while it is edited (#116). Focused and unfocused fields looked the same before, so a keyboard user couldn't
+  see which one had focus. Colours are unchanged, and there is nothing to change in a host.
 
 ### Fixed
 

@@ -341,7 +341,9 @@ chrome creates (see docs/paths.md).
   it (#74). A tag wider than the list cuts its label with an ellipsis and keeps its
   count. A thin dashed line
   separates each item from the next, and each field from the next inside an item; fields in a list lose their own
-  outline. Nothing nests or crosses. A field's hover, editing and focus states are solid and drawn inside it. The lines
+  outline. Nothing nests or crosses. A field's hover, editing and focus states are solid and drawn inside it. A field
+  that is saving, failed, ready to save or missing something is outlined in that state's colour, thin at rest and thicker
+  with focus or while it is edited, so the width says which field you are on (#116). The lines
   are placed from the boxes on the page, through custom properties, and redrawn when the list or a field resizes.
 - The axis is read from the items' boxes too. In a column the lines between items are horizontal. In a row they are
   vertical. In a wrapping grid they run both ways, still inside one outline. The toolbar sits on the item's top line:
@@ -661,7 +663,7 @@ one document's helper, but a group can hold fields of any document.
   (`--cms-list-line`) halfway between neighbouring fields: horizontal between fields stacked, vertical between fields
   side by side, both in a wrapping grid. Lines run the outline's full width, so markup of yours inside the wrapper,
   such as a label, sits inside the outline. What inside it is editable is yours to decide.
-- Fields in a group lose their own outline. Hover, editing, focus, saving and failed look as they do in a list item:
+- Fields in a group lose their own outline. Hover, editing, focus and a field's state look as they do in a list item:
   solid, drawn inside the field. The badge is unchanged. There is no tint and no extra Tab stop.
 - A locked field stays in its group, with its muted badge and reason. The outline is muted only when every field in
   the group is locked.
