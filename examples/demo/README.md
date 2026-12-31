@@ -41,6 +41,12 @@ store's `readyAfterPolls`, and answer a render of kind video: the uploaded file 
 fixed poster. `public/video/other.mp4` is a second clip for the specs to upload. Visitors
 see the published versions and no `data-edit-*` attributes, script or stylesheet; editors see drafts.
 
+## Publish rule
+
+`&publishrule=1` (`/?edit=1&publishrule=1`) renders `stories/atlas`, whose publish rule asks for both cover images, a
+category (which the page doesn't show) and a role for each person in its credits (#84, #102). Nothing is seeded: a spec
+seeds the story. The credits, a keyed list, are on the page only when the story has some.
+
 ## SEO panel
 
 `&seo=1` (`/?edit=1&seo=1`) adds the host's own "SEO" panel to the bar (`public/seo-panel.js`, #98). It edits

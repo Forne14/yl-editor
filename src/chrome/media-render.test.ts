@@ -14,6 +14,7 @@ import {
   emptyKind,
   markEmpty,
   previewSource,
+  seenBox,
   refreshEmpty,
   restoreRender,
   type MediaChangeDetail,
@@ -171,6 +172,7 @@ describe("warnings", () => {
   test("an inline or display: contents wrapper warns, an img field does not", () => {
     checkMediaField(field(`<span ${F} style="display: contents"></span>`), createMediaWarnings());
     expect(messages().some((message) => message.includes("display: contents"))).toBe(true);
+    expect(messages().join()).toContain("the popover opens under it only when the field has no box");
     warn.mockClear();
     checkMediaField(field(`<img ${F} src="/a.jpg">`), createMediaWarnings());
     expect(messages()).toEqual([]);
@@ -185,6 +187,41 @@ describe("box and preview", () => {
     const block = field(`<div ${F}><img src="/a.jpg"></div>`);
     vi.spyOn(block, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
     expect(anchorElement(block)).toBe(block);
+  });
+
+  // #102, review round 1 finding 1: what the badge and a sign are placed from.
+  test.each<[string, string, string]>([
+    ["a block wrapper keeps its own box", `<div ${F}><img></div>`, "div"],
+    ["an inline-block wrapper keeps its own box", `<span ${F} style="display: inline-block"><img></span>`, "span"],
+    ["a block wrapper around a picture keeps its own box", `<div ${F}><picture><img></picture></div>`, "div"],
+    ["an inline wrapper is seen as its image", `<span ${F} style="display: inline"><img></span>`, "img"],
+    ["a display: contents wrapper is seen as its image", `<div ${F} style="display: contents"><img></div>`, "img"],
+    ["a display: contents wrapper, as its video", `<div ${F} style="display: contents"><video></video></div>`, "video"],
+    ["a picture is seen as its image", `<picture ${F} style="display: inline"><img></picture>`, "img"],
+    // Round 2 of #115: the outline is drawn on the block, whose empty image may have no size.
+    ["a picture made a block keeps its own box", `<picture ${F} style="display: block"><img></picture>`, "picture"],
+    ["an image is its own box", `<img ${F}>`, "img"],
+    ["an empty inline wrapper has only its own", `<span ${F} style="display: inline"></span>`, "span"],
+    [
+      "a text field keeps its own, whatever is in it",
+      `<span data-edit-field="k:t" data-edit-type="text" style="display: inline"><img></span>`,
+      "span",
+    ],
+  ])("%s", (_name, html, tag) => {
+    const node = field(html);
+    // happy-dom lays nothing out: every image and video gets a size.
+    for (const media of document.querySelectorAll("img, video"))
+      media.getBoundingClientRect = () => new DOMRect(0, 0, 200, 100);
+    expect(seenBox(node)).toBe(node.localName === tag ? node : node.querySelector(tag));
+  });
+
+  test.each<[string, DOMRect]>([
+    ["no box, or one of no size", new DOMRect(30, 40, 0, 0)],
+    ["no height", new DOMRect(30, 40, 200, 0)],
+  ])("a wrapper whose image has %s is seen as itself", (_name, box) => {
+    const node = field(`<a ${F} style="display: inline; padding: 20px"><img alt=""></a>`);
+    (node.querySelector("img") as HTMLImageElement).getBoundingClientRect = () => box;
+    expect(seenBox(node)).toBe(node);
   });
 
   test("the preview is currentSrc, else the src attribute, else none", () => {

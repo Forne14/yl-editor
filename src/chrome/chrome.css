@@ -181,6 +181,12 @@
   outline-color: var(--cms-success);
 }
 
+/* A field the last Go to field found something missing on (#102): solid, in the warning colour, also while focused. */
+:where(.cms-field[data-cms-state="unready"], .cms-field[data-cms-state="unready"]:focus-visible) {
+  outline-style: solid;
+  outline-color: var(--cms-warning);
+}
+
 :where(.cms-input) {
   min-height: var(--cms-control-h);
   width: 100%;
@@ -298,6 +304,48 @@
 :where(.cms-root .cms-badge--ready) {
   background: var(--cms-success);
   color: var(--cms-bg);
+}
+
+/* The host's messages on a field that is missing something (#102). It wraps and breaks long words, and its transform
+   holds it inside the window, its percentages being its own rendered size: above the field, else at the window's top. */
+:where(.cms-root .cms-badge--unready) {
+  width: max-content;
+  max-width: min(
+    22em,
+    100vw - max(var(--cms-space-2), env(safe-area-inset-left)) - max(var(--cms-space-2), env(safe-area-inset-right))
+  );
+  transform: translate(
+    max(
+      max(var(--cms-space-2), env(safe-area-inset-left)) - var(--cms-badge-left, 0rem),
+      min(0rem, 100vw - max(var(--cms-space-2), env(safe-area-inset-right)) - var(--cms-badge-left, 0rem) - 100%)
+    ),
+    max(max(var(--cms-space-1), env(safe-area-inset-top)) - var(--cms-badge-top, 0rem), -100% - var(--cms-space-1))
+  );
+  background: var(--cms-warning);
+  color: var(--cms-bg);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* On each other field that is missing something (#102): a "!" on its top right corner, held inside the window. In the
+   chrome's root, placed through --cms-sign-* (style.setProperty) and never by a transition. Under every other surface
+   of the chrome, which are at --cms-z. */
+:where(.cms-root .cms-sign) {
+  position: fixed;
+  top: var(--cms-sign-top, 0);
+  left: var(--cms-sign-left, 0);
+  z-index: calc(var(--cms-z) - 1);
+  display: grid;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 50%;
+  background: var(--cms-warning);
+  color: var(--cms-bg);
+  font-size: var(--cms-size-sm);
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
 }
 
 /* A Publish sheet row's "not ready" block: the host's messages, each with Go to field (#84). */
@@ -1121,6 +1169,21 @@
   outline-offset: calc(-1 * var(--cms-space-1) / 2);
 }
 
+/* Missing something (#102): thin at rest and medium while focused or edited, at the insets of the hover and focus rules above. The
+ * pointer can rest on another field, whose message then shows: the width is what says where the focus is. */
+:where(.cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="unready"]) {
+  outline: thin solid var(--cms-warning);
+  outline-offset: calc(-1 * var(--cms-space-1) / 4);
+}
+
+:where(
+  .cms-item:not(.cms-item--stacked) .cms-field--editing[data-cms-state="unready"],
+  .cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="unready"]:focus-visible
+) {
+  outline: medium solid var(--cms-warning);
+  outline-offset: calc(-3 * var(--cms-space-1) / 4);
+}
+
 /* A group (#44): the list frame's look for plain fields inside a [data-edit-group] wrapper. One dashed outline, the
  * wrapper's box plus --cms-list-pad; thin dashed lines between the fields, set by the chrome from the fields' boxes. Its
  * members ([data-cms-member], set by the chrome while the group is drawn) lose their own outline; their states are solid
@@ -1213,6 +1276,20 @@
 ) {
   outline: medium solid var(--cms-success);
   outline-offset: calc(-1 * var(--cms-space-1) / 2);
+}
+
+/* As in a list item: the width says where the focus is. */
+:where(.cms-field[data-cms-state="unready"][data-cms-member]) {
+  outline: thin solid var(--cms-warning);
+  outline-offset: calc(-1 * var(--cms-space-1) / 4);
+}
+
+:where(
+  .cms-field--editing[data-cms-state="unready"][data-cms-member],
+  .cms-field[data-cms-state="unready"][data-cms-member]:focus-visible
+) {
+  outline: medium solid var(--cms-warning);
+  outline-offset: calc(-3 * var(--cms-space-1) / 4);
 }
 
 /* An item's toolbar sits on its top line, centred on it. A keyed list puts it at the right of the outline in a column,
@@ -1920,14 +1997,14 @@
   transition: opacity 120ms linear;
 }
 
-:where(.cms-toast, .cms-sheet, .cms-badge) {
+:where(.cms-toast, .cms-sheet) {
   transition:
     opacity 160ms ease,
     transform 200ms ease;
 }
 
-/* Not its transform, which holds it inside the window: it would slide when the phone is turned. */
-:where(.cms-popover) {
+/* Not their transform, which holds them inside the window: they would slide when the phone is turned or the page scrolls. */
+:where(.cms-popover, .cms-badge) {
   transition: opacity 160ms ease;
 }
 

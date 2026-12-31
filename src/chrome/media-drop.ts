@@ -46,13 +46,11 @@
 //   `pointer-events: none`; nothing goes into host markup. Text and progress are set at `sync`; the position is set
 //   only through `--cms-veil-*` custom properties (`style.setProperty`), from the box element's rendered box
 //   (`getBoundingClientRect`), in viewport coordinates. A box with no client rects or no area hides its veil.
-// - Veil bounds: at most one veil per named element; one ResizeObserver, observing exactly the box elements veiled
-//   now plus the document root (its box moves with layout above a field that is no scroll, resize or change of the
-//   field's own box), the root added with the first veil and removed with the last, as are one capture-phase `scroll`
-//   and one `resize` listener on the window; at most one pending animation frame, which measures every veil and which
-//   `remeasure()` (the mount calls it on every `cms:change`, so after every content render) asks for only while veils
-//   exist. `destroy()` removes every veil, the
-//   observer, the listeners and the frame.
+// - Veil bounds: at most one veil per named element. The tracking is box-tracker.ts's (its listeners, observer and one
+//   pending frame exist only while a veil does), following exactly the box elements veiled now; its frame measures
+//   every veil. `remeasure()` (the mount calls it on every `cms:change`, so after every content render) asks for that
+//   frame, only while veils exist. `destroy()` removes every veil and lets the tracking go.
+import { BoxTracker } from "./box-tracker.ts";
 import { addHostClass, element, removeHostClass } from "./dom.ts";
 import type { FieldRecord } from "./fields.ts";
 import { isVideoField } from "./media-value.ts";
@@ -373,38 +371,30 @@ interface Veil {
 
 export class Veils {
   private readonly veils = new Map<HTMLElement, Veil>();
-  private observer: ResizeObserver | undefined;
-  private frame: number | undefined;
-  private listening = false;
-  private readonly schedule = () => {
-    if (this.frame !== undefined) return;
-    this.frame = this.view.requestAnimationFrame(() => {
-      this.frame = undefined;
-      this.measure();
-    });
-  };
+  private readonly tracker: BoxTracker;
 
   constructor(
     private readonly container: HTMLElement,
-    private readonly view: Window = window,
-  ) {}
+    view: Window = window,
+  ) {
+    this.tracker = new BoxTracker(() => this.measure(), view);
+  }
 
   /** The veils shown now, by field element. For tests and the mount's checks. */
   get shown(): ReadonlyMap<HTMLElement, HTMLElement> {
     return new Map([...this.veils].map(([field, veil]) => [field, veil.node]));
   }
 
-  /** Shows exactly `specs`: adds, updates and removes veils, and measures them in the next frame. */
   /** Measures every veil again in the next frame: a content render or a `cms:change` may have moved the page. */
   remeasure(): void {
-    if (this.veils.size > 0) this.schedule();
+    this.tracker.schedule();
   }
 
+  /** Shows exactly `specs`: adds, updates and removes veils, and measures them in the next frame. */
   sync(specs: readonly VeilSpec[]): void {
     const wanted = new Map(specs.map((spec) => [spec.element, spec]));
     for (const [field, veil] of this.veils) {
       if (wanted.has(field)) continue;
-      this.observer?.unobserve(veil.box);
       veil.node.remove();
       this.veils.delete(field);
     }
@@ -420,50 +410,18 @@ export class Veils {
         veil = { node, progress, status, box: spec.box };
         this.veils.set(spec.element, veil);
         this.container.append(node);
-        this.observe(spec.box);
-      } else if (veil.box !== spec.box) {
-        this.observer?.unobserve(veil.box);
-        veil.box = spec.box;
-        this.observe(spec.box);
       }
+      veil.box = spec.box;
       veil.status.textContent = spec.text;
       if (spec.percent === null) veil.progress.removeAttribute("value");
       else veil.progress.value = spec.percent;
     }
-    this.listen(this.veils.size > 0);
-    if (this.veils.size > 0) this.schedule();
+    this.tracker.follow([...this.veils.values()].map((veil) => veil.box));
+    this.tracker.schedule();
   }
 
   destroy(): void {
     this.sync([]);
-    this.observer?.disconnect();
-    this.observer = undefined;
-    if (this.frame !== undefined) this.view.cancelAnimationFrame(this.frame);
-    this.frame = undefined;
-  }
-
-  private observe(box: Element): void {
-    const Observer = (this.view as Window & { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
-    if (!Observer) return;
-    this.observer ??= new Observer(this.schedule);
-    this.observer.observe(box);
-  }
-
-  /** A scroll anywhere (capture: a scrolling container's doesn't bubble) or a resize moves the boxes. */
-  private listen(on: boolean): void {
-    if (on === this.listening) return;
-    this.listening = on;
-    // The root's box changes with layout above a field that is no scroll, resize or change of the field's own box.
-    const root = this.view.document.documentElement;
-    if (on) this.observe(root);
-    else this.observer?.unobserve(root);
-    const method = on ? "addEventListener" : "removeEventListener";
-    this.view[method]("scroll", this.schedule, { capture: true, passive: true } as AddEventListenerOptions);
-    this.view[method]("resize", this.schedule);
-    if (!on && this.frame !== undefined) {
-      this.view.cancelAnimationFrame(this.frame);
-      this.frame = undefined;
-    }
   }
 
   private measure(): void {

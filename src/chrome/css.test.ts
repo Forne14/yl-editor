@@ -100,6 +100,54 @@ test("a ready field and its badge use the success colour, scoped, and keep it wh
   expect(badge?.body).toContain("background: var(--cms-success)");
 });
 
+test("a field missing something is outlined in the warning colour in every context, also while focused (#102)", () => {
+  const item = ".cms-item:not(.cms-item--stacked) ";
+  for (const [plain, name] of [
+    [".cms-field", '.cms-field[data-cms-state="unready"]'],
+    [`${item}.cms-field`, `${item}.cms-field[data-cms-state="unready"]`],
+    [".cms-field[data-cms-member]", '.cms-field[data-cms-state="unready"][data-cms-member]'],
+  ] as const) {
+    const focusAt = rules.findIndex(
+      (rule) => rule.selector.includes(`${plain}:focus-visible`) && /\boutline:/.test(rule.body),
+    );
+    const at = rules.findLastIndex((rule) => rule.selector.includes(`${name}:focus-visible`));
+    expect(at, `${name} rule`).toBeGreaterThan(focusAt);
+    expect(rules[at]?.body).toMatch(/solid/);
+    expect(rules[at]?.body).toMatch(/outline(-color)?: [^;]*var\(--cms-warning\)/);
+  }
+});
+
+// Review round 1 of #115: the pointer can rest on another field, so the ring alone says where the focus is.
+test.each([
+  ["a list item's field", '.cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="unready"]'],
+  ["a group member", '.cms-field[data-cms-state="unready"][data-cms-member]'],
+])("%s missing something is thin at rest and medium while focused, inside its box", (_name, selector) => {
+  const rest = rules.findIndex((rule) => rule.selector === `:where(${selector})`);
+  // Its popover takes the focus while it is open: the field being edited keeps the wide outline (round 2 of #115).
+  const editing = selector.replace(".cms-field[", ".cms-field--editing[");
+  const focus = rules.findIndex(
+    (rule) => rule.selector.includes(`${selector}:focus-visible`) && rule.selector.includes(editing),
+  );
+  expect(focus).toBeGreaterThan(rest);
+  expect(rules[rest]?.body).toContain("outline: thin solid var(--cms-warning)");
+  expect(rules[rest]?.body).toContain("outline-offset: calc(-1 * var(--cms-space-1) / 4)");
+  expect(rules[focus]?.body).toContain("outline: medium solid var(--cms-warning)");
+  expect(rules[focus]?.body).toContain("outline-offset: calc(-3 * var(--cms-space-1) / 4)");
+});
+
+test("the message badge is on the warning ground, wraps, breaks long words and is held inside the window (#102)", () => {
+  const badge = rules.find((rule) => rule.selector === ":where(.cms-root .cms-badge--unready)");
+  expect(badge?.body).toContain("background: var(--cms-warning)");
+  expect(badge?.body).toContain("color: var(--cms-bg)");
+  expect(badge?.body).toContain("white-space: normal");
+  expect(badge?.body).toContain("overflow-wrap: anywhere");
+  expect(badge?.body).toMatch(/max-width: [^;]*100vw/);
+  expect(badge?.body).toMatch(/transform: translate\(/);
+  // It is held by its transform: a transition on that would slide it as its field scrolls.
+  const moving = rules.filter((rule) => /transition:[^;]*transform/.test(rule.body));
+  expect(moving.filter((rule) => rule.selector.includes(".cms-badge"))).toEqual([]);
+});
+
 test.each([
   ["a plain field", ".cms-field:focus-visible", ".cms-field--%:focus-visible"],
   [
@@ -218,4 +266,21 @@ describe("which item shows its toolbar is the attribute's to say (#105)", () => 
     expect(open.filter((selector) => !selector.includes(".cms-item__chip-"))).toEqual([]);
     expect(css).toMatch(/@media \(hover: none\)\s*\{[\s\S]*?:where\(\.cms-item\[data-cms-open\]\)\s*\{\s*z-index: 3;/);
   });
+});
+
+test("a sign is a round warning mark under the chrome's other surfaces, takes no press and never slides (#102)", () => {
+  const sign = rules.find((rule) => rule.selector === ":where(.cms-root .cms-sign)");
+  expect(sign?.body).toContain("position: fixed");
+  expect(sign?.body).toContain("z-index: calc(var(--cms-z) - 1)");
+  expect(sign?.body).toContain("background: var(--cms-warning)");
+  expect(sign?.body).toContain("color: var(--cms-bg)");
+  expect(sign?.body).toContain("pointer-events: none");
+  expect(rules.filter((rule) => rule.selector.includes("cms-sign") && /transition|animation/.test(rule.body))).toEqual(
+    [],
+  );
+  // What it must stay under is at --cms-z or above.
+  for (const surface of [".cms-bar", ".cms-sheet", ".cms-popover", ".cms-badge", ".cms-root .cms-toast"]) {
+    const rule = rules.find(({ selector, body }) => selector === `:where(${surface})` && body.includes("z-index"));
+    expect(rule?.body, surface).toContain("z-index: var(--cms-z)");
+  }
 });

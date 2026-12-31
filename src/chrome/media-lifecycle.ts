@@ -101,7 +101,11 @@ import type { BackgroundTask, BackgroundTaskState, Widget, WidgetContext, WireDo
 
 // ---------- What a field shows ----------
 
-/** What a field's `data-cms-state` says. `uploading` covers uploading and processing; `ready` waits for the editor. */
+/**
+ * What a field's save slot and task make its `data-cms-state`. `uploading` covers uploading and processing; `ready` waits
+ * for the editor. One value isn't here: a marked field at rest (`idle` or `saved`) shows `unready` (#102), which the
+ * mount's `showField` decides.
+ */
 export type ShownState = SaveState | "uploading" | "ready";
 
 export { positionalLists, type TaskPhase } from "./media-core.ts";

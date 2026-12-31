@@ -523,7 +523,7 @@ test.describe("reduced motion", () => {
     await demo.openEditor();
     expect(
       (await transitions(page)).filter((entry) => entry.property === "transform").map((entry) => entry.node),
-    ).toEqual(expect.arrayContaining(["cms-toast", "cms-sheet", "cms-badge"]));
+    ).toEqual(expect.arrayContaining(["cms-toast", "cms-sheet"]));
   });
 
   test("no chrome element runs a CSS animation under reduced motion", async ({ page, demo }) => {

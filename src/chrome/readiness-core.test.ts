@@ -1,6 +1,6 @@
 // The readiness core (#84): one named row per cell of the board's lifecycle table (events down, states across), the
 // bound on requests in flight, then a property test of random event sequences against the invariants at the top of
-// readiness-core.ts. Pure: no DOM, no timers.
+// readiness-core.ts. Pure: no DOM, no timers. The field markers' rows (#102) follow their own policy table.
 import { describe, expect, test } from "vitest";
 import {
   confirmPlan,
@@ -10,11 +10,13 @@ import {
   stepReadiness,
   type DocReadiness,
   type Issue,
+  type Mark,
   type Phase,
   type ReadinessEffect,
   type ReadinessEvent,
   type ReadinessState,
   rowView,
+  within,
 } from "./readiness-core.ts";
 
 const A = "pages/atlas";
@@ -35,6 +37,7 @@ const open = (phase: Phase, extra: Partial<DocReadiness> = {}): ReadinessState =
   sheet: true,
   editing: true,
   docs: { [A]: doc(phase, extra) },
+  marks: {},
   queue: [],
   floor: 0,
 });
@@ -115,19 +118,19 @@ const TABLE: Row[] = [
   {
     name: "Go to field × editing, sheet closed (it closed first): focuses the field, no state",
     state: none(),
-    event: { type: "goTo", key: A, path: "cover.phone" },
+    event: { type: "goTo", key: A, path: "cover.phone", marks: [] },
     expected: { phase: "gone", effects: [focus("cover.phone")] },
   },
   {
     name: "Go to field × not editing, sheet closed: ignored, no focus",
     state: { ...none(), editing: false },
-    event: { type: "goTo", key: A, path: "cover.phone" },
+    event: { type: "goTo", key: A, path: "cover.phone", marks: [] },
     expected: { phase: "gone" },
   },
   {
     name: "Go to field × not editing, sheet open on a not ready row (a review after Done): ignored, the row stays",
     state: { ...open("notReady"), editing: false },
-    event: { type: "goTo", key: A, path: "cover.phone" },
+    event: { type: "goTo", key: A, path: "cover.phone", marks: [] },
     expected: { phase: "notReady", ticket: 1 },
   },
 
@@ -569,6 +572,168 @@ describe("lifecycle table, one row per cell", () => {
 });
 
 // Review round 3: a count is drawn only from a list that has issues; a ready row a save made stale is still checking.
+// ---------- Field markers (#102): the rows of docs/specs/2026-12-102-field-markers-policy.md that change marks ----------
+
+const mark = (path: string, issue = path, message = `Add ${issue}`): Mark => ({ path, issue, message });
+const DESK = mark("cover.desktop");
+const PHONE = mark("cover.phone");
+const B = "pages/harbor";
+/** Editing, the sheet closed, with marks on A, and on another document that no event for A may touch. */
+const marked = (...marks: Mark[]): ReadinessState => ({ ...none(), marks: { [A]: marks, [B]: [DESK] } });
+const redraw = (key = A): ReadinessEffect => ({ type: "redraw", key });
+
+interface MarkRow {
+  name: string;
+  state?: ReadinessState;
+  event: ReadinessEvent;
+  /** A's marks afterwards. One redraw when they changed, none when they stayed. */
+  marks: Mark[];
+}
+
+const TEAM = [
+  mark("team[_key=a].photo"),
+  mark("team[_key=a].name", "team", "Add at least 3 people"),
+  mark("team[_key=b].name", "team", "Add at least 3 people"),
+  mark("team.0.photo"),
+];
+
+const MARKS: MarkRow[] = [
+  {
+    name: "Save lands × on a marked field: that field's marks go, the other's stay",
+    event: { type: "saved", key: A, paths: ["cover.desktop"] },
+    marks: [PHONE],
+  },
+  {
+    name: "Save lands × on one of two fields one issue reached: only that field is cleared",
+    state: marked(mark("cover.desktop", "cover"), mark("cover.phone", "cover")),
+    event: { type: "saved", key: A, paths: ["cover.desktop"] },
+    marks: [mark("cover.phone", "cover")],
+  },
+  {
+    name: "Save lands × on a field under a marked one: the marked one is cleared",
+    state: marked(mark("cover")),
+    event: { type: "saved", key: A, paths: ["cover.desktop.alt"] },
+    marks: [],
+  },
+  {
+    name: "Save lands × on a field that only shares the start of its name: nothing goes",
+    event: { type: "saved", key: A, paths: ["cov", "cover.desk"] },
+    marks: [DESK, PHONE],
+  },
+  {
+    name: "Panel write lands × above the marked fields: every mark under it goes",
+    event: { type: "saved", key: A, paths: ["title", "cover"] },
+    marks: [],
+  },
+  {
+    name: "Panel write lands × in a keyed item: another item's mark stays",
+    state: marked(mark("team[_key=a].photo"), mark("team[_key=b].photo")),
+    event: { type: "saved", key: A, paths: ["team.1.photo", "team[_key=b].photo"] },
+    marks: [mark("team[_key=a].photo")],
+  },
+  {
+    name: "List written × issues on the list, on an item by position, inside a keyed item: only the last stays",
+    state: marked(...TEAM),
+    event: { type: "listWritten", key: A, path: "team" },
+    marks: [TEAM[0] as Mark],
+  },
+  {
+    name: "List written × an issue above the list: cleared",
+    state: marked(mark("about.team[_key=a].name", "about")),
+    event: { type: "listWritten", key: A, path: "about.team" },
+    marks: [],
+  },
+  {
+    name: "List written × an issue that names the item by position, drawn on a keyed field: cleared",
+    state: marked(mark("team[_key=a].photo", "team.0.photo")),
+    event: { type: "listWritten", key: A, path: "team" },
+    marks: [],
+  },
+  {
+    name: "List written × another list, or a field beside it: nothing goes",
+    state: marked(...TEAM, DESK),
+    event: { type: "listWritten", key: A, path: "teams" },
+    marks: [...TEAM, DESK],
+  },
+  { name: "Another editor's document taken: all go", event: { type: "took", key: A }, marks: [] },
+  { name: "Discard lands: all go", event: { type: "discard", key: A }, marks: [] },
+  { name: "Restore lands: all go", event: { type: "restore", key: A }, marks: [] },
+  { name: "Discard of a never-published document: all go", event: { type: "gone", key: A }, marks: [] },
+  { name: "Publish or Publish at lands: all go", event: { type: "published", key: A }, marks: [] },
+  { name: "Edit access lost: all go", event: { type: "editLost", key: A }, marks: [] },
+  {
+    name: "Refresh × another editor's version: all go",
+    event: { type: "refreshed", key: A, foreign: true },
+    marks: [],
+  },
+  {
+    name: "Refresh × nothing foreign: stay",
+    event: { type: "refreshed", key: A, foreign: false },
+    marks: [DESK, PHONE],
+  },
+  {
+    name: "Check answers ready: all go",
+    state: { ...open("checking"), marks: { [A]: [DESK, PHONE] } },
+    event: answeredReady(),
+    marks: [],
+  },
+  {
+    name: "Check answers ready × an older ticket: dropped, the marks stay",
+    state: { ...open("checking", { ticket: 2 }), marks: { [A]: [DESK, PHONE] } },
+    event: answeredReady(1),
+    marks: [DESK, PHONE],
+  },
+  {
+    name: "Second Go to field: the marks are replaced",
+    event: { type: "goTo", key: A, path: "title", marks: [mark("title")] },
+    marks: [mark("title")],
+  },
+];
+
+describe("field markers, one row per cell that changes them", () => {
+  test.each(MARKS)("$name", ({ state = marked(DESK, PHONE), event, marks }) => {
+    const step = stepReadiness(state, event);
+    expect(step.state.marks[A] ?? []).toEqual(marks);
+    // Another document's marks are its own.
+    expect(step.state.marks[B]).toEqual(state.marks[B]);
+    const changed = JSON.stringify(marks) !== JSON.stringify(state.marks[A] ?? []);
+    expect(step.effects.filter((effect) => effect.type === "redraw")).toEqual(changed ? [redraw()] : []);
+  });
+
+  test.each([{ type: "done" }, { type: "destroy" }] as const)("$type: every document's marks go", (event) => {
+    const step = stepReadiness(marked(DESK), event);
+    expect(step.state.marks).toEqual({});
+    expect(step.effects).toEqual([redraw(A), redraw(B)]);
+  });
+
+  test("Go to field sets the marks, and draws before it focuses", () => {
+    const step = stepReadiness(none(), { type: "goTo", key: A, path: "cover.phone", marks: [DESK, PHONE] });
+    expect(step.state.marks).toEqual({ [A]: [DESK, PHONE] });
+    expect(step.effects).toEqual([redraw(), focus("cover.phone")]);
+  });
+
+  test("Go to field while not editing marks nothing", () => {
+    const state = { ...none(), editing: false };
+    const step = stepReadiness(state, { type: "goTo", key: A, path: "cover.phone", marks: [DESK] });
+    expect(step).toEqual({ state, effects: [] });
+  });
+
+  test("the sheet opening, a row's check ending and the sheet closing never touch them", () => {
+    let state = marked(DESK, PHONE);
+    const events: ReadinessEvent[] = [
+      { type: "sheetOpened", keys: [A] },
+      { type: "accessLost", key: A },
+      { type: "sheetClosed" },
+    ];
+    for (const event of events) {
+      const step = stepReadiness(state, event);
+      expect(step.state.marks).toEqual(state.marks);
+      expect(step.effects.some((effect) => effect.type === "redraw")).toBe(false);
+      state = step.state;
+    }
+  });
+});
+
 describe("what a sheet row draws", () => {
   test("none: nothing", () => {
     expect(rowView(undefined)).toEqual({ kind: "none" });
@@ -625,6 +790,7 @@ describe("Confirm's plan (Publish and Publish at)", () => {
       sheet: true,
       editing: true,
       docs: { [A]: doc("notReady"), "pages/harbor": doc("ready"), "settings/site": doc("failed") },
+      marks: {},
       queue: [],
       floor: 0,
     };
@@ -664,9 +830,9 @@ describe("opening, retrying, going to a field", () => {
     expect(stepReadiness(state, { type: "timedOut", key: A, ticket: 1 })).toEqual({ state, effects: [] });
   });
 
-  test("Go to field focuses the field pressed and changes nothing else: no request, no row state", () => {
+  test("Go to field with nothing to mark focuses the field pressed and changes nothing else: no request, no row state", () => {
     const state = open("notReady");
-    const step = stepReadiness(state, { type: "goTo", key: A, path: "cover.phone" });
+    const step = stepReadiness(state, { type: "goTo", key: A, path: "cover.phone", marks: [] });
     expect(step).toEqual({ state, effects: [focus("cover.phone")] });
   });
 
@@ -747,30 +913,39 @@ function randomEvent(next: () => number, tickets: Map<string, number>): Readines
   const key = pick(POOL);
   // Mostly the newest ticket the shell asked with; sometimes an old or never-issued one, as a late answer carries.
   const ticket = next() < 0.7 ? (tickets.get(key) ?? 1) : Math.floor(next() * 5);
-  switch (
-    pick([
-      "open",
-      "closed",
-      "answer",
-      "answer",
-      "answer",
-      "timeout",
-      "retry",
-      "refused",
-      "save",
-      "save",
-      "catch",
-      "refresh",
-      "goTo",
-      "goTo",
-      "discard",
-      "restore",
-      "access",
-      "done",
-      "destroy",
-      "edit",
-    ] as const)
-  ) {
+  const kind = pick([
+    "open",
+    "closed",
+    "answer",
+    "answer",
+    "answer",
+    "timeout",
+    "retry",
+    "refused",
+    "save",
+    "save",
+    "catch",
+    "refresh",
+    "goTo",
+    "goTo",
+    "goTo",
+    "goTo",
+    "saved",
+    "saved",
+    "listWritten",
+    "published",
+    "took",
+    "editLost",
+    "gone",
+    "refreshed",
+    "discard",
+    "restore",
+    "access",
+    "done",
+    "destroy",
+    "edit",
+  ] as const);
+  switch (kind) {
     case "open":
       return { type: "sheetOpened", keys: POOL.filter(() => next() < 0.8) };
     case "closed":
@@ -794,7 +969,23 @@ function randomEvent(next: () => number, tickets: Map<string, number>): Readines
     case "refresh":
       return { type: "refresh", key, moved: next() < 0.5 };
     case "goTo":
-      return { type: "goTo", key, path: pick(PATHS) };
+      return {
+        type: "goTo",
+        key,
+        path: pick(PATHS),
+        marks: PATHS.filter(() => next() < 0.6).map((path) => mark(path, next() < 0.3 ? "team" : path)),
+      };
+    case "saved":
+      return { type: "saved", key, paths: [pick([...PATHS, "cover", "team"])] };
+    case "listWritten":
+      return { type: "listWritten", key, path: "team" };
+    case "published":
+    case "took":
+    case "editLost":
+    case "gone":
+      return { type: kind, key };
+    case "refreshed":
+      return { type: "refreshed", key, foreign: next() < 0.5 };
     case "discard":
       return { type: "discard", key };
     case "restore":
@@ -913,8 +1104,35 @@ describe("invariants over random event sequences", () => {
       expect(state.editing, why).toBe(editing);
       const focused = step.effects.filter((effect) => effect.type === "focus");
       if (!editing || event.type !== "goTo") expect(focused, why).toEqual([]);
-      // Go to field changes no state.
-      if (event.type === "goTo") expect(state, why).toEqual(before);
+      // Go to field changes no state but the document's marks.
+      if (event.type === "goTo") {
+        expect({ ...state, marks: before.marks }, why).toEqual(before);
+        if (editing) expect(state.marks[event.key] ?? [], why).toEqual(event.marks);
+      }
+
+      // MARKS (#102): only while editing, only Go to field adds one, and a document without any has no entry.
+      if (!editing) expect(state.marks, why).toEqual({});
+      for (const [key, marks] of Object.entries(state.marks)) {
+        expect(marks.length, `${why}: empty marks kept for ${key}`).toBeGreaterThan(0);
+        if (event.type !== "goTo" || event.key !== key)
+          expect(before.marks[key], `${why}: marks added to ${key}`).toEqual(expect.arrayContaining(marks));
+      }
+      // A landed write leaves no mark that overlaps it.
+      if (event.type === "saved")
+        for (const { path } of state.marks[event.key] ?? [])
+          for (const written of event.paths)
+            expect(within(path, written) || within(written, path), `${why}: ${path} survived ${written}`).toBe(false);
+      const clears =
+        ["published", "took", "editLost", "gone", "discard", "restore"].includes(event.type) ||
+        (event.type === "refreshed" && event.foreign);
+      if (clears && "key" in event) expect(state.marks[event.key], why).toBeUndefined();
+      // One redraw per document whose marks changed, or that Go to field marked again; before any focus.
+      const redrawn = step.effects.flatMap((effect) => (effect.type === "redraw" ? [effect.key] : []));
+      const changed = POOL.filter((key) => JSON.stringify(before.marks[key]) !== JSON.stringify(state.marks[key]));
+      expect(new Set(redrawn).size, why).toBe(redrawn.length);
+      expect(redrawn, why).toEqual(expect.arrayContaining(changed));
+      for (const key of redrawn) if (!changed.includes(key)) expect(event.type, why).toBe("goTo");
+      if (focused.length > 0) expect(step.effects.at(-1), why).toEqual(focused[0]);
     }
   });
 });

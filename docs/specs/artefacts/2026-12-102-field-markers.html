@@ -1,0 +1,515 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Field marker decisions</title>
+    <meta
+      name="claude:search"
+      content="Decision page for issue 102 of a website editor: how fields that are still missing something are marked on the page after Go to field. Real screenshots of three looks on a list, a tight table and a slideshow, desktop and phone, then four questions and a button that copies the answers."
+    />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;700&display=swap"
+    />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: light-dark(#fff, #1a1a19);
+        --ink: light-dark(#111, #f1f1ee);
+        --mute: light-dark(#55554f, #b5b5ad);
+        --plane: light-dark(#e6e6e2, #2a2a28);
+        --line: light-dark(#b9b9b2, #4b4b47);
+        --bad: light-dark(#b3261e, #ff9d94);
+      }
+      :root[data-theme="light"] {
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          16px/1.55 "Hanken Grotesk",
+          system-ui,
+          sans-serif;
+        overflow-x: clip;
+      }
+      .band {
+        padding: clamp(28px, 4vw, 56px) max(5vw, 16px);
+      }
+      .in {
+        max-width: 1080px;
+        margin: auto;
+      }
+      .plane {
+        background: var(--plane);
+      }
+      h1 {
+        font-size: clamp(30px, 5vw, 46px);
+        line-height: 1.05;
+        font-weight: 500;
+        margin: 0 0 14px;
+        max-width: 20ch;
+      }
+      h2 {
+        font-size: 25px;
+        line-height: 1.2;
+        font-weight: 500;
+        margin: 0 0 8px;
+      }
+      p {
+        max-width: 68ch;
+        margin: 0 0 12px;
+      }
+      .m {
+        color: var(--mute);
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 15px;
+      }
+      th,
+      td {
+        text-align: start;
+        vertical-align: top;
+        padding: 10px 12px 10px 0;
+        border-top: 1px solid var(--line);
+      }
+      th {
+        font-weight: 700;
+        border-top: 0;
+      }
+      td.b {
+        color: var(--bad);
+        font-weight: 700;
+      }
+      code {
+        font-size: 0.92em;
+        overflow-wrap: anywhere;
+      }
+      fieldset {
+        border: 0;
+        border-top: 2px solid var(--ink);
+        margin: 0 0 44px;
+        padding: 18px 0 0;
+      }
+      legend {
+        float: left;
+        width: 100%;
+        padding: 0;
+        font-size: 22px;
+        line-height: 1.25;
+        font-weight: 500;
+        margin-bottom: 6px;
+      }
+      legend + * {
+        clear: both;
+      }
+      label.o {
+        display: grid;
+        grid-template-columns: 24px 1fr;
+        gap: 10px;
+        padding: 14px;
+        margin-top: 8px;
+        border: 1px solid var(--line);
+        cursor: pointer;
+      }
+      label.o:has(:checked) {
+        outline: 3px solid var(--ink);
+        outline-offset: -1px;
+      }
+      label.o:focus-within {
+        background: var(--plane);
+      }
+      .o input {
+        width: 20px;
+        height: 20px;
+        margin: 3px 0 0;
+        accent-color: var(--ink);
+      }
+      .o b {
+        display: block;
+      }
+      .rec {
+        background: #ffe600;
+        color: #111;
+        padding: 1px 7px;
+        font-size: 13px;
+        font-weight: 700;
+        margin-inline-start: 6px;
+        white-space: nowrap;
+      }
+      .toast {
+        display: inline-block;
+        background: light-dark(#fff, #1b1d24);
+        color: light-dark(#16181d, #f3f4f8);
+        border-inline-start: 3px solid #c62f2f;
+        box-shadow: 0 4px 18px #0003;
+        border-radius: 8px;
+        padding: 9px 14px;
+        margin-top: 8px;
+        font:
+          15px/1.4 system-ui,
+          sans-serif;
+      }
+      textarea {
+        width: 100%;
+        min-height: 90px;
+        font: 16px/1.5 inherit;
+        padding: 10px;
+        background: var(--bg);
+        color: var(--ink);
+        border: 1px solid var(--line);
+      }
+      button {
+        font:
+          700 16px "Hanken Grotesk",
+          system-ui,
+          sans-serif;
+        min-height: 46px;
+        padding: 0 22px;
+        background: var(--ink);
+        color: var(--bg);
+        border: 0;
+        cursor: pointer;
+      }
+      button:focus-visible {
+        outline: 3px solid #2a6fdb;
+        outline-offset: 2px;
+      }
+      li {
+        margin-bottom: 7px;
+        max-width: 72ch;
+      }
+      @media (max-width: 600px) {
+        table {
+          font-size: 14px;
+        }
+        .stack thead {
+          display: none;
+        }
+        .stack tr {
+          display: grid;
+          padding-block: 10px;
+          border-top: 1px solid var(--line);
+        }
+        .stack td {
+          border: 0;
+          padding: 2px 0;
+        }
+        .stack td:not(:first-child)::before {
+          content: attr(data-l) ": ";
+          color: var(--mute);
+          font-weight: 400;
+        }
+        .stack td:first-child {
+          font-weight: 700;
+        }
+      }
+      .pair {
+        display: flex;
+        gap: 16px;
+        align-items: start;
+        margin: 14px 0 22px;
+      }
+      .pair a:first-child {
+        flex: 3.28;
+      }
+      .pair a:last-child {
+        flex: 0.93;
+      }
+      .pair img {
+        width: 100%;
+        height: auto;
+        display: block;
+        border: 1px solid var(--line);
+      }
+      h3 {
+        font-size: 20px;
+        font-weight: 700;
+        margin: 34px 0 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="band plane">
+      <div class="in">
+        <h1>Marking the fields that are still missing something</h1>
+        <p>
+          Issue #102 finishes what #84 started: after Go to field, every missing field of the document is marked. You
+          approved the look on two large image slots. On lists and tight layouts, showing every message at once hides
+          content, so I need three answers and one approval before the build.
+        </p>
+      </div>
+    </header>
+    <section class="band">
+      <div class="in">
+        <h2>How the messages show</h2>
+        <p class="m">
+          The real editor and demo page in Chromium, with the marks drawn on top. The feature itself isn’t built, and
+          the values are samples. Select a picture to see it full size.
+        </p>
+        <h3>A. One message at a time <span class="rec">Recommended</span></h3>
+        <p>
+          Every missing field gets the outline. The message shows on the field you are on, and moves as you Tab or
+          point. The message sits where the field’s label shows today.
+        </p>
+        <div class="pair">
+          <a href="2026-12-102-markers-row-one-desk.png"
+            ><img
+              src="2026-12-102-markers-row-one-desk.png"
+              alt="A. One message at a time, a list of people, desktop" /></a
+          ><a href="2026-12-102-markers-row-one-phone.png"
+            ><img src="2026-12-102-markers-row-one-phone.png" alt="A. One message at a time, a list of people, phone"
+          /></a>
+        </div>
+        <div class="pair">
+          <a href="2026-12-102-markers-facts-one-desk.png"
+            ><img
+              src="2026-12-102-markers-facts-one-desk.png"
+              alt="A. One message at a time, a tight table of facts, desktop" /></a
+          ><a href="2026-12-102-markers-facts-one-phone.png"
+            ><img
+              src="2026-12-102-markers-facts-one-phone.png"
+              alt="A. One message at a time, a tight table of facts, phone"
+          /></a>
+        </div>
+        <h3>B. One message, and a small ! on the others</h3>
+        <p>
+          As A, with a sign on each other field. It adds a second cue besides colour, but the signs sit on borders and
+          grid lines, and each needs its own element that follows the page.
+        </p>
+        <div class="pair">
+          <a href="2026-12-102-markers-row-sign-desk.png"
+            ><img
+              src="2026-12-102-markers-row-sign-desk.png"
+              alt="B. One message, and a small ! on the others, a list of people, desktop" /></a
+          ><a href="2026-12-102-markers-row-sign-phone.png"
+            ><img
+              src="2026-12-102-markers-row-sign-phone.png"
+              alt="B. One message, and a small ! on the others, a list of people, phone"
+          /></a>
+        </div>
+        <div class="pair">
+          <a href="2026-12-102-markers-facts-sign-desk.png"
+            ><img
+              src="2026-12-102-markers-facts-sign-desk.png"
+              alt="B. One message, and a small ! on the others, a tight table of facts, desktop" /></a
+          ><a href="2026-12-102-markers-facts-sign-phone.png"
+            ><img
+              src="2026-12-102-markers-facts-sign-phone.png"
+              alt="B. One message, and a small ! on the others, a tight table of facts, phone"
+          /></a>
+        </div>
+        <h3>C. Every message at once</h3>
+        <p>
+          What the December board drew, with two roomy image slots. In a list or a tight table the messages cover the
+          names and values of the fields next to them.
+        </p>
+        <div class="pair">
+          <a href="2026-12-102-markers-row-all-desk.png"
+            ><img
+              src="2026-12-102-markers-row-all-desk.png"
+              alt="C. Every message at once, a list of people, desktop" /></a
+          ><a href="2026-12-102-markers-row-all-phone.png"
+            ><img src="2026-12-102-markers-row-all-phone.png" alt="C. Every message at once, a list of people, phone"
+          /></a>
+        </div>
+        <div class="pair">
+          <a href="2026-12-102-markers-facts-all-desk.png"
+            ><img
+              src="2026-12-102-markers-facts-all-desk.png"
+              alt="C. Every message at once, a tight table of facts, desktop" /></a
+          ><a href="2026-12-102-markers-facts-all-phone.png"
+            ><img
+              src="2026-12-102-markers-facts-all-phone.png"
+              alt="C. Every message at once, a tight table of facts, phone"
+          /></a>
+        </div>
+        <h3>A slideshow, the same in all three</h3>
+        <p>Only the slide on show can be seen, so marks on other slides appear when you go to them.</p>
+        <div class="pair">
+          <a href="2026-12-102-markers-stack-one-desk.png"
+            ><img src="2026-12-102-markers-stack-one-desk.png" alt="One marked caption on a slide, desktop" /></a
+          ><a href="2026-12-102-markers-stack-one-phone.png"
+            ><img src="2026-12-102-markers-stack-one-phone.png" alt="One marked caption on a slide, phone"
+          /></a>
+        </div>
+      </div>
+    </section>
+    <main class="band">
+      <div class="in">
+        <h2 style="margin-bottom: 28px">The questions</h2>
+        <form id="f"></form>
+        <label for="note"><b>Anything else</b></label
+        ><textarea id="note"></textarea>
+        <p style="margin-top: 14px">
+          <button type="button" id="copy">Copy answers</button> <span id="said" role="status"></span>
+        </p>
+        <textarea id="answers-o" readonly hidden aria-label="Your answers"></textarea>
+      </div>
+    </main>
+    <section class="band plane">
+      <div class="in">
+        <h2>Rules that come with the recommended answers</h2>
+        <p>
+          Question 4 covers these. The full tables are in <code>docs/specs/2026-12-102-field-markers-policy.md</code>.
+        </p>
+        <ul>
+          <li>Saving, failed, uploading and ready to save show instead of the mark while they last.</li>
+          <li>A save clears the marks it touches, without asking the server again. A panel’s save does too.</li>
+          <li>If another editor’s version arrives, all marks on that document go. A refresh never waits for this.</li>
+          <li>Losing the right to edit clears them. Done gives the page back exactly as it was.</li>
+          <li>After Go to field, the message stays on that field until you move the pointer or the focus.</li>
+          <li>A long message wraps and stays inside the window. The same message twice shows once.</li>
+          <li>Screen readers hear the message first, then the field’s usual description.</li>
+          <li>On a touch screen, you read another field’s message by tapping it, which also opens it.</li>
+          <li>
+            A copy of a marked item isn’t marked. A slideshow’s index doesn’t say which slides are missing something.
+          </li>
+          <li>If a rule needs one of two fields, filling one leaves the other marked until the next Publish.</li>
+        </ul>
+      </div>
+    </section>
+    <script>
+      {
+        const Q = [
+          [
+            "How do the messages show?",
+            "The pictures are above. All three keep the orange outline on every missing field.",
+            [
+              [
+                "One message at a time",
+                "Nothing next to a marked field is covered, apart from the one message you are reading.",
+              ],
+              [
+                "One message, and a small ! on the others",
+                "Easier to spot without colour. More to draw and keep in place.",
+              ],
+              ["Every message at once", "Nothing to hover or Tab to. Covers neighbouring content in lists and tables."],
+            ],
+          ],
+          [
+            "You add, move or remove an item in a list. What happens to the marks in it?",
+            "In December you ruled that any change to a list clears its marks, because a mark could land on the wrong item. The server now names items by key, so that can’t happen for keyed items.",
+            [
+              [
+                "Keep the marks on their items",
+                "Moving Ben up doesn’t hide that Cleo’s role is missing. A message about the whole list, such as “Add at least 3 people”, goes, because the change may have fixed it.",
+              ],
+              [
+                "Clear every mark in that list",
+                "The December ruling. Simpler, but adding one person hides what the others still lack until you press Publish again.",
+              ],
+            ],
+          ],
+          [
+            "When else should the marks go?",
+            "Neither case was ruled on before.",
+            [
+              [
+                "When the document is published or scheduled, and when a check says it is ready",
+                "Marks never stay on a page that has nothing missing.",
+              ],
+              [
+                "Only when published or scheduled",
+                "If the last problem was fixed somewhere else, the page stays marked while the sheet says ready.",
+              ],
+            ],
+          ],
+          [
+            "The rules listed below",
+            "",
+            [
+              ["Approve them as written", ""],
+              ["Change something", "Say what in the box."],
+            ],
+          ],
+        ];
+        const f = document.getElementById("f");
+        f.innerHTML = Q.map(
+          (q, i) =>
+            `<fieldset><legend>${i + 1}. ${q[0]}</legend>${q[1] ? `<p class="m">${q[1]}</p>` : "<div></div>"}${q[2].map((o, j) => `<label class="o"><input type="radio" id="q${i + 1}${"abc"[j]}" name="q${i + 1}" value="${"ABC"[j]}"${j ? "" : " checked"}><span><b>${"ABC"[j]}. ${o[0]}${j ? "" : '<span class="rec">Recommended</span>'}</b>${o[1]}</span></label>`).join("")}</fieldset>`,
+        ).join("");
+        f.addEventListener("submit", (e) => e.preventDefault());
+        document.getElementById("copy").addEventListener("click", async () => {
+          const n = document.getElementById("note").value.trim();
+          const t =
+            "#102 (field markers for publish readiness) answers:\n" +
+            Q.map((q, i) => {
+              const v = f.elements["q" + (i + 1)].value;
+              return `${i + 1}. ${v}: ${q[2]["ABC".indexOf(v)][0]}`;
+            }).join("\n") +
+            (n ? "\nNote: " + n : "");
+          const s = document.getElementById("said"),
+            o = document.getElementById("answers-o");
+          try {
+            await navigator.clipboard.writeText(t);
+            s.textContent = "Copied. Paste it in the chat.";
+          } catch {
+            o.hidden = false;
+            o.value = t;
+            o.select();
+            s.textContent = "Copy the text below.";
+          }
+        });
+      }
+    </script>
+    <script type="module">
+      const h = self.claude?.hot,
+        $ = (i) => document.getElementById(i),
+        v = (e) => (/checkbox|radio/.test(e.type) ? e.checked : e.value),
+        was = {},
+        t = {},
+        L = new Promise((r) => addEventListener("DOMContentLoaded", r)).then(() =>
+          document.querySelectorAll("input,textarea,select").forEach((e) => {
+            if (
+              /^[cr]|-o/.test(e.type) ||
+              !/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(
+                ["", e.type, e.id, e.name, e.autocomplete, e.ariaLabel, e.placeholder, e.labels?.[0]?.textContent, ""]
+                  .join()
+                  .replace(/[A-Z]+/g, (c) => " " + c),
+              )
+            )
+              was[e.id] = v(e);
+          }),
+        );
+      let n = 0;
+      for (const x of ["keydown", "pointerdown"]) addEventListener(x, (e) => e.isTrusted && (n = 0), true);
+      addEventListener(
+        "input",
+        (e) => {
+          t[e.target.id] = 1;
+          h?.snapshot(() => ({
+            _: Object.keys(t)
+              .filter((i) => i in was && $(i))
+              .map((i) => [i, was[i], v($(i))]),
+            n: n + 1,
+          }));
+        },
+        true,
+      );
+      h?.ready(async (d) => {
+        await L;
+        if ((n = d.n | 0) < 9)
+          d._?.forEach(([i, a, b]) => {
+            const e = $(i),
+              c = e && v(e);
+            if (e && was[i] === a && c !== b)
+              if (b === !!b) e.click();
+              else if (((e.value = b), e.value !== b)) e.value = c;
+              else for (const x of ["input", "change"]) e.dispatchEvent(new Event(x, { bubbles: true }));
+          });
+      });
+    </script>
+  </body>
+</html>

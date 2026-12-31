@@ -1,10 +1,13 @@
-// The Publish sheet's readiness shell (#84): carries out what `readiness-core.ts` decides. It asks `publish-check`
-// (one ticket and one AbortController per request, a 10 s timeout on the request), matches the host's issues to the
-// page's fields for the sheet's rows, and carries out Go to field (scroll the field into view and focus it, never open
+// The readiness shell (#84, #102): carries out what `readiness-core.ts` decides. It asks `publish-check` (one ticket and
+// one AbortController per request, a 10 s timeout on the request), matches the host's issues to the page's fields for the
+// sheet's rows and the field markers, and carries out Go to field (scroll the field into view and focus it, never open
 // it). Rules live in the core; this file only does effects.
 //
-// It writes nothing to host markup: the field markers moved to #102 (Chrome: field markers for publish readiness) in
-// review round 5. Go to field only moves focus, which a dressed field takes as it does from the keyboard.
+// It writes nothing to host markup. A marked field is drawn by the mount's `showField` and `syncBadge`, which a `redraw`
+// effect calls through `host.redraw`; Go to field only moves focus, as the keyboard does.
+//
+// Field markers (#102): `marksOf` says which fields an issue marks, `messagesOf` with which words, `writtenPaths` how a
+// landed write is told to the core. All pure: they read the markup and a payload, and keep nothing.
 //
 // Invariants of the shell (review round 1 of #101, feat(chrome): publish readiness on the Publish sheet):
 // - CLAIMS AND RELEASES. `running` holds one entry per `ask` the core issued and has not ended: `start` claims it, and
@@ -15,18 +18,18 @@
 //   and the request goes out, never during the wait for the document's writes. An abort during that wait (the sheet
 //   closing, a newer ticket) ends the run before any timer or request exists. One timer per running request, at most.
 // - RESOLUTION. Markup decides which field an issue reaches, never layout (ruled in review round 1): the field at the
-//   issue's path or the nearest above it; else the first field under it in page order. Dressed fields only (review
-//   round 7). "Not on this page" only when none. First, in this order (review round 2): an empty path is the whole document's (`document`), and while not
-//   editing no issue reaches a field (`notEditing`); both show the host's message only, with no Go to field, no note
+//   issue's path or the nearest above it; else the first field under it in page order (Go to field marks them all).
+//   Dressed fields only (review round 7). "Not on this page" only when none. First, in this order (review round 2): an
+//   empty path is the whole document's (`document`), and while not editing no issue reaches a field (`notEditing`); both show the host's message only, with no Go to field, no note
 //   and no console warning. Only an `off` issue warns, once per document per mount. A publisher without edit access
 //   gets `locked`.
 // - FIELD (review round 4). An issue is matched on the server's `field` first (the path as the page writes it, keyed
 //   on keyed items), by the same rule: the field itself, the nearest above, else the fields under it. The index form
-//   from the issue's own `path` is tried beside it at each level, so a page that writes a keyed item by index is still
+//   from the issue's own `path` is tried beside the key at each step, so a page that writes a keyed item by index is still
 //   reached. No payload is read for such an issue: the session's cached draft decides only for an issue without
 //   `field` (a server from before it), the old matching kept as the fallback.
-// - GO TO FIELD. A `focus` effect reaches only a dressed field (`detach` set) at the resolved path; anything else is a
-//   no-op. It scrolls the field to the centre and focuses it; it never opens the widget (Enter or a click does).
+// - GO TO FIELD. A `focus` effect reaches only a dressed field (`detach` set) at the resolved path, its first copy in
+//   page order outside `hidden` and `inert` (#102); anything else is a no-op. It scrolls the box the field is seen as (`seenBox`) to the centre and focuses the field; it never opens the widget (Enter or a click does).
 //   Resolution uses the same filter (`isDressed`, review round 7), so every Go to field button reaches a focusable
 //   field: an undressed match falls through to the next rule (above, under, off), never to a button that does nothing.
 //   A field undressed after the row drew it (Done, a swap) redraws the row through `sync()`.
@@ -41,11 +44,14 @@
 // the request ends.
 import { ContentRequestError, type ContentClient } from "../http/client.ts";
 import type { PublishCheckResponse } from "../http/wire-types.ts";
+import { isItemKey, valueAtPath } from "./dom.ts";
 import type { FieldRecord } from "./fields.ts";
+import { seenBox } from "./media-render.ts";
 import {
   initialReadiness,
   stepReadiness,
   type Issue,
+  type Mark,
   type ReadinessEffect,
   type ReadinessEvent,
   type ReadinessState,
@@ -78,56 +84,42 @@ const joinSteps = (steps: readonly string[]) =>
   steps.reduce((out, step) => (out === "" || step.startsWith(KEY_MARKER) ? out + step : `${out}.${step}`), "");
 
 /**
- * The paths an issue may be written as in `data-edit-field`, longest first: each prefix of the issue, in the keyed
- * form (`team[_key=ana].photo`) and the index form (`team.0.photo`). The nearest field above an issue is the first one
- * that matches. With the server's `field` (review round 4), the keyed form is its own, and the index form comes from
- * the issue's path when the two have as many steps; no payload is read. Without it, the keyed form is mapped from
- * `payload`, the session's draft as it knows it.
+ * Every path that writes each step in one of its forms, the first form of every step first. A page may write one item by
+ * its key and the next by its index. Bound: a step has two forms at most, and only an item in a list has two, so there
+ * are 2^(lists the path goes through) paths; a content path goes through one or two.
+ */
+const everyForm = (steps: readonly (readonly string[])[]): string[] => {
+  let paths: string[][] = [[]];
+  for (const forms of steps) paths = paths.flatMap((path) => [...new Set(forms)].map((form) => [...path, form]));
+  return paths.map(joinSteps);
+};
+
+/**
+ * The paths an issue may be written as in `data-edit-field`, longest first: each prefix of the issue, with every item by
+ * its key or by its index (`everyForm`), the wholly keyed one first. The nearest field above an issue is the first one
+ * that matches. With the server's `field` (review round 4), the keys are its own, and the indexes come from the issue's
+ * path when the two have as many steps; no payload is read. Without it, the keys are read from `payload`, the session's
+ * draft as it knows it.
  */
 export function candidatePaths(path: readonly (string | number)[], payload: unknown, field?: string): string[][] {
-  const out: string[][] = [];
+  let steps: string[][];
   if (field !== undefined) {
-    const steps = fieldSteps(field);
-    const aligned = steps.length === path.length;
-    for (let length = steps.length; length >= 1; length -= 1) {
-      const keyed = joinSteps(steps.slice(0, length));
-      const indexed = aligned ? path.slice(0, length).join(".") : keyed;
-      out.push(keyed === indexed ? [keyed] : [keyed, indexed]);
-    }
-    return out;
-  }
-  for (let length = path.length; length >= 1; length -= 1) {
-    let indexed = "";
-    let keyed = "";
-    let node: unknown = payload;
-    for (let at = 0; at < length; at += 1) {
-      const segment = path[at] as string | number;
-      const child =
+    const named = fieldSteps(field);
+    steps = named.map((step, at) => (named.length === path.length ? [step, String(path[at])] : [step]));
+  } else {
+    let node = payload;
+    steps = path.map((segment) => {
+      node =
         node !== null && typeof node === "object" ? (node as Record<string | number, unknown>)[segment] : undefined;
-      if (typeof segment === "number") {
-        const id = child !== null && typeof child === "object" ? (child as { _key?: unknown })._key : undefined;
-        indexed += `.${segment}`;
-        keyed = typeof id === "string" && /^[A-Za-z0-9_-]+$/.test(id) ? keyed + KEYED(id) : `${keyed}.${segment}`;
-      } else {
-        indexed += indexed === "" ? segment : `.${segment}`;
-        keyed += keyed === "" ? segment : `.${segment}`;
-      }
-      node = child;
-    }
-    out.push(keyed === indexed ? [keyed] : [keyed, indexed]);
+      const id = typeof segment === "number" ? valueAtPath(node, "_key") : undefined;
+      return isItemKey(id) ? [KEYED(id), String(segment)] : [String(segment)];
+    });
   }
-  return out;
+  return steps.map((_, at) => everyForm(steps.slice(0, steps.length - at)));
 }
 
 /** Dressed for editing: the only kind of field Go to field can focus (`detach` puts the dressing back). */
 const isDressed = (record: FieldRecord) => record.detach !== undefined;
-
-/**
- * The field Go to field focuses for a resolved issue: the first dressed record at exactly `path`, in the records' own
- * order. One resolution, shared with the mount, which shows that field's stacked item first (P17, #83 review round 3).
- */
-export const focusTarget = (fields: readonly FieldRecord[], key: string, path: string): FieldRecord | undefined =>
-  fields.find((record) => record.info.key === key && record.info.path === path && isDressed(record));
 
 const inHiddenSubtree = (node: Element) => node.closest("[hidden], [inert]") !== null;
 
@@ -137,6 +129,81 @@ const byPageOrder = (a: FieldRecord, b: FieldRecord) =>
     : a.element.compareDocumentPosition(b.element) & Node.DOCUMENT_POSITION_FOLLOWING
       ? -1
       : 1;
+
+/**
+ * The fields of `key` an issue can reach, in page order: dressed, and not `hidden` or `inert`. Only a dressed field takes
+ * Go to field's focus, so only one is resolved to: an undressed match falls through (review round 7 of #101). The
+ * records' own order is not the page's (a swap appends what it brings in): sorted by the markup.
+ */
+const reachable = (fields: readonly FieldRecord[], key: string): FieldRecord[] =>
+  fields
+    .filter((record) => record.info.key === key && isDressed(record) && !inHiddenSubtree(record.element))
+    .sort(byPageOrder);
+
+/**
+ * The field Go to field focuses for a resolved issue: the first reachable copy at exactly `path`, in page order (M12 of
+ * #102). One resolution, shared with the mount, which shows that field's stacked item first (P17, #83 review round 3).
+ */
+export const focusTarget = (fields: readonly FieldRecord[], key: string, path: string): FieldRecord | undefined =>
+  reachable(fields, key).find((record) => record.info.path === path);
+
+/** The fields among `mine` one issue reaches: those at its path, else at the nearest above, else every one under it. */
+function reachedBy(issue: Issue, mine: readonly FieldRecord[], payload: unknown): FieldRecord[] {
+  const candidates = candidatePaths(issue.path, payload, issue.field);
+  for (const forms of candidates) {
+    const hits = mine.filter((record) => forms.includes(record.info.path));
+    if (hits.length > 0) return hits;
+  }
+  const exact = candidates[0] ?? [];
+  return mine.filter((record) => exact.some((form) => within(record.info.path, form)));
+}
+
+/** A root-level rule names no field: the message is all there is (ruled in review round 2 of #101). */
+const isDocumentIssue = (issue: Issue) => issue.path.length === 0 || issue.field === "";
+
+/**
+ * What Go to field marks (#102, rule 1): every field each issue reaches, one mark per issue and field path (a field shown
+ * twice has one, drawn on both). `issue` is the issue's own path, keyed where the item has a key.
+ */
+export function marksOf(
+  key: string,
+  issues: readonly Issue[],
+  fields: readonly FieldRecord[],
+  payload: unknown,
+): Mark[] {
+  const mine = reachable(fields, key);
+  return issues
+    .filter((issue) => !isDocumentIssue(issue))
+    .flatMap((issue) => {
+      const own = candidatePaths(issue.path, payload, issue.field)[0]?.[0] ?? "";
+      const paths = new Set(reachedBy(issue, mine, payload).map((record) => record.info.path));
+      return [...paths].map((path) => ({ path, issue: own, message: issue.message }));
+    });
+}
+
+/** The messages of one field's marks, as the badge and the description show them (rule 7); "" when none is left. */
+export function messagesOf(marks: readonly Mark[]): string {
+  return [...new Set(marks.map((mark) => mark.message.trim()).filter((message) => message !== ""))].join(" · ");
+}
+
+/**
+ * A written path in every form a field may write it: each item on the way by its key or by its index, step by step
+ * (`everyForm`, which has the bound), read from the payload that landed (rule 8). The core then compares paths exactly.
+ */
+export function writtenPaths(path: string, payload: unknown): string[] {
+  let node = payload;
+  return everyForm(
+    fieldSteps(path).map((step) => {
+      const items = Array.isArray(node) ? (node as unknown[]) : undefined;
+      const named = step.startsWith(KEY_MARKER) ? step.slice(KEY_MARKER.length, -1) : undefined;
+      const at = named === undefined ? step : String(items?.findIndex((item) => valueAtPath(item, "_key") === named));
+      const child = valueAtPath(node, at);
+      const itemKey = items ? valueAtPath(child, "_key") : undefined;
+      node = child;
+      return [step, ...(isItemKey(itemKey) ? [KEYED(itemKey)] : []), ...(child === undefined ? [] : [at])];
+    }),
+  );
+}
 
 /**
  * Which page field, if any, each issue of `key` reaches: markup decides, never layout. An empty path reaches none
@@ -152,27 +219,13 @@ export function resolveIssues(
   canEdit: boolean,
   editing: boolean,
 ): ResolvedIssue[] {
-  // Only a dressed field takes Go to field's focus (the `focus` effect's own filter), so only one is resolved to: an
-  // undressed match falls through the same rule (review round 7). The records' own order is not the page's (a swap
-  // appends what it brings in): sort by the markup.
-  const mine = fields
-    .filter((record) => record.info.key === key && isDressed(record) && !inHiddenSubtree(record.element))
-    .sort(byPageOrder);
+  const mine = reachable(fields, key);
   return issues.map((issue) => {
-    // A root-level rule names no field: the message is all there is (ruled in review round 2).
-    if (issue.path.length === 0 || issue.field === "") return { message: issue.message, status: "document" };
+    if (isDocumentIssue(issue)) return { message: issue.message, status: "document" };
     // Fields are dressed, and Go to field means something, only while editing.
     if (!editing) return { message: issue.message, status: "notEditing" };
     if (!canEdit) return { message: issue.message, status: "locked" };
-    const candidates = candidatePaths(issue.path, payload, issue.field);
-    for (const forms of candidates) {
-      const hit = mine.find((record) => forms.includes(record.info.path));
-      if (hit) return { message: issue.message, status: "field", path: hit.info.path };
-    }
-    const exact = candidates[0] ?? [];
-    const first = mine.find((record) =>
-      exact.some((form) => within(record.info.path, form) && record.info.path !== form),
-    );
+    const [first] = reachedBy(issue, mine, payload);
     if (first) return { message: issue.message, status: "field", path: first.info.path };
     return { message: issue.message, status: "off" };
   });
@@ -191,9 +244,11 @@ export interface ReadinessHost {
   /** Resolves once none of the document's writes is queued or on the wire. */
   settled(key: string): Promise<void>;
   announce(text: string): void;
+  /** The document's marks changed (#102): its dressed fields are shown again, then the badge. */
+  redraw(key: string): void;
   /**
    * The check answered 403. The route allows canEdit OR canPublish, so both rights are gone: the host drops both and
-   * sends `accessLost` (review round 3), which ends the row's check.
+   * sends `editLost` and `accessLost` (review round 3), which end the marks and the row's check.
    */
   forbidden(key: string): void;
   timeoutMs?: number;
@@ -205,6 +260,8 @@ export interface Readiness {
   subscribe(listener: () => void): () => void;
   /** The document's issues as the row shows them, with the console warning once per document. */
   resolve(key: string, issues: readonly Issue[]): ResolvedIssue[];
+  /** What Go to field marks: every field the document's listed issues reach on the page now (#102). */
+  marks(key: string): Mark[];
   /** The page's fields changed (a scan, a swap, a dressing): tells the subscribers, so a row drawn from them redraws. */
   sync(): void;
   destroy(): void;
@@ -252,12 +309,16 @@ export function createReadiness(host: ReadinessHost): Readiness {
               }`,
         );
         break;
+      case "redraw":
+        host.redraw(effect.key);
+        break;
       case "focus": {
         const target = focusTarget(host.fields(), effect.key, effect.path);
         if (!target) break;
         // Scrolled in and focused, never opened: Enter or a click opens the widget.
-        target.element.scrollIntoView?.({ block: "center" });
-        target.element.focus();
+        seenBox(target.element).scrollIntoView?.({ block: "center" });
+        // Already scrolled: the browser's own scroll would go to the field's box, not the one it is seen as.
+        target.element.focus({ preventScroll: true });
         break;
       }
     }
@@ -332,6 +393,7 @@ export function createReadiness(host: ReadinessHost): Readiness {
       }
       return resolved;
     },
+    marks: (key) => marksOf(key, state.docs[key]?.issues ?? [], host.fields(), host.payload(key)),
     sync() {
       // The fields, payload or edit access a sheet row was drawn from may have changed: it redraws what differs.
       if (!destroyed) notify();

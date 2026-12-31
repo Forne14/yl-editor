@@ -214,7 +214,7 @@ export function checkMediaField(field: HTMLElement, warn: MediaWarnings): MediaT
       warn(
         field,
         "inline",
-        `is display: ${display}, so the badge and popover anchor on its image instead. Make it block-level or inline-block.`,
+        `is display: ${display}, so the badge sits on its image, and the popover opens under it only when the field has no box. Make it block-level or inline-block.`,
       );
   }
   return target;
@@ -256,11 +256,30 @@ function checkVideo(field: HTMLElement, video: HTMLVideoElement, warn: MediaWarn
     );
 }
 
-/** What the badge and popover anchor on: the field, or its target's element when the field has no client rects. */
+/** The image or video a target shows; undefined for an empty field or one with no single target. */
+export function mediaElement(target: MediaTarget): HTMLImageElement | HTMLVideoElement | undefined {
+  return target.kind === "video" ? target.video : targetImage(target);
+}
+
+/** What the popover opens under: the field, or its target's element when the field has no client rects. */
 export function anchorElement(field: HTMLElement): Element {
   if (field.getClientRects().length > 0) return field;
-  const target = findTarget(field);
-  return targetImage(target) ?? (target.kind === "video" ? target.video : field);
+  return mediaElement(findTarget(field)) ?? field;
+}
+
+/**
+ * The element whose rendered box a field is seen as: the one place that decides it for the badge, the "!" signs, their
+ * tracking and Go to field's scroll (#102). A media field laid out inline (as a `<picture>` is by default) or with
+ * `display: contents` has a box that isn't its image's (a line's, or none): it is seen as its image or video, if that
+ * has a size. Every other field, a block wrapper or block `<picture>` included, is its own box, which its outline is drawn
+ * on. Read from the markup and the layout at each call, so ask again after a render.
+ */
+export function seenBox(field: HTMLElement): Element {
+  if (field.dataset.editType !== "media") return field;
+  if (!["inline", "contents"].includes(getComputedStyle(field).display)) return field;
+  const media = mediaElement(findTarget(field));
+  const box = media?.getBoundingClientRect();
+  return media && box && box.width > 0 && box.height > 0 ? media : field;
 }
 
 /** The current value's preview, with no request: the image's currentSrc, else its src attribute, else none (the tile). */
