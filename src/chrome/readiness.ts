@@ -46,6 +46,7 @@ import {
   initialReadiness,
   stepReadiness,
   type Issue,
+  type Mark,
   type ReadinessEffect,
   type ReadinessEvent,
   type ReadinessState,
@@ -176,6 +177,26 @@ export function resolveIssues(
     if (first) return { message: issue.message, status: "field", path: first.info.path };
     return { message: issue.message, status: "off" };
   });
+}
+
+/** Every page field each issue reaches, with the issue's own path: what Go to field marks. */
+export function marksOf(
+  _key: string,
+  _issues: readonly Issue[],
+  _fields: readonly FieldRecord[],
+  _payload: unknown,
+): Mark[] {
+  throw new Error("not implemented");
+}
+
+/** The messages of one field's marks, as the badge and the description show them; "" when none is left. */
+export function messagesOf(_marks: readonly Mark[]): string {
+  throw new Error("not implemented");
+}
+
+/** A written path in every form a field may write it. */
+export function writtenPaths(_path: string, _payload: unknown): string[] {
+  throw new Error("not implemented");
 }
 
 export interface ReadinessHost {

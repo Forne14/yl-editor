@@ -4047,7 +4047,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
                 // shown and the field focused are the same in every copy.
                 const target = focusTarget(fields, key, path);
                 if (target) revealStacked(target.element);
-                readiness.dispatch({ type: "goTo", key, path });
+                readiness.dispatch({ type: "goTo", key, path, marks: [] });
               },
               "ghost",
               { "aria-label": format(strings.readinessGoToFor, { message: issue.message }) },

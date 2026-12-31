@@ -60,11 +60,23 @@ export interface DocReadiness {
   issues: Issue[];
 }
 
+/** One missing thing drawn on one page field (#102). */
+export interface Mark {
+  /** The field it is drawn on, as the page writes its path. A write clears the mark by this path (rule 8). */
+  path: string;
+  /** The path of the issue it came from, keyed where the item has a key: what a list write asks about (rule 9). */
+  issue: string;
+  /** The host's words, as sent. */
+  message: string;
+}
+
 export interface ReadinessState {
   sheet: boolean;
   /** The chrome is in edit mode: Go to field exists only then (review round 2). */
   editing: boolean;
   docs: Record<string, DocReadiness>;
+  /** The field markers, per document that has any (#102). Apart from `docs`: the sheet and its rows never touch them. */
+  marks: Record<string, Mark[]>;
   /** Keys with a queued request, oldest first. */
   queue: string[];
   /** The highest ticket of a document that left `docs`: one that comes back starts above it, so a late answer can't match. */
@@ -92,8 +104,21 @@ export type ReadinessEvent =
   | { type: "catchUp"; key: string }
   /** `moved`: the refresh found a version other than the one the session held before it. */
   | { type: "refresh"; key: string; moved: boolean }
-  /** The editor pressed Go to field on the field at `path`. */
-  | { type: "goTo"; key: string; path: string }
+  /** The editor pressed Go to field on the field at `path`; `marks` is every field the document's issues reach now. */
+  | { type: "goTo"; key: string; path: string; marks: Mark[] }
+  /** A field save or a panel's write landed. `paths`: each written path, in every form a field may write it. */
+  | { type: "saved"; key: string; paths: string[] }
+  /** A write to the list at `path` landed: an item added, moved, removed, duplicated or put back. */
+  | { type: "listWritten"; key: string; path: string }
+  /** A Publish or Publish at landed, by any route. */
+  | { type: "published"; key: string }
+  /** The session took another editor's document. */
+  | { type: "took"; key: string }
+  | { type: "editLost"; key: string }
+  /** The document is gone: a Discard deleted it, or a refresh no longer finds it. */
+  | { type: "gone"; key: string }
+  /** A refresh read the document; `foreign`: it found another editor's version. */
+  | { type: "refreshed"; key: string; foreign: boolean }
   | { type: "discard"; key: string }
   | { type: "restore"; key: string }
   /** The row's check ends: its publish access went (a refresh, a 403), or the row left the sheet. */
@@ -106,6 +131,8 @@ export type ReadinessEffect =
   | { type: "abort"; key: string; ticket: number }
   | { type: "announce"; key: string; kind: "notReady"; count: number }
   | { type: "announce"; key: string; kind: "failed" }
+  /** The document's marks changed: its dressed fields and the badge are drawn again. */
+  | { type: "redraw"; key: string }
   | { type: "focus"; key: string; path: string };
 
 export interface ReadinessStep {
@@ -114,7 +141,14 @@ export interface ReadinessStep {
 }
 
 /** The chrome mounts in edit mode, so a fresh core is editing. */
-export const initialReadiness = (): ReadinessState => ({ sheet: false, editing: true, docs: {}, queue: [], floor: 0 });
+export const initialReadiness = (): ReadinessState => ({
+  sheet: false,
+  editing: true,
+  docs: {},
+  marks: {},
+  queue: [],
+  floor: 0,
+});
 
 /** Whether field path `path` is `root` or lies under it (`team` holds `team.0.name` and `team[_key=a].name`). */
 export function within(path: string, root: string): boolean {
