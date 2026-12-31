@@ -633,6 +633,51 @@ test.describe("keyboard only", () => {
     expect(outline.width).not.toBe("0px");
   });
 
+  // The states are set by hand: which one a field shows is proven elsewhere, and this is what the browser draws for it.
+  for (const [name, extra, fields] of [
+    ["a list item", "&lists=1", "#team-list .team__role"],
+    ["a group", "&groups=1", ".facts [data-cms-member]"],
+  ] as const) {
+    test(`in ${name}, a saving, failed or ready field is thin at rest and thicker with focus, in one colour (#116)`, async ({
+      page,
+      demo,
+      browserName,
+    }) => {
+      await demo.openEditor({ extra });
+      const [first, second] = [page.locator(fields).nth(0), page.locator(fields).nth(1)];
+      const outline = (field: Locator) =>
+        field.evaluate((node) => {
+          const { outlineStyle, outlineColor, outlineWidth } = getComputedStyle(node);
+          return { look: `${outlineStyle} ${outlineColor}`, width: parseFloat(outlineWidth) };
+        });
+      const looks = new Set<string>();
+      for (const state of ["saving", "failed", "ready"]) {
+        for (const field of [first, second]) {
+          await field.evaluate((node, value) => {
+            node.classList.remove("cms-field--saving", "cms-field--failed", "cms-field--drop");
+            if (value !== "ready") node.classList.add(`cms-field--${value}`);
+            node.dataset["cmsState"] = value;
+          }, state);
+        }
+        // A key press last, so the browser counts the focus as the keyboard's.
+        await second.focus();
+        await page.keyboard.press(browserName === "webkit" ? "Alt+Shift+Tab" : "Shift+Tab");
+        await first.focus();
+        expect(await first.evaluate((node) => node.matches(":focus-visible"))).toBe(true);
+        const [focused, rest] = [await outline(first), await outline(second)];
+        expect(rest.width, state).toBeGreaterThan(0);
+        expect(focused.width, state).toBeGreaterThan(rest.width);
+        expect(focused.look, state).toBe(rest.look);
+        expect(rest.look, state).toContain("solid");
+        looks.add(rest.look);
+        // A file dragged over a field at rest draws the wide outline there too.
+        await second.evaluate((node) => node.classList.add("cms-field--drop"));
+        expect((await outline(second)).width, state).toBe(focused.width);
+      }
+      expect(looks.size).toBe(3);
+    });
+  }
+
   test("Tab moves through the fields in page order", async ({ page, demo }) => {
     await demo.openEditor();
     const order = [
