@@ -209,13 +209,18 @@ describe("box and preview", () => {
     ],
   ])("%s", (_name, html, tag) => {
     const node = field(html);
+    // happy-dom lays nothing out: every image and video gets a size.
+    for (const media of document.querySelectorAll("img, video"))
+      media.getBoundingClientRect = () => new DOMRect(0, 0, 200, 100);
     expect(seenBox(node)).toBe(node.localName === tag ? node : node.querySelector(tag));
   });
 
-  test("a wrapper whose image has no box is seen as itself", () => {
-    const node = field(`<picture ${F} style="display: inline"><img></picture>`);
-    const img = node.querySelector("img") as HTMLImageElement;
-    vi.spyOn(img, "getClientRects").mockReturnValue([] as unknown as DOMRectList);
+  test.each<[string, DOMRect]>([
+    ["no box, or one of no size", new DOMRect(30, 40, 0, 0)],
+    ["no height", new DOMRect(30, 40, 200, 0)],
+  ])("a wrapper whose image has %s is seen as itself", (_name, box) => {
+    const node = field(`<a ${F} style="display: inline; padding: 20px"><img alt=""></a>`);
+    (node.querySelector("img") as HTMLImageElement).getBoundingClientRect = () => box;
     expect(seenBox(node)).toBe(node);
   });
 
