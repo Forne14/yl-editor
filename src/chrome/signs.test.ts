@@ -110,7 +110,8 @@ describe("the signs on the page", () => {
       ["!", "true"],
     ]);
     expect([left("a"), left("b")]).toEqual(["210px", "310px"]);
-    expect([...sign("a").style].every((name) => name.startsWith("--cms-sign-"))).toBe(true);
+    const set = (sign("a").getAttribute("style") ?? "").split(";").flatMap((rule) => rule.split(":")[0]?.trim() || []);
+    expect(set.sort()).toEqual(["--cms-sign-left", "--cms-sign-top"]);
     expect(at("page").outerHTML).toBe(before);
   });
 

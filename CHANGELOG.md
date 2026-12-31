@@ -17,10 +17,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   write fields of documents the page has loaded, not whole lists shown on the page. New `defaultStrings` key:
   `panelConflict`. A host that builds its own `EditorApi` object, in a test for example, must add the three methods. See
   `docs/chrome.md` → Panels.
-- Go to field on the Publish sheet marks every field the document is still missing something on (#102). Each marked field
-  gets a solid warning outline (`data-cms-state="unready"`), and the badge shows your `publishSchema` message on the field
-  the editor is on. Saving a field clears its mark. Publishing, discarding, another editor's change and Done clear them
-  all. Nothing to change in a host, and no new strings or exports. See `docs/chrome.md` → Publish readiness.
+- Go to field on the Publish sheet marks every field the document is still missing something on (#102). Each marked
+  field gets a solid warning outline (`data-cms-state="unready"`), and the badge shows your `publishSchema` message on
+  the field the editor is on. The other marked fields each wear a small "!" on their top right corner. Saving a field
+  clears its mark. Publishing, discarding, another editor's change and Done clear them all. Nothing to change in a
+  host, and no new strings or exports. See `docs/chrome.md` → Publish readiness.
 
 ### Fixed
 

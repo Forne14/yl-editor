@@ -388,6 +388,27 @@ describe("the signs", () => {
     expect(signs()).toBe(0);
   });
 
+  test("a field in a slide the stacked list doesn't show has none until its slide is chosen", async () => {
+    document.querySelector("[data-edit-list]")?.setAttribute("data-edit-list-layout", "stack");
+    issues = [issue("Name Bo properly", "team", 1, "name")];
+    await marked("Name Bo properly");
+    await settle();
+    const chips = document.querySelectorAll<HTMLButtonElement>(".cms-list__chip");
+    const choose = async (index: number) => {
+      chips[index]?.click();
+      await settle();
+    };
+    expect([chips.length, signs()]).toEqual([2, 0]);
+    // Focus in the bar's row keeps the row, and takes the message off the field.
+    chips[1]?.focus();
+    await settle();
+    expect(signs()).toBe(1);
+    await choose(0);
+    expect([state("team[_key=b].name"), signs()]).toEqual(["unready", 0]);
+    await choose(1);
+    expect(signs()).toBe(1);
+  });
+
   test("gone with the outlines while a refresh loads, and drawn again when it lands", async () => {
     const mounted = await marked();
     field("body").focus();
