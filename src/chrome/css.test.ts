@@ -123,7 +123,11 @@ test.each([
   ["a group member", '.cms-field[data-cms-state="unready"][data-cms-member]'],
 ])("%s missing something is thin at rest and medium while focused, inside its box", (_name, selector) => {
   const rest = rules.findIndex((rule) => rule.selector === `:where(${selector})`);
-  const focus = rules.findIndex((rule) => rule.selector === `:where(${selector}:focus-visible)`);
+  // Its popover takes the focus while it is open: the field being edited keeps the wide outline (round 2 of #115).
+  const editing = selector.replace(".cms-field[", ".cms-field--editing[");
+  const focus = rules.findIndex(
+    (rule) => rule.selector.includes(`${selector}:focus-visible`) && rule.selector.includes(editing),
+  );
   expect(focus).toBeGreaterThan(rest);
   expect(rules[rest]?.body).toContain("outline: thin solid var(--cms-warning)");
   expect(rules[rest]?.body).toContain("outline-offset: calc(-1 * var(--cms-space-1) / 4)");

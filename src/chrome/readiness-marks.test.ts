@@ -334,9 +334,12 @@ describe("the badge", () => {
     wrapper.getClientRects = () => [] as unknown as DOMRectList;
     img.getBoundingClientRect = () => new DOMRect(30, 120, 200, 100);
     img.scrollIntoView = vi.fn();
+    const focus = vi.spyOn(wrapper, "focus");
     issues = [issue("Add a hero", "hero")];
     await marked("Add a hero");
     expect(img.scrollIntoView).toHaveBeenCalledOnce();
+    // The browser's own scroll to the wrapper's line box would undo that one.
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
     expect(badgeSays()).toBe("Add a hero");
     expect(badge().style.getPropertyValue("--cms-badge-top")).toBe("120px");
   });

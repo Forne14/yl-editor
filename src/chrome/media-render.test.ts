@@ -172,6 +172,7 @@ describe("warnings", () => {
   test("an inline or display: contents wrapper warns, an img field does not", () => {
     checkMediaField(field(`<span ${F} style="display: contents"></span>`), createMediaWarnings());
     expect(messages().some((message) => message.includes("display: contents"))).toBe(true);
+    expect(messages().join()).toContain("the popover opens under it only when the field has no box");
     warn.mockClear();
     checkMediaField(field(`<img ${F} src="/a.jpg">`), createMediaWarnings());
     expect(messages()).toEqual([]);
@@ -196,8 +197,9 @@ describe("box and preview", () => {
     ["an inline wrapper is seen as its image", `<span ${F} style="display: inline"><img></span>`, "img"],
     ["a display: contents wrapper is seen as its image", `<div ${F} style="display: contents"><img></div>`, "img"],
     ["a display: contents wrapper, as its video", `<div ${F} style="display: contents"><video></video></div>`, "video"],
-    ["a picture is seen as its image", `<picture ${F}><img></picture>`, "img"],
-    ["a picture made a block, too", `<picture ${F} style="display: block"><img></picture>`, "img"],
+    ["a picture is seen as its image", `<picture ${F} style="display: inline"><img></picture>`, "img"],
+    // Round 2 of #115: the outline is drawn on the block, whose empty image may have no size.
+    ["a picture made a block keeps its own box", `<picture ${F} style="display: block"><img></picture>`, "picture"],
     ["an image is its own box", `<img ${F}>`, "img"],
     ["an empty inline wrapper has only its own", `<span ${F} style="display: inline"></span>`, "span"],
     [
@@ -208,6 +210,13 @@ describe("box and preview", () => {
   ])("%s", (_name, html, tag) => {
     const node = field(html);
     expect(seenBox(node)).toBe(node.localName === tag ? node : node.querySelector(tag));
+  });
+
+  test("a wrapper whose image has no box is seen as itself", () => {
+    const node = field(`<picture ${F} style="display: inline"><img></picture>`);
+    const img = node.querySelector("img") as HTMLImageElement;
+    vi.spyOn(img, "getClientRects").mockReturnValue([] as unknown as DOMRectList);
+    expect(seenBox(node)).toBe(node);
   });
 
   test("the preview is currentSrc, else the src attribute, else none", () => {
