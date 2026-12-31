@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-31
+
 ### Added
 
 - Panels can save fields through the editor (#98): `EditorApi.writeField(key, path, value, options?)` and
@@ -28,6 +30,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A field's label now hides when any container on the page scrolls, not only the window (#102). It stayed behind when a
   scrolling box of yours moved the field.
 - The badge no longer slides when it moves: only its opacity has a transition (#102).
+- In a list or a group, a field that is saving, failed or ready to save now has a thin outline, and a thicker one with
+  focus or while it is edited (#116). Focused and unfocused fields looked the same before, so a keyboard user couldn't
+  see which one had focus. Colours are unchanged, fields in a stacked list keep their own outline, and there is nothing
+  to change in a host.
 
 ### Fixed
 
@@ -847,7 +853,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - First release: `ContentStore` seam, `SchemaRegistry`, path operations, `editable()` addressing, `Access` seam and the
   SQLite store.
 
-[Unreleased]: https://github.com/Forne14/yl-editor/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/Forne14/yl-editor/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/Forne14/yl-editor/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/Forne14/yl-editor/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/Forne14/yl-editor/compare/v1.0.0...v2.0.0
 [1.0.0]: https://github.com/Forne14/yl-editor/compare/v0.6.0...v1.0.0

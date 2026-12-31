@@ -1131,21 +1131,9 @@
   outline-offset: calc(-1 * var(--cms-space-1) / 4);
 }
 
-:where(
-  .cms-item:not(.cms-item--stacked) .cms-field--editing,
-  .cms-item:not(.cms-item--stacked) .cms-field--saving,
-  .cms-item:not(.cms-item--stacked) .cms-field--failed
-) {
+:where(.cms-item:not(.cms-item--stacked) .cms-field--editing) {
   outline: medium solid var(--cms-accent);
   outline-offset: calc(-1 * var(--cms-space-1) / 2);
-}
-
-:where(.cms-item:not(.cms-item--stacked) .cms-field--saving) {
-  outline-color: var(--cms-warning);
-}
-
-:where(.cms-item:not(.cms-item--stacked) .cms-field--failed) {
-  outline-color: var(--cms-danger);
 }
 
 :where(.cms-item:not(.cms-item--stacked) .cms-field:focus-visible) {
@@ -1153,35 +1141,45 @@
   outline-offset: calc(-3 * var(--cms-space-1) / 4);
 }
 
-:where(.cms-item:not(.cms-item--stacked) .cms-field--saving:focus-visible) {
-  outline-color: var(--cms-warning);
-}
-
-:where(.cms-item:not(.cms-item--stacked) .cms-field--failed:focus-visible) {
-  outline-color: var(--cms-danger);
-}
-
+/* A field with a state (#102, #116): in the state's colour, thin at rest and medium while focused or edited, at the insets of the
+ * hover and focus rules above. The width is what says where the focus is. */
 :where(
+  .cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="saving"],
+  .cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="failed"],
   .cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="ready"],
-  .cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="ready"]:focus-visible
+  .cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="unready"]
 ) {
-  outline: medium solid var(--cms-success);
-  outline-offset: calc(-1 * var(--cms-space-1) / 2);
-}
-
-/* Missing something (#102): thin at rest and medium while focused or edited, at the insets of the hover and focus rules above. The
- * pointer can rest on another field, whose message then shows: the width is what says where the focus is. */
-:where(.cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="unready"]) {
-  outline: thin solid var(--cms-warning);
+  outline: thin solid;
   outline-offset: calc(-1 * var(--cms-space-1) / 4);
 }
 
 :where(
+  .cms-item:not(.cms-item--stacked) .cms-field--editing[data-cms-state="saving"],
+  .cms-item:not(.cms-item--stacked) .cms-field--editing[data-cms-state="failed"],
+  .cms-item:not(.cms-item--stacked) .cms-field--editing[data-cms-state="ready"],
   .cms-item:not(.cms-item--stacked) .cms-field--editing[data-cms-state="unready"],
+  .cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="saving"]:focus-visible,
+  .cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="failed"]:focus-visible,
+  .cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="ready"]:focus-visible,
   .cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="unready"]:focus-visible
 ) {
-  outline: medium solid var(--cms-warning);
+  outline-width: medium;
   outline-offset: calc(-3 * var(--cms-space-1) / 4);
+}
+
+:where(
+  .cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="saving"],
+  .cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="unready"]
+) {
+  outline-color: var(--cms-warning);
+}
+
+:where(.cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="failed"]) {
+  outline-color: var(--cms-danger);
+}
+
+:where(.cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="ready"]) {
+  outline-color: var(--cms-success);
 }
 
 /* A group (#44): the list frame's look for plain fields inside a [data-edit-group] wrapper. One dashed outline, the
@@ -1236,25 +1234,13 @@
   outline-offset: calc(-1 * var(--cms-space-1) / 4);
 }
 
-:where(.cms-field--editing[data-cms-member], .cms-field--saving[data-cms-member], .cms-field--failed[data-cms-member]) {
+:where(.cms-field--editing[data-cms-member]) {
   outline: medium solid var(--cms-accent);
   outline-offset: calc(-1 * var(--cms-space-1) / 2);
 }
 
-:where(.cms-field--saving[data-cms-member]) {
-  outline-color: var(--cms-warning);
-}
-
-:where(.cms-field--failed[data-cms-member]) {
-  outline-color: var(--cms-danger);
-}
-
 :where(.cms-field--locked[data-cms-member]) {
   cursor: not-allowed;
-}
-
-:where(.cms-field--locked[data-cms-member]:hover) {
-  outline: thin dashed var(--cms-muted);
 }
 
 :where(.cms-field[data-cms-member]:focus-visible) {
@@ -1262,34 +1248,46 @@
   outline-offset: calc(-3 * var(--cms-space-1) / 4);
 }
 
-:where(.cms-field--saving[data-cms-member]:focus-visible) {
-  outline-color: var(--cms-warning);
-}
-
-:where(.cms-field--failed[data-cms-member]:focus-visible) {
-  outline-color: var(--cms-danger);
-}
-
-:where(
-  .cms-field[data-cms-state="ready"][data-cms-member],
-  .cms-field[data-cms-state="ready"][data-cms-member]:focus-visible
-) {
-  outline: medium solid var(--cms-success);
-  outline-offset: calc(-1 * var(--cms-space-1) / 2);
-}
-
 /* As in a list item: the width says where the focus is. */
-:where(.cms-field[data-cms-state="unready"][data-cms-member]) {
-  outline: thin solid var(--cms-warning);
+:where(
+  .cms-field[data-cms-state="saving"][data-cms-member],
+  .cms-field[data-cms-state="failed"][data-cms-member],
+  .cms-field[data-cms-state="ready"][data-cms-member],
+  .cms-field[data-cms-state="unready"][data-cms-member]
+) {
+  outline: thin solid;
   outline-offset: calc(-1 * var(--cms-space-1) / 4);
 }
 
 :where(
+  .cms-field--editing[data-cms-state="saving"][data-cms-member],
+  .cms-field--editing[data-cms-state="failed"][data-cms-member],
+  .cms-field--editing[data-cms-state="ready"][data-cms-member],
   .cms-field--editing[data-cms-state="unready"][data-cms-member],
+  .cms-field[data-cms-state="saving"][data-cms-member]:focus-visible,
+  .cms-field[data-cms-state="failed"][data-cms-member]:focus-visible,
+  .cms-field[data-cms-state="ready"][data-cms-member]:focus-visible,
   .cms-field[data-cms-state="unready"][data-cms-member]:focus-visible
 ) {
-  outline: medium solid var(--cms-warning);
+  outline-width: medium;
   outline-offset: calc(-3 * var(--cms-space-1) / 4);
+}
+
+:where(.cms-field[data-cms-state="saving"][data-cms-member], .cms-field[data-cms-state="unready"][data-cms-member]) {
+  outline-color: var(--cms-warning);
+}
+
+:where(.cms-field[data-cms-state="failed"][data-cms-member]) {
+  outline-color: var(--cms-danger);
+}
+
+:where(.cms-field[data-cms-state="ready"][data-cms-member]) {
+  outline-color: var(--cms-success);
+}
+
+/* After the states: a field that failed to save can be locked since. */
+:where(.cms-field--locked[data-cms-member]:hover:not(:focus-visible)) {
+  outline: thin dashed var(--cms-muted);
 }
 
 /* An item's toolbar sits on its top line, centred on it. A keyed list puts it at the right of the outline in a column,
@@ -1938,6 +1936,11 @@
   outline-style: solid;
   outline-color: var(--cms-accent);
   outline-offset: calc(var(--cms-space-1) * -1);
+}
+
+/* In a list item or a group, a field with a state is thin at rest: the drop outline is always the wide one. */
+:where(.cms-item:not(.cms-item--stacked) .cms-field--drop, .cms-field--drop[data-cms-member]) {
+  outline-width: medium;
 }
 
 /* Progress over a field while its upload goes on with the popover closed: in the chrome's root, placed from the field's

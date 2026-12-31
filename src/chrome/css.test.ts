@@ -81,58 +81,82 @@ const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({
   body: match[2] ?? "",
 }));
 
-test("a ready field and its badge use the success colour, scoped, and keep it while focused", () => {
-  for (const [focusSelector, selector] of [
-    [".cms-field:focus-visible", '.cms-field[data-cms-state="ready"]:focus-visible'],
-    [
-      ".cms-item:not(.cms-item--stacked) .cms-field:focus-visible",
-      '.cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="ready"]:focus-visible',
-    ],
-    [".cms-field[data-cms-member]:focus-visible", '.cms-field[data-cms-state="ready"][data-cms-member]:focus-visible'],
-  ] as const) {
-    const focusAt = rules.findIndex((rule) => rule.selector.includes(focusSelector) && /\boutline:/.test(rule.body));
-    const at = rules.findIndex((rule) => rule.selector.includes(selector));
-    expect(at, `${selector} rule`).toBeGreaterThan(focusAt);
-    expect(rules[at]?.body).toMatch(/outline(-color)?: [^;]*var\(--cms-success\)/);
-  }
+test.each([
+  ["ready", "success"],
+  ["unready", "warning"],
+])("a plain %s field keeps its state's colour while focused, solid", (state, colour) => {
+  const focusAt = rules.findIndex(
+    (rule) => rule.selector.includes(".cms-field:focus-visible") && /\boutline:/.test(rule.body),
+  );
+  const at = rules.findIndex((rule) =>
+    rule.selector.startsWith(
+      `:where(.cms-field[data-cms-state="${state}"], .cms-field[data-cms-state="${state}"]:focus`,
+    ),
+  );
+  expect(at).toBeGreaterThan(focusAt);
+  expect(rules[at]?.body).toContain("outline-style: solid");
+  expect(rules[at]?.body).toContain(`outline-color: var(--cms-${colour})`);
+});
+
+test("a ready field's badge uses the success colour, scoped", () => {
   const badge = rules.find((rule) => rule.selector.includes(".cms-badge--ready"));
   expect(badge?.selector).toContain(".cms-root .cms-badge--ready");
   expect(badge?.body).toContain("background: var(--cms-success)");
 });
 
-test("a field missing something is outlined in the warning colour in every context, also while focused (#102)", () => {
-  const item = ".cms-item:not(.cms-item--stacked) ";
-  for (const [plain, name] of [
-    [".cms-field", '.cms-field[data-cms-state="unready"]'],
-    [`${item}.cms-field`, `${item}.cms-field[data-cms-state="unready"]`],
-    [".cms-field[data-cms-member]", '.cms-field[data-cms-state="unready"][data-cms-member]'],
-  ] as const) {
-    const focusAt = rules.findIndex(
-      (rule) => rule.selector.includes(`${plain}:focus-visible`) && /\boutline:/.test(rule.body),
+// The state keeps its colour, so the width alone says where the focus is (#102, #116).
+const contexts = [
+  ["a list item's field", ".cms-item:not(.cms-item--stacked) .cms-field", ""],
+  ["a group member", ".cms-field", "[data-cms-member]"],
+] as const;
+const states = [
+  ["saving", "warning"],
+  ["failed", "danger"],
+  ["ready", "success"],
+  ["unready", "warning"],
+] as const;
+
+describe.each(contexts)("%s with a state", (_name, field, member) => {
+  /** The last rule with a selector ending in exactly `selector`, and a body matching `body`. */
+  const lastRule = (selector: string, body: RegExp) =>
+    rules.findLastIndex(
+      (rule) =>
+        rule.selector
+          .replace(/^:where\(\s*|\s*\)$/g, "")
+          .split(/,\s*/)
+          .includes(selector) && body.test(rule.body),
     );
-    const at = rules.findLastIndex((rule) => rule.selector.includes(`${name}:focus-visible`));
-    expect(at, `${name} rule`).toBeGreaterThan(focusAt);
-    expect(rules[at]?.body).toMatch(/solid/);
-    expect(rules[at]?.body).toMatch(/outline(-color)?: [^;]*var\(--cms-warning\)/);
-  }
+
+  test.each(states)("%s: thin at rest, medium while focused or edited, always in its colour", (state, colour) => {
+    const stated = `[data-cms-state="${state}"]${member}`;
+    const rest = lastRule(`${field}${stated}`, /outline: thin solid/);
+    expect(rest).toBeGreaterThan(lastRule(`${field}--editing${member}`, /outline:/));
+    expect(rest).toBeGreaterThan(lastRule(`${field}${member}:focus-visible`, /outline:/));
+    expect(rules[rest]?.body).toContain("outline-offset: calc(-1 * var(--cms-space-1) / 4)");
+    // Its popover takes the focus while it is open: the field being edited keeps the wide outline (round 2 of #115).
+    for (const selector of [`${field}${stated}:focus-visible`, `${field}--editing${stated}`]) {
+      const wide = lastRule(selector, /outline-width: medium/);
+      expect(wide, selector).toBeGreaterThan(rest);
+      expect(rules[wide]?.body).toContain("outline-offset: calc(-3 * var(--cms-space-1) / 4)");
+    }
+    const painted = lastRule(`${field}${stated}`, /outline-color:/);
+    expect(painted).toBeGreaterThan(rest);
+    expect(rules[painted]?.body).toContain(`outline-color: var(--cms-${colour})`);
+  });
+
+  test("a file dragged over it draws the wide outline, whatever its state", () => {
+    const drop = lastRule(`${field}--drop${member}`, /outline-width: medium/);
+    expect(drop).toBeGreaterThan(lastRule(`${field}[data-cms-state="ready"]${member}`, /outline/));
+  });
 });
 
-// Review round 1 of #115: the pointer can rest on another field, so the ring alone says where the focus is.
-test.each([
-  ["a list item's field", '.cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="unready"]'],
-  ["a group member", '.cms-field[data-cms-state="unready"][data-cms-member]'],
-])("%s missing something is thin at rest and medium while focused, inside its box", (_name, selector) => {
-  const rest = rules.findIndex((rule) => rule.selector === `:where(${selector})`);
-  // Its popover takes the focus while it is open: the field being edited keeps the wide outline (round 2 of #115).
-  const editing = selector.replace(".cms-field[", ".cms-field--editing[");
-  const focus = rules.findIndex(
-    (rule) => rule.selector.includes(`${selector}:focus-visible`) && rule.selector.includes(editing),
-  );
-  expect(focus).toBeGreaterThan(rest);
-  expect(rules[rest]?.body).toContain("outline: thin solid var(--cms-warning)");
-  expect(rules[rest]?.body).toContain("outline-offset: calc(-1 * var(--cms-space-1) / 4)");
-  expect(rules[focus]?.body).toContain("outline: medium solid var(--cms-warning)");
-  expect(rules[focus]?.body).toContain("outline-offset: calc(-3 * var(--cms-space-1) / 4)");
+test("a locked group member hovers muted and dashed whatever its state, and keeps the focus outline", () => {
+  const hover = rules.findLastIndex((rule) => rule.selector.includes(".cms-field--locked[data-cms-member]:hover"));
+  const state = rules.findLastIndex((rule) => /^:where\(\s*\.cms-field\[data-cms-state=.*member\]/.test(rule.selector));
+  expect(state).toBeGreaterThan(0);
+  expect(hover).toBeGreaterThan(state);
+  expect(rules[hover]?.selector).toContain(":hover:not(:focus-visible)");
+  expect(rules[hover]?.body).toContain("outline: thin dashed var(--cms-muted)");
 });
 
 test("the message badge is on the warning ground, wraps, breaks long words and is held inside the window (#102)", () => {
@@ -149,25 +173,16 @@ test("the message badge is on the warning ground, wraps, breaks long words and i
 });
 
 test.each([
-  ["a plain field", ".cms-field:focus-visible", ".cms-field--%:focus-visible"],
-  [
-    "a list item's field",
-    ".cms-item:not(.cms-item--stacked) .cms-field:focus-visible",
-    ".cms-item:not(.cms-item--stacked) .cms-field--%:focus-visible",
-  ],
-  ["a group member", ".cms-field[data-cms-member]:focus-visible", ".cms-field--%[data-cms-member]:focus-visible"],
-])("%s keeps the saving and failed colours while focused", (_name, focusSelector, stateSelector) => {
-  const focusAt = rules.findIndex((rule) => rule.selector.includes(focusSelector) && /\boutline:/.test(rule.body));
+  ["saving", "warning"],
+  ["failed", "danger"],
+])("a plain %s field keeps its state's colour while focused", (state, colour) => {
+  const focusAt = rules.findIndex(
+    (rule) => rule.selector.includes(".cms-field:focus-visible") && /\boutline:/.test(rule.body),
+  );
   expect(focusAt).toBeGreaterThanOrEqual(0);
-  for (const [state, token] of [
-    ["saving", "warning"],
-    ["failed", "danger"],
-  ] as const) {
-    const selector = stateSelector.replace("%", state);
-    const at = rules.findIndex((rule) => rule.selector.includes(selector));
-    expect(at, `${selector} rule`).toBeGreaterThan(focusAt);
-    expect(rules[at]?.body).toContain(`outline-color: var(--cms-${token})`);
-  }
+  const at = rules.findIndex((rule) => rule.selector === `:where(.cms-field--${state}:focus-visible)`);
+  expect(at).toBeGreaterThan(focusAt);
+  expect(rules[at]?.body).toContain(`outline-color: var(--cms-${colour})`);
 });
 
 // Review round 9 finding 1: a scoped rule beats a later unscoped one of equal specificity (scope proximity), so @scope
