@@ -97,7 +97,7 @@ export interface RenderOptions {
   media?: boolean;
   /** Render the `pages/cover` video fields: a still under a loop, and a wrapper of an empty video (`?video=1`). */
   video?: boolean;
-  /** Render the `stories/atlas` cover fields, whose publish rule needs them and a category the page doesn't show (`?publishrule=1`). */
+  /** Render the `stories/atlas` fields its publish rule needs (all but the category), with its credits when it has any (`?publishrule=1`). */
   publishrule?: boolean;
   /** Add the host's SEO panel to the bar (`?seo=1`). */
   seo?: boolean;
@@ -252,6 +252,21 @@ export function renderPage(documents: PageDocuments, options: RenderOptions): st
     ...galleryField("card", "media", { label: "Card image" }),
     ...(card ? imageAttributes(card) : { alt: "" }),
   })}>`;
+  // Only a story that has credits shows them, as the team is shown: a column of people, name and role.
+  const credits = Array.isArray(story["credits"]) ? (story["credits"] as unknown[]) : undefined;
+  const creditItems = (credits ?? [])
+    .map((person, index) => {
+      const record = typeof person === "object" && person !== null ? (person as Record<string, unknown>) : {};
+      const personField = storyField.itemFields("credits", person, index);
+      return `<li class="team__member"${attributes(storyField.item("credits", person, index))}><span class="credit__name"${attributes(personField("name", "text", { label: "Name" }))}>${escapeHtml(text(record["name"]))}</span><span class="credit__role"${attributes(personField("role", "text", { label: "Role" }))}>${escapeHtml(text(record["role"]))}</span></li>`;
+    })
+    .join("");
+  const creditList = storyField.list("credits", {
+    label: "Credits",
+    noun: "person",
+    plural: "people",
+    itemLabel: "name",
+  });
   const coverField = editable(editing ? COVER_DOC : undefined);
   const coverDoc = payloadOf(documents.cover ?? null);
   const still = mediaOf(coverDoc["still"], options.renders);
@@ -414,7 +429,12 @@ export function renderPage(documents: PageDocuments, options: RenderOptions): st
       <section class="story" aria-labelledby="story-title">
         <h2 id="story-title"${attributes(storyField("title", "text", { label: "Story heading" }))}>${escapeHtml(text(story["title"]))}</h2>
         <p id="story-desktop"${attributes(storyField("cover.desktop", "text", { label: "Desktop image" }))}>${escapeHtml(text(cover["desktop"]))}</p>
-        <p id="story-phone"${attributes(storyField("cover.phone", "text", { label: "Phone image" }))}>${escapeHtml(text(cover["phone"]))}</p>
+        <p id="story-phone"${attributes(storyField("cover.phone", "text", { label: "Phone image" }))}>${escapeHtml(text(cover["phone"]))}</p>${
+          credits
+            ? `
+        <ul class="team" id="story-credits"${attributes(creditList)}>${creditItems}</ul>`
+            : ""
+        }
       </section>`
           : ""
       }

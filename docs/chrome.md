@@ -746,6 +746,12 @@ each document still lacks before anyone presses Publish.
   failed, uploading and ready to save show instead while they last. The field under the pointer, else the focused one,
   shows your messages in the badge in place of its label. The messages also come first in the field's description, so a
   screen reader hears them. Blank messages are dropped, and equal ones are said once.
+  - Every other marked field that shows `unready` wears a small round "!" (`.cms-sign`) on its top right corner. A field
+    shows its message or its sign, never both. The sign is in the chrome's root in `body`, `aria-hidden` and
+    `pointer-events: none`, so nothing goes into your markup and it takes no press. It follows its field as the upload
+    veil does, and stays inside the window. It is hidden while the field's corner is outside the window or in a slide
+    that isn't on show, and while an item's toolbar or chip lies over it. The bar, sheets, popovers, toasts and the
+    badge cover it.
   - An issue marks the field at its path, else the nearest one above it, else every field under it. An issue on a
     missing `cover` marks `cover.desktop` and `cover.phone`. A field that is `hidden` or `inert` when Go to field is
     pressed isn't chosen.
@@ -756,7 +762,9 @@ each document still lacks before anyone presses Publish.
     Restore, when another editor's version arrives, when the editor loses edit access, and on Done and `destroy()`.
   - Known limits. When a rule needs one of two fields, filling one leaves the other marked until the next Publish. A
     duplicate of a marked item isn't marked. A stacked list's index doesn't say which items are missing something. A
-    host rule with `outline: none !important` hides the outline; the badge and the description stay.
+    host rule with `outline: none !important` hides the outline; the badge, the sign and the description stay. A field
+    clipped by a scrolling container of yours keeps its sign at its corner. A field moved by your own `transform` alone
+    is followed again only at the next scroll, resize or content change.
 - **No host event.** There is no `cms:readiness` event in this release; a host panel can call
   `ContentClient.publishCheck` itself.
 - **Known limit.** A scheduled publish that fails the rule when it comes due loses its schedule (see
@@ -1766,7 +1774,7 @@ Every other class is internal. They carry the chrome's own look and state, and t
 geometry does, with no changelog entry: don't style or query them from a host. A host that needs one more hook should
 open an issue so it can be promoted here.
 
-Internal: `cms-badge`, `cms-bar`, `cms-bar__actions`, `cms-bar__actor`, `cms-bar__changes`, `cms-bar__schedule`, `cms-bar__scheduled`, `cms-bar__state`, `cms-btn`, `cms-chip`, `cms-chip__cell`, `cms-chip__label`, `cms-chip__remove`, `cms-chips`, `cms-diff`, `cms-enter`, `cms-error`, `cms-field-label`, `cms-input`, `cms-item`, `cms-item__chip`, `cms-item__grip`, `cms-item__remove`, `cms-item__tools`, `cms-list__add-button`, `cms-list__empty`, `cms-list__reason`, `cms-list__tag`, `cms-list__tag-label`, `cms-list__undo`, `cms-list__chip`, `cms-list__chip-n`, `cms-list__chip-name`, `cms-list__chips`, `cms-list__chipset`, `cms-list__close`, `cms-list__index`, `cms-list__more`, `cms-list__tool`, `cms-list__tool-word`, `cms-list__tools`, `cms-media`, `cms-media-veil`, `cms-media-veil__text`, `cms-media__drop`, `cms-media__drop-hint`, `cms-media__file`, `cms-media__meta`, `cms-media__name`, `cms-media__preview`, `cms-media__status`, `cms-media__thumb`, `cms-muted`, `cms-panel`, `cms-popover__actions`, `cms-popover__title`, `cms-progress`, `cms-readiness`, `cms-readiness__item`, `cms-readiness__list`, `cms-readiness__text`, `cms-readiness__title`, `cms-revisions`, `cms-richtext`, `cms-sheet`, `cms-sheet__actions`, `cms-sheet__body`, `cms-sheet__header`, `cms-sheet__title`, `cms-switch`, `cms-tags`, `cms-toast`, `cms-toast__actions`, `cms-toast__message`, `cms-toggle`, `cms-toolbar__actions`, `cms-toolbar__btn`, `cms-toolbar__group`, `cms-toolbar__italic`, `cms-toolbar__link`, `cms-toolbar__link-row`, `cms-toolbar__paste`, `cms-toolbar__sep`, `cms-tooltip`, `cms-badge--locked`, `cms-badge--ready`, `cms-badge--unready`, `cms-badge--warning`, `cms-btn--danger`, `cms-btn--ghost`, `cms-btn--primary`, `cms-field--drop`, `cms-field--editing`, `cms-field--failed`, `cms-field--locked`, `cms-field--saved`, `cms-field--saving`, `cms-group--locked`, `cms-item--current`, `cms-item--dragging`, `cms-item--stacked`, `cms-list--stack`, `cms-media__status--warn`, `cms-popover--note`.
+Internal: `cms-badge`, `cms-bar`, `cms-bar__actions`, `cms-bar__actor`, `cms-bar__changes`, `cms-bar__schedule`, `cms-bar__scheduled`, `cms-bar__state`, `cms-btn`, `cms-chip`, `cms-chip__cell`, `cms-chip__label`, `cms-chip__remove`, `cms-chips`, `cms-diff`, `cms-enter`, `cms-error`, `cms-field-label`, `cms-input`, `cms-item`, `cms-item__chip`, `cms-item__grip`, `cms-item__remove`, `cms-item__tools`, `cms-list__add-button`, `cms-list__empty`, `cms-list__reason`, `cms-list__tag`, `cms-list__tag-label`, `cms-list__undo`, `cms-list__chip`, `cms-list__chip-n`, `cms-list__chip-name`, `cms-list__chips`, `cms-list__chipset`, `cms-list__close`, `cms-list__index`, `cms-list__more`, `cms-list__tool`, `cms-list__tool-word`, `cms-list__tools`, `cms-media`, `cms-media-veil`, `cms-media-veil__text`, `cms-media__drop`, `cms-media__drop-hint`, `cms-media__file`, `cms-media__meta`, `cms-media__name`, `cms-media__preview`, `cms-media__status`, `cms-media__thumb`, `cms-muted`, `cms-panel`, `cms-popover__actions`, `cms-popover__title`, `cms-progress`, `cms-readiness`, `cms-readiness__item`, `cms-readiness__list`, `cms-readiness__text`, `cms-readiness__title`, `cms-revisions`, `cms-richtext`, `cms-sheet`, `cms-sheet__actions`, `cms-sheet__body`, `cms-sheet__header`, `cms-sheet__title`, `cms-sign`, `cms-switch`, `cms-tags`, `cms-toast`, `cms-toast__actions`, `cms-toast__message`, `cms-toggle`, `cms-toolbar__actions`, `cms-toolbar__btn`, `cms-toolbar__group`, `cms-toolbar__italic`, `cms-toolbar__link`, `cms-toolbar__link-row`, `cms-toolbar__paste`, `cms-toolbar__sep`, `cms-tooltip`, `cms-badge--locked`, `cms-badge--ready`, `cms-badge--unready`, `cms-badge--warning`, `cms-btn--danger`, `cms-btn--ghost`, `cms-btn--primary`, `cms-field--drop`, `cms-field--editing`, `cms-field--failed`, `cms-field--locked`, `cms-field--saved`, `cms-field--saving`, `cms-group--locked`, `cms-item--current`, `cms-item--dragging`, `cms-item--stacked`, `cms-list--stack`, `cms-media__status--warn`, `cms-popover--note`.
 
 The attribute `data-cms-active` is internal as well: the chrome puts it on the one item whose toolbar shows, and takes
 it off on Done and `destroy()`. Your own `.cms-item:hover` rules still match, but hover no longer says which item shows
@@ -1804,7 +1812,7 @@ gap to the window's edge, or the inset where that is larger. Without `viewport-f
   `.cms-toolbar`, also set `transform: none`. A `position: fixed` child inside your widget's popover is placed from the
   popover, not the window: append it to `body` instead.
 - `--cms-space-1`, `--cms-space-3` and `--cms-space-4` need a unit: `0px`, not `0`.
-- Badges, the "No alt text" chip, the upload veil, list item toolbars and frames are drawn on your content and stay with
+- Badges, the "!" signs, the "No alt text" chip, the upload veil, list item toolbars and frames are drawn on your content and stay with
   it, so keep editable content inside the safe area. Popovers and the toolbar follow their field vertically: a field
   scrolled to the bottom edge puts them in the bottom inset until the page scrolls.
 
@@ -1829,8 +1837,9 @@ gap to the window's edge, or the inset where that is larger. Without `viewport-f
 ## Content Security Policy
 
 The chrome ships no inline scripts and builds every node with `createElement` and text nodes (no `innerHTML`). The
-only inline styles it sets are computed custom properties (`--cms-badge-top`, `--cms-badge-left`,
-`--cms-popover-top`, `--cms-popover-left`, `--cms-popover-scroll`, `--cms-toolbar-top`, `--cms-toolbar-left`) for positioning, which a
+only inline styles it sets are computed custom properties (`--cms-badge-top`, `--cms-badge-left`, `--cms-sign-top`,
+`--cms-sign-left`, `--cms-popover-top`, `--cms-popover-left`, `--cms-popover-scroll`, `--cms-toolbar-top`,
+`--cms-toolbar-left`) for positioning, which a
 `style-src` policy permits through the CSSOM. The rich text widget turns off TipTap's injected `<style>` tag
 (`injectCSS: false`); the few rules ProseMirror needs are in `chrome.css` under `.cms-richtext`.
 It loads nothing from other origins and makes requests only to `base`. The media widget's local preview of a file

@@ -51,6 +51,10 @@
 // - ONE READER. `marksOn` is the only read of the core's marks: a dressed, editable field's own. Which field shows
 //   `unready` is `record.shown`, decided by `showField` alone; which field the badge is on, and with what, is `badgeOn`,
 //   written by `syncBadge` alone.
+// - ONE SIGN OR ONE MESSAGE (rule 13). `syncSigns` alone says which fields wear a "!" (signs.ts), always the whole set,
+//   from the marks, `record.shown`, `badgeOn` and the stacks as they are then. Whatever changes one of those calls
+//   `queueSigns`: `showField` (state), `redrawMarks` (marks), `putBadgeOn` (the message went to another field, or left),
+//   a stack's `show`, and `scan` and `rescanWithin` (the fields). Done syncs at once, `destroy()` removes them.
 // - NOTHING RE-APPLIES. A field dressed for a marked path is drawn marked by its own dressing (`attachRecord`); a change
 //   of marks redraws once, by the core's `redraw` (`redrawMarks`). So a swap, a refresh and an Undo need no step here.
 // - TOLD ONCE. Every landing tells the core where it lands: a field save (`saved`), a panel's own write (`repaint` of its
@@ -60,7 +64,7 @@
 // - GO TO FIELD. Resolve, close the sheet, reveal a stacked item, dispatch: the core draws before it focuses. Not in a
 //   refresh's undressed gap (`undressed`).
 // - LET GO. Done sends `done` before anything is undressed, and forgets the hover and focus the badge followed.
-// - BOUNDS. No timer or request. Two listeners more for the mount's lifetime, both the disposer's: a window resize
+// - BOUNDS. No timer or request. One sign sync per microtask, however much asked. Two listeners more for the mount's lifetime, both the disposer's: a window resize
 //   re-places the badge, and a document mousemove remembers where the pointer is (it draws at most once per Go to field).
 import { diffPayloads, type DiffEntry } from "../diff.ts";
 import { renderRichText } from "../richtext/render.ts";
@@ -140,6 +144,7 @@ import { createPanelWrites } from "./panel-write.ts";
 import { itemPathIn, overlaps, replaces } from "./panel-write-core.ts";
 import { confirmPlan, rowView, type Issue, type Mark } from "./readiness-core.ts";
 import { createReadiness, focusTarget, messagesOf, writtenPaths, type ResolvedIssue } from "./readiness.ts";
+import { Signs, wearsSign } from "./signs.ts";
 import { ChangesUnavailableError, Session, type Review, type SaveSlot, type SaveState } from "./session.ts";
 import { format, mergeStrings, shortcutFor, type Strings } from "./strings.ts";
 import type {
@@ -309,7 +314,10 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   let finishSync: (() => void) | undefined;
   /** The open Publish or Discard sheet's re-draw of its upload lines, run on every task change (rules 4 and 6). */
   let uploadNotes: (() => void) | undefined;
-  /** The field the floating badge is on now and what it says there; undefined while it is hidden. `syncBadge` writes it. */
+  /**
+   * The field the floating badge is on now and what it says there; undefined while it is hidden. `syncBadge` writes it,
+   * through `putBadgeOn`.
+   */
   let badgeOn: { record: FieldRecord; words: BadgeWords } | undefined;
   /**
    * What the badge follows, told by the listeners at the end of this function: the field elements under the pointer and
@@ -797,6 +805,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     showState(record, atRest && marksOn(record).length > 0 ? "unready" : state);
     describe(record);
     if (isMedia(record)) queueVeils();
+    queueSigns();
   }
 
   /** The marks drawn on a field: a dressed, editable one's only (#102). */
@@ -812,6 +821,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         showField(record, session.slot(key, record.info.path).state);
     }
     syncBadge();
+    queueSigns();
   }
 
   /**
@@ -904,13 +914,13 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     if (undressed && editing && !destroyed) return;
     const record = destroyed || !editing ? undefined : badgeField();
     if (!record) {
-      badgeOn = undefined;
+      putBadgeOn(undefined);
       badge.hide();
       altChip.hidden = true;
       return;
     }
     const words = badgeWords(record);
-    badgeOn = { record, words };
+    putBadgeOn({ record, words });
     badge.show(record, words);
     const entry = tasks.get(record.id);
     badge.node.classList.toggle("cms-badge--ready", entry?.ready !== undefined);
@@ -918,6 +928,48 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const missing = !entry && mediaNote(record).altMissing;
     altChip.hidden = !missing;
     if (missing) placeAltChip(badge.node.getBoundingClientRect());
+  }
+
+  /** The field whose messages the badge shows. */
+  const messageOn = () => (badgeOn?.words.unready ? badgeOn.record : undefined);
+
+  /**
+   * The one writer of `badgeOn`. The signs are asked for only when the message changes field: the signs' own frame
+   * calls `syncBadge`, so asking every time would never end.
+   */
+  function putBadgeOn(next: typeof badgeOn): void {
+    const before = messageOn();
+    badgeOn = next;
+    if (messageOn() !== before) queueSigns();
+  }
+
+  // ---------- The signs on marked fields (#102, rule 13) ----------
+
+  const signs = new Signs(chrome, scanRoot, syncBadge);
+  let signsQueued = false;
+
+  /** One sign sync per microtask, so before the next paint, however many fields changed in it. */
+  function queueSigns(): void {
+    if (signsQueued) return;
+    signsQueued = true;
+    queueMicrotask(() => {
+      signsQueued = false;
+      syncSigns();
+    });
+  }
+
+  /** The one caller of `signs.sync`: the exact set, worked out from what is true now. */
+  function syncSigns(): void {
+    const marked =
+      destroyed || !editing ? [] : fields.filter((record) => record.element.isConnected && marksOn(record).length > 0);
+    const message = messageOn();
+    const signed = marked.filter((record) =>
+      wearsSign({ shown: record.shown, message: record === message, offSlide: hiddenInStack(record.element) }),
+    );
+    signs.sync(
+      signed.map((record) => record.element),
+      marked.map((record) => record.element),
+    );
   }
 
   /** Where the pointer is now. It moved since Go to field: what it is over counts as hovered again. */
@@ -1487,8 +1539,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       follow.hoverHeld = false;
       dropLabels();
       syncBadge();
-      // Not editing: no guard, no veil (§8.7).
+      // Not editing: no guard, no veil (§8.7), no sign.
       syncMediaChrome();
+      syncSigns();
       itemTools.done();
       for (const record of fields) record.detach?.();
       for (const list of lists) list.detach?.();
@@ -1758,6 +1811,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         liveStack(list.id)?.stack?.show(effect.id);
         // Review round 8 finding 3: nothing of the chrome's root stays painted over a field the switch hid.
         queueVeils();
+        queueSigns();
         if (follow.hovered && hiddenInStack(follow.hovered)) follow.hovered = undefined;
         if (follow.focused && hiddenInStack(follow.focused)) follow.focused = undefined;
         syncBadge();
@@ -2715,8 +2769,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     else outlines.schedule();
     updateBar();
     syncMediaChrome();
-    // The badge may have been on a field that left.
+    // The badge may have been on a field that left, and a sign too.
     syncBadge();
+    queueSigns();
     // The page's fields changed: a sheet row drawn from them redraws.
     readiness.sync();
   }
@@ -3716,8 +3771,10 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   disposer.listen(scanRoot, "cms:change", (event) => {
     const record = event.target instanceof HTMLElement ? byElement.get(event.target) : undefined;
     if (record && isMedia(record)) queueMicrotask(() => describe(record));
-    // Any field's render may move the page under a veil without a scroll or a resize (the frame runs after the write).
+    // Any field's render may move the page under a veil, a sign or a message without a scroll or a resize (the frame
+    // runs after the write).
     veils?.remeasure();
+    signs.remeasure();
   });
   disposer.listen(scanRoot, "mouseout", () => {
     follow.hovered = undefined;
@@ -5236,6 +5293,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     for (const record of fields) record.cleared = previous.get(record.element)?.cleared;
     lists = scanLists(scanRoot);
     groups = scanGroups(scanRoot, groupWarnings);
+    // Every outline just went: the signs go with them, and come back as the fields are dressed.
+    queueSigns();
   }
 
   /** Marks each field editable or locked from what the session knows, and dresses fields and lists while editing. */
@@ -5462,6 +5521,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       renderer?.destroy();
       dropGuard?.set(false);
       veils?.destroy();
+      signs.destroy();
       sheet.close(false);
       toast.clearTimer();
       toast.cancelAnnounce();

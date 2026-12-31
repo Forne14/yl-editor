@@ -327,6 +327,27 @@
   overflow-wrap: anywhere;
 }
 
+/* On each other field that is missing something (#102): a "!" on its top right corner, held inside the window. In the
+   chrome's root, placed through --cms-sign-* (style.setProperty) and never by a transition. Under every other surface
+   of the chrome, which are at --cms-z. */
+:where(.cms-root .cms-sign) {
+  position: fixed;
+  top: var(--cms-sign-top, 0);
+  left: var(--cms-sign-left, 0);
+  z-index: calc(var(--cms-z) - 1);
+  display: grid;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 50%;
+  background: var(--cms-warning);
+  color: var(--cms-bg);
+  font-size: var(--cms-size-sm);
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+}
+
 /* A Publish sheet row's "not ready" block: the host's messages, each with Go to field (#84). */
 :where(.cms-root .cms-readiness) {
   margin-block-start: var(--cms-space-2);
