@@ -117,6 +117,8 @@ import {
   readMediaValue,
   sameMediaValue,
 } from "./media-value.ts";
+import { createPanelWrites } from "./panel-write.ts";
+import { itemPathIn, overlaps, replaces } from "./panel-write-core.ts";
 import { confirmPlan, rowView, type Issue } from "./readiness-core.ts";
 import { createReadiness, focusTarget, type ResolvedIssue } from "./readiness.ts";
 import { ChangesUnavailableError, Session, type Review, type SaveSlot, type SaveState } from "./session.ts";
@@ -406,6 +408,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     element: HTMLElement;
     parent: Node;
     next: Node | null;
+    /** `landings` when it was taken out: what landed since is shown again when it returns. */
+    mark: number;
   }
   /** One removal Undo can put back. */
   interface Removal {
@@ -479,6 +483,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         if (dataRefreshes.has(slot.key)) queueRecheck();
       },
       saved(slot, value) {
+        noteLanded(slot.key, [slot.path]);
         if (destroyed) return;
         for (const record of recordsFor(slot)) {
           record.cleared = undefined;
@@ -521,6 +526,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         conflictToasts.set(slot.id, shown);
       },
       took(document) {
+        noteLanded(document.key);
         readiness.dispatch({ type: "catchUp", key: document.key });
         // That slot's save goes out after the take whatever the widget does, and the widget started from it.
         const open = active;
@@ -541,6 +547,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       },
     },
     base,
+    (key) => panelWrites.holds(key),
   );
 
   const readiness = createReadiness({
@@ -617,13 +624,17 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const popovers: string[] = [];
     if (active && !active.closed) popovers.push(active.slot.id);
     if (opening !== undefined && opening.ticket === openTicket) popovers.push(opening.record.id);
+    // A panel write on its way keeps an overlapping task's outcome untold, as a popover on its field does: it is told
+    // once the write settles (`offerPending`). And its ready value isn't saved over that write (`busy`).
+    const heldByPanel = (entry: { key: string; path: string }) => panelWrites.holds(entry.key, entry.path);
+    popovers.push(...entries.filter(heldByPanel).map((entry) => entry.slotId));
     return {
       destroyed,
       editing,
       popovers,
       sheetOpen: sheet.isOpen,
       errorShowing: toast.showingError,
-      busy: slots.filter(listWriteOnWay).map((entry) => entry.slotId),
+      busy: slots.filter((entry) => listWriteOnWay(entry) || heldByPanel(entry)).map((entry) => entry.slotId),
       gone: slots.filter(addressGone).map((entry) => entry.slotId),
     };
   }
@@ -703,7 +714,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         }
         return;
       case "announce":
-        toast.announce(strings.listBusy);
+        // The core says a ready value waits for a write on its way: a list's, or else a panel's.
+        toast.announce(tasks.holding().some(listWriteOnWay) ? strings.listBusy : strings.saving);
         return;
       case "expireLeaving": {
         const { id } = effect;
@@ -829,8 +841,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
 
   /** The media field a file drag is over now, as the drop guard last said: the badge follows it. */
   let dragOver: FieldRecord | undefined;
-  /** A file dropped on `record` would upload now: editable, and not inside a list waiting for the page. */
-  const takesDrop = (record: FieldRecord) => record.editable && !isBusy(record.element);
+  /** A file dropped on `record` would upload now: editable, no list or panel's write in the way. */
+  const takesDrop = (record: FieldRecord) =>
+    record.editable && !isBusy(record.element) && !panelWrites.holds(record.info.key, record.info.path);
   const dropGuard = renderer
     ? new DropGuard({
         fieldAt(node) {
@@ -1132,6 +1145,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     if (refuseBusy(record.element)) return;
     if (!record.editable) {
       toast.show(record.reason ?? strings.notEditable, "info");
+      return;
+    }
+    // A panel's write to it is on its way (#98): an edit begun now would start from a value about to change.
+    if (panelWrites.holds(record.info.key, record.info.path)) {
+      if (toast.showingError) toast.announce(strings.saving);
+      else toast.show(strings.saving, "saving");
       return;
     }
     revealStacked(record.element);
@@ -2218,6 +2237,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           render(record, valueAtPath({ items: stored }, `items${record.info.path.slice(list.info.path.length)}`), true);
         }
       }
+      showLanded(restore.mark, [restore.element]);
     }
     return true;
   }
@@ -2447,7 +2467,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   }
 
   /** Puts the fetched markup in, every place matched before any is replaced, then dresses only what is new. */
-  function applySwap(pairs: readonly [ListRecord, Element][]): void {
+  function applySwap(pairs: readonly [ListRecord, Element][]): HTMLElement[] {
     // A drag the swap ends is put back and writes nothing: the editor hears why (#68, D6).
     const endsDrag = lists.some(
       (list) => list.dragging() && pairs.some(([target]) => target.element.contains(list.element)),
@@ -2461,6 +2481,48 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       swapped.push(imported);
     }
     if (swapped.length > 0) rescanWithin(swapped, "needs-page");
+    return swapped;
+  }
+
+  // Markup that comes back (#98): a page rendered before a write landed (a swap), or an element taken off the page before
+  // it (Undo), still shows the value from before.
+  // - One rule: whatever puts a value on the page from the session stamps its paths here (a field's save, a panel's
+  //   write, a document taken whole: `took`, `repaint`), and whoever brings older markup in shows the fields stamped since
+  //   again, from the draft (`showLanded`). A field nothing was written to stays as the host rendered it.
+  // - Bound: one number per path written this mount.
+  let landings = 0;
+  /** Per document, the last landing at each path; the whole document's under `WHOLE`. */
+  const landedAt = new Map<string, Map<string, number>>();
+  const WHOLE = "";
+
+  function noteLanded(key: string, paths: readonly string[] = [WHOLE]): void {
+    landings += 1;
+    const known = landedAt.get(key) ?? new Map<string, number>();
+    for (const path of paths) known.set(path, landings);
+    landedAt.set(key, known);
+  }
+
+  /** Shows again the fields inside `within` that a write landed at after `mark` (a reading of `landings`). */
+  function showLanded(mark: number, within: readonly HTMLElement[]): void {
+    for (const [key, known] of landedAt) {
+      const since = [...known].filter(([, landing]) => landing > mark).map(([path]) => path);
+      if (since.length === 0) continue;
+      const show = () => {
+        const payload = session.documents.get(key)?.payload;
+        if (payload === undefined) return false;
+        showWritten(key, since.includes(WHOLE) ? undefined : since, payload, within);
+        return true;
+      };
+      const shown = fields.some(
+        (record) => record.info.key === key && within.some((node) => node.contains(record.element)),
+      );
+      // A refresh that found another editor's version dropped the draft: one read, no retry.
+      if (shown && !show() && !destroyed)
+        void session.document(key).then(
+          () => !destroyed && show(),
+          () => undefined,
+        );
+    }
   }
 
   async function swapOnce(keys: ReadonlySet<string>): Promise<void> {
@@ -2468,6 +2530,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     if (!may("needs-page", "page") || !lists.some((list) => keys.has(list.info.key))) return;
     // One budget for the whole swap: the page and the documents it brings in.
     const signal = AbortSignal.timeout(SWAP_TIMEOUT_MS);
+    const asked = landings;
     const page = await fetchPage(signal);
     if (!may("needs-page", "page")) return;
     await loadArriving(page, signal);
@@ -2475,7 +2538,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     // Read after the fetch: the lists on the page now.
     const { pairs, missing } = matchSwap(page, swapTargets(keys));
     if (missing && may("needs-page", "toast")) showListReload();
-    applySwap(pairs);
+    showLanded(asked, applySwap(pairs));
   }
 
   /**
@@ -2849,6 +2912,29 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     }
   }
 
+  /**
+   * As `settleDataOrder`, for a panel's write inside an item of an `order="data"` list, whether or not the field is on
+   * the page. `payload` names the item when the path counts it by index.
+   */
+  function settlePanelOrder(key: string, paths: readonly string[], payload: unknown): void {
+    if (!editing || destroyed) return;
+    for (const path of paths) {
+      for (const list of lists) {
+        const { info } = list;
+        if (info.order !== "data" || info.key !== key || list.nested || list.detach === undefined) continue;
+        const itemPath = itemPathIn(path, info.path);
+        const itemKey = itemPath === undefined ? undefined : itemKeyOf(valueAtPath(payload, itemPath));
+        if (itemKey === undefined) continue;
+        const item = itemByKey(list, itemKey)?.element;
+        const slotId = `${key}:${path}`;
+        const field = fields.find((record) => record.id === slotId && item?.contains(record.element))?.element;
+        dataRefreshes.set(key, { slotId, listId: list.id, itemKey, element: field ?? item ?? list.element });
+        queueRecheck();
+        return;
+      }
+    }
+  }
+
   function queueRecheck(): void {
     if (recheckQueued || dataRefreshes.size === 0) return;
     recheckQueued = true;
@@ -2913,6 +2999,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const versions = versionsWithin(targets);
     refreshing.add(key);
     let page: Document | undefined;
+    const asked = landings;
     try {
       page = await fetchPage();
     } finally {
@@ -2953,7 +3040,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const copy = shown ? copiesOf(wanted.listId).indexOf(shown.list) : -1;
     const before = shown ? shown.list.items.indexOf(shown.item) : -1;
     const hadFocus = shown?.element !== undefined && document.activeElement === shown.element;
-    applySwap(pairs);
+    showLanded(asked, applySwap(pairs));
     const fresh = copiesOf(wanted.listId)[copy];
     const moved = itemByKey(fresh, wanted.itemKey);
     if (!fresh || !moved) return;
@@ -3229,7 +3316,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       if (!element?.parentNode || item.itemKey === undefined) continue;
       let next = element.nextSibling;
       while (next instanceof Element && next.classList.contains("cms-root")) next = next.nextSibling;
-      places.set(each.element, { key: item.itemKey, element, parent: element.parentNode, next });
+      places.set(each.element, { key: item.itemKey, element, parent: element.parentNode, next, mark: landings });
     }
     let dropped: string[] = [];
     const outcome = await listWriteAndSettle(
@@ -4771,6 +4858,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     // A catch-up landing (list-landing.ts). After `destroy()` only the content: no widget, field state or page request
     // (#68, review round 2).
     const fieldState = may("caught-up", "field-state");
+    noteLanded(key);
     for (const record of fields) {
       if (record.info.key !== key || session.committedValue(key, record.info.path)) continue;
       if (fieldState && active?.record === record) {
@@ -4841,6 +4929,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         // Scheduled, not published: the draft is still this session's change until it goes live.
         if (at !== undefined) session.applyWrite(expectedVersion, written);
         else session.settle(key, written);
+        // The sheet reviewed another editor's version: a panel's text read before it is behind (`basedOn`).
+        if (expectedVersion !== undefined && expectedVersion !== known) session.tookForeign(key, expectedVersion);
         // The sheet showed a change this page hasn't: the session is at that version now, so the page must be too.
         if (expectedVersion !== known) repaint(key, written.payload, false);
         updateBar();
@@ -5016,8 +5106,90 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     if (editing) attachRecord(record);
   }
 
+  /** Shows a panel's landed write in the fields it overlaps (all of the document's without `paths`), or those inside `within`. */
+  function showWritten(
+    key: string,
+    paths: readonly string[] | undefined,
+    payload: unknown,
+    within?: readonly HTMLElement[],
+  ): void {
+    for (const record of fields) {
+      const { info } = record;
+      if (info.key !== key || (paths && !paths.some((path) => overlaps(path, info.path)))) continue;
+      if (within && !within.some((node) => node.contains(record.element))) continue;
+      // A Retry or Keep mine queued behind it shows its own value, and wins.
+      if (active?.record === record || session.committedValue(key, info.path)) continue;
+      render(record, valueAtPath(payload, info.path), true);
+      showField(record, session.slot(key, info.path).state);
+    }
+  }
+
+  // The page's side of a panel write (#98). The rules, and what may run after `destroy()`, are panel-write-core.ts's:
+  // it asks for nothing here but `repaint` and `dropFailed` then, and `repaint` writes only content.
+  const panelWrites = createPanelWrites({
+    client,
+    session,
+    page: (key) => ({
+      loaded: session.documents.has(key),
+      lists: lists.filter((list) => list.info.key === key).map((list) => list.info.path),
+      ...(active && !active.closed ? { open: active.record.info } : {}),
+      ...(opening?.ticket === openTicket ? { opening: opening.record.info } : {}),
+    }),
+    commitOpen() {
+      const focused = document.activeElement;
+      closeActive(false, true);
+      // A widget that commits hands focus to its field: it stays in the panel instead (it had left the widget).
+      if (focused instanceof HTMLElement && focused !== document.body && focused.isConnected) {
+        if (document.activeElement !== focused) focused.focus({ preventScroll: true });
+      }
+    },
+    giveUpOpening() {
+      openTicket += 1;
+    },
+    saving: () => void toast.show(strings.saving, "saving"),
+    guarded,
+    dropFailed(key, paths) {
+      // The landing's own toast replaces a Retry; a conflict's toast is known by its token, and goes with it.
+      for (const id of session.clearFailed(key, (path) => paths.some((written) => replaces(written, path)))) {
+        const shown = conflictToasts.get(id);
+        conflictToasts.delete(id);
+        if (shown !== undefined && !destroyed) toast.hideIf(shown);
+      }
+    },
+    repaint(what, key, paths, payload) {
+      if (what === "document") {
+        repaint(key, payload, false);
+        return;
+      }
+      noteLanded(key, paths);
+      showWritten(key, paths, payload);
+    },
+    listsLanded(key, paths) {
+      for (const path of paths) listLanded(key, path);
+    },
+    askAgain: (key) => readiness.dispatch({ type: "save", key }),
+    dataOrder: settlePanelOrder,
+    saved: () => void toast.show(strings.saved, "saved"),
+    forgetUndo: forgetRemovals,
+    toast(what, key, error) {
+      const message =
+        what === "conflict"
+          ? format(strings.panelConflict, { key })
+          : format(strings.saveFailed, { message: errorMessage(error, strings) });
+      toast.show(message, "error");
+    },
+    recheck() {
+      queueRecheck();
+      queueMicrotask(offerPending);
+      updateBar();
+    },
+  });
+
   const api: EditorApi = {
     documents: () => session.documents,
+    document: panelWrites.document,
+    writeField: panelWrites.writeField,
+    writeFields: panelWrites.writeFields,
     async publish(key, publishOptions) {
       try {
         await publish(key, publishOptions?.at);
@@ -5103,6 +5275,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       // An open widget's own commit is kept (the rule for open widgets); then every running task is aborted and every
       // ready value dropped, writing nothing (rule 7).
       closeActive(false, true);
+      // Panel writes already called go on; from here a new one is refused.
+      panelWrites.destroy();
       lifecycleStep({ type: "destroy" });
       readiness.destroy();
       renderer?.destroy();

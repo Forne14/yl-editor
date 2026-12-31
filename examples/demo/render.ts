@@ -99,6 +99,8 @@ export interface RenderOptions {
   video?: boolean;
   /** Render the `stories/atlas` cover fields, whose publish rule needs them and a category the page doesn't show (`?publishrule=1`). */
   publishrule?: boolean;
+  /** Add the host's SEO panel to the bar (`?seo=1`). */
+  seo?: boolean;
   /** The renders of the media ids on the page, resolved by the store at page render. */
   renders?: ReadonlyMap<string, MediaRender>;
   /** `mountEditor({ media: { jobTimeoutMs } })` (`?mediaJobTimeout=`), so a spec can reach the give-up. */
@@ -318,6 +320,7 @@ export function renderPage(documents: PageDocuments, options: RenderOptions): st
         "data-actor-label": `Editing as ${ROLE_LABELS[options.session.role]}`,
         ...(options.scheduling ? { "data-scheduling": "1" } : {}),
         ...(options.richtextFallback ? { "data-richtext": "fallback" } : {}),
+        ...(options.seo ? { "data-seo": "1" } : {}),
         ...(options.mediaJobTimeoutMs !== undefined
           ? { "data-media-job-timeout": String(options.mediaJobTimeoutMs) }
           : {}),

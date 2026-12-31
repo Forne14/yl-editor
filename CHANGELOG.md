@@ -7,6 +7,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Panels can save fields through the editor (#98): `EditorApi.writeField(key, path, value, options?)` and
+  `EditorApi.writeFields(key, entries, options?)`. The change counts in Publish, Discard and the change counter, the
+  editor's next save doesn't conflict with it, and fields on the page bound to the same path repaint. The promise
+  rejects when nothing was saved, and the panel keeps its text. The new `EditorApi.document(key)` reads the draft, and
+  the `basedOn` option (`PanelWriteOptions`) refuses a save made from values older than someone else's change. They
+  write fields of documents the page has loaded, not whole lists shown on the page. New `defaultStrings` key:
+  `panelConflict`. A host that builds its own `EditorApi` object, in a test for example, must add the three methods. See
+  `docs/chrome.md` → Panels.
+
 ### Fixed
 
 - An item's toolbar can be reached with the pointer, and only one shows at a time (#105). An item in a list now counts
@@ -16,6 +27,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   toolbar that hovering brought up. A tap that brings a toolbar up doesn't also press the button that appears under it.
   On a touch screen, opening an item's actions closes the open ones of any other list.
   No new exports, attributes or strings for hosts. See `docs/chrome.md` → Lists.
+- A field inside a list no longer goes back to its old text after a save (#98). When a list was redrawn from a page
+  rendered before the save, or Undo brought an item back, a field of another document in it could show the old value
+  while the draft held the new one.
 
 ## [2.1.0] - 2026-12-30
 

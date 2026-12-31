@@ -16,6 +16,7 @@ export type {
   FieldInfo,
   ListOptions,
   Panel,
+  PanelWriteOptions,
   StatusKind,
   Widget,
   WidgetContext,

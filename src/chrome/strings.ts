@@ -11,6 +11,7 @@ const base = {
   actionFailed: "{action} failed for {key}: {message}",
   actionConflict:
     "{action} did nothing: {key} has changed since this page loaded. The page now shows the latest version.",
+  panelConflict: "Not saved: {key} changed since this page loaded. The page now shows the latest version.",
   publishConflict:
     "{key} changed since you reviewed it, so it was not published. Review the changes and confirm again.",
   reviewChanges: "Review changes",

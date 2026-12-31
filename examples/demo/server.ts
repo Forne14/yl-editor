@@ -284,6 +284,7 @@ async function renderHome(request: Request, tenant: Tenant): Promise<Response> {
   const media = url.searchParams.get("media") === "1";
   const video = url.searchParams.get("video") === "1";
   const publishrule = url.searchParams.get("publishrule") === "1";
+  const seo = url.searchParams.get("seo") === "1";
   // The only accepted value; it picks a stylesheet from a fixed list and is never put into the page as given.
   const theme = url.searchParams.get("theme") === "editorial" ? ("editorial" as const) : undefined;
   const [home, about, settings, team, crew, stackDoc, gallery, projects, story, cover, ...projectCards] =
@@ -338,6 +339,7 @@ async function renderHome(request: Request, tenant: Tenant): Promise<Response> {
         media,
         video,
         publishrule,
+        seo,
         ...(theme ? { theme } : {}),
         renders,
         ...(Number.isFinite(timeout) && timeout > 0 ? { mediaJobTimeoutMs: timeout } : {}),

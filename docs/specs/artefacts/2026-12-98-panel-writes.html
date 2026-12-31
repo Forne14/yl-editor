@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Panel writes decisions</title>
+    <meta
+      name="claude:search"
+      content="Decision page for issue 98 of a website editor: how a side panel saves fields through the editor. Shows test results for today's workaround and two designs, then eight questions with options, a recommendation, and a button that copies the answers."
+    />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;700&display=swap"
+    />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: light-dark(#fff, #1a1a19);
+        --ink: light-dark(#111, #f1f1ee);
+        --mute: light-dark(#55554f, #b5b5ad);
+        --plane: light-dark(#e6e6e2, #2a2a28);
+        --line: light-dark(#b9b9b2, #4b4b47);
+        --bad: light-dark(#b3261e, #ff9d94);
+      }
+      :root[data-theme="light"] {
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          16px/1.55 "Hanken Grotesk",
+          system-ui,
+          sans-serif;
+        overflow-x: clip;
+      }
+      .band {
+        padding: clamp(28px, 4vw, 56px) max(5vw, 16px);
+      }
+      .in {
+        max-width: 1080px;
+        margin: auto;
+      }
+      .plane {
+        background: var(--plane);
+      }
+      h1 {
+        font-size: clamp(30px, 5vw, 46px);
+        line-height: 1.05;
+        font-weight: 500;
+        margin: 0 0 14px;
+        max-width: 20ch;
+      }
+      h2 {
+        font-size: 25px;
+        line-height: 1.2;
+        font-weight: 500;
+        margin: 0 0 8px;
+      }
+      p {
+        max-width: 68ch;
+        margin: 0 0 12px;
+      }
+      .m {
+        color: var(--mute);
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 15px;
+      }
+      th,
+      td {
+        text-align: start;
+        vertical-align: top;
+        padding: 10px 12px 10px 0;
+        border-top: 1px solid var(--line);
+      }
+      th {
+        font-weight: 700;
+        border-top: 0;
+      }
+      td.b {
+        color: var(--bad);
+        font-weight: 700;
+      }
+      code {
+        font-size: 0.92em;
+        overflow-wrap: anywhere;
+      }
+      fieldset {
+        border: 0;
+        border-top: 2px solid var(--ink);
+        margin: 0 0 44px;
+        padding: 18px 0 0;
+      }
+      legend {
+        float: left;
+        width: 100%;
+        padding: 0;
+        font-size: 22px;
+        line-height: 1.25;
+        font-weight: 500;
+        margin-bottom: 6px;
+      }
+      legend + * {
+        clear: both;
+      }
+      label.o {
+        display: grid;
+        grid-template-columns: 24px 1fr;
+        gap: 10px;
+        padding: 14px;
+        margin-top: 8px;
+        border: 1px solid var(--line);
+        cursor: pointer;
+      }
+      label.o:has(:checked) {
+        outline: 3px solid var(--ink);
+        outline-offset: -1px;
+      }
+      label.o:focus-within {
+        background: var(--plane);
+      }
+      .o input {
+        width: 20px;
+        height: 20px;
+        margin: 3px 0 0;
+        accent-color: var(--ink);
+      }
+      .o b {
+        display: block;
+      }
+      .rec {
+        background: #ffe600;
+        color: #111;
+        padding: 1px 7px;
+        font-size: 13px;
+        font-weight: 700;
+        margin-inline-start: 6px;
+        white-space: nowrap;
+      }
+      .toast {
+        display: inline-block;
+        background: light-dark(#fff, #1b1d24);
+        color: light-dark(#16181d, #f3f4f8);
+        border-inline-start: 3px solid #c62f2f;
+        box-shadow: 0 4px 18px #0003;
+        border-radius: 8px;
+        padding: 9px 14px;
+        margin-top: 8px;
+        font:
+          15px/1.4 system-ui,
+          sans-serif;
+      }
+      textarea {
+        width: 100%;
+        min-height: 90px;
+        font: 16px/1.5 inherit;
+        padding: 10px;
+        background: var(--bg);
+        color: var(--ink);
+        border: 1px solid var(--line);
+      }
+      button {
+        font:
+          700 16px "Hanken Grotesk",
+          system-ui,
+          sans-serif;
+        min-height: 46px;
+        padding: 0 22px;
+        background: var(--ink);
+        color: var(--bg);
+        border: 0;
+        cursor: pointer;
+      }
+      button:focus-visible {
+        outline: 3px solid #2a6fdb;
+        outline-offset: 2px;
+      }
+      li {
+        margin-bottom: 7px;
+        max-width: 72ch;
+      }
+      @media (max-width: 600px) {
+        table {
+          font-size: 14px;
+        }
+        .stack thead {
+          display: none;
+        }
+        .stack tr {
+          display: grid;
+          padding-block: 10px;
+          border-top: 1px solid var(--line);
+        }
+        .stack td {
+          border: 0;
+          padding: 2px 0;
+        }
+        .stack td:not(:first-child)::before {
+          content: attr(data-l) ": ";
+          color: var(--mute);
+          font-weight: 400;
+        }
+        .stack td:first-child {
+          font-weight: 700;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="band plane">
+      <div class="in">
+        <h1>How a panel saves through the editor</h1>
+        <p>
+          Issue #98 lets a panel, such as the portfolio’s SEO panel, save fields so that they count in Publish. Eight
+          answers are needed before the build. The recommended ones are already selected: change what you disagree with,
+          then copy the answers at the end.
+        </p>
+      </div>
+    </header>
+    <section class="band">
+      <div class="in">
+        <h2>What happened when I ran it</h2>
+        <p class="m">
+          A throwaway build of two designs on 30 December, against a stand-in server in a simulated browser. “Page’s
+          queue” treats a panel save like a field typed on the page. “One action” sends one write and answers yes or no.
+        </p>
+        <table class="stack" id="res">
+          <thead>
+            <tr>
+              <th>Story</th>
+              <th>Portfolio today</th>
+              <th>Page’s queue</th>
+              <th>One action</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <p style="margin-top: 16px">
+          I recommend <b>one action</b>, with rules that close its three bad rows. The queue design tells the panel
+          “saved” when the server refused, so a panel could never trust it.
+        </p>
+      </div>
+    </section>
+    <main class="band">
+      <div class="in">
+        <h2 style="margin-bottom: 28px">The questions</h2>
+        <form id="f"></form>
+        <label for="note"><b>Anything else</b></label
+        ><textarea id="note"></textarea>
+        <p style="margin-top: 14px">
+          <button type="button" id="copy">Copy answers</button> <span id="said" role="status"></span>
+        </p>
+        <textarea id="answers-o" readonly hidden aria-label="Your answers"></textarea>
+      </div>
+    </main>
+    <section class="band plane">
+      <div class="in">
+        <h2>Rules that come with the recommended answers</h2>
+        <p>
+          Question 8 covers these. The full tables are in <code>docs/specs/2026-12-98-panel-writes-policy.md</code>.
+        </p>
+        <ul>
+          <li>No automatic retries. One press sends one write.</li>
+          <li>
+            A save goes on if the panel closes, or if the editor presses Done. Publish and Discard pressed after it wait
+            for it.
+          </li>
+          <li>While a panel save is on its way, the same field on the page doesn’t open and says “Saving…”.</li>
+          <li>
+            If the same field had an unsaved value on the page, the panel’s save replaces it. If only part of it was
+            written, the unsaved value stays.
+          </li>
+          <li>
+            If the editor presses Retry on the page after the panel’s Save, the page’s value wins, because it came
+            later.
+          </li>
+          <li>Focus stays in the panel. Fields on the page bound to the same path repaint.</li>
+          <li>If the panel is closed after a refused save, its text is gone, unless the panel keeps it.</li>
+          <li>
+            <code>writeFields</code> saves several fields together or none. On a store without it, it fails and never
+            splits the save.
+          </li>
+        </ul>
+      </div>
+    </section>
+    <script>
+      {
+        const R = [
+          ["Changes counted after the save", "0, even after a refresh", "1", "1"],
+          ["Page edit right after", "!False conflict, not saved", "Saved", "Saved"],
+          ["Server refuses the text", "Panel’s own message", "!Panel is told it saved", "Panel is told no"],
+          [
+            "Someone else changed the page",
+            "Panel’s own message",
+            "!Panel is told it saved",
+            "Panel is told, page updates, saving again works",
+          ],
+          ["Page edit made just after the panel’s save", "Not run", "Kept", "!Lost (fixed by question 4)"],
+          [
+            "Panel text older than someone’s change",
+            "Not run",
+            "!Overwrites it unseen",
+            "!Overwrites it unseen (fixed by question 5)",
+          ],
+          [
+            "Document the page hasn’t loaded",
+            "Not run",
+            "!No version check, not counted",
+            "!No version check, not counted (fixed by question 1)",
+          ],
+        ];
+        const H = ["", "Portfolio today", "Page’s queue", "One action"];
+        document.querySelector("#res tbody").innerHTML = R.map(
+          (r) =>
+            "<tr>" +
+            r
+              .map((c, i) => `<td data-l="${H[i]}"${c[0] == "!" ? ' class="b"' : ""}>${c.replace(/^!/, "")}</td>`)
+              .join("") +
+            "</tr>",
+        ).join("");
+        const Q = [
+          [
+            "How much can a panel write in this version?",
+            "Six of the review’s 15 findings came from the two wider cases.",
+            [
+              [
+                "Fields of documents the page has loaded",
+                "Not whole lists shown on the page, and not other documents. Those calls fail with a clear message to the developer. Covers the SEO panel, and can be widened later without a break.",
+              ],
+              [
+                "Everything",
+                "Also whole lists on the page and documents that aren’t on it. Needs a page refetch that waits for open fields, an extra load per document, and a fix to what a reload remembers. More to build and more to go wrong.",
+              ],
+            ],
+          ],
+          [
+            "What does a panel see while a save is on its way?",
+            "",
+            [
+              [
+                "A promise, and the bar’s usual “Saving…” and “Draft saved”",
+                "The panel awaits the call and shows its own busy state if it wants one.",
+              ],
+              [
+                "The same, plus a quiet option",
+                "The panel can turn the bar’s messages off and speak for itself. Avoids two messages, but a careless panel can save in silence.",
+              ],
+              [
+                "A live state the panel subscribes to",
+                "Queued, saving, saved, failed. More API, and it says nothing the promise doesn’t.",
+              ],
+            ],
+          ],
+          [
+            "The save is refused, or someone else changed the document. Who keeps the text?",
+            "",
+            [
+              [
+                "The panel",
+                "Nothing is saved, the page shows the latest version, the message says so, and the panel is told. The editor checks and saves again.",
+              ],
+              [
+                "The editor bar",
+                "As for a page field: Retry, or Keep mine and Take theirs. The message can outlive the panel, and Take theirs can’t update the panel’s own inputs.",
+              ],
+            ],
+          ],
+          [
+            "The same field is open on the page when the panel saves",
+            "",
+            [
+              [
+                "The page edit is saved first, then the panel’s value wins",
+                "The last press wins, and the page shows the result. The field can’t be opened until the save is done.",
+              ],
+              [
+                "Ask: Keep mine or Take theirs",
+                "The editor is asked to choose between two values they typed themselves.",
+              ],
+              ["Refuse the panel’s save", "Safe, but the editor has to close the field and press Save again."],
+            ],
+          ],
+          [
+            "The panel’s text is older than someone else’s change",
+            "For example, the panel opens, a colleague changes the SEO title, and the page picks that up before Save is pressed.",
+            [
+              [
+                "Let the panel say which version it read",
+                "Adds an optional basedOn to the save, and api.document(key) to read through the editor. An out-of-date save is refused. Without basedOn, it behaves like the next option.",
+              ],
+              [
+                "Leave it to the panel",
+                "Less API. A panel that doesn’t check overwrites the colleague’s change, and nobody is told.",
+              ],
+            ],
+          ],
+          [
+            "Should panels also get list operations (arrayOp)?",
+            "",
+            [
+              [
+                "Not in this ticket",
+                "No panel needs it. Add, move and remove bring Undo, page redraw and upload rules with them. It can be added later.",
+              ],
+              ["Yes, now", "Roughly the “Everything” scope of question 1, plus Undo."],
+            ],
+          ],
+          [
+            "What does the editor read after a conflict?",
+            "New text. A refusal uses the existing “Not saved: …” message.",
+            [
+              [
+                "Say what to do next",
+                "<span class=toast>Not saved: this page’s content changed since you opened it. Check the latest version, then save again.</span>",
+              ],
+              [
+                "Name the document",
+                "<span class=toast>Not saved: projects/coxoe changed since this page loaded. The page now shows the latest version.</span>",
+              ],
+              [
+                "Reuse today’s wording for other actions",
+                "<span class=toast>Save did nothing: projects/coxoe has changed since this page loaded. The page now shows the latest version.</span>",
+              ],
+            ],
+          ],
+          [
+            "The rules listed below",
+            "",
+            [
+              ["Approve them as written", ""],
+              ["Change something", "Say what in the box."],
+            ],
+          ],
+        ];
+        const f = document.getElementById("f");
+        f.innerHTML = Q.map(
+          (q, i) =>
+            `<fieldset><legend>${i + 1}. ${q[0]}</legend>${q[1] ? `<p class="m">${q[1]}</p>` : "<div></div>"}${q[2].map((o, j) => `<label class="o"><input type="radio" id="q${i + 1}${"abc"[j]}" name="q${i + 1}" value="${"ABC"[j]}"${j ? "" : " checked"}><span><b>${"ABC"[j]}. ${o[0]}${j ? "" : '<span class="rec">Recommended</span>'}</b>${o[1]}</span></label>`).join("")}</fieldset>`,
+        ).join("");
+        f.addEventListener("submit", (e) => e.preventDefault());
+        document.getElementById("copy").addEventListener("click", async () => {
+          const n = document.getElementById("note").value.trim();
+          const t =
+            "#98 (panel writes) answers:\n" +
+            Q.map((q, i) => {
+              const v = f.elements["q" + (i + 1)].value;
+              return `${i + 1}. ${v}: ${q[2]["ABC".indexOf(v)][0]}`;
+            }).join("\n") +
+            (n ? "\nNote: " + n : "");
+          const s = document.getElementById("said"),
+            o = document.getElementById("answers-o");
+          try {
+            await navigator.clipboard.writeText(t);
+            s.textContent = "Copied. Paste it in the chat.";
+          } catch {
+            o.hidden = false;
+            o.value = t;
+            o.select();
+            s.textContent = "Copy the text below.";
+          }
+        });
+      }
+    </script>
+    <script type="module">
+      const h = self.claude?.hot,
+        $ = (i) => document.getElementById(i),
+        v = (e) => (/checkbox|radio/.test(e.type) ? e.checked : e.value),
+        was = {},
+        t = {},
+        L = new Promise((r) => addEventListener("DOMContentLoaded", r)).then(() =>
+          document.querySelectorAll("input,textarea,select").forEach((e) => {
+            if (
+              /^[cr]|-o/.test(e.type) ||
+              !/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(
+                ["", e.type, e.id, e.name, e.autocomplete, e.ariaLabel, e.placeholder, e.labels?.[0]?.textContent, ""]
+                  .join()
+                  .replace(/[A-Z]+/g, (c) => " " + c),
+              )
+            )
+              was[e.id] = v(e);
+          }),
+        );
+      let n = 0;
+      for (const x of ["keydown", "pointerdown"]) addEventListener(x, (e) => e.isTrusted && (n = 0), true);
+      addEventListener(
+        "input",
+        (e) => {
+          t[e.target.id] = 1;
+          h?.snapshot(() => ({
+            _: Object.keys(t)
+              .filter((i) => i in was && $(i))
+              .map((i) => [i, was[i], v($(i))]),
+            n: n + 1,
+          }));
+        },
+        true,
+      );
+      h?.ready(async (d) => {
+        await L;
+        if ((n = d.n | 0) < 9)
+          d._?.forEach(([i, a, b]) => {
+            const e = $(i),
+              c = e && v(e);
+            if (e && was[i] === a && c !== b)
+              if (b === !!b) e.click();
+              else if (((e.value = b), e.value !== b)) e.value = c;
+              else for (const x of ["input", "change"]) e.dispatchEvent(new Event(x, { bubbles: true }));
+          });
+      });
+    </script>
+  </body>
+</html>

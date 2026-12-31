@@ -98,12 +98,22 @@ export class Session {
   private readonly writes = new Map<string, number>();
   /** The newest `documentForPublish` per key: an older one still in flight touches nothing. */
   private readonly reads = new Map<string, number>();
+  /**
+   * Per document, the version of the last one that holds another editor's change, for a panel write's `basedOn` (#98):
+   * the first load, a newer version found by `load`, a document taken from a 409, a summary taken without one, and the
+   * version this session wrote on top of without having held it (`tookForeign`). This session's own writes never move
+   * it. `load` can read an own write before its answer lands: `over` is what stood before a `load` recorded, and the
+   * answer to an own write of that version, or an older one, puts it back (`adopt`). Bound: one per document, gone with it.
+   */
+  private readonly foreign = new Map<string, { version: number; over?: number }>();
   private readonly storageKey: string;
 
+  /** `panelWriting`: whether a panel write to the document is on its way (panel-write.ts owns that). */
   constructor(
     private readonly client: ContentClient,
     private readonly events: SessionEvents,
     base: string,
+    private readonly panelWriting: (key: string) => boolean = () => false,
   ) {
     this.storageKey = STORAGE_PREFIX + base;
   }
@@ -123,12 +133,17 @@ export class Session {
         // Its cached read goes with it: if it comes back, `document` reads it afresh rather than an answer from before.
         this.documents.delete(key);
         this.fetched.delete(key);
+        this.foreign.delete(key);
         continue;
       }
       let existing = this.documents.get(key);
       if (existing && summary.version < existing.version) {
         existing.access = { edit: summary.access.edit === true, publish: summary.access.publish === true };
         continue;
+      }
+      if (existing?.version !== summary.version) {
+        const over = this.foreign.get(key)?.version;
+        this.foreign.set(key, { version: summary.version, ...(existing && over !== undefined ? { over } : {}) });
       }
       if (existing && existing.version !== summary.version) {
         // Someone wrote since we last looked: what we cached is stale.
@@ -223,7 +238,7 @@ export class Session {
   }
 
   /**
-   * Runs a lifecycle write (publish, discard, unpublish, restore a revision) on the document's write chain, after
+   * Runs a lifecycle write (publish, discard, unpublish, restore a revision) or a panel write on the document's chain, after
    * every field write queued before it. `task` applies its own result before it returns, because the chain releases when
    * it settles: a field save queued behind it reads `version` the moment it does. A failure is the caller's; it does not
    * stall the chain.
@@ -283,14 +298,21 @@ export class Session {
     return slot.state === "failed" ? { value: slot.failedValue } : undefined;
   }
 
-  /** The document's content was just replaced, so its failed saves are gone: nothing to retry or resend. */
-  clearFailed(key: string): void {
+  /**
+   * The document's content was just replaced, at the paths `only` accepts, so its failed saves there are gone: nothing
+   * to retry or resend. One already queued again (Retry, Keep mine) is no longer failed, and stays. Returns the ids of
+   * the slots it cleared.
+   */
+  clearFailed(key: string, only: (path: string) => boolean = () => true): string[] {
+    const cleared: string[] = [];
     for (const slot of this.slots.values()) {
-      if (slot.key !== key || slot.state !== "failed") continue;
+      if (slot.key !== key || slot.state !== "failed" || !only(slot.path)) continue;
+      cleared.push(slot.id);
       slot.failedValue = undefined;
       this.setConflict(slot, undefined);
       this.setState(slot, "idle");
     }
+    return cleared;
   }
 
   /**
@@ -394,6 +416,7 @@ export class Session {
       this.fetched.delete(key);
       state.payload = undefined;
       state.scheduledAt = null;
+      this.tookForeign(key, summary.version);
     }
     // Taken whatever its order: it is the server's word after the conflict (a document recreated restarts at 1).
     state.version = summary.version;
@@ -419,9 +442,8 @@ export class Session {
   }
 
   /**
-   * Accept the other edit. Returns the payload of the document the hold stands against, which `take` has made the one
-   * the session stands on for this hold (`take` re-points every hold of the key), so the caller can repaint the field
-   * from it.
+   * Accept the other edit. Returns the payload the session stands on now, so the caller can repaint the field from it:
+   * the held document's when it is taken, else that of this session's own later write.
    */
   takeTheirs(slot: SaveSlot): unknown {
     const current = slot.conflict;
@@ -430,7 +452,8 @@ export class Session {
     this.setConflict(slot, undefined);
     slot.failedValue = undefined;
     this.setState(slot, "idle");
-    return current?.payload;
+    // Not taken: the session's own writes have passed the hold, and the page shows what they left.
+    return current && !taken ? (this.documents.get(slot.key)?.payload ?? current.payload) : current?.payload;
   }
 
   /**
@@ -454,6 +477,7 @@ export class Session {
    */
   private take(document: WireDocument): void {
     this.adopt(document);
+    this.tookForeign(document.key, document.version);
     for (const slot of this.slots.values()) {
       if (slot.key !== document.key || !slot.conflict) continue;
       if (!slot.conflictCaughtUp && slot.conflict.version > document.version) continue;
@@ -480,6 +504,7 @@ export class Session {
       state.publishedAt = null;
       state.scheduledAt = null;
       this.fetched.delete(key);
+      this.foreign.delete(key);
       this.noteWrite(key);
     }
     state.touched = false;
@@ -491,6 +516,11 @@ export class Session {
   adopt(document: WireDocument): void {
     this.noteWrite(document.key);
     this.fetched.set(document.key, Promise.resolve(document));
+    const foreign = this.foreign.get(document.key);
+    // `load` read this session's own write before its answer: nobody else's change is in it. Or it read a later one, and
+    // the session is back behind that: the next write's 409 brings it.
+    if (foreign?.over !== undefined && foreign.version >= document.version)
+      this.foreign.set(document.key, { version: foreign.over });
     const state = this.documents.get(document.key);
     if (!state) return;
     state.version = document.version;
@@ -506,13 +536,42 @@ export class Session {
    * version leaves the review behind, and the publish then conflicts, because something unreviewed lies between them.
    */
   applyWrite(expected: number | undefined, document: WireDocument): void {
-    const review = this.reviews.get(document.key);
-    if (review && expected !== undefined && review.version === expected) review.version = document.version;
+    this.advanceReview(expected, document);
     this.adopt(document);
   }
 
-  /** Whether a field save of the document is queued or on the wire. Its document may not be `touched` yet. */
+  private advanceReview(expected: number | undefined, document: WireDocument): void {
+    const review = this.reviews.get(document.key);
+    if (review && expected !== undefined && review.version === expected) review.version = document.version;
+  }
+
+  /**
+   * As `applyWrite`, for a write sent with `expected`, a version newer than the session held (a panel's `basedOn`): the
+   * answer holds another editor's change too, so it is taken as theirs is. Their last version is `expected`, not the
+   * answer's: what lies between is this write alone.
+   */
+  applyForeignWrite(expected: number, document: WireDocument): void {
+    this.advanceReview(expected, document);
+    this.take(document);
+    this.tookForeign(document.key, expected);
+  }
+
+  /** The document as of `version` holds another editor's change, and the session stands on it, or past it, now. */
+  tookForeign(key: string, version: number): void {
+    if (this.documents.has(key)) this.foreign.set(key, { version });
+  }
+
+  /** The version of the last document taken from another editor (see `foreign`). */
+  foreignVersion(key: string): number | undefined {
+    return this.foreign.get(key)?.version;
+  }
+
+  /**
+   * Whether a field save or a panel write of the document is queued or on the wire. Its document may not be `touched`
+   * yet. Never true with nothing on the document's chain, so a loop of `pending` while it holds ends.
+   */
   isSaving(key: string): boolean {
+    if (this.panelWriting(key)) return true;
     for (const slot of this.slots.values()) if (slot.key === key && (slot.pending || slot.sending)) return true;
     return false;
   }

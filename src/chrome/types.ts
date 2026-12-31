@@ -121,12 +121,40 @@ export interface Widget {
 /** The tone of a status message in the bar: `info`, `saving`, `saved` or `error`. */
 export type StatusKind = "info" | "saving" | "saved" | "error";
 
+/** Options of `EditorApi.writeField` and `writeFields`. */
+export interface PanelWriteOptions {
+  /**
+   * The version the panel's values came from (`version` of what `document(key)` gave). If the page has taken another
+   * editor's document since, the write is refused as a `conflict` and nothing is sent. Without it only the version the
+   * page holds is checked, so text read before another editor's change can overwrite that change.
+   */
+  basedOn?: number;
+}
+
 /**
- * What the chrome lets a panel or the host do: read documents, publish, discard, unpublish, restore, refresh and say
- * something in the bar.
+ * What the chrome lets a panel or the host do: read and write documents, publish, discard, unpublish, restore, refresh
+ * and say something in the bar.
  */
 export interface EditorApi {
   documents(): ReadonlyMap<string, DocumentState>;
+  /**
+   * A copy of the draft as the page holds it, after every write already queued for it. Its `version` is what `basedOn`
+   * takes. Rejects with `not_found` for a document the page hasn't loaded.
+   */
+  document(key: string): Promise<WireDocument>;
+  /**
+   * Writes one field of a document the page has loaded into its draft, through the page's own save queue: it counts as
+   * a change, the page shows it, and the bar says so. Resolves once it is stored and shown. Otherwise nothing was
+   * written and it rejects, with a `ContentRequestError` or with what `fetch` threw; the panel keeps its text and saves
+   * again if the editor asks. A list on the page, or a whole item of one, is refused (`bad_request`); a field inside an
+   * item is fine. See docs/chrome.md.
+   */
+  writeField(key: string, path: string, value: unknown, options?: PanelWriteOptions): Promise<void>;
+  /**
+   * `writeField` for several paths in one step, all or nothing. A store without `writeFields` rejects with
+   * `route_not_found`.
+   */
+  writeFields(key: string, entries: { path: string; value: unknown }[], options?: PanelWriteOptions): Promise<void>;
   /**
    * Publishes now, or with `at` (an ISO datetime with offset) schedules the draft. Works whatever `scheduling` says.
    * Sends the version this session knows; rejects with a `conflict` if the document has moved on, and publishes nothing.

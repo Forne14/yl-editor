@@ -33,6 +33,14 @@ describe("value list strings (#68)", () => {
   });
 });
 
+describe("panel write strings (#98)", () => {
+  test("a conflict names the document, in the ruled words (Q7 B)", () => {
+    expect((defaultStrings as Record<string, string>)["panelConflict"]).toBe(
+      "Not saved: {key} changed since this page loaded. The page now shows the latest version.",
+    );
+  });
+});
+
 describe("tag chip strings (#81)", () => {
   test("a removal and the chip's key hint use the ruled words", () => {
     const strings = defaultStrings as Record<string, string>;
