@@ -150,6 +150,15 @@ describe.each(contexts)("%s with a state", (_name, field, member) => {
   });
 });
 
+test("a locked group member hovers muted and dashed whatever its state, and keeps the focus outline", () => {
+  const hover = rules.findLastIndex((rule) => rule.selector.includes(".cms-field--locked[data-cms-member]:hover"));
+  const state = rules.findLastIndex((rule) => /^:where\(\s*\.cms-field\[data-cms-state=.*member\]/.test(rule.selector));
+  expect(state).toBeGreaterThan(0);
+  expect(hover).toBeGreaterThan(state);
+  expect(rules[hover]?.selector).toContain(":hover:not(:focus-visible)");
+  expect(rules[hover]?.body).toContain("outline: thin dashed var(--cms-muted)");
+});
+
 test("the message badge is on the warning ground, wraps, breaks long words and is held inside the window (#102)", () => {
   const badge = rules.find((rule) => rule.selector === ":where(.cms-root .cms-badge--unready)");
   expect(badge?.body).toContain("background: var(--cms-warning)");
