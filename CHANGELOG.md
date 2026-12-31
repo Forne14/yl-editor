@@ -31,6 +31,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The badge on a media field laid out inline or with `display: contents`, a default `<picture>` included, now sits on its
+  image (#102). It was placed from the wrapper's own line box, or at the window's corner when it had none.
 - Go to field focuses the first copy of a field that isn't inside a `hidden` or `inert` element (#102). It could pick a
   hidden copy, and then nothing took focus.
 - An item's toolbar can be reached with the pointer, and only one shows at a time (#105). An item in a list now counts

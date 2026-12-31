@@ -271,14 +271,15 @@ export function anchorElement(field: HTMLElement): Element {
  * The element whose rendered box a field is seen as: the one place that decides it for the badge, the "!" signs, their
  * tracking and Go to field's scroll (#102). A media field laid out inline (as a `<picture>` is by default) or with
  * `display: contents` has a box that isn't its image's (a line's, or none): it is seen as its image or video, if that
- * has a box. Every other field, a block wrapper or block `<picture>` included, is its own box, which its outline is drawn
+ * has a size. Every other field, a block wrapper or block `<picture>` included, is its own box, which its outline is drawn
  * on. Read from the markup and the layout at each call, so ask again after a render.
  */
 export function seenBox(field: HTMLElement): Element {
   if (field.dataset.editType !== "media") return field;
   if (!["inline", "contents"].includes(getComputedStyle(field).display)) return field;
   const media = mediaElement(findTarget(field));
-  return media && media.getClientRects().length > 0 ? media : field;
+  const box = media?.getBoundingClientRect();
+  return media && box && box.width > 0 && box.height > 0 ? media : field;
 }
 
 /** The current value's preview, with no request: the image's currentSrc, else its src attribute, else none (the tile). */
