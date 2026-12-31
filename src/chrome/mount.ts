@@ -45,6 +45,23 @@
 //   goes too, fail open (the server is the gate), so every listed row is sent, held or reported.
 // - BOUNDS. At most one request per listed document (four running), no retry but the editor's; at most
 //   three callbacks wait on a press, each run once.
+//
+// Field marker invariants (#102; the rules are in readiness-core.ts, the policy with every event is
+// docs/specs/2026-12-102-field-markers-policy.md):
+// - ONE READER. `marksOn` is the only read of the core's marks: a dressed, editable field's own. Which field shows
+//   `unready` is `record.shown`, decided by `showField` alone; which field the badge is on, and with what, is `badgeOn`,
+//   written by `syncBadge` alone.
+// - NOTHING RE-APPLIES. A field dressed for a marked path is drawn marked by its own dressing (`attachRecord`); a change
+//   of marks redraws once, by the core's `redraw` (`redrawMarks`). So a swap, a refresh and an Undo need no step here.
+// - TOLD ONCE. Every landing tells the core where it lands: a field save (`saved`), a panel's own write (`repaint` of its
+//   paths), a list write (`listWrite`), a publish (`publish`), a Discard (`discardNow`), a Restore (`restoreNow`), another
+//   editor's document (`took`), a conflict without one (`catchUpWithoutCurrent`), a 403 (`forbidden`), a refresh. Where
+//   the landing also repaints, the core is told first, so the repaint's own state is the last one drawn.
+// - GO TO FIELD. Resolve, close the sheet, reveal a stacked item, dispatch: the core draws before it focuses. Not in a
+//   refresh's undressed gap (`undressed`).
+// - LET GO. Done sends `done` before anything is undressed, and forgets the hover and focus the badge followed.
+// - BOUNDS. No timer or request. Two listeners more for the mount's lifetime, both the disposer's: a window resize
+//   re-places the badge, and a document mousemove remembers where the pointer is (it draws at most once per Go to field).
 import { diffPayloads, type DiffEntry } from "../diff.ts";
 import { renderRichText } from "../richtext/render.ts";
 import { ContentRequestError, createContentClient } from "../http/client.ts";
@@ -54,10 +71,12 @@ import {
   Badge,
   attach,
   badgeText,
+  describeField,
   groupByDocument,
   scanFields,
   showState,
   splitAddress,
+  type BadgeWords,
   type FieldRecord,
 } from "./fields.ts";
 import {
@@ -119,8 +138,8 @@ import {
 } from "./media-value.ts";
 import { createPanelWrites } from "./panel-write.ts";
 import { itemPathIn, overlaps, replaces } from "./panel-write-core.ts";
-import { confirmPlan, rowView, type Issue } from "./readiness-core.ts";
-import { createReadiness, focusTarget, type ResolvedIssue } from "./readiness.ts";
+import { confirmPlan, rowView, type Issue, type Mark } from "./readiness-core.ts";
+import { createReadiness, focusTarget, messagesOf, writtenPaths, type ResolvedIssue } from "./readiness.ts";
 import { ChangesUnavailableError, Session, type Review, type SaveSlot, type SaveState } from "./session.ts";
 import { format, mergeStrings, shortcutFor, type Strings } from "./strings.ts";
 import type {
@@ -290,8 +309,22 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   let finishSync: (() => void) | undefined;
   /** The open Publish or Discard sheet's re-draw of its upload lines, run on every task change (rules 4 and 6). */
   let uploadNotes: (() => void) | undefined;
-  /** The field the floating badge was last shown for: a task change re-draws it while it shows (finding 5). */
-  let badgeShown: FieldRecord | undefined;
+  /** The field the floating badge is on now and what it says there; undefined while it is hidden. `syncBadge` writes it. */
+  let badgeOn: { record: FieldRecord; words: BadgeWords } | undefined;
+  /**
+   * What the badge follows, told by the listeners at the end of this function: the field elements under the pointer and
+   * holding focus, whether an unmarked one still shows its label (it goes on a scroll and when the pointer or focus
+   * leaves), and where the pointer is. `hoverHeld`: since Go to field the pointer hasn't moved, so a field the scroll
+   * brought under it doesn't count as hovered (M2).
+   */
+  const follow = {
+    hovered: undefined as HTMLElement | undefined,
+    hoverLabel: false,
+    focused: undefined as HTMLElement | undefined,
+    focusLabel: false,
+    pointer: undefined as { x: number; y: number } | undefined,
+    hoverHeld: false,
+  };
   /** The one ready toast's token (rule 2), while it may be showing: the core decides which entry it names. */
   let readyToastToken: number | undefined;
   /** The toast after a run that held documents back (Show what's missing): hidden on Done. */
@@ -482,9 +515,10 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         // A refresh waiting for the document's saves to settle.
         if (dataRefreshes.has(slot.key)) queueRecheck();
       },
-      saved(slot, value) {
+      saved(slot, value, document) {
         noteLanded(slot.key, [slot.path]);
         if (destroyed) return;
+        readiness.dispatch({ type: "saved", key: slot.key, paths: writtenPaths(slot.path, document.payload) });
         for (const record of recordsFor(slot)) {
           record.cleared = undefined;
           if (!TEXT_TYPES.has(record.info.type)) render(record, value);
@@ -527,6 +561,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       },
       took(document) {
         noteLanded(document.key);
+        readiness.dispatch({ type: "took", key: document.key });
         readiness.dispatch({ type: "catchUp", key: document.key });
         // That slot's save goes out after the take whatever the widget does, and the widget started from it.
         const open = active;
@@ -562,10 +597,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       } while (session.isSaving(key));
     },
     announce: (text) => toast.announce(text),
+    redraw: redrawMarks,
     // `publish-check` allows canEdit OR canPublish: its 403 means both are gone, Go to field with them.
     forbidden: (key) => {
       const state = session.documents.get(key);
       if (state) state.access = { ...state.access, edit: false, publish: false };
+      readiness.dispatch({ type: "editLost", key });
       readiness.dispatch({ type: "accessLost", key });
     },
   });
@@ -747,16 +784,34 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   }
 
   /**
-   * The one writer of a field's state: `base` is what its save slot would show; the slot's task may say more. After
+   * The one writer of a field's state: `base` is what its save slot would show; the slot's task may say more, and a
+   * marked field with nothing more pressing to say is `unready` (#102, rule 3). Its description follows. After
    * `destroy()` the markup is the host's: no state is written, whatever path asks (#68, review round 2). Most callers
    * (a save, a task, a dressing) are no list landing; a catch-up asks its own cell before it calls this (`repaint`).
    */
   function showField(record: FieldRecord, base: SaveState): void {
     if (destroyed) return;
     const entry = tasks.get(record.id);
-    showState(record, shownFieldState(base, entry ? tasks.phase(entry) : undefined));
-    describeMedia(record);
+    const state = shownFieldState(base, entry ? tasks.phase(entry) : undefined);
+    const atRest = state === "idle" || state === "saved";
+    showState(record, atRest && marksOn(record).length > 0 ? "unready" : state);
+    describe(record);
     if (isMedia(record)) queueVeils();
+  }
+
+  /** The marks drawn on a field: a dressed, editable one's only (#102). */
+  function marksOn(record: FieldRecord): readonly Mark[] {
+    if (record.detach === undefined || !record.editable) return [];
+    return (readiness.state().marks[record.info.key] ?? []).filter((mark) => mark.path === record.info.path);
+  }
+
+  /** The document's marks changed: its dressed fields show their state again, then the badge (#102, rule 4). */
+  function redrawMarks(key: string): void {
+    for (const record of fields) {
+      if (record.info.key === key && record.detach !== undefined)
+        showField(record, session.slot(key, record.info.path).state);
+    }
+    syncBadge();
   }
 
   /**
@@ -780,37 +835,105 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     return { altMissing: read.status === "media" && !isVideoField(record.element) && isAltMissing(read.media) };
   }
 
-  /** The media field's aria description says empty, uploading, failed or missing alt (§8.7). */
-  function describeMedia(record: FieldRecord): void {
-    if (!isMedia(record) || !record.editable || record.detach === undefined) return;
-    const note = mediaNote(record);
-    const base = badgeText(record);
-    record.description.textContent =
-      note.said === strings.mediaEmpty || note.said === strings.mediaEmptyVideo
-        ? `${base} · ${note.said}`
-        : note.said !== undefined
-          ? `${note.said} · ${strings.pressEnterToEdit}`
-          : note.altMissing
-            ? `${base} · ${strings.mediaAltMissing} · ${strings.pressEnterToEdit}`
-            : `${base} · ${strings.pressEnterToEdit}`;
+  /**
+   * The one writer of a dressed field's description: the messages of its marks first (#102, rule 6), then its name, with
+   * a media field's own state (empty, uploading, failed or missing alt, §8.7).
+   */
+  function describe(record: FieldRecord): void {
+    if (record.detach === undefined) return;
+    const said = [messagesOf(marksOn(record)), restingDescription(record)].filter(Boolean).join(" · ");
+    if (record.description.textContent !== said) record.description.textContent = said;
   }
 
-  /** The floating badge; a ready entry's field says it is ready to save (rule 2). */
-  function showBadge(record: FieldRecord): void {
-    badgeShown = record;
-    badge.show(record);
+  /** A field's description with no mark on it. */
+  function restingDescription(record: FieldRecord): string {
+    if (!isMedia(record) || !record.editable) return describeField(record, strings.pressEnterToEdit);
+    const note = mediaNote(record);
+    const base = badgeText(record);
+    return note.said === strings.mediaEmpty || note.said === strings.mediaEmptyVideo
+      ? `${base} · ${note.said}`
+      : note.said !== undefined
+        ? `${note.said} · ${strings.pressEnterToEdit}`
+        : note.altMissing
+          ? `${base} · ${strings.mediaAltMissing} · ${strings.pressEnterToEdit}`
+          : `${base} · ${strings.pressEnterToEdit}`;
+  }
+
+  /**
+   * The badge's field now (#102, rule 5): the one a file is dragged over, else the hovered one, else the focused one. A
+   * marked field counts while its box is in view, an unmarked one while its label is still due. One off the page never
+   * does, nor one in a slide a switch hid (`stackDispatch` forgets it).
+   */
+  function badgeField(): FieldRecord | undefined {
+    if (dragOver) return dragOver;
+    const at = (node: HTMLElement | undefined, label: boolean) => {
+      const record = node?.isConnected ? byElement.get(node) : undefined;
+      if (!record) return undefined;
+      return (marksOn(record).length > 0 ? inView(record.element) : label) ? record : undefined;
+    };
+    return (
+      (follow.hoverHeld ? undefined : at(follow.hovered, follow.hoverLabel)) ?? at(follow.focused, follow.focusLabel)
+    );
+  }
+
+  /** Whether any of the element's box is inside the window: read from the rendered box. */
+  function inView(node: HTMLElement): boolean {
+    if (node.getClientRects().length === 0) return false;
+    const box = node.getBoundingClientRect();
+    const width = document.documentElement.clientWidth || window.innerWidth;
+    return box.bottom >= 0 && box.right >= 0 && box.top <= window.innerHeight && box.left <= width;
+  }
+
+  /** What the badge says on `record`: drop here (§2.1), ready to save (rule 2), its marks' messages, else its label. */
+  function badgeWords(record: FieldRecord): BadgeWords {
+    const label = record.info.label ?? record.info.path;
+    if (dragOver === record && takesDrop(record))
+      return { text: format(strings.mediaDropHere, { label }), unready: false };
+    const entry = tasks.get(record.id);
+    if (entry?.ready) return { text: format(strings.mediaReadyBadge, { label: entry.label }), unready: false };
+    const messages = messagesOf(marksOn(record));
+    return messages === "" ? { text: badgeText(record), unready: false } : { text: messages, unready: true };
+  }
+
+  /**
+   * The floating badge and its chip, drawn from what is true now: the one function that shows, moves or hides them. Every
+   * listener, and whatever changes the marks, the tasks or the fields on the page, calls it. In a refresh's gap no field
+   * is dressed: the badge stays as drawn until `dress()` calls it again.
+   */
+  function syncBadge(): void {
+    if (undressed && editing && !destroyed) return;
+    const record = destroyed || !editing ? undefined : badgeField();
+    if (!record) {
+      badgeOn = undefined;
+      badge.hide();
+      altChip.hidden = true;
+      return;
+    }
+    const words = badgeWords(record);
+    badgeOn = { record, words };
+    badge.show(record, words);
     const entry = tasks.get(record.id);
     badge.node.classList.toggle("cms-badge--ready", entry?.ready !== undefined);
-    if (entry?.ready) badge.node.textContent = format(strings.mediaReadyBadge, { label: entry.label });
-    // A file dragged over a field that takes it: the badge says where it will go (§2.1).
-    if (dragOver === record && takesDrop(record))
-      badge.node.textContent = format(strings.mediaDropHere, { label: record.info.label ?? record.info.path });
-    describeMedia(record);
+    describe(record);
     const missing = !entry && mediaNote(record).altMissing;
     altChip.hidden = !missing;
-    if (missing) {
-      placeAltChip(badge.node.getBoundingClientRect());
-    }
+    if (missing) placeAltChip(badge.node.getBoundingClientRect());
+  }
+
+  /** Where the pointer is now. It moved since Go to field: what it is over counts as hovered again. */
+  function notePointer(event: Event): void {
+    const { clientX: x, clientY: y } = event as MouseEvent;
+    const moved = follow.pointer !== undefined && (follow.pointer.x !== x || follow.pointer.y !== y);
+    follow.pointer = { x, y };
+    if (!follow.hoverHeld || !moved) return;
+    follow.hoverHeld = false;
+    syncBadge();
+  }
+
+  /** An unmarked field's label goes: the page scrolled, or the pointer or focus left. A message stays (#102). */
+  function dropLabels(): void {
+    follow.hoverLabel = false;
+    follow.focusLabel = false;
   }
 
   /**
@@ -832,11 +955,6 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     put(Math.max(0, Math.min(box.left, viewport - width)), box.bottom + gap);
   }
 
-  function hideBadge(): void {
-    badge.hide();
-    altChip.hidden = true;
-  }
-
   // ---------- Drop, paste and the veil (§8.7): the default media widget's only (ruling 5) ----------
 
   /** The media field a file drag is over now, as the drop guard last said: the badge follows it. */
@@ -855,8 +973,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         takes: takesDrop,
         over(record) {
           dragOver = record;
-          if (record) showBadge(record);
-          else hideBadge();
+          if (!record) dropLabels();
+          syncBadge();
         },
         // A locked field says why and a busy list says listBusy, as a click does; a running task is replaced.
         open: (record, dropped) => void openField(record, dropped),
@@ -927,15 +1045,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     for (const record of fields) {
       if (record.id === slotId) showField(record, session.slot(record.info.key, record.info.path).state);
     }
-    // A badge showing on the field says what its task says now (finding 5).
-    if (badgeShown?.id === slotId && !badge.node.hidden) {
-      if (badgeShown.element.isConnected) showBadge(badgeShown);
-      else {
-        // Its field left the page (a swap, a removal): nothing is left to point at.
-        hideBadge();
-        badgeShown = undefined;
-      }
-    }
+    // A badge showing on the field says what its task says now (finding 5); one whose field left the page goes.
+    if (badgeOn?.record.id === slotId) syncBadge();
     uploadNotes?.();
     finishSync?.();
   }
@@ -1371,7 +1482,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       // Show what's missing goes to Go to field, which exists only while editing: its toast goes with Done.
       if (heldToastToken !== undefined) toast.hideIf(heldToastToken);
       heldToastToken = undefined;
-      hideBadge();
+      follow.hovered = undefined;
+      follow.focused = undefined;
+      follow.hoverHeld = false;
+      dropLabels();
+      syncBadge();
       // Not editing: no guard, no veil (§8.7).
       syncMediaChrome();
       itemTools.done();
@@ -1643,7 +1758,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         liveStack(list.id)?.stack?.show(effect.id);
         // Review round 8 finding 3: nothing of the chrome's root stays painted over a field the switch hid.
         queueVeils();
-        if (badgeShown && hiddenInStack(badgeShown.element)) hideBadge();
+        if (follow.hovered && hiddenInStack(follow.hovered)) follow.hovered = undefined;
+        if (follow.focused && hiddenInStack(follow.focused)) follow.focused = undefined;
+        syncBadge();
       } else if (effect.type === "close-widget") closeActive(false, true);
       else if (effect.type === "announce") {
         const item = list.items.find((entry) => stackId(entry) === effect.id);
@@ -2145,6 +2262,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           session.applyWrite(expectedVersion, document);
           // Landed: a positional upload counting its index in this list may name another item now (rule 4).
           listLanded(key, path);
+          // The marks on the list itself, and on items by position, go: each form its path may be written in (#102).
+          for (const form of writtenPaths(path, document.payload))
+            readiness.dispatch({ type: "listWritten", key, path: form });
           // The draft moved: an open Publish sheet asks again about this document.
           readiness.dispatch({ type: "save", key });
           session.touch(key, [path]);
@@ -2595,6 +2715,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     else outlines.schedule();
     updateBar();
     syncMediaChrome();
+    // The badge may have been on a field that left.
+    syncBadge();
     // The page's fields changed: a sheet row drawn from them redraws.
     readiness.sync();
   }
@@ -3571,27 +3693,57 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   // body as the root they reach both, and the first to undo prevents the default for the other.
   disposer.listen(scanRoot, "keydown", undoShortcut);
   disposer.listen(chrome, "keydown", undoShortcut);
+  // What the badge follows (`follow`), then the badge itself. The last of hover and focus to reach an unmarked field
+  // shows its label.
   disposer.listen(scanRoot, "mouseover", (event) => {
+    notePointer(event);
     const record = fieldFrom(event);
-    if (record) showBadge(record);
+    if (!record) return;
+    follow.hovered = record.element;
+    follow.hoverLabel = true;
+    syncBadge();
   });
+  disposer.listen(document, "mousemove", notePointer, { capture: true, passive: true });
   disposer.listen(scanRoot, "focusin", (event) => {
     const record = fieldFrom(event);
-    if (record) showBadge(record);
+    if (!record) return;
+    follow.focused = record.element;
+    follow.focusLabel = true;
+    if (marksOn(record).length === 0) follow.hoverLabel = false;
+    syncBadge();
   });
   // A media render writes right after its cms:change (unless prevented): the description follows it once it has.
   disposer.listen(scanRoot, "cms:change", (event) => {
     const record = event.target instanceof HTMLElement ? byElement.get(event.target) : undefined;
-    if (record && isMedia(record)) queueMicrotask(() => describeMedia(record));
+    if (record && isMedia(record)) queueMicrotask(() => describe(record));
     // Any field's render may move the page under a veil without a scroll or a resize (the frame runs after the write).
     veils?.remeasure();
   });
-  disposer.listen(scanRoot, "mouseout", () => hideBadge());
-  disposer.listen(scanRoot, "focusout", () => hideBadge());
+  disposer.listen(scanRoot, "mouseout", () => {
+    follow.hovered = undefined;
+    dropLabels();
+    syncBadge();
+  });
+  disposer.listen(scanRoot, "focusout", () => {
+    follow.focused = undefined;
+    dropLabels();
+    syncBadge();
+  });
   disposer.listen(document, "keydown", (event) => {
     if ((event as KeyboardEvent).key === "Escape" && sheet.isOpen) sheet.close();
   });
-  disposer.listen(window, "scroll", () => hideBadge(), { passive: true });
+  // In the capture phase, so a scroll in any container of the page is heard. The chrome's own surfaces move no field.
+  disposer.listen(
+    window,
+    "scroll",
+    (event) => {
+      if (event.target instanceof Node && chrome.contains(event.target)) return;
+      dropLabels();
+      syncBadge();
+    },
+    { capture: true, passive: true },
+  );
+  disposer.listen(window, "resize", () => syncBadge(), { passive: true });
 
   /** Every sheet goes through here: it cancels a slow popover, and an open edit lands before the sheet reads anything. */
   function openSheet(title: string, build: (body: HTMLElement) => (() => void) | void, opener: HTMLElement): void {
@@ -4039,7 +4191,10 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
               strings.readinessGoTo,
               () => {
                 const path = issue.path;
-                if (path === undefined) return;
+                // In a refresh's gap no field can take focus or a mark: the sheet stays until its rows are redrawn (M11).
+                if (path === undefined || undressed) return;
+                // Read before the sheet closes: closing it ends the row's answer (M5).
+                const marks = readiness.marks(key);
                 // The sheet closes first (its teardown ends the check), then the field scrolls in and takes focus.
                 sheet.close(false);
                 // A field in a stacked list's hidden item: its item shows first, so the field can take focus (P17).
@@ -4047,7 +4202,9 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
                 // shown and the field focused are the same in every copy.
                 const target = focusTarget(fields, key, path);
                 if (target) revealStacked(target.element);
-                readiness.dispatch({ type: "goTo", key, path });
+                // Until the pointer moves, a field the scroll brings under it isn't hovered (M2).
+                follow.hoverHeld = true;
+                readiness.dispatch({ type: "goTo", key, path, marks });
               },
               "ghost",
               { "aria-label": format(strings.readinessGoToFor, { message: issue.message }) },
@@ -4906,6 +5063,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     const now = session.documents.get(key);
     // The summary may take publish access away: an open sheet's check of it ends. Else a new version is a draft
     // change, and a listed row asks again (review round 6).
+    // Taken only when the caller may not edit: the marks go whatever happened to publish access (#102).
+    readiness.dispatch({ type: "editLost", key });
     if (couldPublish && now?.access.publish !== true) readiness.dispatch({ type: "accessLost", key });
     else if (now && now.version !== version) readiness.dispatch({ type: "catchUp", key });
     updateBar();
@@ -4929,6 +5088,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         // Scheduled, not published: the draft is still this session's change until it goes live.
         if (at !== undefined) session.applyWrite(expectedVersion, written);
         else session.settle(key, written);
+        readiness.dispatch({ type: "published", key });
         // The sheet reviewed another editor's version: a panel's text read before it is behind (`basedOn`).
         if (expectedVersion !== undefined && expectedVersion !== known) session.tookForeign(key, expectedVersion);
         // The sheet showed a change this page hasn't: the session is at that version now, so the page must be too.
@@ -4985,8 +5145,12 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         session.clearFailed(key);
         forgetRemovals(key);
         session.settle(key, written);
-        if (written) repaint(key, written.payload, true);
-        else {
+        // The session holds the outcome: the marks go before the page is repainted, and a listed row asks again about the
+        // new draft (review round 5).
+        if (written) {
+          readiness.dispatch({ type: "discard", key });
+          repaint(key, written.payload, true);
+        } else {
           // Never published: the store deleted it, so there is nothing left to edit.
           for (const list of lists) if (list.info.key === key) list.detach?.();
           for (const record of fields) {
@@ -5001,11 +5165,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
           // Its fields left the editor: the groups are decided again (one left with fewer than two members goes), and
           // the crossing check is queued.
           if (!destroyed && editing) attachGroups();
+          // Not asked about: its check ends here, before any request goes out, and its row then leaves the open sheet
+          // (review round 6).
+          readiness.dispatch({ type: "gone", key });
+          readiness.dispatch({ type: "accessLost", key });
         }
-        // After the session holds the outcome: a listed row asks again about the new draft (review round 5). A document
-        // deleted is not asked about: its check ends here, before any request goes out, and its row then leaves the
-        // open sheet (review round 6).
-        readiness.dispatch(written ? { type: "discard", key } : { type: "accessLost", key });
         updateBar();
         return written;
       }),
@@ -5087,6 +5251,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     itemTools.dressed();
     updateBar();
     syncMediaChrome();
+    syncBadge();
     readiness.sync();
   }
 
@@ -5161,6 +5326,8 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
         repaint(key, payload, false);
         return;
       }
+      // The session's own write landed (another editor's version is `document`, above, and was `took`).
+      readiness.dispatch({ type: "saved", key, paths: paths.flatMap((path) => writtenPaths(path, payload)) });
       noteLanded(key, paths);
       showWritten(key, paths, payload);
     },
@@ -5209,7 +5376,10 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     async refresh() {
       // What each document was before the load: a refresh tells an open Publish sheet what moved or lost access.
       const known = new Map(
-        [...session.documents].map(([key, state]) => [key, { version: state.version, access: state.access }]),
+        [...session.documents].map(([key, state]) => [
+          key,
+          { version: state.version, access: state.access, foreign: session.foreignVersion(key) },
+        ]),
       );
       openTicket += 1;
       closeActive(false, true);
@@ -5232,6 +5402,16 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
             continue;
           }
           readiness.dispatch({ type: "refresh", key, moved: now.version !== before.version });
+        }
+        // Every marked document, listed or not, read the same way: no wait and no exception (#102, rule 11).
+        for (const key of Object.keys(readiness.state().marks)) {
+          const now = session.documents.get(key);
+          if (!now) readiness.dispatch({ type: "gone", key });
+          else if (!now.access.edit) readiness.dispatch({ type: "editLost", key });
+          else {
+            const foreign = session.foreignVersion(key) !== known.get(key)?.foreign;
+            readiness.dispatch({ type: "refreshed", key, foreign });
+          }
         }
         // The failure is resolved; its toast goes, unless something newer has replaced it.
         if (loadFailureToast !== undefined) toast.hideIf(loadFailureToast);

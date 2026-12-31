@@ -100,6 +100,38 @@ test("a ready field and its badge use the success colour, scoped, and keep it wh
   expect(badge?.body).toContain("background: var(--cms-success)");
 });
 
+test("a field missing something is outlined in the warning colour in every context, also while focused (#102)", () => {
+  const item = ".cms-item:not(.cms-item--stacked) ";
+  for (const [plain, name] of [
+    [".cms-field", '.cms-field[data-cms-state="unready"]'],
+    [`${item}.cms-field`, `${item}.cms-field[data-cms-state="unready"]`],
+    [".cms-field[data-cms-member]", '.cms-field[data-cms-state="unready"][data-cms-member]'],
+  ] as const) {
+    const focusAt = rules.findIndex(
+      (rule) => rule.selector.includes(`${plain}:focus-visible`) && /\boutline:/.test(rule.body),
+    );
+    const at = rules.findIndex(
+      (rule) => rule.selector.includes(name) && rule.selector.includes(`${name}:focus-visible`),
+    );
+    expect(at, `${name} rule`).toBeGreaterThan(focusAt);
+    expect(rules[at]?.body).toMatch(/solid/);
+    expect(rules[at]?.body).toMatch(/outline(-color)?: [^;]*var\(--cms-warning\)/);
+  }
+});
+
+test("the message badge is on the warning ground, wraps, breaks long words and is held inside the window (#102)", () => {
+  const badge = rules.find((rule) => rule.selector === ":where(.cms-root .cms-badge--unready)");
+  expect(badge?.body).toContain("background: var(--cms-warning)");
+  expect(badge?.body).toContain("color: var(--cms-bg)");
+  expect(badge?.body).toContain("white-space: normal");
+  expect(badge?.body).toContain("overflow-wrap: anywhere");
+  expect(badge?.body).toMatch(/max-width: [^;]*100vw/);
+  expect(badge?.body).toMatch(/transform: translate\(/);
+  // It is held by its transform: a transition on that would slide it as its field scrolls.
+  const moving = rules.filter((rule) => /transition:[^;]*transform/.test(rule.body));
+  expect(moving.filter((rule) => rule.selector.includes(".cms-badge"))).toEqual([]);
+});
+
 test.each([
   ["a plain field", ".cms-field:focus-visible", ".cms-field--%:focus-visible"],
   [

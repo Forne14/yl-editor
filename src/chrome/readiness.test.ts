@@ -4,7 +4,7 @@
 // the page, a publisher without edit access locked out. Markup decides, never layout.
 import { expect, test } from "vitest";
 import { scanFields } from "./fields.ts";
-import { resolveIssues } from "./readiness.ts";
+import { focusTarget, marksOf, messagesOf, resolveIssues, writtenPaths } from "./readiness.ts";
 
 /** The page's fields, every one dressed (as while editing) unless its element has `data-undressed`. */
 const page = (html: string) => {
@@ -176,4 +176,68 @@ test("an undressed field at the issue's path falls through to the dressed field 
 test("an issue whose only matching field is undressed is off the page, never a Go to field that can't focus", () => {
   const fields = page(`<i data-undressed data-edit-field="a/b:title"></i><i data-edit-field="a/b:summary"></i>`);
   expect(resolveIssues("a/b", [issue("title")], fields, {}, true, true)[0]?.status).toBe("off");
+});
+
+// Field markers (#102, docs/specs/2026-12-102-field-markers-policy.md): what Go to field marks, and with which words.
+test("an issue marks the field at its path, else the nearest above, else every field under it, with its own path kept", () => {
+  const fields = page(
+    `<i data-edit-field="a/b:title"></i><i data-edit-field="a/b:hero"></i>
+     <i data-edit-field="a/b:cover.desktop"></i><i data-edit-field="a/b:cover.phone"></i>`,
+  );
+  const issues = [issue("title"), issue("hero", "alt"), issue("cover"), issue("none"), issue()];
+  expect(marksOf("a/b", issues, fields, {})).toEqual([
+    { path: "title", issue: "title", message: "missing title" },
+    { path: "hero", issue: "hero.alt", message: "missing hero.alt" },
+    { path: "cover.desktop", issue: "cover", message: "missing cover" },
+    { path: "cover.phone", issue: "cover", message: "missing cover" },
+  ]);
+});
+
+test("a mark's issue path is keyed where the item has a key, whichever way the page writes the field", () => {
+  const payload = { team: [{ _key: "ana" }, {}] };
+  const fields = page(`<i data-edit-field="a/b:team.0.photo"></i><i data-edit-field="a/b:team.1.photo"></i>`);
+  const marks = marksOf("a/b", [issue("team", 0, "photo"), issue("team", 1, "photo")], fields, payload);
+  expect(marks.map(({ path, issue }) => [path, issue])).toEqual([
+    ["team.0.photo", "team[_key=ana].photo"],
+    ["team.1.photo", "team.1.photo"],
+  ]);
+});
+
+test("copies of a field share one mark; undressed, hidden, inert and other documents' fields get none", () => {
+  const fields = page(
+    `<i data-edit-field="a/b:title"></i><i data-edit-field="a/b:title"></i><i data-edit-field="x/y:cover.a"></i>
+     <i data-undressed data-edit-field="a/b:cover.a"></i><p hidden><i data-edit-field="a/b:cover.b"></i></p>
+     <p inert><i data-edit-field="a/b:cover.c"></i></p><i data-edit-field="a/b:cover.d"></i>`,
+  );
+  expect(marksOf("a/b", [issue("title"), issue("cover")], fields, {}).map(({ path }) => path)).toEqual([
+    "title",
+    "cover.d",
+  ]);
+});
+
+test("the messages drop blanks, show equal ones once and keep the host's order", () => {
+  const say = (...messages: string[]) =>
+    messagesOf(messages.map((message) => ({ path: "title", issue: "title", message })));
+  expect(say("Add a title", " ", "Keep it short", "Add a title ", "")).toBe("Add a title · Keep it short");
+  expect(say("", "  ")).toBe("");
+});
+
+test("a written path is told by index and by key, from the payload that landed", () => {
+  const payload = { team: [{ _key: "bo" }, { _key: "ana", links: [{ _key: "x" }] }], tags: ["a"] };
+  expect(writtenPaths("title", payload)).toEqual(["title"]);
+  expect(new Set(writtenPaths("team.1.photo", payload))).toEqual(new Set(["team.1.photo", "team[_key=ana].photo"]));
+  expect(new Set(writtenPaths("team[_key=ana].links.0.url", payload))).toEqual(
+    new Set(["team[_key=ana].links.0.url", "team[_key=ana].links[_key=x].url", "team.1.links.0.url"]),
+  );
+  expect(writtenPaths("tags.0", payload)).toEqual(["tags.0"]);
+  expect(writtenPaths("team.7.photo", undefined)).toEqual(["team.7.photo"]);
+});
+
+test("Go to field takes the first copy in page order that is not hidden or inert (M12)", () => {
+  const fields = page(
+    `<p hidden><i id="h" data-edit-field="a/b:title"></i></p><p inert><i id="n" data-edit-field="a/b:title"></i></p>
+     <i id="first" data-edit-field="a/b:title"></i><i id="second" data-edit-field="a/b:title"></i>`,
+  );
+  // A swap appends what it brings in: the records' own order is not the page's.
+  expect(focusTarget([...fields].reverse(), "a/b", "title")?.element.id).toBe("first");
 });

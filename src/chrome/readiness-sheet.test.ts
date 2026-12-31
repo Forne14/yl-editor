@@ -2,7 +2,7 @@
 // The Publish sheet's readiness (#84), one test per kind of effect the shell carries out: ask, render, hold back,
 // fail open, refusal, Go to field, abort, timeout. The rules themselves (every lifecycle cell) are in
 // readiness-core.test.ts; happy-dom proves wiring, not browser behaviour (focus rings and scrolling are for the e2e
-// spec). The field markers moved to #102 (Chrome: field markers for publish readiness).
+// spec). The field markers that follow Go to field (#102) are in readiness-marks.test.ts.
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { editable, itemPath } from "../editable.ts";
 import { mountEditor } from "./index.ts";
@@ -210,7 +210,7 @@ test("refusal: a server 422 with rule publish draws the same row", async () => {
   expect(checks()).toHaveLength(2);
 });
 
-test("Go to field: closes the sheet, focuses the field without opening it, writes nothing to host markup", async () => {
+test("Go to field: closes the sheet, focuses the field without opening it, and Done gives the page back", async () => {
   const before = document.body.querySelector("main")?.outerHTML;
   handle = mountEditor({});
   await handle.ready;
@@ -222,8 +222,6 @@ test("Go to field: closes the sheet, focuses the field without opening it, write
   expect(document.querySelector(".cms-sheet")?.hasAttribute("hidden")).toBe(true);
   expect(document.activeElement).toBe(desk);
   expect(desk.hasAttribute("contenteditable")).toBe(false);
-  expect(desk.dataset.cmsState).toBe("idle");
-  expect(document.querySelector('.cms-badge--unready, [data-cms-state="unready"]')).toBeNull();
   // Done: the page comes back exactly as found.
   buttonNamed("Done")?.click();
   await settle();

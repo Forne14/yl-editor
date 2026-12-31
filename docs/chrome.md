@@ -738,11 +738,25 @@ each document still lacks before anyone presses Publish.
 - **Focus** never drops to the page: when Confirm turns disabled while focused, or a focused row leaves, focus moves
   to the first Go to field, else to the sheet.
 - **Go to field** is offered only while editing (a sheet opened outside it, after a conflict, lists the messages
-  alone). It closes the sheet, scrolls the field into view and focuses it, without opening its widget. It writes
-  nothing to host markup. A Discard or Restore while the sheet is open asks that row's check again. A `403` from the
-  check counts as losing both rights, and the row leaves the sheet.
-- **Field markers** (an outline and a badge on every missing field after Go to field) are not in this release: #102
-  (Chrome: field markers for publish readiness).
+  alone). It closes the sheet, scrolls the field into view and focuses it, without opening its widget. The only thing
+  it writes to host markup is the field markers' `data-cms-state` (below). A Discard or Restore while the sheet is
+  open asks that row's check again. A `403` from the check counts as losing both rights, and the row leaves the sheet.
+- **Field markers.** Go to field also marks every field of that document that is missing something. A marked field shows
+  `data-cms-state="unready"`, a solid `--cms-warning` outline, whenever it would otherwise be idle or saved: saving,
+  failed, uploading and ready to save show instead while they last. The field under the pointer, else the focused one,
+  shows your messages in the badge in place of its label. The messages also come first in the field's description, so a
+  screen reader hears them. Blank messages are dropped, and equal ones are said once.
+  - An issue marks the field at its path, else the nearest one above it, else every field under it. An issue on a
+    missing `cover` marks `cover.desktop` and `cover.phone`. A field that is `hidden` or `inert` when Go to field is
+    pressed isn't chosen.
+  - Saving a field, or a panel writing to it, clears its mark without asking the server again. Adding, moving or
+    removing a list's items clears the marks for issues on the list itself; a mark inside a keyed item stays with its
+    item.
+  - All of a document's marks go when it is published or scheduled, when a check says it is ready, on Discard and
+    Restore, when another editor's version arrives, when the editor loses edit access, and on Done and `destroy()`.
+  - Known limits. When a rule needs one of two fields, filling one leaves the other marked until the next Publish. A
+    duplicate of a marked item isn't marked. A stacked list's index doesn't say which items are missing something. A
+    host rule with `outline: none !important` hides the outline; the badge and the description stay.
 - **No host event.** There is no `cms:readiness` event in this release; a host panel can call
   `ContentClient.publishCheck` itself.
 - **Known limit.** A scheduled publish that fails the rule when it comes due loses its schedule (see
@@ -1062,7 +1076,8 @@ background upload finishes in the background but never saves by itself: it waits
 
 - **The field** shows one state, worked out from its save and its task, in this order: save failed or conflict, task
   failed or given up (`data-cms-state="failed"`), uploading or processing (`data-cms-state="uploading"`), ready
-  (`data-cms-state="ready"`, a solid `--cms-success` outline), saving, saved, idle. The task never touches the save
+  (`data-cms-state="ready"`, a solid `--cms-success` outline), saving, saved, idle. A field marked as missing something
+  shows `unready` in place of the last two (Publish readiness). The task never touches the save
   queue: `ctx.unsaved` stays about saves.
 - **Ready, popover open**: a task that finishes while its popover is open is the popover's. The widget takes the ready
   state, and Done or leaving commits it through the usual commit path (`ctx.commit`, or handing the ready task back
@@ -1732,7 +1747,8 @@ tint behind a hovered item or an empty media field. The italic toolbar button fo
 
 ### Classes
 
-All prefixed `cms-`. A field's save state is also on `data-cms-state`, and the toast's kind on `data-kind`.
+All prefixed `cms-`. A field's save state is also on `data-cms-state`, which reads `unready` on a field marked by Go to
+field (Publish readiness), and the toast's kind on `data-kind`.
 
 ### Stable classes
 
@@ -1750,7 +1766,7 @@ Every other class is internal. They carry the chrome's own look and state, and t
 geometry does, with no changelog entry: don't style or query them from a host. A host that needs one more hook should
 open an issue so it can be promoted here.
 
-Internal: `cms-badge`, `cms-bar`, `cms-bar__actions`, `cms-bar__actor`, `cms-bar__changes`, `cms-bar__schedule`, `cms-bar__scheduled`, `cms-bar__state`, `cms-btn`, `cms-chip`, `cms-chip__cell`, `cms-chip__label`, `cms-chip__remove`, `cms-chips`, `cms-diff`, `cms-enter`, `cms-error`, `cms-field-label`, `cms-input`, `cms-item`, `cms-item__chip`, `cms-item__grip`, `cms-item__remove`, `cms-item__tools`, `cms-list__add-button`, `cms-list__empty`, `cms-list__reason`, `cms-list__tag`, `cms-list__tag-label`, `cms-list__undo`, `cms-list__chip`, `cms-list__chip-n`, `cms-list__chip-name`, `cms-list__chips`, `cms-list__chipset`, `cms-list__close`, `cms-list__index`, `cms-list__more`, `cms-list__tool`, `cms-list__tool-word`, `cms-list__tools`, `cms-media`, `cms-media-veil`, `cms-media-veil__text`, `cms-media__drop`, `cms-media__drop-hint`, `cms-media__file`, `cms-media__meta`, `cms-media__name`, `cms-media__preview`, `cms-media__status`, `cms-media__thumb`, `cms-muted`, `cms-panel`, `cms-popover__actions`, `cms-popover__title`, `cms-progress`, `cms-readiness`, `cms-readiness__item`, `cms-readiness__list`, `cms-readiness__text`, `cms-readiness__title`, `cms-revisions`, `cms-richtext`, `cms-sheet`, `cms-sheet__actions`, `cms-sheet__body`, `cms-sheet__header`, `cms-sheet__title`, `cms-switch`, `cms-tags`, `cms-toast`, `cms-toast__actions`, `cms-toast__message`, `cms-toggle`, `cms-toolbar__actions`, `cms-toolbar__btn`, `cms-toolbar__group`, `cms-toolbar__italic`, `cms-toolbar__link`, `cms-toolbar__link-row`, `cms-toolbar__paste`, `cms-toolbar__sep`, `cms-tooltip`, `cms-badge--locked`, `cms-badge--ready`, `cms-badge--warning`, `cms-btn--danger`, `cms-btn--ghost`, `cms-btn--primary`, `cms-field--drop`, `cms-field--editing`, `cms-field--failed`, `cms-field--locked`, `cms-field--saved`, `cms-field--saving`, `cms-group--locked`, `cms-item--current`, `cms-item--dragging`, `cms-item--stacked`, `cms-list--stack`, `cms-media__status--warn`, `cms-popover--note`.
+Internal: `cms-badge`, `cms-bar`, `cms-bar__actions`, `cms-bar__actor`, `cms-bar__changes`, `cms-bar__schedule`, `cms-bar__scheduled`, `cms-bar__state`, `cms-btn`, `cms-chip`, `cms-chip__cell`, `cms-chip__label`, `cms-chip__remove`, `cms-chips`, `cms-diff`, `cms-enter`, `cms-error`, `cms-field-label`, `cms-input`, `cms-item`, `cms-item__chip`, `cms-item__grip`, `cms-item__remove`, `cms-item__tools`, `cms-list__add-button`, `cms-list__empty`, `cms-list__reason`, `cms-list__tag`, `cms-list__tag-label`, `cms-list__undo`, `cms-list__chip`, `cms-list__chip-n`, `cms-list__chip-name`, `cms-list__chips`, `cms-list__chipset`, `cms-list__close`, `cms-list__index`, `cms-list__more`, `cms-list__tool`, `cms-list__tool-word`, `cms-list__tools`, `cms-media`, `cms-media-veil`, `cms-media-veil__text`, `cms-media__drop`, `cms-media__drop-hint`, `cms-media__file`, `cms-media__meta`, `cms-media__name`, `cms-media__preview`, `cms-media__status`, `cms-media__thumb`, `cms-muted`, `cms-panel`, `cms-popover__actions`, `cms-popover__title`, `cms-progress`, `cms-readiness`, `cms-readiness__item`, `cms-readiness__list`, `cms-readiness__text`, `cms-readiness__title`, `cms-revisions`, `cms-richtext`, `cms-sheet`, `cms-sheet__actions`, `cms-sheet__body`, `cms-sheet__header`, `cms-sheet__title`, `cms-switch`, `cms-tags`, `cms-toast`, `cms-toast__actions`, `cms-toast__message`, `cms-toggle`, `cms-toolbar__actions`, `cms-toolbar__btn`, `cms-toolbar__group`, `cms-toolbar__italic`, `cms-toolbar__link`, `cms-toolbar__link-row`, `cms-toolbar__paste`, `cms-toolbar__sep`, `cms-tooltip`, `cms-badge--locked`, `cms-badge--ready`, `cms-badge--unready`, `cms-badge--warning`, `cms-btn--danger`, `cms-btn--ghost`, `cms-btn--primary`, `cms-field--drop`, `cms-field--editing`, `cms-field--failed`, `cms-field--locked`, `cms-field--saved`, `cms-field--saving`, `cms-group--locked`, `cms-item--current`, `cms-item--dragging`, `cms-item--stacked`, `cms-list--stack`, `cms-media__status--warn`, `cms-popover--note`.
 
 The attribute `data-cms-active` is internal as well: the chrome puts it on the one item whose toolbar shows, and takes
 it off on Done and `destroy()`. Your own `.cms-item:hover` rules still match, but hover no longer says which item shows
