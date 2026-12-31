@@ -67,7 +67,8 @@ Core events that carry this (M4): `goTo { marks }`, `saved { paths }`, `listWrit
       changes. A field shows its message or its sign, never both. Saving, failed and upload states show no sign.
     - Signs follow the page as the upload veils do (`Veils` in `media-drop.ts`): measured from the rendered box in one
       animation frame after a scroll in any container, a resize or a layout change, positioned with custom properties.
-      Reuse that tracking, don't write a second one. Its listeners and observers exist only while a sign does.
+      Reuse that tracking, don't write a second one. Its listeners and observers exist only while a marked field does, as the message badge
+      follows the same tracking.
     - Hidden while the field has no box, is in a slide that isn't on show, or its corner is outside the window. Kept
       wholly inside the window's sides.
     - Under the bar, sheets, popovers, toasts and the message badge. Never over a showing item toolbar or a phone's item
@@ -121,7 +122,9 @@ Core events that carry this (M4): `goTo { marks }`, `saved { paths }`, `listWrit
 | Floating badge                     | `syncBadge` only                             | Done, `destroy()` |
 
 No new timer, request, string or export. Signs are the only new nodes, one per marked field element. The badge's scroll listener hears nested scrollers too, and one
-resize listener re-places it, both for the mount's lifetime.
+resize listener re-places it, and one `mousemove` listener tells whether the
+pointer moved since Go to field, all for the mount's lifetime. While marks stand, one MutationObserver on the scanned root
+says when an item's toolbar shows or an item moves.
 
 ## Tests
 
