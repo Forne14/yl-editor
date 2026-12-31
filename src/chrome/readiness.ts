@@ -317,7 +317,8 @@ export function createReadiness(host: ReadinessHost): Readiness {
         if (!target) break;
         // Scrolled in and focused, never opened: Enter or a click opens the widget.
         seenBox(target.element).scrollIntoView?.({ block: "center" });
-        target.element.focus();
+        // Already scrolled: the browser's own scroll would go to the field's box, not the one it is seen as.
+        target.element.focus({ preventScroll: true });
         break;
       }
     }

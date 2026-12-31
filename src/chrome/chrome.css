@@ -1169,14 +1169,17 @@
   outline-offset: calc(-1 * var(--cms-space-1) / 2);
 }
 
-/* Missing something (#102): thin at rest and medium while focused, at the insets of the hover and focus rules above. The
+/* Missing something (#102): thin at rest and medium while focused or edited, at the insets of the hover and focus rules above. The
  * pointer can rest on another field, whose message then shows: the width is what says where the focus is. */
 :where(.cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="unready"]) {
   outline: thin solid var(--cms-warning);
   outline-offset: calc(-1 * var(--cms-space-1) / 4);
 }
 
-:where(.cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="unready"]:focus-visible) {
+:where(
+  .cms-item:not(.cms-item--stacked) .cms-field--editing[data-cms-state="unready"],
+  .cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="unready"]:focus-visible
+) {
   outline: medium solid var(--cms-warning);
   outline-offset: calc(-3 * var(--cms-space-1) / 4);
 }
@@ -1281,7 +1284,10 @@
   outline-offset: calc(-1 * var(--cms-space-1) / 4);
 }
 
-:where(.cms-field[data-cms-state="unready"][data-cms-member]:focus-visible) {
+:where(
+  .cms-field--editing[data-cms-state="unready"][data-cms-member],
+  .cms-field[data-cms-state="unready"][data-cms-member]:focus-visible
+) {
   outline: medium solid var(--cms-warning);
   outline-offset: calc(-3 * var(--cms-space-1) / 4);
 }
