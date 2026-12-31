@@ -1,0 +1,299 @@
+// The shell of the item toolbars (#105): one per mount. It reads the browser (pointer, focus, keys, boxes), steps the
+// core (item-tools-core.ts, where the rules are) and carries out its effects. The policy is
+// docs/specs/2026-12-105-item-toolbar-policy.md.
+//
+// Invariants of the area:
+// - One writer. Only this file writes `data-cms-active`, on at most one item, and only from the core's `active` effect;
+//   chrome.css shows that item's toolbar, tint and stacking tier from the attribute alone. It comes off when the
+//   item's list releases its cells, on Done and on `destroy()`. No other host markup is touched.
+// - Ownership. The shell alone holds the state, the one timer, the attribute and its listeners. A list owns its cells:
+//   `register` at attach, before its first paint (which reads layout, so a re-dress never fades the toolbar in again),
+//   and the returned release at detach, after its drag has ended. `destroy()` runs after every list's detach; any later
+//   call, and any callback still queued, does nothing.
+// - Elements are held only while registered. An element keeps its id through a `WeakMap`, so a list dressed again on the
+//   same elements names the same items; the last pointer event's target is a `WeakRef`.
+// - Listeners: all in capture on the document, or on the window for keys (Escape is judged before any other handler),
+//   so a host that stops an event doesn't blind the shell. It never prevents or stops an event. Added once, removed by
+//   `destroy()`; while not editing they do nothing. The scroll listener is there only while a hold runs (`step`), which
+//   is all a scroll can end.
+// - Focus is read from `document.activeElement` at each step. `focusin`, a `focusout` to nowhere and a dressing queue
+//   one read per microtask.
+// - The presses (T11). The core decides (`pressStep`: which are kept, and which one judges a click); this file reads the
+//   events and whose toolbar a press landed in. A click is stepped in capture, before any handler, and the press that
+//   judges it kept for that event in a `WeakMap`, for the button's own handler to ask (`mayPress`). A press names its
+//   item by id, so it holds no element.
+// - What a refresh removed (P6). The last target can be a node the refresh took away (a toolbar button), or that is
+//   collected since: `dressed` then asks the document what is at the last point. Bound: one hit test per refresh, and
+//   none once a mouse has left the document (`lastTarget` is cleared) or with no cell registered.
+// - Bounds. One timer. Per pointer event that counts: at most one pass over the cells of the lists that hold the target
+//   or are inside it, only when the target is in no item; then the boxes of the hovered item when it would change, and
+//   of the dismissed ones. No layout is read while no cell is registered, or for an event the core ignores.
+import { cellAt, clickActs, initialTools, measures, needsItem, pressStep, toolsStep, } from "./item-tools-core.js";
+const ACTIVE = "data-cms-active";
+/** A pointer's click counts its presses; a key's, assistive technology's and `click()`'s is 0. */
+const byPointer = (click) => click.detail !== 0;
+const rectOf = (node) => {
+    const { left, right, top, bottom } = node.getBoundingClientRect();
+    return { l: left, r: right, t: top, b: bottom };
+};
+export function createItemTools(host) {
+    let state = initialTools;
+    let destroyed = false;
+    let timer;
+    /** What the last pointer event that moved `state.last` was on: a refresh resolves the hovered item from the two. */
+    let lastTarget;
+    let presses = [];
+    /** The press each click is judged by, for the button's own handler to ask about. */
+    const pressOf = new WeakMap();
+    const ids = new WeakMap();
+    let given = 0;
+    const idFor = (node) => {
+        const known = ids.get(node);
+        if (known !== undefined)
+            return known;
+        given += 1;
+        ids.set(node, given);
+        return given;
+    };
+    const lists = new Set();
+    const cells = new Map();
+    /** Where the attribute is. */
+    let marked;
+    const hoverQuery = typeof matchMedia === "function" ? matchMedia("(hover: hover)") : undefined;
+    /** The dressed item `node` is in, its toolbar included. */
+    const itemOf = (node) => {
+        if (cells.size === 0)
+            return undefined;
+        for (let at = node; at; at = at.parentNode) {
+            const id = at instanceof Element ? ids.get(at) : undefined;
+            if (id !== undefined && cells.has(id))
+                return id;
+        }
+        return undefined;
+    };
+    /** T3: the item the target is in, else the one whose cell holds the point, in the lists around or inside the target. */
+    const itemAt = (target, point) => {
+        const inside = itemOf(target);
+        if (inside !== undefined || !target)
+            return inside;
+        const near = [...lists].filter((list) => list.element.contains(target) || target.contains(list.element));
+        const boxes = near.flatMap((list) => list.cells.map((cell) => ({ id: idFor(cell.element), cell: rectOf(cell.band) })));
+        return cellAt(point, boxes, state.hovered);
+    };
+    const boxesOf = (wanted) => new Map(wanted.flatMap((id) => {
+        const cell = cells.get(id);
+        if (!cell)
+            return [];
+        const tools = cell.tools && rectOf(cell.tools);
+        return [[id, { item: rectOf(cell.element), cell: rectOf(cell.band), tools }]];
+    }));
+    const now = () => ({
+        focused: itemOf(document.activeElement),
+        // Without matchMedia (an engine without layout) every device hovers.
+        hoverable: hoverQuery?.matches ?? true,
+    });
+    function carryOut(effect) {
+        switch (effect.type) {
+            case "active":
+                marked?.removeAttribute(ACTIVE);
+                marked = effect.id === undefined ? undefined : cells.get(effect.id)?.element;
+                marked?.setAttribute(ACTIVE, "");
+                return;
+            case "startTimer":
+                clearTimeout(timer);
+                timer = setTimeout(() => step({ type: "expire", token: effect.token }), effect.ms);
+                return;
+            case "clearTimer":
+                clearTimeout(timer);
+                timer = undefined;
+                return;
+            case "closeOpen":
+                cells.get(effect.id)?.list.closeOpen();
+                return;
+            case "focusStop":
+                cells.get(effect.id)?.tools?.querySelector('button[tabindex="0"]:not(.cms-item__chip)')?.focus();
+                return;
+        }
+    }
+    function step(event, at = now()) {
+        if (destroyed)
+            return;
+        const next = toolsStep(state, event, at);
+        if (next.state.hold && !state.hold)
+            document.addEventListener("scroll", onScroll, true);
+        if (!next.state.hold && state.hold)
+            document.removeEventListener("scroll", onScroll, true);
+        state = next.state;
+        for (const effect of next.effects)
+            carryOut(effect);
+    }
+    // One settle and one focus read per microtask, whatever asked for them.
+    let settleQueued = false;
+    const queueSettle = () => {
+        if (settleQueued)
+            return;
+        settleQueued = true;
+        queueMicrotask(() => {
+            settleQueued = false;
+            step({ type: "settle" });
+        });
+    };
+    let focusQueued = false;
+    let entered = false;
+    const queueFocus = () => {
+        if (focusQueued)
+            return;
+        focusQueued = true;
+        queueMicrotask(() => {
+            const came = entered;
+            focusQueued = false;
+            entered = false;
+            step({ type: "focus", entered: came });
+        });
+    };
+    /** The item whose toolbar `node` is in. */
+    const toolbarOf = (node) => {
+        const item = itemOf(node);
+        return item !== undefined && cells.get(item)?.tools?.contains(node) ? item : undefined;
+    };
+    const stepPresses = (event) => {
+        const next = pressStep(presses, event);
+        presses = next.presses;
+        return next.judge;
+    };
+    const onPointer = (event) => {
+        if (!state.editing || !(event.target instanceof Node))
+            return;
+        const { target } = event;
+        const point = { x: event.clientX, y: event.clientY };
+        const input = { press: event.type === "pointerdown", touch: event.pointerType === "touch", point };
+        if (input.press) {
+            const { pointerId: pointer, pointerType: kind, isPrimary: primary, button } = event;
+            stepPresses({ type: "press", pointer, kind, primary, button, tools: toolbarOf(target) });
+        }
+        const at = now();
+        const needed = needsItem(state, input, at);
+        const found = needed ? itemAt(target, point) : undefined;
+        const boxes = boxesOf(needed ? measures(state, found) : []);
+        const held = state.hovered === undefined ? undefined : cells.get(state.hovered)?.tools;
+        step({ type: "pointer", ...input, found, boxes, inTools: held?.contains(target) === true }, at);
+        if (state.last === point)
+            lastTarget = new WeakRef(target);
+    };
+    const onOut = (event) => {
+        // To nowhere: out of the document. A finger or a pen lifted leaves it too, and stays where it pressed (P2).
+        if (!state.editing || event.pointerType !== "mouse" || event.relatedTarget !== null)
+            return;
+        lastTarget = undefined;
+        step({ type: "leave" });
+    };
+    const onCancel = (event) => void stepPresses({ type: "cancel", pointer: event.pointerId });
+    const onClick = (event) => {
+        // A plain MouseEvent in some engines: then it carries no id.
+        const pointer = event.pointerId;
+        const judge = stepPresses({ type: "click", byPointer: byPointer(event), pointer });
+        if (judge)
+            pressOf.set(event, judge);
+    };
+    const onScroll = () => step({ type: "scroll" });
+    const onFocusIn = () => {
+        if (!state.editing)
+            return;
+        entered = true;
+        queueFocus();
+    };
+    // A focusout naming where focus goes leaves the read to that focusin.
+    const onFocusOut = (event) => {
+        if (state.editing && event.relatedTarget === null)
+            queueFocus();
+    };
+    const onKey = (event) => {
+        if (!state.editing)
+            return;
+        stepPresses({ type: "key" });
+        const escape = event.key === "Escape";
+        step({ type: "key", escape, taken: escape && host.escapeTaken() });
+    };
+    const onHover = () => {
+        const focused = document.activeElement;
+        step({ type: "hover", chip: focused?.matches(".cms-item__chip") ? itemOf(focused) : undefined });
+    };
+    document.addEventListener("pointermove", onPointer, true);
+    document.addEventListener("pointerover", onPointer, true);
+    document.addEventListener("pointerdown", onPointer, true);
+    document.addEventListener("pointerout", onOut, true);
+    document.addEventListener("pointercancel", onCancel, true);
+    document.addEventListener("click", onClick, true);
+    document.addEventListener("focusin", onFocusIn, true);
+    document.addEventListener("focusout", onFocusOut, true);
+    window.addEventListener("keydown", onKey, true);
+    hoverQuery?.addEventListener("change", onHover);
+    return {
+        register(list) {
+            if (destroyed)
+                return () => undefined;
+            const registered = list.cells.map((cell) => ({ ...cell, id: idFor(cell.element), list }));
+            lists.add(list);
+            for (const cell of registered)
+                cells.set(cell.id, cell);
+            const own = registered.map((cell) => cell.id);
+            step({ type: "register", ids: own, inside: itemOf(lastTarget?.deref()) });
+            queueFocus();
+            let released = false;
+            return () => {
+                if (released)
+                    return;
+                released = true;
+                // The step first: the attribute comes off an element that is still registered.
+                step({ type: "release", ids: own });
+                lists.delete(list);
+                for (const id of own)
+                    cells.delete(id);
+                queueSettle();
+            };
+        },
+        dragStart: (item) => step({ type: "dragStart", id: idFor(item) }),
+        dragEnd: (pointerType) => step({ type: "dragEnd", touch: pointerType === "touch" }),
+        opened: (item) => step({ type: "open", id: idFor(item) }),
+        closed: (item) => step({ type: "close", id: idFor(item) }),
+        mayPress: (click, item) => clickActs(byPointer(click), pressOf.get(click), idFor(item)),
+        edit: () => step({ type: "edit" }),
+        done() {
+            step({ type: "done" });
+            lastTarget = undefined;
+            stepPresses({ type: "done" });
+        },
+        undress: () => step({ type: "undress" }),
+        dressed() {
+            const { last } = state;
+            let found;
+            if (state.editing && last && lastTarget && cells.size > 0) {
+                const target = lastTarget.deref();
+                // Gone with what the refresh undressed (a toolbar button): what is there now.
+                found = itemAt(target?.isConnected ? target : (document.elementFromPoint(last.x, last.y) ?? undefined), last);
+            }
+            step({ type: "dressed", found });
+        },
+        destroy() {
+            if (destroyed)
+                return;
+            step({ type: "done" });
+            destroyed = true;
+            lastTarget = undefined;
+            stepPresses({ type: "done" });
+            lists.clear();
+            cells.clear();
+            document.removeEventListener("pointermove", onPointer, true);
+            document.removeEventListener("pointerover", onPointer, true);
+            document.removeEventListener("pointerdown", onPointer, true);
+            document.removeEventListener("pointerout", onOut, true);
+            document.removeEventListener("pointercancel", onCancel, true);
+            document.removeEventListener("click", onClick, true);
+            document.removeEventListener("focusin", onFocusIn, true);
+            document.removeEventListener("focusout", onFocusOut, true);
+            window.removeEventListener("keydown", onKey, true);
+            hoverQuery?.removeEventListener("change", onHover);
+        },
+    };
+}
+//# sourceMappingURL=item-tools.js.map
