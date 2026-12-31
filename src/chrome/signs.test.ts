@@ -65,6 +65,7 @@ describe("the signs on the page", () => {
   let frames: FrameRequestCallback[];
   let signs: Signs;
   let placedBadge: number;
+  let observed: Set<Element>;
   const at = (id: string) => document.getElementById(id) as HTMLElement;
   const give = (node: Element, rect: Box) => {
     node.getBoundingClientRect = () =>
@@ -89,6 +90,15 @@ describe("the signs on the page", () => {
     placedBadge = 0;
     vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => frames.push(callback));
     vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => (frames = []));
+    observed = new Set();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe = (node: Element) => void observed.add(node);
+        unobserve = (node: Element) => void observed.delete(node);
+        disconnect = () => observed.clear();
+      },
+    );
     give(at("a"), box(10, 100, 200, 40));
     give(at("b"), box(10, 300, 300, 40));
     give(at("tools"), box(190, 80, 100, 44));
@@ -96,6 +106,7 @@ describe("the signs on the page", () => {
   });
   afterEach(() => {
     signs.destroy();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -166,6 +177,25 @@ describe("the signs on the page", () => {
     at("chrome").append("said");
     await flush();
     expect(frames).toHaveLength(0);
+  });
+
+  test("a field seen as its image is placed from the image, also one a render put there since", () => {
+    at("page").insertAdjacentHTML(
+      "beforeend",
+      `<span id="c" data-edit-field="k:c" data-edit-type="media" style="display: inline"><img id="old"></span>`,
+    );
+    give(at("c"), box(0, 0, 5, 5));
+    give(at("old"), box(10, 100, 400, 200));
+    signs.sync([at("c")], [at("c")]);
+    runFrames();
+    expect(left("c")).toBe("410px");
+    at("c").innerHTML = `<img id="new">`;
+    give(at("new"), box(10, 100, 500, 200));
+    signs.remeasure();
+    runFrames();
+    expect(left("c")).toBe("510px");
+    // The new image is followed from now on, the old one no more.
+    expect(observed).toEqual(new Set([at("new"), document.documentElement]));
   });
 
   test("destroy removes the nodes and everything that listens", async () => {

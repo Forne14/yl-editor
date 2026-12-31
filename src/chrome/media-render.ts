@@ -263,6 +263,10 @@ export function anchorElement(field: HTMLElement): Element {
   return targetImage(target) ?? (target.kind === "video" ? target.video : field);
 }
 
+export function seenBox(field: HTMLElement): Element {
+  throw new Error(`not implemented: ${field.localName}`);
+}
+
 /** The current value's preview, with no request: the image's currentSrc, else its src attribute, else none (the tile). */
 export function previewSource(target: MediaTarget): string | null {
   const img = targetImage(target);

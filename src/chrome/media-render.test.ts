@@ -14,6 +14,7 @@ import {
   emptyKind,
   markEmpty,
   previewSource,
+  seenBox,
   refreshEmpty,
   restoreRender,
   type MediaChangeDetail,
@@ -185,6 +186,28 @@ describe("box and preview", () => {
     const block = field(`<div ${F}><img src="/a.jpg"></div>`);
     vi.spyOn(block, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
     expect(anchorElement(block)).toBe(block);
+  });
+
+  // #102, review round 1 finding 1: what the badge and a sign are placed from.
+  test.each<[string, string, string]>([
+    ["a block wrapper keeps its own box", `<div ${F}><img></div>`, "div"],
+    ["an inline-block wrapper keeps its own box", `<span ${F} style="display: inline-block"><img></span>`, "span"],
+    ["a block wrapper around a picture keeps its own box", `<div ${F}><picture><img></picture></div>`, "div"],
+    ["an inline wrapper is seen as its image", `<span ${F} style="display: inline"><img></span>`, "img"],
+    ["a display: contents wrapper is seen as its image", `<div ${F} style="display: contents"><img></div>`, "img"],
+    ["a display: contents wrapper, as its video", `<div ${F} style="display: contents"><video></video></div>`, "video"],
+    ["a picture is seen as its image", `<picture ${F}><img></picture>`, "img"],
+    ["a picture made a block, too", `<picture ${F} style="display: block"><img></picture>`, "img"],
+    ["an image is its own box", `<img ${F}>`, "img"],
+    ["an empty inline wrapper has only its own", `<span ${F} style="display: inline"></span>`, "span"],
+    [
+      "a text field keeps its own, whatever is in it",
+      `<span data-edit-field="k:t" data-edit-type="text" style="display: inline"><img></span>`,
+      "span",
+    ],
+  ])("%s", (_name, html, tag) => {
+    const node = field(html);
+    expect(seenBox(node)).toBe(node.localName === tag ? node : node.querySelector(tag));
   });
 
   test("the preview is currentSrc, else the src attribute, else none", () => {

@@ -250,6 +250,38 @@ test("a marked list item keeps its mark when it is moved", async ({ page, demo }
   await expect.poll(() => signed(page)).toEqual(["credits[_key=ben].role"]);
 });
 
+test("the focused marked field in a list has a thicker outline than the others, wherever the pointer rests", async ({
+  page,
+  demo,
+}) => {
+  await seedCredits(
+    demo,
+    "d.png",
+    { _key: "ana", name: "Ana" },
+    { _key: "ben", name: "Ben" },
+    { _key: "cleo", name: "Cleo" },
+  );
+  await demo.openEditor({ extra: "&publishrule=1" });
+  await openSheet(page);
+  await goTo(page, "Add a role for this person").first().focus();
+  await page.keyboard.press("Enter");
+  await expect(role(page, "ana")).toBeFocused();
+  await role(page, "cleo").hover();
+  // The pointer's field has the message, so the outline alone says where the focus is.
+  await expect.poll(() => signed(page)).toContain("credits[_key=ben].role");
+  const outline = (key: string) =>
+    role(page, key).evaluate((node) => {
+      const { outlineStyle, outlineColor, outlineWidth } = getComputedStyle(node);
+      return { look: `${outlineStyle} ${outlineColor}`, width: parseFloat(outlineWidth) };
+    });
+  const [focused, rest, hovered] = [await outline("ana"), await outline("ben"), await outline("cleo")];
+  expect(rest.width).toBeGreaterThan(0);
+  expect(focused.width).toBeGreaterThan(rest.width);
+  expect(hovered.width).toBe(rest.width);
+  expect(rest.look).toContain("solid");
+  expect([focused.look, hovered.look]).toEqual([rest.look, rest.look]);
+});
+
 test("a sign follows its field on a scroll and a layout change, and so does the message", async ({ page, demo }) => {
   await demo.openEditor({ extra: "&publishrule=1" });
   await addRoom(page);
