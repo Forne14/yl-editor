@@ -1243,10 +1243,6 @@
   cursor: not-allowed;
 }
 
-:where(.cms-field--locked[data-cms-member]:hover) {
-  outline: thin dashed var(--cms-muted);
-}
-
 :where(.cms-field[data-cms-member]:focus-visible) {
   outline: medium solid var(--cms-accent);
   outline-offset: calc(-3 * var(--cms-space-1) / 4);
@@ -1287,6 +1283,11 @@
 
 :where(.cms-field[data-cms-state="ready"][data-cms-member]) {
   outline-color: var(--cms-success);
+}
+
+/* After the states: a field that failed to save can be locked since. */
+:where(.cms-field--locked[data-cms-member]:hover:not(:focus-visible)) {
+  outline: thin dashed var(--cms-muted);
 }
 
 /* An item's toolbar sits on its top line, centred on it. A keyed list puts it at the right of the outline in a column,
