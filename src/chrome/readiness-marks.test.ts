@@ -292,6 +292,22 @@ describe("the badge", () => {
     expect(badgeSays()).toBe("Add a desktop image · Keep it wide");
   });
 
+  test("a file dragged over a marked field says drop here, and its message is back when the file leaves", async () => {
+    issues = [issue("Add a hero", "hero")];
+    await marked("Add a hero");
+    const drag = (type: string) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      const dataTransfer = { types: ["Files"], files: [new File(["x"], "a.png", { type: "image/png" })], items: [] };
+      Object.defineProperty(event, "dataTransfer", { value: { ...dataTransfer, dropEffect: "none" } });
+      field("hero").dispatchEvent(event);
+    };
+    drag("dragenter");
+    expect(badgeSays()).toBe("Drop to upload to Hero image");
+    expect(badge().classList.contains("cms-badge--unready")).toBe(false);
+    drag("dragleave");
+    expect(badgeSays()).toBe("Add a hero");
+  });
+
   test("a scroll, in any container, takes an unmarked field's label and leaves a marked one's message", async () => {
     await marked();
     const main = document.querySelector("main") as HTMLElement;

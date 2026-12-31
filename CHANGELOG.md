@@ -17,9 +17,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   write fields of documents the page has loaded, not whole lists shown on the page. New `defaultStrings` key:
   `panelConflict`. A host that builds its own `EditorApi` object, in a test for example, must add the three methods. See
   `docs/chrome.md` → Panels.
+- Go to field on the Publish sheet marks every field the document is still missing something on (#102). Each marked field
+  gets a solid warning outline (`data-cms-state="unready"`), and the badge shows your `publishSchema` message on the field
+  the editor is on. Saving a field clears its mark. Publishing, discarding, another editor's change and Done clear them
+  all. Nothing to change in a host, and no new strings or exports. See `docs/chrome.md` → Publish readiness.
 
 ### Fixed
 
+- Go to field focuses the first copy of a field that isn't inside a `hidden` or `inert` element (#102). It could pick a
+  hidden copy, and then nothing took focus.
 - An item's toolbar can be reached with the pointer, and only one shows at a time (#105). An item in a list now counts
   as pointed at anywhere in its cell, the area that gets the tint, so the gap between an item and its toolbar no longer
   hides the toolbar, and it stays while the pointer heads for it across a neighbour's corner. With one item focused and

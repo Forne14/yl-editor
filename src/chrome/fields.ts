@@ -18,6 +18,8 @@ export interface FieldRecord {
    */
   cleared?: { editValue: string | undefined } | undefined;
   description: HTMLElement;
+  /** The state a dressed field shows now, as `data-cms-state` says it: written by `showState`, gone with the dressing. */
+  shown?: string | undefined;
   detach?: () => void;
 }
 
@@ -86,16 +88,21 @@ export function badgeText(record: FieldRecord): string {
   return parts.join(" · ");
 }
 
+/** What an unmarked field with no upload is described as: `hint` only where Enter opens it. */
+export const describeField = (record: FieldRecord, hint: string): string =>
+  record.editable ? `${badgeText(record)} · ${hint}` : badgeText(record);
+
 /** Adds the highlight. `hint` is read to assistive technology after the field's own content. */
 export function attach(record: FieldRecord, hint: string): void {
   record.detach?.();
   const target = record.element;
   const previousTabindex = target.getAttribute("tabindex");
   const previousDescribedBy = target.getAttribute("aria-describedby");
-  record.description.textContent = record.editable ? `${badgeText(record)} · ${hint}` : badgeText(record);
+  record.description.textContent = describeField(record, hint);
   addHostClass(target, "cms-field");
   target.classList.toggle("cms-field--locked", !record.editable);
   target.dataset.cmsState = "idle";
+  record.shown = "idle";
   if (previousTabindex === null) target.tabIndex = 0;
   target.setAttribute(
     "aria-describedby",
@@ -117,6 +124,7 @@ export function attach(record: FieldRecord, hint: string): void {
     if (previousDescribedBy === null) target.removeAttribute("aria-describedby");
     else target.setAttribute("aria-describedby", previousDescribedBy);
     record.description.remove();
+    record.shown = undefined;
     record.detach = undefined;
   };
 }
@@ -129,17 +137,25 @@ export function showState(record: FieldRecord, state: string): void {
   if (record.detach === undefined) return;
   const target = record.element;
   target.dataset.cmsState = state;
+  record.shown = state;
   for (const name of ["saving", "saved", "failed"]) target.classList.toggle(`cms-field--${name}`, name === state);
 }
 
-/** One floating badge, moved to whichever field is hovered or focused. Positioned through custom properties. */
+/** What the badge says of a field, and whether that is the messages of its marks (#102). */
+export interface BadgeWords {
+  text: string;
+  unready: boolean;
+}
+
+/** One floating badge, moved to one field at a time. Positioned through custom properties. */
 export class Badge {
   readonly node = element("div", { class: "cms-badge", "aria-hidden": "true", hidden: true });
 
-  show(record: FieldRecord): void {
+  show(record: FieldRecord, { text, unready }: BadgeWords): void {
     const rect = record.element.getBoundingClientRect();
-    this.node.textContent = badgeText(record);
+    this.node.textContent = text;
     this.node.classList.toggle("cms-badge--locked", !record.editable);
+    this.node.classList.toggle("cms-badge--unready", unready);
     this.node.style.setProperty("--cms-badge-top", `${rect.top}px`);
     this.node.style.setProperty("--cms-badge-left", `${rect.left}px`);
     this.node.hidden = false;

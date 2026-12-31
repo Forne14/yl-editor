@@ -1,10 +1,28 @@
-// The Publish sheet's readiness core (#84): what asking `publish-check` does on each lifecycle event. Pure:
-// `(state, event) → { state, effects }`, no DOM, timers or `fetch`. The shell is `readiness.ts` (carries the effects
-// out) and the publish sheet in `mount.ts` (shows the rows). The table it follows is the board's "Lifecycle of a check"
-// (docs/specs/artefacts/2026-12-publish-readiness.html), without its marker cells: the field markers moved to #102
-// (Chrome: field markers for publish readiness) in review round 5. `readiness-core.test.ts` has one named row per cell.
+// The readiness core: what asking `publish-check` does on each lifecycle event (#84), and which fields are marked as
+// missing something after Go to field (#102). Pure: `(state, event) → { state, effects }`, no DOM, timers or `fetch`.
+// The shell is `readiness.ts` (carries the effects out), with the publish sheet (shows the rows) and `showField` (draws
+// a marked field) in `mount.ts`. The tables it follows are the board's "Lifecycle of a check"
+// (docs/specs/artefacts/2026-12-publish-readiness.html) and docs/specs/2026-12-102-field-markers-policy.md, whose rule
+// numbers the MARKS lines give. `readiness-core.test.ts` has one named row per cell.
 //
 // Invariants (the property test in readiness-core.test.ts checks each over random event sequences):
+// Field markers (`marks`, #102):
+// - MARKS OWNED. `marks` is written here only, and only `goTo` adds one, while editing: it replaces the document's marks
+//   with the ones it carries (rule 1). Not editing there are none (`done` and `destroy` clear all, rule 12). A document
+//   without a mark has no entry.
+// - MARKS APART. `docs`, the sheet and the requests never touch `marks`, and no mark asks anything: `sheetOpened`,
+//   `sheetClosed`, `accessLost`, `refused`, `retry` and `timedOut` leave them as they are (rule 2). One answer does: a
+//   check whose newest ticket lands ready clears its document's (rule 10).
+// - MARKS AND WRITES. After `saved`, no mark's field path equals, contains or sits under a written path. Paths are
+//   compared as written (an index is never taken for a key): the shell sends each path in every form a field may write it
+//   (`writtenPaths`). After `listWritten`, no mark's issue is on that list or above it, and none names one of its items
+//   by position; a mark whose issue is inside a keyed item stays, whether or not that item is still stored (rules 8, 9).
+// - MARKS GONE. `took`, `discard`, `restore`, `gone`, `published`, `editLost` and `refreshed` with `foreign` leave the
+//   document without marks (rules 10 and 11). Every other event keeps them.
+// - MARKS DRAWN. One `redraw` per document whose marks changed, in the step that changed them, and before any `focus`
+//   (rule 4). No event redraws a document whose marks stayed, but a second `goTo`.
+// - MARKS BOUND. At most one mark per issue and field it reaches, per document; no request, timer or retry is theirs.
+// The Publish sheet's checks (#84):
 // - OWNERSHIP. The open Publish sheet owns every request. A document has a request (`queued` or `running`) only while
 //   the sheet is open, and only in phase `checking` or `stale`. Nothing asks on Edit, on a write with the sheet
 //   closed, on a timer, or in the background: an `ask` effect is only ever an answer to `sheetOpened`, `retry`, or a
@@ -24,8 +42,8 @@
 // - KEPT. A document is kept in `docs` only while it has a request or a phase other than `none`.
 // - EDITING (review round 2). `editing` follows edit mode: true at mount, false after `done` and `destroy`, true again
 //   on `edit`. Go to field exists only while editing: a `goTo` outside it is ignored (no focus). The sheet may still be
-//   open outside editing (a review after a host `api.publish` conflict): its checks run as usual. `goTo` changes no
-//   state: it focuses the field, never opens it.
+//   open outside editing (a review after a host `api.publish` conflict): its checks run as usual. `goTo` changes nothing
+//   but the marks: it focuses the field, never opens it.
 // - ROW VIEW (review round 3). What a sheet row draws is `rowView(doc)`, never the phase read on its own: a count of
 //   things to fix is drawn only from an issue list that has some. A `stale` row with no issues (it was `ready`, then a
 //   write landed) draws like `checking`; Confirm waits for both alike (`confirmPlan`). `announce` counts only a landed
@@ -206,6 +224,26 @@ function tidy(state: ReadinessState, key: string): void {
   delete state.docs[key];
 }
 
+/** Keeps the document's marks that `keep` accepts, and draws it again when some went. */
+function keepMarks(
+  state: ReadinessState,
+  key: string,
+  effects: ReadinessEffect[],
+  keep: (mark: Mark) => boolean = () => false,
+): void {
+  const marks = state.marks[key];
+  if (!marks) return;
+  const kept = marks.filter(keep);
+  if (kept.length === marks.length) return;
+  if (kept.length > 0) state.marks[key] = kept;
+  else delete state.marks[key];
+  effects.push({ type: "redraw", key });
+}
+
+/** Whether `path` counts an item of the list at `list` by position (`team.0.photo` for `team`). */
+const byPosition = (path: string, list: string) =>
+  path.startsWith(`${list}.`) && /^\d+(\.|\[|$)/.test(path.slice(list.length + 1));
+
 function clearAnswer(doc: DocReadiness): void {
   doc.phase = "none";
   doc.issues = [];
@@ -241,6 +279,8 @@ function land(
   } else if (outcome.ready || outcome.issues.length === 0) {
     clearAnswer(doc);
     doc.phase = "ready";
+    // Nothing is missing any more (ruled in #102, Q3).
+    keepMarks(state, key, effects);
   } else {
     doc.phase = "notReady";
     doc.issues = outcome.issues;
@@ -299,10 +339,42 @@ export function stepReadiness(previous: ReadinessState, event: ReadinessEvent): 
       break;
     case "goTo":
       // Fields are dressed only while editing: outside it there is nothing to go to. Focused, never opened.
-      if (state.editing) effects.push({ type: "focus", key: event.key, path: event.path });
+      if (!state.editing) break;
+      if (event.marks.length > 0) {
+        state.marks[event.key] = structuredClone(event.marks);
+        effects.push({ type: "redraw", key: event.key });
+      } else keepMarks(state, event.key, effects);
+      effects.push({ type: "focus", key: event.key, path: event.path });
+      break;
+    case "saved":
+      keepMarks(
+        state,
+        event.key,
+        effects,
+        ({ path }) => !event.paths.some((written) => within(path, written) || within(written, path)),
+      );
+      break;
+    case "listWritten":
+      keepMarks(
+        state,
+        event.key,
+        effects,
+        ({ path, issue }) =>
+          !within(event.path, issue) && !byPosition(issue, event.path) && !byPosition(path, event.path),
+      );
+      break;
+    case "published":
+    case "took":
+    case "editLost":
+    case "gone":
+      keepMarks(state, event.key, effects);
+      break;
+    case "refreshed":
+      if (event.foreign) keepMarks(state, event.key, effects);
       break;
     case "discard":
     case "restore":
+      keepMarks(state, event.key, effects);
       // The draft was replaced: a row the open sheet still lists asks again, as on a catch-up, so it never sits at
       // none for Confirm to send unchecked (review round 5). With the sheet closed there is no row and nothing to ask.
       draftMoved(state, event.key, effects);
@@ -314,6 +386,7 @@ export function stepReadiness(previous: ReadinessState, event: ReadinessEvent): 
     case "done":
     case "destroy":
       closeSheet(state, effects);
+      for (const key of Object.keys(state.marks)) keepMarks(state, key, effects);
       state.editing = false;
       break;
   }
