@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // The field markers' shell (#102, docs/specs/2026-12-102-field-markers-policy.md), one test per kind of effect: the
-// state on the field, the description, the badge, the markup given back, and which routes tell the core. Which event
+// state on the field, the description, the badge, the signs, the markup given back, and which routes tell the core. Which event
 // clears which marks is readiness-core.test.ts's. happy-dom has no layout: where the badge sits, wraps and is clipped,
 // and what a real pointer sends after a scroll, are for the e2e spec.
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -333,6 +333,95 @@ describe("the badge", () => {
     box.mockReturnValue(new DOMRect(50, -20, 200, 40));
     window.dispatchEvent(new Event("scroll"));
     expect(badgeSays()).toBe("Add a desktop image · Keep it wide");
+  });
+});
+
+describe("the signs", () => {
+  const signs = () => document.querySelectorAll(".cms-root > .cms-sign").length;
+
+  test("every marked field but the one showing its message wears one, and focus swaps them", async () => {
+    await marked();
+    await settle();
+    expect(badgeSays()).toBe("Add a desktop image · Keep it wide");
+    expect(signs()).toBe(1);
+    field("cover.phone").focus();
+    await settle();
+    expect(badgeSays()).toBe("Add a phone image");
+    expect(signs()).toBe(1);
+    // The label of a field with nothing missing takes the badge: both marked ones wear a sign.
+    field("body").focus();
+    await settle();
+    expect(signs()).toBe(2);
+  });
+
+  test("a field whose badge shows only its label, its messages being blank, keeps its sign", async () => {
+    issues = [issue("Add a desktop image", "cover", "desktop"), issue(" ", "cover", "phone")];
+    await marked();
+    field("cover.phone").focus();
+    await settle();
+    expect(badgeSays()).toBe("cover.phone · text");
+    expect(signs()).toBe(2);
+  });
+
+  test("none while a field saves or has failed, nor once it is saved; the others keep theirs", async () => {
+    await marked();
+    let answer: (answer: Answer) => void = () => {};
+    handlers["POST /api/content/field"] = () => new Promise<Answer>((resolve) => (answer = resolve));
+    field("cover.phone").focus();
+    await save("cover.phone", "p.png");
+    field("body").focus();
+    await settle();
+    expect([state("cover.phone"), signs()]).toEqual(["saving", 1]);
+    answer({ status: 500, json: { error: { code: "internal", message: "down" } } });
+    await settle();
+    expect([state("cover.phone"), signs()]).toEqual(["failed", 1]);
+  });
+
+  test("a field that leaves the editor takes its sign along: a Discard that deletes the document", async () => {
+    const mounted = await marked();
+    field("body").focus();
+    await settle();
+    expect(signs()).toBe(2);
+    handlers["POST /api/content/discard"] = () => ({ json: { document: null } });
+    await mounted.api.discard(KEY);
+    await settle();
+    expect(signs()).toBe(0);
+  });
+
+  test("gone with the outlines while a refresh loads, and drawn again when it lands", async () => {
+    const mounted = await marked();
+    field("body").focus();
+    await settle();
+    let load: (answer: Answer) => void = () => {};
+    handlers["GET /api/content/documents"] = () => new Promise<Answer>((resolve) => (load = resolve));
+    const refreshed = mounted.api.refresh();
+    await settle();
+    expect(signs()).toBe(0);
+    load({ json: { documents: { [KEY]: summary() } } });
+    await refreshed;
+    await settle();
+    expect(signs()).toBe(2);
+  });
+
+  test.each<[string, () => void]>([
+    ["Done", () => barButton("Done")?.click()],
+    ["destroy()", () => handle?.destroy()],
+  ])("%s removes them at once", async (_name, end) => {
+    await marked();
+    await settle();
+    expect(signs()).toBe(1);
+    end();
+    expect(signs()).toBe(0);
+    await settle();
+    expect(signs()).toBe(0);
+  });
+
+  test("a render that moves the layout re-places the message badge, with no scroll or resize", async () => {
+    await marked();
+    await settle();
+    vi.spyOn(field("cover.desktop"), "getBoundingClientRect").mockReturnValue(new DOMRect(30, 120, 200, 40));
+    field("body").dispatchEvent(new CustomEvent("cms:change", { bubbles: true }));
+    await vi.waitFor(() => expect(badge().style.getPropertyValue("--cms-badge-top")).toBe("120px"));
   });
 });
 

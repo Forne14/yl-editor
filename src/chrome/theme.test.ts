@@ -229,6 +229,17 @@ describe("every text pair the chrome draws passes 4.5:1 in the theme", () => {
   }
 });
 
+// The pairs above run under the theme only. The signs (#102) are small bold text, so they need the full 4.5:1 there and
+// with the chrome's own colours.
+describe("a sign's ! on its ground passes 4.5:1 with the chrome's own colours", () => {
+  for (const scheme of ["light", "dark"] as const) {
+    test(scheme, () => {
+      const tokens: Tokens = new Map([...chromeLight, ...(scheme === "dark" ? chromeDark : [])]);
+      expect(contrast(colour("bg", tokens), colour("warning", tokens))).toBeGreaterThanOrEqual(4.5);
+    });
+  }
+});
+
 describe("--cms-input-border draws the input edge at 3:1 non-text contrast on --cms-bg (WCAG 1.4.11)", () => {
   const cases = [
     [

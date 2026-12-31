@@ -251,3 +251,20 @@ describe("which item shows its toolbar is the attribute's to say (#105)", () => 
     expect(css).toMatch(/@media \(hover: none\)\s*\{[\s\S]*?:where\(\.cms-item\[data-cms-open\]\)\s*\{\s*z-index: 3;/);
   });
 });
+
+test("a sign is a round warning mark under the chrome's other surfaces, takes no press and never slides (#102)", () => {
+  const sign = rules.find((rule) => rule.selector === ":where(.cms-root .cms-sign)");
+  expect(sign?.body).toContain("position: fixed");
+  expect(sign?.body).toContain("z-index: calc(var(--cms-z) - 1)");
+  expect(sign?.body).toContain("background: var(--cms-warning)");
+  expect(sign?.body).toContain("color: var(--cms-bg)");
+  expect(sign?.body).toContain("pointer-events: none");
+  expect(rules.filter((rule) => rule.selector.includes("cms-sign") && /transition|animation/.test(rule.body))).toEqual(
+    [],
+  );
+  // What it must stay under is at --cms-z or above.
+  for (const surface of [".cms-bar", ".cms-sheet", ".cms-popover", ".cms-badge", ".cms-root .cms-toast"]) {
+    const rule = rules.find(({ selector, body }) => selector === `:where(${surface})` && body.includes("z-index"));
+    expect(rule?.body, surface).toContain("z-index: var(--cms-z)");
+  }
+});

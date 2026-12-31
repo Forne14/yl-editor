@@ -60,12 +60,15 @@ export const settingsSchema = z.object({
 
 /**
  * `stories/atlas` of `?publishrule=1`: a draft may leave the cover and the category empty, publishing may not. The
- * cover is on the page; the category is not (an admin-only rule: "Not on this page"). Nothing is seeded: a spec seeds it.
+ * cover is on the page; the category is not (an admin-only rule: "Not on this page"). The credits are a keyed list whose
+ * every item needs a role to go live; the page shows the list only when the story has one. Nothing is seeded: a spec
+ * seeds it.
  */
 export const storySchema = z.object({
   title: z.string(),
   cover: z.object({ desktop: z.string().optional(), phone: z.string().optional() }).optional(),
   category: z.string().optional(),
+  credits: keyedItems(z.object({ name: z.string(), role: z.string().optional() })).optional(),
 });
 export const storyPublishSchema = z.object({
   cover: z.object({
@@ -73,6 +76,9 @@ export const storyPublishSchema = z.object({
     phone: z.string({ error: "Add a phone image" }).min(1, "Add a phone image"),
   }),
   category: z.string({ error: "Pick a category" }).min(1, "Pick a category"),
+  credits: z
+    .array(z.object({ role: z.string({ error: "Add a role for this person" }).min(1, "Add a role for this person") }))
+    .optional(),
 });
 export const STORY_DOC = "stories/atlas";
 
