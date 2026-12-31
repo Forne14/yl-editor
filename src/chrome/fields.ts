@@ -151,8 +151,9 @@ export interface BadgeWords {
 export class Badge {
   readonly node = element("div", { class: "cms-badge", "aria-hidden": "true", hidden: true });
 
-  show(record: FieldRecord, { text, unready }: BadgeWords): void {
-    const rect = record.element.getBoundingClientRect();
+  /** `box` is the element the field is seen as (`seenBox`): the badge goes above its rendered box. */
+  show(record: FieldRecord, { text, unready }: BadgeWords, box: Element): void {
+    const rect = box.getBoundingClientRect();
     this.node.textContent = text;
     this.node.classList.toggle("cms-badge--locked", !record.editable);
     this.node.classList.toggle("cms-badge--unready", unready);

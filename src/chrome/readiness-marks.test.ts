@@ -325,6 +325,8 @@ describe("the badge", () => {
   test("an inline media wrapper: scrolled to, in view and labelled from its image's box (review round 1)", async () => {
     const wrapper = document.createElement("span");
     for (const { name, value } of [...field("hero").attributes]) wrapper.setAttribute(name, value);
+    // Said out loud: happy-dom computes no default display for a span.
+    wrapper.style.display = "inline";
     const img = document.createElement("img");
     wrapper.append(img);
     field("hero").replaceWith(wrapper);

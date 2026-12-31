@@ -23,6 +23,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   clears its mark. Publishing, discarding, another editor's change and Done clear them all. Nothing to change in a
   host, and no new strings or exports. See `docs/chrome.md` → Publish readiness.
 
+### Changed
+
+- A field's label now hides when any container on the page scrolls, not only the window (#102). It stayed behind when a
+  scrolling box of yours moved the field.
+- The badge no longer slides when it moves: only its opacity has a transition (#102).
+
 ### Fixed
 
 - Go to field focuses the first copy of a field that isn't inside a `hidden` or `inert` element (#102). It could pick a

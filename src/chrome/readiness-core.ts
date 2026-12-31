@@ -14,8 +14,8 @@
 //   `sheetClosed`, `accessLost`, `refused`, `retry` and `timedOut` leave them as they are (rule 2). One answer does: a
 //   check whose newest ticket lands ready clears its document's (rule 10).
 // - MARKS AND WRITES. After `saved`, no mark's field path equals, contains or sits under a written path. Paths are
-//   compared as written (an index is never taken for a key): the shell sends each path in every form a field may write it
-//   (`writtenPaths`). After `listWritten`, no mark's issue is on that list or above it, and none names one of its items
+//   compared as written (an index is never taken for a key): the shell sends each path in every form a field may write it,
+//   each item on the way by key or by index (`writtenPaths`). After `listWritten`, no mark's issue is on that list or above it, and none names one of its items
 //   by position; a mark whose issue is inside a keyed item stays, whether or not that item is still stored (rules 8, 9).
 // - MARKS GONE. `took`, `discard`, `restore`, `gone`, `published`, `editLost` and `refreshed` with `foreign` leave the
 //   document without marks (rules 10 and 11). Every other event keeps them.

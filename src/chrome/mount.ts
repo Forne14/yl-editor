@@ -48,7 +48,8 @@
 //
 // Field marker invariants (#102; the rules are in readiness-core.ts, the policy with every event is
 // docs/specs/2026-12-102-field-markers-policy.md):
-// - ONE READER. `marksOn` is the only read of the core's marks: a dressed, editable field's own. Which field shows
+// - ONE READER. `marksOn` is the only read of what is marked on a field: a dressed, editable field's own marks. The one
+//   other read is `api.refresh()`'s, of which documents have marks, to tell the core what became of each. Which field shows
 //   `unready` is `record.shown`, decided by `showField` alone; which field the badge is on, and with what, is `badgeOn`,
 //   written by `syncBadge` alone.
 // - ONE SIGN OR ONE MESSAGE (rule 13). `syncSigns` alone says which fields wear a "!" (signs.ts), always the whole set,
@@ -63,6 +64,10 @@
 //   the landing also repaints, the core is told first, so the repaint's own state is the last one drawn.
 // - GO TO FIELD. Resolve, close the sheet, reveal a stacked item, dispatch: the core draws before it focuses. Not in a
 //   refresh's undressed gap (`undressed`).
+// - ONE BOX. Where a field is, for the badge, `inView`, the signs, their tracking and Go to field's scroll, is `seenBox`'s
+//   to say (media-render.ts), asked at each use and never kept. The veils always cover the image itself (`mediaElement`).
+// - ON THE PAGE. The badge is on a connected field; a file's drag counts only while its field is dressed too, since the
+//   drop guard isn't told of an undressing.
 // - LET GO. Done sends `done` before anything is undressed, and forgets the hover and focus the badge followed.
 // - BOUNDS. No timer or request. One sign sync per microtask, however much asked. Two listeners more for the mount's lifetime, both the disposer's: a window resize
 //   re-places the badge, and a document mousemove remembers where the pointer is (it draws at most once per Go to field).
@@ -127,6 +132,8 @@ import {
   emptyKind,
   findTarget,
   markEmpty,
+  mediaElement,
+  seenBox,
 } from "./media-render.ts";
 import { DropGuard, Veils, type DroppedFile, type VeilSpec } from "./media-drop.ts";
 import { backgroundUploadStatus, provideDroppedFile, provideMediaServices } from "./media-widget.ts";
@@ -875,11 +882,11 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
    * does, nor one in a slide a switch hid (`stackDispatch` forgets it).
    */
   function badgeField(): FieldRecord | undefined {
-    if (dragOver) return dragOver;
+    if (dragOver?.element.isConnected && dragOver.detach !== undefined) return dragOver;
     const at = (node: HTMLElement | undefined, label: boolean) => {
       const record = node?.isConnected ? byElement.get(node) : undefined;
       if (!record) return undefined;
-      return (marksOn(record).length > 0 ? inView(record.element) : label) ? record : undefined;
+      return (marksOn(record).length > 0 ? inView(seenBox(record.element)) : label) ? record : undefined;
     };
     return (
       (follow.hoverHeld ? undefined : at(follow.hovered, follow.hoverLabel)) ?? at(follow.focused, follow.focusLabel)
@@ -887,7 +894,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
   }
 
   /** Whether any of the element's box is inside the window: read from the rendered box. */
-  function inView(node: HTMLElement): boolean {
+  function inView(node: Element): boolean {
     if (node.getClientRects().length === 0) return false;
     const box = node.getBoundingClientRect();
     const width = document.documentElement.clientWidth || window.innerWidth;
@@ -921,7 +928,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
     }
     const words = badgeWords(record);
     putBadgeOn({ record, words });
-    badge.show(record, words);
+    badge.show(record, words, seenBox(record.element));
     const entry = tasks.get(record.id);
     badge.node.classList.toggle("cms-badge--ready", entry?.ready !== undefined);
     describe(record);
@@ -1069,13 +1076,7 @@ export function mountEditor(options: EditorOptions = {}): EditorHandle {
       if (!entry || !task || tasks.phase(entry) !== "running" || popoverOn(record.id)) continue;
       const said = backgroundUploadStatus(task, strings);
       const state = tasks.stateOf(entry);
-      const target = findTarget(record.element);
-      const box =
-        target.kind === "img" || target.kind === "picture"
-          ? target.img
-          : target.kind === "video"
-            ? target.video
-            : record.element;
+      const box = mediaElement(findTarget(record.element)) ?? record.element;
       specs.push({
         element: record.element,
         box,

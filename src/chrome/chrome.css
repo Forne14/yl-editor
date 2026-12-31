@@ -1169,12 +1169,16 @@
   outline-offset: calc(-1 * var(--cms-space-1) / 2);
 }
 
-:where(
-  .cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="unready"],
-  .cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="unready"]:focus-visible
-) {
+/* Missing something (#102): thin at rest and medium while focused, at the insets of the hover and focus rules above. The
+ * pointer can rest on another field, whose message then shows: the width is what says where the focus is. */
+:where(.cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="unready"]) {
+  outline: thin solid var(--cms-warning);
+  outline-offset: calc(-1 * var(--cms-space-1) / 4);
+}
+
+:where(.cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="unready"]:focus-visible) {
   outline: medium solid var(--cms-warning);
-  outline-offset: calc(-1 * var(--cms-space-1) / 2);
+  outline-offset: calc(-3 * var(--cms-space-1) / 4);
 }
 
 /* A group (#44): the list frame's look for plain fields inside a [data-edit-group] wrapper. One dashed outline, the
@@ -1271,12 +1275,15 @@
   outline-offset: calc(-1 * var(--cms-space-1) / 2);
 }
 
-:where(
-  .cms-field[data-cms-state="unready"][data-cms-member],
-  .cms-field[data-cms-state="unready"][data-cms-member]:focus-visible
-) {
+/* As in a list item: the width says where the focus is. */
+:where(.cms-field[data-cms-state="unready"][data-cms-member]) {
+  outline: thin solid var(--cms-warning);
+  outline-offset: calc(-1 * var(--cms-space-1) / 4);
+}
+
+:where(.cms-field[data-cms-state="unready"][data-cms-member]:focus-visible) {
   outline: medium solid var(--cms-warning);
-  outline-offset: calc(-1 * var(--cms-space-1) / 2);
+  outline-offset: calc(-3 * var(--cms-space-1) / 4);
 }
 
 /* An item's toolbar sits on its top line, centred on it. A keyed list puts it at the right of the outline in a column,
