@@ -110,13 +110,25 @@ test("a field missing something is outlined in the warning colour in every conte
     const focusAt = rules.findIndex(
       (rule) => rule.selector.includes(`${plain}:focus-visible`) && /\boutline:/.test(rule.body),
     );
-    const at = rules.findIndex(
-      (rule) => rule.selector.includes(name) && rule.selector.includes(`${name}:focus-visible`),
-    );
+    const at = rules.findLastIndex((rule) => rule.selector.includes(`${name}:focus-visible`));
     expect(at, `${name} rule`).toBeGreaterThan(focusAt);
     expect(rules[at]?.body).toMatch(/solid/);
     expect(rules[at]?.body).toMatch(/outline(-color)?: [^;]*var\(--cms-warning\)/);
   }
+});
+
+// Review round 1 of #115: the pointer can rest on another field, so the ring alone says where the focus is.
+test.each([
+  ["a list item's field", '.cms-item:not(.cms-item--stacked) .cms-field[data-cms-state="unready"]'],
+  ["a group member", '.cms-field[data-cms-state="unready"][data-cms-member]'],
+])("%s missing something is thin at rest and medium while focused, inside its box", (_name, selector) => {
+  const rest = rules.findIndex((rule) => rule.selector === `:where(${selector})`);
+  const focus = rules.findIndex((rule) => rule.selector === `:where(${selector}:focus-visible)`);
+  expect(focus).toBeGreaterThan(rest);
+  expect(rules[rest]?.body).toContain("outline: thin solid var(--cms-warning)");
+  expect(rules[rest]?.body).toContain("outline-offset: calc(-1 * var(--cms-space-1) / 4)");
+  expect(rules[focus]?.body).toContain("outline: medium solid var(--cms-warning)");
+  expect(rules[focus]?.body).toContain("outline-offset: calc(-3 * var(--cms-space-1) / 4)");
 });
 
 test("the message badge is on the warning ground, wraps, breaks long words and is held inside the window (#102)", () => {

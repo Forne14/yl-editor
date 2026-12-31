@@ -1057,7 +1057,8 @@ warnings:
 - a video `sources` entry whose `srcset` holds more than one URL (skipped);
 - a `<picture>` with `<source media>` (art direction);
 - an `<img>` or `<picture>` that is itself a `data-edit-item`;
-- an inline or `display: contents` wrapper (the badge and popover then anchor on its image);
+- an inline or `display: contents` wrapper (the badge and the "!" sign then sit on its image, and the popover
+  opens under the image when the wrapper has no box);
 - a `data-edit-max-bytes` that isn't a whole number above 0.
 
 #### Values

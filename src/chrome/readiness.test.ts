@@ -178,6 +178,21 @@ test("an issue whose only matching field is undressed is off the page, never a G
   expect(resolveIssues("a/b", [issue("title")], fields, {}, true, true)[0]?.status).toBe("off");
 });
 
+// Review round 1 of #115 (feat(chrome): field markers for publish readiness), finding 4: a page chooses key or index at
+// each step.
+test("an issue reaches a field that writes one item by index and the next by key, with the server's field or without", () => {
+  const payload = { team: [{ _key: "ana", links: [{ _key: "x" }] }] };
+  for (const path of ["team.0.links[_key=x].url", "team[_key=ana].links.0.url"]) {
+    const fields = page(`<i data-edit-field="a/b:${path}"></i>`);
+    const at = ["team", 0, "links", 0, "url"];
+    const field = "team[_key=ana].links[_key=x].url";
+    for (const asked of [issue(...at), named(field, ...at)]) {
+      expect(resolveIssues("a/b", [asked], fields, payload, true, true)[0]).toMatchObject({ status: "field", path });
+      expect(marksOf("a/b", [asked], fields, payload)[0]?.issue).toBe(field);
+    }
+  }
+});
+
 // Field markers (#102, docs/specs/2026-12-102-field-markers-policy.md): what Go to field marks, and with which words.
 test("an issue marks the field at its path, else the nearest above, else every field under it, with its own path kept", () => {
   const fields = page(
@@ -227,7 +242,13 @@ test("a written path is told by index and by key, from the payload that landed",
   expect(writtenPaths("title", payload)).toEqual(["title"]);
   expect(new Set(writtenPaths("team.1.photo", payload))).toEqual(new Set(["team.1.photo", "team[_key=ana].photo"]));
   expect(new Set(writtenPaths("team[_key=ana].links.0.url", payload))).toEqual(
-    new Set(["team[_key=ana].links.0.url", "team[_key=ana].links[_key=x].url", "team.1.links.0.url"]),
+    new Set([
+      "team[_key=ana].links.0.url",
+      "team[_key=ana].links[_key=x].url",
+      "team.1.links.0.url",
+      // Key and index mixed step by step (review round 1 of #115).
+      "team.1.links[_key=x].url",
+    ]),
   );
   expect(writtenPaths("tags.0", payload)).toEqual(["tags.0"]);
   expect(writtenPaths("team.7.photo", undefined)).toEqual(["team.7.photo"]);

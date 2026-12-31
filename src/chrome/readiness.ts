@@ -25,11 +25,11 @@
 //   gets `locked`.
 // - FIELD (review round 4). An issue is matched on the server's `field` first (the path as the page writes it, keyed
 //   on keyed items), by the same rule: the field itself, the nearest above, else the fields under it. The index form
-//   from the issue's own `path` is tried beside it at each level, so a page that writes a keyed item by index is still
+//   from the issue's own `path` is tried beside the key at each step, so a page that writes a keyed item by index is still
 //   reached. No payload is read for such an issue: the session's cached draft decides only for an issue without
 //   `field` (a server from before it), the old matching kept as the fallback.
 // - GO TO FIELD. A `focus` effect reaches only a dressed field (`detach` set) at the resolved path, its first copy in
-//   page order outside `hidden` and `inert` (#102); anything else is a no-op. It scrolls the field to the centre and focuses it; it never opens the widget (Enter or a click does).
+//   page order outside `hidden` and `inert` (#102); anything else is a no-op. It scrolls the box the field is seen as (`seenBox`) to the centre and focuses the field; it never opens the widget (Enter or a click does).
 //   Resolution uses the same filter (`isDressed`, review round 7), so every Go to field button reaches a focusable
 //   field: an undressed match falls through to the next rule (above, under, off), never to a button that does nothing.
 //   A field undressed after the row drew it (Done, a swap) redraws the row through `sync()`.
@@ -46,6 +46,7 @@ import { ContentRequestError, type ContentClient } from "../http/client.ts";
 import type { PublishCheckResponse } from "../http/wire-types.ts";
 import { isItemKey, valueAtPath } from "./dom.ts";
 import type { FieldRecord } from "./fields.ts";
+import { seenBox } from "./media-render.ts";
 import {
   initialReadiness,
   stepReadiness,
@@ -83,45 +84,38 @@ const joinSteps = (steps: readonly string[]) =>
   steps.reduce((out, step) => (out === "" || step.startsWith(KEY_MARKER) ? out + step : `${out}.${step}`), "");
 
 /**
- * The paths an issue may be written as in `data-edit-field`, longest first: each prefix of the issue, in the keyed
- * form (`team[_key=ana].photo`) and the index form (`team.0.photo`). The nearest field above an issue is the first one
- * that matches. With the server's `field` (review round 4), the keyed form is its own, and the index form comes from
- * the issue's path when the two have as many steps; no payload is read. Without it, the keyed form is mapped from
- * `payload`, the session's draft as it knows it.
+ * Every path that writes each step in one of its forms, the first form of every step first. A page may write one item by
+ * its key and the next by its index. Bound: a step has two forms at most, and only an item in a list has two, so there
+ * are 2^(lists the path goes through) paths; a content path goes through one or two.
+ */
+const everyForm = (steps: readonly (readonly string[])[]): string[] => {
+  let paths: string[][] = [[]];
+  for (const forms of steps) paths = paths.flatMap((path) => [...new Set(forms)].map((form) => [...path, form]));
+  return paths.map(joinSteps);
+};
+
+/**
+ * The paths an issue may be written as in `data-edit-field`, longest first: each prefix of the issue, with every item by
+ * its key or by its index (`everyForm`), the wholly keyed one first. The nearest field above an issue is the first one
+ * that matches. With the server's `field` (review round 4), the keys are its own, and the indexes come from the issue's
+ * path when the two have as many steps; no payload is read. Without it, the keys are read from `payload`, the session's
+ * draft as it knows it.
  */
 export function candidatePaths(path: readonly (string | number)[], payload: unknown, field?: string): string[][] {
-  const out: string[][] = [];
+  let steps: string[][];
   if (field !== undefined) {
-    const steps = fieldSteps(field);
-    const aligned = steps.length === path.length;
-    for (let length = steps.length; length >= 1; length -= 1) {
-      const keyed = joinSteps(steps.slice(0, length));
-      const indexed = aligned ? path.slice(0, length).join(".") : keyed;
-      out.push(keyed === indexed ? [keyed] : [keyed, indexed]);
-    }
-    return out;
-  }
-  for (let length = path.length; length >= 1; length -= 1) {
-    let indexed = "";
-    let keyed = "";
-    let node: unknown = payload;
-    for (let at = 0; at < length; at += 1) {
-      const segment = path[at] as string | number;
-      const child =
+    const named = fieldSteps(field);
+    steps = named.map((step, at) => (named.length === path.length ? [step, String(path[at])] : [step]));
+  } else {
+    let node = payload;
+    steps = path.map((segment) => {
+      node =
         node !== null && typeof node === "object" ? (node as Record<string | number, unknown>)[segment] : undefined;
-      if (typeof segment === "number") {
-        const id = child !== null && typeof child === "object" ? (child as { _key?: unknown })._key : undefined;
-        indexed += `.${segment}`;
-        keyed = typeof id === "string" && /^[A-Za-z0-9_-]+$/.test(id) ? keyed + KEYED(id) : `${keyed}.${segment}`;
-      } else {
-        indexed += indexed === "" ? segment : `.${segment}`;
-        keyed += keyed === "" ? segment : `.${segment}`;
-      }
-      node = child;
-    }
-    out.push(keyed === indexed ? [keyed] : [keyed, indexed]);
+      const id = typeof segment === "number" ? valueAtPath(node, "_key") : undefined;
+      return isItemKey(id) ? [KEYED(id), String(segment)] : [String(segment)];
+    });
   }
-  return out;
+  return steps.map((_, at) => everyForm(steps.slice(0, steps.length - at)));
 }
 
 /** Dressed for editing: the only kind of field Go to field can focus (`detach` puts the dressing back). */
@@ -193,24 +187,22 @@ export function messagesOf(marks: readonly Mark[]): string {
 }
 
 /**
- * A written path in every form a field may write it: as written, with each item by its key, and with each by its index,
- * read from the payload that landed (rule 8). The core then compares paths exactly.
+ * A written path in every form a field may write it: each item on the way by its key or by its index, step by step
+ * (`everyForm`, which has the bound), read from the payload that landed (rule 8). The core then compares paths exactly.
  */
 export function writtenPaths(path: string, payload: unknown): string[] {
-  const keyed: string[] = [];
-  const indexed: string[] = [];
   let node = payload;
-  for (const step of fieldSteps(path)) {
-    const items = Array.isArray(node) ? (node as unknown[]) : undefined;
-    const named = step.startsWith(KEY_MARKER) ? step.slice(KEY_MARKER.length, -1) : undefined;
-    const at = named === undefined ? step : String(items?.findIndex((item) => valueAtPath(item, "_key") === named));
-    const child = valueAtPath(node, at);
-    const itemKey = items ? valueAtPath(child, "_key") : undefined;
-    keyed.push(isItemKey(itemKey) ? KEYED(itemKey) : step);
-    indexed.push(child === undefined ? step : at);
-    node = child;
-  }
-  return [...new Set([path, joinSteps(keyed), joinSteps(indexed)])];
+  return everyForm(
+    fieldSteps(path).map((step) => {
+      const items = Array.isArray(node) ? (node as unknown[]) : undefined;
+      const named = step.startsWith(KEY_MARKER) ? step.slice(KEY_MARKER.length, -1) : undefined;
+      const at = named === undefined ? step : String(items?.findIndex((item) => valueAtPath(item, "_key") === named));
+      const child = valueAtPath(node, at);
+      const itemKey = items ? valueAtPath(child, "_key") : undefined;
+      node = child;
+      return [step, ...(isItemKey(itemKey) ? [KEYED(itemKey)] : []), ...(child === undefined ? [] : [at])];
+    }),
+  );
 }
 
 /**
@@ -324,7 +316,7 @@ export function createReadiness(host: ReadinessHost): Readiness {
         const target = focusTarget(host.fields(), effect.key, effect.path);
         if (!target) break;
         // Scrolled in and focused, never opened: Enter or a click opens the widget.
-        target.element.scrollIntoView?.({ block: "center" });
+        seenBox(target.element).scrollIntoView?.({ block: "center" });
         target.element.focus();
         break;
       }

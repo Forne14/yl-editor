@@ -308,6 +308,39 @@ describe("the badge", () => {
     expect(badgeSays()).toBe("Add a hero");
   });
 
+  test("a field a file is dragged over that leaves the editor lets the badge go (review round 1)", async () => {
+    issues = [issue("Add a hero", "hero")];
+    const mounted = await marked("Add a hero");
+    const event = new Event("dragenter", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", { value: { types: ["Files"], files: [], items: [] } });
+    field("hero").dispatchEvent(event);
+    expect(badgeSays()).toBe("Drop to upload to Hero image");
+    field("hero").blur();
+    handlers["POST /api/content/discard"] = () => ({ json: { document: null } });
+    await mounted.api.discard(KEY);
+    await settle();
+    expect(badgeSays()).toBeNull();
+  });
+
+  test("an inline media wrapper: scrolled to, in view and labelled from its image's box (review round 1)", async () => {
+    const wrapper = document.createElement("span");
+    for (const { name, value } of [...field("hero").attributes]) wrapper.setAttribute(name, value);
+    // Said out loud: happy-dom computes no default display for a span.
+    wrapper.style.display = "inline";
+    const img = document.createElement("img");
+    wrapper.append(img);
+    field("hero").replaceWith(wrapper);
+    wrapper.getBoundingClientRect = () => new DOMRect(0, -500, 0, 0);
+    wrapper.getClientRects = () => [] as unknown as DOMRectList;
+    img.getBoundingClientRect = () => new DOMRect(30, 120, 200, 100);
+    img.scrollIntoView = vi.fn();
+    issues = [issue("Add a hero", "hero")];
+    await marked("Add a hero");
+    expect(img.scrollIntoView).toHaveBeenCalledOnce();
+    expect(badgeSays()).toBe("Add a hero");
+    expect(badge().style.getPropertyValue("--cms-badge-top")).toBe("120px");
+  });
+
   test("a scroll, in any container, takes an unmarked field's label and leaves a marked one's message", async () => {
     await marked();
     const main = document.querySelector("main") as HTMLElement;

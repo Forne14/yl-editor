@@ -9,6 +9,9 @@
 // - Placed only through `--cms-sign-*` custom properties, from rendered boxes in window coordinates, in one frame after
 //   whatever moved them (`BoxTracker`). A new sign stays hidden until that frame. All boxes are read before anything is
 //   written, so a frame costs one layout whatever the number of signs.
+// - A field is placed by the box it is seen as (`seenBox`, media-render.ts), asked again in every frame: a render may
+//   have put another image there. The frame then follows the new element, whose first report asks for one frame more;
+//   nothing changed in that one, so it is the last.
 // - The message badge moves in the same frame, before the signs are read (`placeBadge`), so `sync` is told every marked
 //   field on show, signed or not. A frame asks for another only if `placeBadge` moved the badge to another field.
 // - Never over an item toolbar or chip that shows. "Shows" is what is rendered: it takes the pointer, is visible and
@@ -22,6 +25,7 @@
 //   own transform moves a field unheard until the next frame anything else asks for, as does `hover` turning on or off.
 import { BoxTracker } from "./box-tracker.ts";
 import { element } from "./dom.ts";
+import { seenBox } from "./media-render.ts";
 
 /** A rendered box in window coordinates; a `DOMRect` is one. */
 export interface Box {
@@ -87,6 +91,7 @@ function shownTools(root: HTMLElement): Box[] {
 export class Signs {
   private readonly signs = new Map<HTMLElement, HTMLElement>();
   private readonly tracker: BoxTracker;
+  private marked: readonly HTMLElement[] = [];
   private watch: MutationObserver | undefined;
 
   /** `root` is where the mount scans; `placeBadge` draws the badge where its field is now. */
@@ -104,7 +109,7 @@ export class Signs {
     return this.signs;
   }
 
-  /** Puts a sign on exactly `signed`, and follows the boxes of `marked` (the signed fields and the message's). */
+  /** Puts a sign on exactly `signed`, and follows the boxes `marked` are seen as (the signed fields and the message's). */
   sync(signed: readonly HTMLElement[], marked: readonly HTMLElement[]): void {
     const wanted = new Set(signed);
     for (const [field, node] of this.signs) {
@@ -118,7 +123,8 @@ export class Signs {
       this.signs.set(field, node);
       this.container.append(node);
     }
-    this.tracker.follow(marked);
+    this.marked = marked;
+    this.tracker.follow(marked.map(seenBox));
     this.watchMoves(marked.length > 0);
     this.tracker.schedule();
   }
@@ -152,6 +158,7 @@ export class Signs {
 
   private measure(): void {
     this.placeBadge();
+    this.tracker.follow(this.marked.map(seenBox));
     const nodes = [...this.signs.values()];
     if (nodes.length === 0) return;
     // Shown to be measured: nothing is painted before the end of this frame.
@@ -163,7 +170,7 @@ export class Signs {
     };
     const covers = shownTools(this.root);
     const places = [...this.signs].map(
-      ([field, node]) => [node, placeSign({ field: boxOf(field), size, window, covers })] as const,
+      ([field, node]) => [node, placeSign({ field: boxOf(seenBox(field)), size, window, covers })] as const,
     );
     for (const [node, place] of places) {
       node.hidden = place === undefined;

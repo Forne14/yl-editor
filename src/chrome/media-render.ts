@@ -256,11 +256,28 @@ function checkVideo(field: HTMLElement, video: HTMLVideoElement, warn: MediaWarn
     );
 }
 
-/** What the badge and popover anchor on: the field, or its target's element when the field has no client rects. */
+/** The image or video a target shows; undefined for an empty field or one with no single target. */
+export function mediaElement(target: MediaTarget): HTMLImageElement | HTMLVideoElement | undefined {
+  return target.kind === "video" ? target.video : targetImage(target);
+}
+
+/** What the popover opens under: the field, or its target's element when the field has no client rects. */
 export function anchorElement(field: HTMLElement): Element {
   if (field.getClientRects().length > 0) return field;
-  const target = findTarget(field);
-  return targetImage(target) ?? (target.kind === "video" ? target.video : field);
+  return mediaElement(findTarget(field)) ?? field;
+}
+
+/**
+ * The element whose rendered box a field is seen as: the one place that decides it for the badge, the "!" signs, their
+ * tracking and Go to field's scroll (#102). A media field that is a `<picture>`, or an inline or `display: contents`
+ * wrapper, has a box that isn't its image's (a line's, or none): it is seen as its image or video. Every other field,
+ * a block wrapper around an image included, is its own box. Read from the markup and the computed display at each call,
+ * so ask again after a render.
+ */
+export function seenBox(field: HTMLElement): Element {
+  if (field.dataset.editType !== "media") return field;
+  if (field.localName !== "picture" && !["inline", "contents"].includes(getComputedStyle(field).display)) return field;
+  return mediaElement(findTarget(field)) ?? field;
 }
 
 /** The current value's preview, with no request: the image's currentSrc, else its src attribute, else none (the tile). */
